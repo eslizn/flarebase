@@ -1,0 +1,49 @@
+{
+    "name": "@flarebase/admin",
+    "version": "0.5.0",
+    "description": "FlareBase admin SDK — server-side client for user management, database admin, and analytics",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/eslizn/flarebase.git",
+        "directory": "packages/sdk/js/packages/admin"
+    },
+    "homepage": "https://github.com/eslizn/flarebase/tree/main/packages/sdk/js/packages/admin",
+    "bugs": "https://github.com/eslizn/flarebase/issues",
+    "keywords": [
+        "flarebase",
+        "sdk",
+        "admin",
+        "baas",
+        "server-side"
+    ],
+    "type": "module",
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "import": "./dist/index.js"
+        }
+    },
+    "sideEffects": false,
+    "files": [
+        "dist",
+        "llms.txt"
+    ],
+    "scripts": {
+        "build": "tsc",
+        "dev": "tsc --watch",
+        "test": "vitest run test/unit/"
+    },
+    "dependencies": {
+        "@codemirror/lang-html": "^6.4.11",
+        "@flarebase/core": "workspace:*"
+    },
+    "devDependencies": {
+        "fast-check": "^4.5.3",
+        "typescript": "^5.7.0",
+        "vitest": "^3.2.6"
+    },
+    "private": true
+}

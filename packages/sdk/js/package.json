@@ -1,0 +1,56 @@
+{
+    "name": "@flarebase/sdk",
+    "version": "0.5.0",
+    "private": true,
+    "description": "FlareBase SDK — unified JavaScript/TypeScript client for FlareBase",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/eslizn/flarebase.git",
+        "directory": "packages/sdk/js"
+    },
+    "homepage": "https://flarebase.example",
+    "bugs": "https://github.com/eslizn/flarebase/issues",
+    "keywords": [
+        "flarebase",
+        "sdk",
+        "baas",
+        "backend",
+        "cloudflare-workers",
+        "database-live"
+    ],
+    "type": "module",
+    "main": "./dist/index.cjs",
+    "module": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "import": "./dist/index.js",
+            "require": "./dist/index.cjs"
+        }
+    },
+    "sideEffects": false,
+    "files": [
+        "dist"
+    ],
+    "scripts": {
+        "build": "tsup",
+        "lint": "eslint src/",
+        "test": "TMPDIR=/tmp vitest run",
+        "test:e2e": "node ./scripts/run-e2e.mjs",
+        "dev": "tsc --watch"
+    },
+    "dependencies": {
+        "@flarebase/shared": "workspace:*",
+        "@flarebase/core": "workspace:*",
+        "@flarebase/web": "workspace:*",
+        "@flarebase/admin": "workspace:*"
+    },
+    "devDependencies": {
+        "tsup": "^8.0.0",
+        "typescript": "^5.7.0",
+        "vitest": "^3.2.6",
+        "happy-dom": "^20.8.9"
+    }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "{{PLUGIN_NAME}}-client",
+  "version": "0.1.0",
+  "description": "Client SDK for {{PLUGIN_NAME}}",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch"
+  },
+  "peerDependencies": {
+    "flarebase": ">={{FLAREBASE_VERSION}}"
+  },
+  "devDependencies": {
+    "flarebase": {{FLAREBASE_DEPENDENCY}},
+    "typescript": "^5.0.0"
+  },
+  "license": "MIT"
+}

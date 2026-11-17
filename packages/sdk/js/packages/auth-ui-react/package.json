@@ -1,0 +1,62 @@
+{
+    "name": "@flarebase/auth-ui-react",
+    "version": "0.5.0",
+    "description": "FlareBase Auth UI for React — pre-built authentication components",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/eslizn/flarebase.git",
+        "directory": "packages/sdk/js/packages/auth-ui-react"
+    },
+    "homepage": "https://github.com/eslizn/flarebase/tree/main/packages/sdk/js/packages/auth-ui-react",
+    "bugs": "https://github.com/eslizn/flarebase/issues",
+    "keywords": [
+        "flarebase",
+        "auth",
+        "react",
+        "ui",
+        "authentication"
+    ],
+    "type": "module",
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "import": "./dist/index.js"
+        },
+        "./styles.css": "./dist/styles.css"
+    },
+    "sideEffects": [
+        "*.css"
+    ],
+    "files": [
+        "dist",
+        "llms.txt"
+    ],
+    "scripts": {
+        "build": "tsc && node ./scripts/copy-styles.mjs",
+        "dev": "tsc --watch",
+        "test": "vitest run",
+        "test:watch": "vitest"
+    },
+    "peerDependencies": {
+        "react": ">=18.0.0",
+        "react-dom": ">=18.0.0"
+    },
+    "dependencies": {
+        "@flarebase/web": "workspace:*"
+    },
+    "devDependencies": {
+        "@types/react": "^18.0.0",
+        "@types/react-dom": "^18.0.0",
+        "@testing-library/jest-dom": "^6.0.0",
+        "@testing-library/react": "^14.0.0",
+        "jsdom": "^24.0.0",
+        "react": "^18.0.0",
+        "react-dom": "^18.0.0",
+        "typescript": "^5.7.0",
+        "vitest": "^3.2.6"
+    },
+    "private": true
+}

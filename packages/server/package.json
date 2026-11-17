@@ -1,0 +1,72 @@
+{
+    "name": "@flarebase/server",
+    "version": "0.5.0",
+    "description": "FlareBase runtime assets consumed by the FlareBase CLI",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/eslizn/flarebase.git",
+        "directory": "packages/server"
+    },
+    "homepage": "https://github.com/eslizn/flarebase/tree/main/packages/server",
+    "bugs": "https://github.com/eslizn/flarebase/issues",
+    "keywords": [
+        "flarebase",
+        "runtime",
+        "server",
+        "cloudflare-workers"
+    ],
+    "type": "module",
+    "main": "./src/index.ts",
+    "flarebaseRuntime": {
+        "source": "src",
+        "dashboard": "../dashboard/build"
+    },
+    "files": [
+        "src",
+        "admin-build",
+        "openapi.json"
+    ],
+    "scripts": {
+        "build": "tsc --noEmit",
+        "lint": "eslint src/ --max-warnings 0",
+        "test": "vitest run --config vitest.unit.config.ts",
+        "test:integration": "./scripts/run-integration-shards.sh",
+        "bench": "vitest run --config vitest.bench.config.ts",
+        "dev": "./scripts/dev.sh",
+        "dev:raw": "wrangler dev",
+        "test:e2e": "node ../../scripts/run-with-services.mjs --server --mock-fcm --cwd packages/sdk/react-native -- pnpm run test:e2e"
+    },
+    "engines": {
+        "node": ">=22.0.0"
+    },
+    "dependencies": {
+        "@flarebase/core": "workspace:*",
+        "@flarebase/shared": "workspace:*",
+        "@hono/zod-openapi": "^1.2.2",
+        "@simplewebauthn/server": "^10",
+        "bcryptjs": "^3.0.3",
+        "hono": "4.12.25",
+        "jose": "^6.0.0",
+        "pg": "^8.16.3",
+        "zod": "^4.3.6"
+    },
+    "devDependencies": {
+        "@cloudflare/vitest-pool-workers": "^0.8.71",
+        "@cloudflare/workers-types": "4.20260305.1",
+        "@stryker-mutator/core": "^8.7.0",
+        "@stryker-mutator/typescript-checker": "^8.7.0",
+        "@stryker-mutator/vitest-runner": "^8.7.0",
+        "@types/pg": "^8.11.0",
+        "@types/ws": "^8.18.1",
+        "@vitest/runner": "3.2.6",
+        "@vitest/snapshot": "3.2.6",
+        "@vitest/coverage-v8": "3.2.6",
+        "fast-check": "^4.5.3",
+        "typescript": "^5.7.0",
+        "vitest": "^3.2.6",
+        "wrangler": "4.114.0",
+        "ws": "^8.21.0"
+    },
+    "private": true
+}

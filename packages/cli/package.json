@@ -1,0 +1,57 @@
+{
+    "name": "@flarebase/cli",
+    "version": "0.5.0",
+    "description": "CLI for FlareBase — create, develop, and deploy FlareBase projects",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/eslizn/flarebase.git",
+        "directory": "packages/cli"
+    },
+    "homepage": "https://github.com/eslizn/flarebase/tree/main/packages/cli",
+    "bugs": "https://github.com/eslizn/flarebase/issues",
+    "keywords": [
+        "flarebase",
+        "cli",
+        "baas",
+        "backend",
+        "cloudflare-workers"
+    ],
+    "type": "module",
+    "main": "./dist/index.js",
+    "files": [
+        "dist",
+        "llms.txt"
+    ],
+    "scripts": {
+        "build": "tsc && node ./scripts/copy-assets.mjs",
+        "lint": "eslint src/ test/ --max-warnings 0",
+        "test": "vitest run --exclude test/build-app.test.ts --exclude test/pack.test.ts --exclude test/pack-distribution.test.ts && vitest run test/build-app.test.ts && vitest run test/pack.test.ts && vitest run test/pack-distribution.test.ts",
+        "test:compat": "vitest run --exclude test/build-app.test.ts --exclude test/pack.test.ts --exclude test/pack-distribution.test.ts && vitest run test/build-app.test.ts && vitest run test/pack-distribution.test.ts",
+        "test:pack-smoke": "node ./scripts/pack-smoke.mjs",
+        "test:docker-smoke": "node ./scripts/docker-smoke.mjs",
+        "dev": "tsc --watch"
+    },
+    "engines": {
+        "node": ">=22.0.0"
+    },
+    "dependencies": {
+        "@flarebase/server": "workspace:*",
+        "@flarebase/shared": "workspace:*",
+        "chalk": "^5.4.0",
+        "commander": "^13.1.0",
+        "esbuild": "^0.28.1",
+        "jose": "^6.0.0",
+        "ora": "^9.3.0",
+        "pg": "^8.16.3",
+        "tsx": "^4.20.6",
+        "ts-morph": "^27.0.2",
+        "wrangler": "4.114.0"
+    },
+    "devDependencies": {
+        "@types/node": "^25.2.3",
+        "typescript": "^5.7.0",
+        "vitest": "^3.2.6"
+    },
+    "private": true
+}

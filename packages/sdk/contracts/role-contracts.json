@@ -1,0 +1,116 @@
+{
+  "roles": {
+    "admin": {
+      "description": "Trusted server/admin SDK contract",
+      "checkpoints": [
+        "admin-auth",
+        "functions",
+        "database-crud",
+        "database-query",
+        "storage-basic",
+        "storage-advanced"
+      ],
+      "targets": [
+        {
+          "sdk": "js",
+          "mode": "native",
+          "sources": [
+            "packages/sdk/js/packages/admin/test/e2e/admin.e2e.test.ts",
+            "packages/sdk/js/packages/admin/test/e2e/property.e2e.test.ts"
+          ]
+        }
+      ]
+    },
+    "core": {
+      "description": "Common core SDK contract",
+      "checkpoints": [
+        "database-crud",
+        "database-query",
+        "batch",
+        "upsert",
+        "field-ops",
+        "storage-basic",
+        "storage-advanced",
+        "error-handling"
+      ],
+      "targets": [
+        {
+          "sdk": "js",
+          "mode": "native",
+          "sources": [
+            "packages/sdk/js/packages/core/test/e2e/core.e2e.test.ts"
+          ]
+        }
+      ]
+    },
+    "client": {
+      "description": "Client runtime SDK contract excluding browser lifecycle specifics",
+      "checkpoints": [
+        "auth-basic",
+        "database-crud",
+        "database-query",
+        "storage-basic",
+        "functions-invoke"
+      ],
+      "targets": [
+        {
+          "sdk": "js",
+          "mode": "native",
+          "sources": [
+            "packages/sdk/js/packages/web/test/e2e/web.e2e.test.ts"
+          ]
+        },
+        {
+          "sdk": "react-native",
+          "mode": "native",
+          "sources": [
+            "packages/sdk/react-native/test/e2e/rn.e2e.test.ts"
+          ]
+        }
+      ]
+    },
+    "client-auth-verify": {
+      "description": "Client auth verification loop contract",
+      "checkpoints": [
+        "magic-link",
+        "email-otp",
+        "phone-otp",
+        "password-reset",
+        "email-verify",
+        "email-change"
+      ],
+      "targets": [
+        {
+          "sdk": "js",
+          "mode": "native",
+          "sources": [
+            "packages/sdk/js/test/web.e2e.test.ts"
+          ]
+        },
+        {
+          "sdk": "react-native",
+          "mode": "native",
+          "sources": [
+            "packages/sdk/react-native/test/e2e/rn.e2e.test.ts"
+          ]
+        }
+      ]
+    },
+    "realtime": {
+      "description": "Realtime room contract: reconnect-under-outage behavior for the Room client",
+      "checkpoints": [
+        "room-join",
+        "room-reconnect-under-outage"
+      ],
+      "targets": [
+        {
+          "sdk": "js",
+          "mode": "native",
+          "sources": [
+            "packages/sdk/js/packages/web/test/unit/web.unit.test.ts"
+          ]
+        }
+      ]
+    }
+  }
+}

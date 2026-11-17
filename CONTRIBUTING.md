@@ -1,0 +1,15 @@
+# Contributing to FlareBase
+
+Use the Node.js version in `.node-version` and the pnpm version in `package.json`.
+
+```bash
+pnpm install --frozen-lockfile
+pnpm build
+pnpm test:unit
+```
+
+The server lives in `packages/server`, the SvelteKit admin dashboard in `packages/dashboard`, the tooling in `packages/cli`, and the JavaScript and TypeScript SDKs in `packages/sdk`. Run `pnpm dev` from the workspace to start the Worker and the dashboard development server. In an initialized consumer project, run `npm run dev` to start the installed Worker with the bundled dashboard.
+
+Run `pnpm --dir docs verify` and `pnpm --dir docs build` when changing user docs. See [SDK end-to-end tests](docs/development/sdk-e2e.md) for running the SDK suites against a local Worker.
+
+Use the [implementation checklist](specs/flarebase/tasks.md) and [release design](specs/flarebase/design.md) when changing deployment, package exports, or Git release generation.

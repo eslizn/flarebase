@@ -1,0 +1,87 @@
+# Workspace metadata
+.DS_Store
+/.claude
+.idea/
+.vscode/
+*.swp
+
+# Local env and generated config
+.dev.vars
+.dev.vars.*
+.flarebase/
+.env
+.env.*
+.neon
+.wrangler/
+.wrangler.generated.*
+flarebase.config.ts
+flarebase.config.ts.bak
+flarebase.d.ts
+flarebase-schema.lock.json
+wrangler.toml
+!.env.development.example
+!.env.release.example
+
+# JavaScript and TypeScript
+.svelte-kit/
+.turbo/
+.vitest-cache/
+*.tsbuildinfo
+.runs/
+admin-build/
+build/
+coverage/
+dist/
+docs/static/llms*.txt
+docs/static/search-index*.json
+node_modules/
+
+# Language and native caches
+.build/
+.dart_tool/
+.gradle/
+.kotlin/
+.suite-build/
+.suite-build-test/
+__pycache__/
+*.hprof
+.phpunit.result.cache
+bin/
+# (the blanket bin/ rule above is for build artifacts).
+obj/
+vendor/
+composer.lock
+target/
+Cargo.lock
+
+# C++ SDK generated artifacts
+packages/sdk/cpp/.vs/
+packages/sdk/cpp/Binaries/
+packages/sdk/cpp/DerivedDataCache/
+packages/sdk/cpp/Intermediate/
+packages/sdk/cpp/Saved/
+packages/sdk/cpp/ThirdParty/include/
+packages/sdk/cpp/ThirdParty/lib/
+packages/sdk/cpp/packages/core/tests/build-storage-suite*/
+
+# Playwright
+.playwright/
+
+# Generated test/runtime output
+artifacts/
+.release-artifacts/
+# Local development output stays ignored, but the audited release drivers are
+# source files. Credential files under dev/release remain ignored by the
+# earlier .env/.env.* rules and by the allowlist below.
+/dev/*
+!/dev/testing/
+/dev/release/*
+/functions/
+/runtime/
+*.log
+erl_crash.dump
+test-results/
+*.junit.xml
+test_out.txt
+unity-hub-crop*.png
+.tmp/

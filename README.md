@@ -1,0 +1,50 @@
+# FlareBase
+
+FlareBase 是基于 Cloudflare Workers 的后端框架，包含认证、数据库、实时订阅、存储、函数、房间、推送和 `/admin` 管理端。同一业务项目可用 Wrangler 本地开发、部署至 Cloudflare，或通过 Docker 自托管。
+
+## 在业务项目中安装
+
+在业务项目的 `package.json` 中声明同一私有仓库的发布标签。以下使用 `v0.5.0` 作为示例。
+
+```json
+{
+  "dependencies": {
+    "flarebase": "git+ssh://git@github.com/eslizn/flarebase.git#v0.5.0"
+  }
+}
+```
+
+开发机和 CI 需要该仓库的 Git 读取权限。npm 12 项目在 `.npmrc` 中配置 `allow-git=root`。发布标签包含预构建产物。业务项目使用 Node.js 22 或更新版本安装，并提交 `package-lock.json` 供 `npm ci` 重装。
+
+```bash
+npm install
+node --input-type=module -e 'import { run } from "flarebase/tooling"; process.exitCode = await run(["init", "--no-dev"])'
+npm run dev
+```
+
+初始化会生成 `flarebase.config.ts`、示例函数和项目脚本，并保留已有的项目文件。启动后访问 [管理端](http://localhost:8787/admin) 或 [健康检查](http://localhost:8787/api/health)。
+
+SDK 已包含在同一个 Git 依赖中。业务项目从 `flarebase` 导入配置和函数定义，从 `flarebase/web`、`flarebase/admin`、`flarebase/ssr`、`flarebase/auth-ui-react` 或 `flarebase/react-native` 导入相应 SDK。React 和 React Native 项目继续管理自己的平台依赖。
+
+## 部署和运维
+
+- Cloudflare Workers 在 `flarebase.config.ts` 中设置 `release: true`，配置 release 环境和 Cloudflare 凭据，运行 `npm run deploy -- --dry-run` 校验，随后用 `npm run deploy` 部署。
+- Docker 通过 `npm run docker:build` 构建。配置 `.env.release` 后，用 `npm run docker:run -- --bootstrap-admin-email <email> --bootstrap-admin-password-file <file>` 启动。也可在业务项目中使用 [Compose 示例](examples/docker-compose/compose.yaml) 启动同一镜像，初始化步骤见[自托管文档](docs/docs/getting-started/self-hosting.md#docker-compose)。
+- 执行 `npm run flarebase -- --help` 查看数据库迁移、备份恢复、密钥、插件、日志和 `pack` 等操作。使用 `npm run flarebase -- upgrade <tag>` 更换 Git 版本并更新锁文件。
+
+## 维护与发布
+
+```bash
+pnpm install --frozen-lockfile
+pnpm build
+pnpm test:unit
+pnpm release:stage /path/to/empty-release-directory
+```
+
+GitHub Actions 在独立业务项目中验证候选包。维护者可手动运行 `FlareBase` 工作流并选择 `publish`，将同一份已验证的产物推送到版本标签。标签对应的源码提交记录在包内的 `build-info.json`。
+
+更多内容见 [用户文档](docs/docs/index.mdx) 和[开发指南](CONTRIBUTING.md)。
+
+## 上游来源与许可证
+
+FlareBase 基于 [EdgeBase v0.5.0](https://github.com/edge-base/edgebase/releases/tag/v0.5.0) 的源码快照 `7e621cb69fd1d6d2bd697e29e9ea1f5394b50733`，保留其 MIT 许可及版权声明。详见 [LICENSE](LICENSE)。设计和验收范围见 [首版规格](specs/flarebase/requirements.md)。

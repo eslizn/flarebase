@@ -1,0 +1,100 @@
+---
+sidebar_position: 0
+sidebar_label: Overview
+slug: /storage
+hide_title: true
+---
+import { OverviewHero, FeatureGrid, NextStepCards } from '@site/src/components/OverviewPage';
+
+:::info Beta
+This feature is in **beta**. Core behavior is stable and ready to try, but some APIs or configuration may still evolve before general availability.
+:::
+
+<OverviewHero
+  title="Storage"
+  tagline="FlareBase Storage provides file storage built on Cloudflare R2 with $0 egress fees. Upload and download files with per-bucket access rules, generate time-limited signed URLs for secure sharing without authentication, and handle large files with resumable multipart uploads. Attach custom metadata to any file and control access with auth-aware read, write, and delete rules."
+  platforms={["JavaScript", "React Native"]}
+/>
+
+---
+
+:::info Prerequisite
+<div className="docs-badge-row">
+  <span className="docs-badge docs-badge--free">Free Plan</span>
+  <span className="docs-badge docs-badge--setup">Billing Setup</span>
+</div>
+
+R2 must be enabled in the Cloudflare Dashboard before deploying: **R2 Object Storage → Get Started**. R2 includes 10 GB of free usage with $0 egress, but Cloudflare still requires a one-time R2 subscription / billing activation before first use.
+:::
+
+:::info Control Surface
+- **Access Rules**: [Storage Access Rules](/docs/storage/access-rules) gate bucket reads, uploads, and deletes.
+- **Hooks**: [Storage Hooks](/docs/storage/hooks) validate uploads, restrict downloads, and run file lifecycle side effects.
+- **Triggers**: Storage is not a trigger-based surface.
+- **Handlers**: Inline storage behavior lives under `storage.buckets[name].handlers.hooks` in `flarebase.config.ts`.
+:::
+
+## Features
+
+<FeatureGrid features={[
+  { icon: "📤", title: "Upload / Download", description: "Simple file operations with per-bucket access rules" },
+  { icon: "🔗", title: "Signed URLs", description: "Time-limited access links for secure sharing (no auth required)" },
+  { icon: "📎", title: "Multipart Upload", description: "Resume-capable uploads for large files (state tracked via KV)" },
+  { icon: "🏷️", title: "Metadata", description: "Attach custom key-value metadata to any file" },
+  { icon: "🔒", title: "Access Rules", description: "Per-bucket read, write, delete rules with auth context" },
+  { icon: "🪝", title: "Storage Hooks", description: "Validate uploads, restrict downloads, and run post-upload or delete side effects" },
+]} />
+
+## Quick Example
+
+Assume `client` is already initialized with your platform SDK.
+
+```typescript
+const result = await client.storage.bucket('photos').upload('photo-001.jpg', file, {
+  customMetadata: { uploadedBy: currentUser.id },
+});
+
+const url = client.storage.bucket('photos').getUrl('photo-001.jpg');
+
+const blob = await client.storage.bucket('photos').download('photo-001.jpg');
+```
+
+```typescript
+// Signed URL (no auth needed to access)
+const signedUrl = await admin.storage.bucket('photos').createSignedUrl('photo-001.jpg', {
+  expiresIn: '1h',
+});
+```
+
+:::info Admin SDK Coverage
+Server-side storage operations such as signed URL generation and privileged file access are available across all Admin SDKs.
+:::
+
+## Access Rules
+
+```typescript
+// flarebase.config.ts
+storage: {
+  buckets: {
+    photos: {
+      access: {
+        read() { return true },                                                // Public read
+        write(auth) { return auth !== null },                                  // Auth required
+        delete(auth, file) { return auth !== null && auth.id === file.uploadedBy },
+      },
+    },
+  },
+}
+```
+
+## Next Steps
+
+<NextStepCards steps={[
+  { icon: "📤", title: "Upload & Download", description: "Basic file operations, SDK usage", href: "upload-download" },
+  { icon: "🔗", title: "Signed URLs", description: "Time-limited access for secure file sharing", href: "signed-urls" },
+  { icon: "📎", title: "Multipart Upload", description: "Resumable uploads for large files", href: "multipart" },
+  { icon: "🏷️", title: "Metadata", description: "Custom metadata on files", href: "metadata" },
+  { icon: "🔒", title: "Access Rules", description: "Per-bucket read, write, and delete control", href: "access-rules" },
+  { icon: "🪝", title: "Storage Hooks", description: "Validate uploads and run lifecycle side effects", href: "hooks" },
+  { icon: "🧭", title: "SDK Support", description: "Choose Client SDK vs Admin SDK for storage workflows", href: "sdk-support" },
+]} />

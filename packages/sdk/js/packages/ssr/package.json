@@ -1,0 +1,45 @@
+{
+    "name": "@flarebase/ssr",
+    "version": "0.5.0",
+    "description": "FlareBase SSR helpers — cookie-based token management for server-side rendering",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/eslizn/flarebase.git",
+        "directory": "packages/sdk/js/packages/ssr"
+    },
+    "homepage": "https://github.com/eslizn/flarebase/tree/main/packages/sdk/js/packages/ssr",
+    "bugs": "https://github.com/eslizn/flarebase/issues",
+    "keywords": [
+        "flarebase",
+        "ssr",
+        "server-side-rendering",
+        "cookies",
+        "auth"
+    ],
+    "type": "module",
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "import": "./dist/index.js"
+        }
+    },
+    "sideEffects": false,
+    "files": [
+        "dist",
+        "llms.txt"
+    ],
+    "scripts": {
+        "build": "tsc",
+        "dev": "tsc --watch"
+    },
+    "dependencies": {
+        "@flarebase/core": "workspace:*"
+    },
+    "devDependencies": {
+        "typescript": "^5.7.0"
+    },
+    "private": true
+}

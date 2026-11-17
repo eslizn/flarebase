@@ -1,0 +1,30 @@
+# Exact historical fingerprints for documented examples and deterministic test
+# fixtures. Keep this list fingerprint-specific: never allowlist whole paths or
+# rules, so a newly introduced credential in the same files still fails CI.
+d5844cc5f94ac2a05db637a5cd6fd8e98162ca4b:packages/server/src/__tests__/totp.test.ts:generic-api-key:212
+569a5750e958d78c05c332ab153dfe6d0d754a5d:docs/docs/api/push.md:generic-api-key:32
+569a5750e958d78c05c332ab153dfe6d0d754a5d:docs/docs/api/push.md:generic-api-key:42
+569a5750e958d78c05c332ab153dfe6d0d754a5d:docs/docs/api/push.md:generic-api-key:68
+569a5750e958d78c05c332ab153dfe6d0d754a5d:docs/docs/api/push.md:generic-api-key:259
+569a5750e958d78c05c332ab153dfe6d0d754a5d:docs/docs/api/push.md:generic-api-key:421
+569a5750e958d78c05c332ab153dfe6d0d754a5d:docs/docs/api/push.md:generic-api-key:427
+569a5750e958d78c05c332ab153dfe6d0d754a5d:docs/docs/push/configuration.md:private-key:41
+569a5750e958d78c05c332ab153dfe6d0d754a5d:docs/docs/server/service-keys.md:generic-api-key:153
+569a5750e958d78c05c332ab153dfe6d0d754a5d:packages/admin/src/lib/email-defaults.ts:generic-api-key:450
+569a5750e958d78c05c332ab153dfe6d0d754a5d:packages/admin/src/lib/email-defaults.ts:generic-api-key:451
+569a5750e958d78c05c332ab153dfe6d0d754a5d:packages/cli/test/keys.test.ts:generic-api-key:57
+569a5750e958d78c05c332ab153dfe6d0d754a5d:packages/cli/test/env.test.ts:generic-api-key:168
+569a5750e958d78c05c332ab153dfe6d0d754a5d:packages/cli/test/env.test.ts:generic-api-key:169
+569a5750e958d78c05c332ab153dfe6d0d754a5d:packages/cli/test/env.test.ts:generic-api-key:191
+569a5750e958d78c05c332ab153dfe6d0d754a5d:packages/server/src/__tests__/password-policy.test.ts:generic-api-key:144
+569a5750e958d78c05c332ab153dfe6d0d754a5d:packages/server/flarebase.test.config.ts:private-key:253
+569a5750e958d78c05c332ab153dfe6d0d754a5d:packages/server/wrangler.test.toml:private-key:86
+569a5750e958d78c05c332ab153dfe6d0d754a5d:packages/server/test/integration/cli.test.ts:generic-api-key:787
+# Deterministic fake JWT ("header.<base64 test payload>.signature") in a Swift
+# iOS token-restore unit test; not a real credential.
+b93d1781d29f1b6ef77ce447d79840e17dab60a0:packages/sdk/swift/packages/ios/Tests/IosUnitTests.swift:generic-api-key:885
+# Deterministic synthetic hex fixtures ("<16-hex>".repeat(4)) for the
+# version-bound managed-deploy-secrets CLI test; not real credentials.
+695c5be0051fe8ed58fd170dfa88214e091c30f8:packages/cli/test/deploy.test.ts:generic-api-key:237
+695c5be0051fe8ed58fd170dfa88214e091c30f8:packages/cli/test/deploy.test.ts:generic-api-key:238
+695c5be0051fe8ed58fd170dfa88214e091c30f8:packages/cli/test/deploy.test.ts:generic-api-key:239

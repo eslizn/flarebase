@@ -1,0 +1,57 @@
+{
+    "name": "@flarebase/web",
+    "version": "0.5.0",
+    "description": "FlareBase web SDK — browser client with database-live subscriptions, room, and auth persistence",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/eslizn/flarebase.git",
+        "directory": "packages/sdk/js/packages/web"
+    },
+    "homepage": "https://github.com/eslizn/flarebase/tree/main/packages/sdk/js/packages/web",
+    "bugs": "https://github.com/eslizn/flarebase/issues",
+    "keywords": [
+        "flarebase",
+        "sdk",
+        "web",
+        "database-live",
+        "baas"
+    ],
+    "type": "module",
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "import": "./dist/index.js"
+        }
+    },
+    "sideEffects": false,
+    "files": [
+        "dist",
+        "llms.txt"
+    ],
+    "scripts": {
+        "build": "tsc",
+        "dev": "tsc --watch",
+        "test": "tsc --noEmit && vitest run test/unit/"
+    },
+    "peerDependencies": {
+        "yjs": "^13.6.31"
+    },
+    "peerDependenciesMeta": {
+        "yjs": {
+            "optional": true
+        }
+    },
+    "dependencies": {
+        "@flarebase/core": "workspace:*"
+    },
+    "devDependencies": {
+        "fake-indexeddb": "^6.2.5",
+        "typescript": "^5.7.0",
+        "vitest": "^3.2.6",
+        "yjs": "^13.6.31"
+    },
+    "private": true
+}

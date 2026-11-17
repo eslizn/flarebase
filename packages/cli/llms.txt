@@ -1,0 +1,10 @@
+# FlareBase project commands
+
+Install flarebase as a pinned private Git dependency in package.json.
+The initializer installs project scripts that call flarebase/tooling.
+Use `npm run flarebase -- --help` for command and option discovery.
+Use `npm run dev` for local development, `npm run deploy` for Cloudflare, and
+`npm run docker:build` and `npm run docker:run` for self-hosting.
+
+Quickstart: https://github.com/eslizn/flarebase/blob/master/README.md
+Reference: https://github.com/eslizn/flarebase/blob/master/docs/docs/cli/reference.md

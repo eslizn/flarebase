@@ -1,0 +1,118 @@
+# FlareBase JS Admin SDK
+
+Use this file as a quick-reference contract for AI coding assistants working with `@flarebase/admin`.
+
+## Package Boundary
+
+Use `@flarebase/admin` in trusted server-side environments only.
+
+Do not ship this package to browsers or untrusted clients. If code runs in the browser, use `@flarebase/web`. If code runs on the server but should act as the current cookie-authenticated user, use `@flarebase/ssr`.
+
+## Source Of Truth
+
+- Package README: https://github.com/eslizn/flarebase/blob/master/packages/sdk/js/packages/admin/README.md
+- Database Admin SDK: https://github.com/eslizn/flarebase/blob/master/docs/docs/database/admin-sdk.md
+- Admin users: https://github.com/eslizn/flarebase/blob/master/docs/docs/authentication/admin-users.md
+- Push Admin SDK: https://github.com/eslizn/flarebase/blob/master/docs/docs/push/admin-sdk.md
+- Analytics Admin SDK: https://github.com/eslizn/flarebase/blob/master/docs/docs/analytics/admin-sdk.md
+- Admin SDK reference: https://github.com/eslizn/flarebase/blob/master/docs/docs/admin-sdk/reference.md
+
+## Canonical Examples
+
+### Create an admin client
+
+```ts
+import { createAdminClient } from '@flarebase/admin';
+
+const admin = createAdminClient(process.env.FLAREBASE_URL!, {
+  serviceKey: process.env.FLAREBASE_SERVICE_KEY,
+});
+```
+
+### Query a table
+
+```ts
+const posts = await admin
+  .db('app')
+  .table('posts')
+  .where('status', '==', 'published')
+  .getList();
+```
+
+### Query an instance database
+
+```ts
+const docs = await admin
+  .db('workspace', 'ws-1')
+  .table('documents')
+  .getList();
+```
+
+### Manage users
+
+```ts
+const created = await admin.auth.createUser({
+  email: 'june@example.com',
+  password: 'pass1234',
+  displayName: 'June',
+});
+
+await admin.auth.setCustomClaims(created.id, { role: 'moderator' });
+```
+
+### Execute SQL
+
+```ts
+const sharedRows = await admin.sql('select 1 as ok');
+
+const rows = await admin.sql(
+  'workspace',
+  'ws-1',
+  'select * from documents where status = ?',
+  ['published'],
+);
+```
+
+### Send push and query analytics
+
+```ts
+await admin.push.send('user-123', {
+  title: 'Hello',
+  body: 'From the admin SDK',
+});
+
+const overview = await admin.analytics.overview({ range: '7d' });
+```
+
+## Hard Rules
+
+- keep Service Keys on trusted servers only
+- `createAdminClient(url?, options?)` falls back to `FLAREBASE_URL` and `FLAREBASE_SERVICE_KEY` when omitted
+- `admin.db(namespace, id?)` takes the instance id positionally
+- `admin.sql()` has two supported forms:
+  - `admin.sql(query)`
+  - `admin.sql(namespace, id, query, params?)`
+- `admin.auth` methods require a Service Key
+- `admin.broadcast(channel, event, payload?)` is server-side broadcast
+- `admin.kv(namespace)`, `admin.d1(database)`, and `admin.vector(index)` expose trusted infra clients
+
+## Common Mistakes
+
+- do not use `@flarebase/admin` in client-side React or browser bundles
+- do not use `@flarebase/admin` when you want access rules to run as the current signed-in user; use `@flarebase/ssr` instead
+- do not pass instance ids as named objects; use `db(namespace, id?)`
+- `createAdminClient()` without explicit args is mainly for server environments where `FLAREBASE_URL` and `FLAREBASE_SERVICE_KEY` are already available
+- `admin.sql(query)` defaults to the shared single-instance database block
+
+## Quick Reference
+
+```text
+createAdminClient(url?, { serviceKey?, schema? }) -> AdminFlareBase
+admin.db(namespace, id?)                           -> DbRef
+admin.sql(query)                                   -> Promise<unknown[]>
+admin.sql(namespace, id, query, params?)           -> Promise<unknown[]>
+admin.auth.listUsers({ limit?, cursor? })          -> Promise<{ users, cursor? }>
+admin.auth.createUser(data)                        -> Promise<UserRecord>
+admin.push.send(userId, payload)                   -> Promise<{ sent, failed, removed }>
+admin.analytics.overview({ range? })               -> Promise<AnalyticsOverview>
+```

@@ -1,0 +1,12 @@
+{
+  "name": "@flarebase/sdk-codegen",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "tsx generate.ts"
+  },
+  "dependencies": {
+    "tsx": "^4.0.0"
+  }
+}

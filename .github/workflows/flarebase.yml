@@ -1,0 +1,111 @@
+name: FlareBase
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Create the version tag for the verified Git package
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16.13-alpine
+        env:
+          POSTGRES_PASSWORD: flarebase-ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+    outputs:
+      release_tag: ${{ steps.release.outputs.tag }}
+      bundle_sha256: ${{ steps.release.outputs.bundle_sha256 }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version-file: .node-version
+      - run: npm exec --yes --package=pnpm@9.15.0 -- pnpm install --frozen-lockfile
+      - run: npm exec --yes --package=pnpm@9.15.0 -- pnpm build
+      - name: Run unit and integration tests
+        env:
+          FLAREBASE_TEST_POSTGRES_URL: postgresql://postgres:flarebase-ci@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
+          FLAREBASE_RUN_PORTABLE_DISTRIBUTION_SMOKE: '1'
+          TOTAL_SHARDS: '4'
+        run: npm exec --yes --package=pnpm@9.15.0 -- pnpm test
+      - name: Test SDKs against a local Worker
+        run: |
+          npm exec --yes --package=pnpm@9.15.0 -- node scripts/run-with-services.mjs --server --mock-fcm --cwd packages/sdk/js -- pnpm run test:e2e
+          npm exec --yes --package=pnpm@9.15.0 -- pnpm --dir packages/server run test:e2e
+      - name: Test the management dashboard in Chromium
+        run: |
+          npm exec --yes --package=pnpm@9.15.0 -- pnpm --dir packages/dashboard exec playwright install --with-deps chromium
+          npm exec --yes --package=pnpm@9.15.0 -- pnpm --dir packages/dashboard run test:e2e --workers=2
+          npm exec --yes --package=pnpm@9.15.0 -- pnpm --dir packages/dashboard run test:e2e:live
+      - run: node scripts/sdk-role-contracts.mjs verify && node tools/sdk-codegen/test-wrappers.ts
+      - run: npm exec --yes --package=pnpm@9.15.0 -- pnpm --dir docs verify
+      - run: npm exec --yes --package=pnpm@9.15.0 -- pnpm --dir docs build
+      - name: Build and install a candidate Git package
+        id: release
+        run: |
+          set -euo pipefail
+          release_dir="$RUNNER_TEMP/flarebase-release"
+          bundle="$RUNNER_TEMP/flarebase-release.bundle"
+          tag="v$(node -p 'require("./package.json").version')"
+          node scripts/package-release.mjs "$release_dir"
+          git -C "$release_dir" init --quiet
+          git -C "$release_dir" add --force .
+          git -C "$release_dir" -c user.name=flarebase-ci -c user.email=flarebase-ci@users.noreply.github.com commit --quiet -m "FlareBase $tag"
+          git -C "$release_dir" tag "$tag"
+          node scripts/smoke-git-release.mjs "git+file://$release_dir#$tag" --docker-backup
+          git -C "$release_dir" bundle create "$bundle" "refs/tags/$tag"
+          bundle_sha256="$(sha256sum "$bundle" | cut -d ' ' -f 1)"
+          printf 'tag=%s\nbundle_sha256=%s\n' "$tag" "$bundle_sha256" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        with:
+          name: flarebase-release
+          path: ${{ runner.temp }}/flarebase-release.bundle
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: flarebase-release
+          path: ${{ runner.temp }}/verified-release
+      - name: Publish the verified Git tag
+        env:
+          RELEASE_TAG: ${{ needs.verify.outputs.release_tag }}
+          BUNDLE_SHA256: ${{ needs.verify.outputs.bundle_sha256 }}
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/verified-release/flarebase-release.bundle"
+          printf '%s  %s\n' "$BUNDLE_SHA256" "$bundle" | sha256sum --check --status
+          ref="refs/tags/$RELEASE_TAG"
+          git check-ref-format "$ref"
+          git fetch "$bundle" "$ref:$ref"
+          git push origin "$ref"

@@ -1,0 +1,18 @@
+services:
+  flarebase:
+    image: ${FLAREBASE_IMAGE:-flarebase:latest}
+    pull_policy: never
+    ports:
+      - "${FLAREBASE_BIND_ADDRESS:-127.0.0.1}:${FLAREBASE_PORT:-8787}:8787"
+    volumes:
+      - flarebase-data:/data
+    env_file: .env.release
+    environment:
+      PORT: "8787"
+      HOST: 0.0.0.0
+      PERSIST_DIR: /data
+    restart: unless-stopped
+
+volumes:
+  flarebase-data:
+    driver: local
