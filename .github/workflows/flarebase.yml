@@ -34,10 +34,10 @@ jobs:
       release_tag: ${{ steps.release.outputs.tag }}
       bundle_sha256: ${{ steps.release.outputs.bundle_sha256 }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
       - run: npm exec --yes --package=pnpm@9.15.0 -- pnpm install --frozen-lockfile
@@ -76,7 +76,7 @@ jobs:
           git -C "$release_dir" bundle create "$bundle" "refs/tags/$tag"
           bundle_sha256="$(sha256sum "$bundle" | cut -d ' ' -f 1)"
           printf 'tag=%s\nbundle_sha256=%s\n' "$tag" "$bundle_sha256" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'workflow_dispatch' && inputs.publish
         with:
           name: flarebase-release
@@ -92,8 +92,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: flarebase-release
           path: ${{ runner.temp }}/verified-release
