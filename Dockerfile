@@ -1,4 +1,4 @@
-FROM node:22-slim@sha256:53ada149d435c38b14476cb57e4a7da73c15595aba79bd6971b547ceb6d018bf
+FROM node:25-slim@sha256:81db02c4b671288a03915da9534dbd54f96d0e7c24d80ccc54f5b36b2e684370
 
 # workerd requires glibc, so use Debian slim instead of Alpine. Keep npm pinned
 # to the audited release used by consumer runtime images. The generated
