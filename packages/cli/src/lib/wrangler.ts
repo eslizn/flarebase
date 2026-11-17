@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   copyFileSync,
   cpSync,
   existsSync,
@@ -186,25 +187,28 @@ export function prepareWranglerDevTool(
   if (!existsSync(runtimeDir)) {
     mkdirSync(cacheRoot, { recursive: true });
     const tempDir = mkdtempSync(join(cacheRoot, '.prepare-'));
+    // Strict copying requires a destination that does not already exist.
+    const stagedRuntimeDir = join(tempDir, 'runtime');
     try {
-      cpSync(sourcePackageDir, tempDir, {
+      cpSync(sourcePackageDir, stagedRuntimeDir, {
         recursive: true,
         force: false,
         errorOnExist: true,
       });
+      chmodSync(stagedRuntimeDir, 0o700);
       copyFileSync(
         FLAREBASE_DEV_PROXY_ASSET,
-        join(tempDir, 'wrangler-dist', 'ProxyWorker.js'),
+        join(stagedRuntimeDir, 'wrangler-dist', 'ProxyWorker.js'),
       );
-      rmSync(join(tempDir, 'node_modules'), { recursive: true, force: true });
-      symlinkSync(dependencyRoot, join(tempDir, 'node_modules'), 'dir');
+      rmSync(join(stagedRuntimeDir, 'node_modules'), { recursive: true, force: true });
+      symlinkSync(dependencyRoot, join(stagedRuntimeDir, 'node_modules'), 'dir');
       writeFileSync(
-        join(tempDir, FLAREBASE_DEV_RUNTIME_MARKER),
+        join(stagedRuntimeDir, FLAREBASE_DEV_RUNTIME_MARKER),
         `${JSON.stringify({ dependencyRoot, fingerprint, version })}\n`,
         { mode: 0o600 },
       );
       try {
-        renameSync(tempDir, runtimeDir);
+        renameSync(stagedRuntimeDir, runtimeDir);
       } catch (error) {
         if (!existsSync(runtimeDir)) throw error;
       }

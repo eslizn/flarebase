@@ -200,24 +200,27 @@ export function prepareSelfHostWranglerTool({
   ensurePrivateDirectory(cacheRoot);
   if (!existsSync(runtimeDir)) {
     const temporaryDir = mkdtempSync(join(cacheRoot, '.prepare-'));
+    // Strict copying requires a destination that does not already exist.
+    const stagedRuntimeDir = join(temporaryDir, 'runtime');
     try {
       const sourceNodeModules = join(sourcePackageDir, 'node_modules');
-      cpSync(sourcePackageDir, temporaryDir, {
+      cpSync(sourcePackageDir, stagedRuntimeDir, {
         recursive: true,
         force: false,
         errorOnExist: true,
         filter: (source) => source !== sourceNodeModules,
       });
-      copyFileSync(proxyWorkerPath, join(temporaryDir, 'wrangler-dist', 'ProxyWorker.js'));
-      rmSync(join(temporaryDir, 'node_modules'), { recursive: true, force: true });
-      symlinkSync(dependencyRoot, join(temporaryDir, 'node_modules'), 'dir');
+      chmodSync(stagedRuntimeDir, 0o700);
+      copyFileSync(proxyWorkerPath, join(stagedRuntimeDir, 'wrangler-dist', 'ProxyWorker.js'));
+      rmSync(join(stagedRuntimeDir, 'node_modules'), { recursive: true, force: true });
+      symlinkSync(dependencyRoot, join(stagedRuntimeDir, 'node_modules'), 'dir');
       writeFileSync(
-        join(temporaryDir, RUNTIME_MARKER),
+        join(stagedRuntimeDir, RUNTIME_MARKER),
         `${JSON.stringify({ dependencyRoot, fingerprint, version })}\n`,
         { mode: 0o600 },
       );
       try {
-        renameSync(temporaryDir, runtimeDir);
+        renameSync(stagedRuntimeDir, runtimeDir);
       } catch (error) {
         if (!existsSync(runtimeDir)) throw error;
       }
