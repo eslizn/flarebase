@@ -10,7 +10,7 @@ Docusaurus-based docs site for FlareBase.
 
 ## Prerequisites
 
-- Node.js 22+ (Node.js 24.x recommended)
+- Node.js 22+ (use Node.js 26 LTS for repository development, as specified in `.node-version`)
 - pnpm 9+
 
 ## Install

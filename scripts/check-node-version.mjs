@@ -1,5 +1,5 @@
 const MIN_SUPPORTED = { major: 22, minor: 0, patch: 0 };
-const DEFAULT_MAJOR = 24;
+const DEFAULT_MAJOR = 26;
 const currentVersion = process.versions.node;
 const [currentMajor, currentMinor = 0, currentPatch = 0] = currentVersion
   .split('.')
