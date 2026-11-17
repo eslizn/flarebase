@@ -451,10 +451,10 @@ describe('B. restore-data — skipWipe behavior (D1 path)', () => {
     expect(r1.json.ok).toBe(true);
     expect(r1.json.restored).toBe(1);
 
-    // Step 3: Restore _meta
+    // Step 3: Restore _meta (only namespace-scoped keys are restored)
     const r2 = await postRestore(app, env, '/restore-data', {
       namespace: 'shared',
-      tables: { _meta: [{ key: 'k1', value: 'v1' }] },
+      tables: { _meta: [{ key: 'schemaHash:posts', value: 'v1' }] },
       skipWipe: true,
     });
     expect(r2.json.ok).toBe(true);

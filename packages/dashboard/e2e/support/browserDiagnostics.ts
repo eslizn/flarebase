@@ -32,6 +32,12 @@ export function monitorBrowserDiagnostics(page: Page): BrowserDiagnostics {
 			/^Failed to load resource: the server responded with a status of 401\b/i.test(text)
 			&& location.url.endsWith('/admin/api/auth/refresh')
 		) return;
+		// The Neon projects probe returns 400 when the dev sidecar has no Neon
+		// credentials; the migration modal surfaces that error to the user.
+		if (
+			/^Failed to load resource: the server responded with a status of 400\b/i.test(text)
+			&& /\/integrations\/neon\/projects(?:\?|$)/.test(location.url)
+		) return;
 		const locationText = location.url ? ` @ ${location.url}:${location.lineNumber}:${location.columnNumber}` : '';
 		errors.push(`console: ${text}${locationText}`);
 	});
