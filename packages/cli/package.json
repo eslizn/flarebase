@@ -38,20 +38,20 @@
     "dependencies": {
         "@flarebase/server": "workspace:*",
         "@flarebase/shared": "workspace:*",
-        "chalk": "^5.4.0",
-        "commander": "^13.1.0",
-        "esbuild": "^0.28.1",
-        "jose": "^6.0.0",
-        "ora": "^9.3.0",
-        "pg": "^8.16.3",
-        "tsx": "^4.20.6",
-        "ts-morph": "^27.0.2",
-        "wrangler": "4.114.0"
+        "chalk": "^6.0.1",
+        "commander": "^15.1.0",
+        "esbuild": "^0.28.2",
+        "jose": "^6.2.17",
+        "ora": "^10.0.0",
+        "pg": "^8.23.1",
+        "tsx": "^4.23.15",
+        "ts-morph": "^28.0.0",
+        "wrangler": "4.159.0"
     },
     "devDependencies": {
-        "@types/node": "^25.2.3",
-        "typescript": "^5.7.0",
-        "vitest": "^3.2.6"
+        "@types/node": "^26.6.6",
+        "typescript": "^7.0.2",
+        "vitest": "^5.1.0"
     },
     "private": true
 }
