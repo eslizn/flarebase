@@ -14,6 +14,8 @@ FlareBase ships with a built-in Admin Dashboard at `/admin` for local and produc
 - Self-hosted: `https://your-domain.com/admin`
 - Edge deployment: `https://your-project.flarebase.example/admin`
 
+The dashboard's **Docs** buttons open files in the private FlareBase GitHub repository. Give dashboard operators read access to the repository and have them sign in to that GitHub account before following the links.
+
 ## First Login
 
 1. Follow the [Quickstart](/docs/getting-started/quickstart) and start FlareBase with `npm run dev`. Use `npm run flarebase -- dev --open` if you want the browser to open automatically.
@@ -47,6 +49,10 @@ For the current page-by-page route map, see [Navigation Map](/docs/admin-dashboa
 - **Schema ERD**: SVG-based entity-relationship diagram showing tables, fields, and foreign key relationships. Color-coded by namespace (shared, workspace, user). Pan and zoom support.
 - **Rules Test**: Simulate access rule evaluation by selecting a user (or providing custom auth context) and testing read/insert/update/delete/access operations per table.
 - **CSV Import/Export**: Export records to CSV or import from CSV with column mapping UI, type inference, and preview.
+
+#### SQL Console
+
+Open **Database → SQL**, select a database, then enter a query and click **Execute**. For a per-tenant database, open a table's **Query** tab and select the target instance before running SQL.
 
 ### Auth & Users
 

@@ -78,10 +78,6 @@ vi.mock('$lib/stores/toast.svelte', () => ({
 	toastSuccess: vi.fn(),
 }));
 
-vi.mock('$lib/docs-links', () => ({
-	databaseDocs: 'https://docs.example.com/database',
-}));
-
 // Mock SqlEditor to avoid CodeMirror in test environment
 vi.mock('$lib/components/ui/SqlEditor.svelte', () => ({
 	default: {},
@@ -97,6 +93,14 @@ describe('database sql page', () => {
 	it('renders SQL Console heading', () => {
 		const { getByText } = render(SqlConsolePage);
 		expect(getByText('SQL Console')).toBeTruthy();
+	});
+
+	it('links to the SQL Console section of the repository docs', () => {
+		const { getByRole } = render(SqlConsolePage);
+		expect(getByRole('link', { name: 'Docs' })).toHaveAttribute(
+			'href',
+			'https://github.com/eslizn/flarebase/blob/master/docs/docs/admin-dashboard/overview.md#sql-console',
+		);
 	});
 
 	it('renders Execute button', () => {

@@ -6,7 +6,7 @@
 	import { onMount } from 'svelte';
 	import PageShell from '$lib/components/layout/PageShell.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
-	import { databaseDocs } from '$lib/docs-links';
+	import { sqlConsoleDocs } from '$lib/docs-links';
 
 	interface QueryResult {
 		id: number;
@@ -115,7 +115,7 @@
 	}
 </script>
 
-<PageShell title="SQL Console" description="Execute SQL queries against your databases" docsHref={databaseDocs}>
+<PageShell title="SQL Console" description="Execute SQL queries against your databases" docsHref={sqlConsoleDocs}>
 	<div class="sql-page">
 		<div class="sql-page__toolbar">
 			<div class="sql-page__ns">

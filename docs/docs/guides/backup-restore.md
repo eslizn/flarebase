@@ -6,6 +6,10 @@ sidebar_position: 5
 
 FlareBase provides a portable backup/restore system that works across all deployment environments — **Cloudflare Edge**, **Docker**, and **Direct (local)**.
 
+## Admin Dashboard
+
+Open **System → Backup** and click **Download Full Backup** to export the listed Durable Objects and D1 data as JSON. To restore a dashboard backup, upload the JSON file, review the components, then choose **Restore Backup** and confirm. Restore overwrites data in the included components. Use the [CLI workflow](#cli-usage) for portable backups that include file storage or secrets.
+
 ## How It Works
 
 ```

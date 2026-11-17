@@ -31,6 +31,15 @@ describe('backup page', () => {
 		vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
 	});
 
+	it('links to the Admin Dashboard section of the repository backup guide', () => {
+		mocks.apiFetch.mockResolvedValue({ dos: [] });
+		render(BackupPage);
+		expect(screen.getByRole('link', { name: 'Docs' })).toHaveAttribute(
+			'href',
+			'https://github.com/eslizn/flarebase/blob/master/docs/docs/guides/backup-restore.md#admin-dashboard',
+		);
+	});
+
 	it('downloads a full backup even when one DO dump fails', async () => {
 		mocks.apiFetch.mockImplementation((path: string, options?: { method?: string; body?: Record<string, string> }) => {
 			if (path === 'data/backup/list-dos') {

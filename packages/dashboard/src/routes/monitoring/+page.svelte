@@ -4,7 +4,7 @@
 	import { describeActionError } from '$lib/error-messages';
 	import { toastError } from '$lib/stores/toast.svelte';
 	import PageShell from '$lib/components/layout/PageShell.svelte';
-	import { adminDashboardAnalyticsDocs } from '$lib/docs-links';
+	import { adminDashboardMonitoringDocs } from '$lib/docs-links';
 	import Badge from '$lib/components/ui/Badge.svelte';
 
 	interface ChannelDetail {
@@ -63,7 +63,7 @@
 	});
 </script>
 
-<PageShell title="Live Monitoring" description="Active connections and channels" docsHref={adminDashboardAnalyticsDocs}>
+<PageShell title="Live Monitoring" description="Active connections and channels" docsHref={adminDashboardMonitoringDocs}>
 	{#snippet actions()}
 		<div class="refresh-controls">
 			{#if lastUpdated}

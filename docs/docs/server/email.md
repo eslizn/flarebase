@@ -229,7 +229,9 @@ FlareBase sends transactional emails for these auth flows:
 | **Magic Link** | User requests passwordless sign-in | One-time sign-in link |
 | **Email Change** | Signed-in user requests email change | Verify new-email link |
 
-Email templates are built-in and include responsive HTML styling. Custom template support is planned for a future release.
+## Email Templates
+
+FlareBase supplies built-in responsive HTML templates. In local development, open **Auth → Email Templates** in the Admin Dashboard to edit and preview subjects and HTML by email type and language. Saving writes the overrides to `flarebase.config.ts`. The dashboard displays templates in read-only mode outside local development.
 
 ## Local Harness Mailbox-Click Tests
 
