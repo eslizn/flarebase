@@ -75,39 +75,38 @@ function waitForPromiseOrAbort<T>(promise: Promise<T>, signal?: AbortSignal): Pr
   });
 }
 
-async function readBoundedErrorBody(
+async function readBoundedErrorBytes(
   response: Response,
   signal?: AbortSignal,
-): Promise<unknown> {
+): Promise<Uint8Array<ArrayBuffer> | null> {
   if (!response.body) return null;
   const declaredLength = Number(response.headers.get('Content-Length'));
   if (Number.isFinite(declaredLength) && declaredLength > MAX_ERROR_RESPONSE_BYTES) {
-    await response.body.cancel().catch(() => {});
+    void response.body.cancel().catch(() => {});
     return null;
   }
 
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let totalBytes = 0;
-  let overflow = false;
   try {
     while (true) {
       throwIfAborted(signal);
-      const { done, value } = await reader.read();
+      const { done, value } = await waitForPromiseOrAbort(reader.read(), signal);
       throwIfAborted(signal);
       if (done) break;
       totalBytes += value.byteLength;
       if (totalBytes > MAX_ERROR_RESPONSE_BYTES) {
-        overflow = true;
-        await reader.cancel().catch(() => {});
-        break;
+        void reader.cancel().catch(() => {});
+        return null;
       }
       chunks.push(value);
     }
   } finally {
+    if (signal?.aborted) void reader.cancel().catch(() => {});
     reader.releaseLock();
   }
-  if (overflow || totalBytes === 0) return null;
+  if (totalBytes === 0) return null;
 
   const bytes = new Uint8Array(totalBytes);
   let offset = 0;
@@ -115,6 +114,12 @@ async function readBoundedErrorBody(
     bytes.set(chunk, offset);
     offset += chunk.byteLength;
   }
+  return bytes;
+}
+
+async function readBoundedErrorBody(response: Response, signal?: AbortSignal): Promise<unknown> {
+  const bytes = await readBoundedErrorBytes(response, signal);
+  if (!bytes) return null;
   const text = new TextDecoder().decode(bytes).trim();
   if (!text) return null;
   try {
@@ -387,8 +392,10 @@ export class HttpClient {
           if (preserveSuccessfulBody && response.ok) return response;
           // Keep the timeout alive through body consumption. Some proxies can
           // deliver 200 headers and then stall the JSON stream indefinitely.
-          const bytes = await response.arrayBuffer();
-          return new Response(bytes.byteLength > 0 ? bytes : null, {
+          const bytes = response.ok
+            ? await response.arrayBuffer()
+            : await readBoundedErrorBytes(response, requestSignal);
+          return new Response(bytes?.byteLength ? bytes : null, {
             status: response.status,
             statusText: response.statusText,
             headers: response.headers,
@@ -510,6 +517,7 @@ export class HttpClient {
       // 429 retry with Retry-After header and exponential backoff + jitter
       if (response.status === 429 && attempt < maxRetries) {
         const delay = parseRetryAfter(response.headers.get('Retry-After'), attempt);
+        void response.body?.cancel().catch(() => {});
         await sleep(delay, options.signal);
         continue;
       }
@@ -522,6 +530,7 @@ export class HttpClient {
         && !options.captchaToken
       ) {
         throwIfAborted(options.signal);
+        void response.body?.cancel().catch(() => {});
         // Route the refresh through the token manager's SAME deduped /
         // leader-elected path (via getAccessToken) rather than calling
         // refreshToken() directly. Otherwise concurrent 401s — and multiple

@@ -244,6 +244,26 @@ describe('HttpClient.requestFunctionRaw', () => {
     expect(result.bodyUsed).toBe(false);
   });
 
+  it('bounds the error body even when the caller sets a deadline', async () => {
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(64 * 1024 + 1));
+      },
+      cancel,
+    });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body, { status: 502 }));
+    const client = new HttpClient({
+      baseUrl: 'https://api.example.test',
+      contextManager: new ContextManager(),
+    });
+
+    await expect(client.requestFunctionRaw(
+      'GET', '/api/functions/export', undefined, undefined, undefined, 1_000,
+    )).rejects.toMatchObject({ status: 502 });
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it('returns the typed timeout error when response headers miss the deadline', async () => {
     vi.useFakeTimers();
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
