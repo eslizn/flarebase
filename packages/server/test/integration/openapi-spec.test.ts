@@ -176,6 +176,7 @@ describe('OpenAPI spec stability', () => {
   it('keeps the checked-in SDK contract synchronized with runtime route semantics', async () => {
     const runtime = await fetchSpec();
     const paths = [
+      '/admin/api/backup/restore-preflight',
       '/api/auth/oauth/exchange',
       '/api/auth/oauth/complete/link',
       '/api/captcha/challenge',

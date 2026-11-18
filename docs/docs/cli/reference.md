@@ -347,6 +347,7 @@ Load fixture data into local or remote namespaces.
 ```bash
 npm run flarebase -- backup create --url https://my-worker.workers.dev --service-key <service-key>
 npm run flarebase -- backup create --include-secrets --include-storage
+npm run flarebase -- backup restore --from ./backup/backup.tar.gz --dry-run
 npm run flarebase -- backup restore --from ./backup/backup.json --url https://my-worker.workers.dev --service-key <service-key> --yes
 ```
 
@@ -359,7 +360,7 @@ credentials.
 
 Docker discovers dynamic Durable Objects through the control database. After upgrading an older deployment, access each existing dynamic instance before creating its first backup so the Worker can register it for enumeration.
 
-`backup restore` is destructive. In `--non-interactive` mode, pass `--yes` up front or handle the returned `needs_input` response before retrying.
+`backup restore --dry-run` checks the archive and target and lists the planned changes without applying them. Applying a restore runs the same preflight. Upgrade the target Worker if the CLI reports that it lacks preflight support. In `--non-interactive` mode, pass `--yes` to apply the restore or handle the returned `needs_input` response.
 
 ### `export`
 

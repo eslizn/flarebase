@@ -6,10 +6,15 @@ import {
   mkdirSync,
   chmodSync,
   readdirSync,
+  lstatSync,
+  linkSync,
+  mkdtempSync,
+  renameSync,
   statSync,
   rmSync,
 } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { resolve, join, dirname, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import chalk from 'chalk';
@@ -26,7 +31,7 @@ import { resolveServiceKey, resolveServerUrl } from '../lib/resolve-options.js';
  * - `backup create`  — Download all DO + D1 + optional R2/secrets as JSON (or tar.gz)
  * - `backup restore` — Restore from a backup file
  *
- * Backup JSON format v1.1:
+ * Backup JSON formats v1.1 and v1.2:
  *   { version, timestamp, source, config?, secrets?, control, auth, databases, storage? }
  *
  * Authentication: Service Key via --service-key flag or FLAREBASE_SERVICE_KEY env var.
@@ -38,6 +43,12 @@ import { resolveServiceKey, resolveServerUrl } from '../lib/resolve-options.js';
 interface BackupAPIOptions {
   url: string;
   serviceKey: string;
+}
+
+class BackupApiError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(`API error (${status}): ${message}`);
+  }
 }
 
 async function apiCall<T>(
@@ -60,8 +71,7 @@ async function apiCall<T>(
 
   const resp = await fetchWithTimeout(url, init);
   if (!resp.ok) {
-    const text = await resp.text();
-    throw new Error(`API error (${resp.status}): ${text}`);
+    throw new BackupApiError(resp.status, await resp.text());
   }
   return resp.json() as Promise<T>;
 }
@@ -141,9 +151,11 @@ interface StorageObject {
   contentType: string;
 }
 
-/** v1.1 backup format — */
-interface BackupFileV1_1 {
-  version: '1.1';
+interface ArchivedStorageObject extends StorageObject {
+  file: string;
+}
+
+interface BackupData {
   timestamp: string;
   source: string;
   config?: Record<string, unknown>;
@@ -157,10 +169,12 @@ interface BackupFileV1_1 {
   };
   databases: Record<string, DODump>;
   dataNamespaces?: Record<string, DataNamespaceDump>;
-  storage?: {
-    objects: StorageObject[];
-  };
 }
+
+type BackupFile = BackupData & (
+  | { version: '1.1'; storage?: { objects: StorageObject[] } }
+  | { version: '1.2'; storage: { objects: ArchivedStorageObject[] } }
+);
 
 // ─── Helpers ───
 
@@ -172,8 +186,9 @@ function isStringRecord(value: unknown): value is Record<string, string> {
   return isObjectRecord(value) && Object.values(value).every((entry) => typeof entry === 'string');
 }
 
-function isUnknownArrayRecord(value: unknown): value is Record<string, unknown[]> {
-  return isObjectRecord(value) && Object.values(value).every((entry) => Array.isArray(entry));
+function isTableDump(value: unknown): value is Record<string, Record<string, unknown>[]> {
+  return isObjectRecord(value) &&
+    Object.values(value).every((entries) => Array.isArray(entries) && entries.every(isObjectRecord));
 }
 
 function isDODump(value: unknown): value is DODump {
@@ -181,13 +196,15 @@ function isDODump(value: unknown): value is DODump {
   if (typeof value.doName !== 'string') return false;
   if (value.doType !== 'database' && value.doType !== 'auth') return false;
   if (typeof value.timestamp !== 'string') return false;
-  if (!isUnknownArrayRecord(value.tables)) return false;
+  if (!isTableDump(value.tables)) return false;
   if (value.schema !== undefined && !isStringRecord(value.schema)) return false;
   return true;
 }
 
-function isDODumpRecord(value: unknown): value is Record<string, DODump> {
-  return isObjectRecord(value) && Object.values(value).every((entry) => isDODump(entry));
+function isDODumpRecord(value: unknown, type: DODump['doType']): value is Record<string, DODump> {
+  return isObjectRecord(value) && Object.entries(value).every(([name, entry]) =>
+    isDODump(entry) && !!entry.doName && entry.doName === name && entry.doType === type,
+  );
 }
 
 function isStringArray(value: unknown): value is string[] {
@@ -199,38 +216,49 @@ function isDataNamespaceDump(value: unknown): value is DataNamespaceDump {
   if (value.type !== 'data') return false;
   if (typeof value.namespace !== 'string') return false;
   if (typeof value.timestamp !== 'string') return false;
-  if (!isUnknownArrayRecord(value.tables)) return false;
+  if (!isTableDump(value.tables)) return false;
   if (value.tableOrder !== undefined && !isStringArray(value.tableOrder)) return false;
   return true;
 }
 
 function isDataNamespaceDumpRecord(value: unknown): value is Record<string, DataNamespaceDump> {
-  return isObjectRecord(value) && Object.values(value).every((entry) => isDataNamespaceDump(entry));
+  return isObjectRecord(value) && Object.entries(value).every(([name, entry]) =>
+    isDataNamespaceDump(entry) && !!entry.namespace && entry.namespace === name,
+  );
 }
 
 function isStorageObject(value: unknown): value is StorageObject {
   return (
     isObjectRecord(value) &&
     typeof value.key === 'string' &&
+    value.key.length > 0 &&
     typeof value.size === 'number' &&
-    Number.isFinite(value.size) &&
+    Number.isSafeInteger(value.size) &&
+    value.size >= 0 &&
     typeof value.etag === 'string' &&
     typeof value.contentType === 'string'
   );
 }
 
-function isStorageDump(value: unknown): value is NonNullable<BackupFileV1_1['storage']> {
+function isArchivedStorageObject(value: unknown): value is ArchivedStorageObject {
+  return isObjectRecord(value) &&
+    typeof value.file === 'string' &&
+    /^object-[1-9][0-9]{0,15}$/.test(value.file) &&
+    isStorageObject(value);
+}
+
+function isStorageDump(value: unknown, validateObject: (entry: unknown) => boolean): boolean {
   return (
-    isObjectRecord(value) && Array.isArray(value.objects) && value.objects.every(isStorageObject)
+    isObjectRecord(value) && Array.isArray(value.objects) && value.objects.every(validateObject)
   );
 }
 
-function assertBackupFileV1_1(raw: unknown): asserts raw is BackupFileV1_1 {
+function assertBackupFile(raw: unknown): asserts raw is BackupFile {
   if (!isObjectRecord(raw)) {
     throw new Error('Backup file must be a JSON object.');
   }
 
-  if (raw.version !== '1.1') {
+  if (raw.version !== '1.1' && raw.version !== '1.2') {
     throw new Error(`Unsupported backup version: ${String(raw.version ?? 'unknown')}`);
   }
 
@@ -246,7 +274,7 @@ function assertBackupFileV1_1(raw: unknown): asserts raw is BackupFileV1_1 {
     throw new Error('Backup file is missing control metadata.');
   }
 
-  if (!isUnknownArrayRecord(raw.control.d1)) {
+  if (!isTableDump(raw.control.d1)) {
     throw new Error('Backup file is missing control.d1.');
   }
 
@@ -254,15 +282,15 @@ function assertBackupFileV1_1(raw: unknown): asserts raw is BackupFileV1_1 {
     throw new Error('Backup file is missing auth metadata.');
   }
 
-  if (!isUnknownArrayRecord(raw.auth.d1)) {
+  if (!isTableDump(raw.auth.d1)) {
     throw new Error('Backup file is missing auth.d1.');
   }
 
-  if (!isDODumpRecord(raw.auth.shards)) {
+  if (!isDODumpRecord(raw.auth.shards, 'auth')) {
     throw new Error('Backup file is missing auth.shards.');
   }
 
-  if (!isDODumpRecord(raw.databases)) {
+  if (!isDODumpRecord(raw.databases, 'database')) {
     throw new Error('Backup file is missing databases.');
   }
 
@@ -278,7 +306,10 @@ function assertBackupFileV1_1(raw: unknown): asserts raw is BackupFileV1_1 {
     throw new Error('Backup file has invalid secrets metadata.');
   }
 
-  if (raw.storage !== undefined && !isStorageDump(raw.storage)) {
+  const validStorage = raw.version === '1.2'
+    ? isStorageDump(raw.storage, isArchivedStorageObject)
+    : raw.storage === undefined || isStorageDump(raw.storage, isStorageObject);
+  if (!validStorage) {
     throw new Error('Backup file has invalid storage metadata.');
   }
 }
@@ -385,9 +416,15 @@ function summarizeFailures(stage: string, failures: string[], max = 3): string {
     : `${stage} failed: ${preview}`;
 }
 
-function parseBackupFile(raw: unknown): BackupFileV1_1 {
-  assertBackupFileV1_1(raw);
+function parseBackupFile(raw: unknown): BackupFile {
+  assertBackupFile(raw);
   return raw;
+}
+
+function isDOInfo(value: unknown): value is DOInfo {
+  return isObjectRecord(value) && typeof value.doName === 'string' && value.doName.length > 0 &&
+    ((value.type === 'database' && value.namespace === 'DATABASE') ||
+     (value.type === 'auth' && value.namespace === 'AUTH'));
 }
 
 function resolveDirectDataNamespaceNames(config: Record<string, unknown> | undefined): string[] {
@@ -431,14 +468,7 @@ interface DownloadSessionPaths {
   manifestPath: string;
 }
 
-function resolveDownloadSessionPaths(
-  flarebaseTmpDir: string,
-  timestamp: string,
-  resumeStorageDir?: string | null,
-): DownloadSessionPaths {
-  const sessionDir = resumeStorageDir
-    ? dirname(resumeStorageDir)
-    : join(flarebaseTmpDir, `backup-${timestamp}`);
+function resolveDownloadSessionPaths(sessionDir: string): DownloadSessionPaths {
   return {
     sessionDir,
     storageDir: join(sessionDir, 'storage'),
@@ -533,15 +563,14 @@ function writeSecrets(projectDir: string, secrets: Record<string, string>): void
   }
 }
 
-/** Interactive confirmation prompt */
-async function confirmRestore(message: string): Promise<boolean> {
+function assertInteractiveRestore(): void {
   if (!process.stdin.isTTY || isNonInteractive() || isJson()) {
     raiseNeedsInput({
       code: 'backup_restore_confirmation_required',
       field: 'yes',
       message:
         'Backup restore requires explicit confirmation before wiping and replacing target data.',
-      hint: 'Review the backup summary, then rerun with --yes.',
+      hint: 'Preview the restore with --dry-run, then rerun with --yes to apply it.',
       choices: [
         {
           label: 'Approve restore',
@@ -551,7 +580,10 @@ async function confirmRestore(message: string): Promise<boolean> {
       ],
     });
   }
+}
 
+/** Interactive confirmation prompt */
+async function confirmRestore(message: string): Promise<boolean> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
 
   return new Promise((resolve) => {
@@ -580,9 +612,19 @@ async function confirmYN(message: string, defaultNonInteractive = false): Promis
 
 /** R2 download manifest for resume support */
 interface DownloadManifest {
-  objects: Array<StorageObject & { status: 'pending' | 'done' }>;
+  version: '1.2';
+  sourceId: string;
+  objects: ArchivedStorageObject[];
   startedAt: string;
-  completedCount: number;
+}
+
+function isDownloadManifest(value: unknown): value is DownloadManifest {
+  return isObjectRecord(value) &&
+    value.version === '1.2' &&
+    typeof value.sourceId === 'string' &&
+    typeof value.startedAt === 'string' &&
+    Array.isArray(value.objects) &&
+    value.objects.every(isArchivedStorageObject);
 }
 
 /** Recursively collect all files in a directory */
@@ -607,11 +649,95 @@ function collectFiles(dir: string, base = dir): Array<{ path: string; rel: strin
   return results;
 }
 
+function planStorageFiles<T extends StorageObject>(
+  storageDir: string,
+  objects: T[] | undefined,
+  filenameFor: (object: T) => string,
+): Array<{ path: string; key: string; contentType: string }> {
+  if (!lstatSync(storageDir).isDirectory()) {
+    throw new Error('Backup storage must be a directory.');
+  }
+
+  const metadata = new Map<string, T>();
+  const keys = new Set<string>();
+  for (const object of objects ?? []) {
+    const filename = filenameFor(object);
+    if (keys.has(object.key) || metadata.has(filename)) {
+      throw new Error('Backup storage metadata contains duplicate keys or filenames.');
+    }
+    keys.add(object.key);
+    metadata.set(filename, object);
+  }
+
+  const files = collectFiles(storageDir);
+  const planned = files.map(({ path, rel }) => {
+    const stats = lstatSync(path);
+    if (!stats.isFile()) throw new Error(`Backup storage entry is not a regular file: ${rel}`);
+    const object = metadata.get(rel);
+    if (objects && !object) throw new Error(`Backup storage file is absent from metadata: ${rel}`);
+    if (object && object.size !== stats.size) {
+      throw new Error(`Backup storage file size does not match metadata: ${rel}`);
+    }
+    metadata.delete(rel);
+    return { path, key: object?.key ?? rel, contentType: object?.contentType || 'application/octet-stream' };
+  });
+  if (metadata.size > 0) {
+    throw new Error(`Backup storage file is missing: ${metadata.keys().next().value}`);
+  }
+  return planned;
+}
+
 // ─── Cloudflare REST API DO Enumeration (Edge only,) ───
 
 export interface CloudflareAPIOptions {
   accountId: string;
   apiToken: string;
+}
+
+async function preflightRestore(
+  api: BackupAPIOptions,
+  backup: BackupFile,
+  storage: boolean,
+  cloudflare?: CloudflareAPIOptions,
+): Promise<DOInfo[]> {
+  try {
+    let hexIds: string[] | undefined;
+    if (cloudflare) {
+      hexIds = [];
+      for (const namespace of await getCFNamespaces(cloudflare)) {
+        const ids = await enumerateDOsViaCFAPI(cloudflare, namespace.id);
+        hexIds.push(...ids);
+      }
+    }
+    const result = await apiCall<unknown>(api, '/restore-preflight', 'POST', {
+      databaseDOs: Object.keys(backup.databases),
+      authShards: Object.keys(backup.auth.shards).length > 0,
+      dataNamespaces: Object.values(backup.dataNamespaces ?? {}).map((dump) => ({
+        namespace: dump.namespace,
+        tables: Object.keys(dump.tables),
+      })),
+      storage,
+      hexIds,
+    });
+    if (!isObjectRecord(result) || result.ok !== true ||
+        !Array.isArray(result.dos) || !result.dos.every(isDOInfo)) {
+      throw new Error('The target returned an invalid restore preflight report.');
+    }
+    const backupDOs = new Set([
+      ...Object.keys(backup.databases).map((name) => `database:${name}`),
+      ...Object.keys(backup.auth.shards).map((name) => `auth:${name}`),
+    ]);
+    return result.dos.filter(({ doName, type }) => !backupDOs.has(`${type}:${doName}`));
+  } catch (error) {
+    if (error instanceof BackupApiError && error.status === 404) {
+      raiseCliError({
+        code: 'backup_restore_preflight_unsupported',
+        message: 'The target Worker does not support restore preflight.',
+        hint: 'Upgrade the target Worker to a FlareBase release that supports backup restore --dry-run.',
+      });
+    }
+    raiseCliError({ code: 'backup_restore_preflight_failed', message: errorMessage(error) });
+  }
 }
 
 interface CFDOInstance {
@@ -727,12 +853,10 @@ backupCommand
       const outputDir = resolve(options.output || './backup');
       const projectDir = resolve('.');
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-      const isArchive = !!options.includeStorage;
       const backupJsonPath = join(outputDir, `flarebase-backup-${timestamp}.json`);
       const archivePath = join(outputDir, `flarebase-backup-${timestamp}.tar.gz`);
-      let storageStageDir: string | null = null;
-      let storageCleanupDir: string | null = null;
-      let tarStagingDir: string | null = null;
+      let storageSession: DownloadSessionPaths | undefined;
+      let outputStagingDir: string | null = null;
       let totalRows = 0;
       let config: Record<string, unknown> | undefined;
       let dataNamespaces: Record<string, DataNamespaceDump> | undefined;
@@ -794,8 +918,8 @@ backupCommand
 
         // ── 2. Dump each DO (10-concurrent throttle) ──
 
-        const control: BackupFileV1_1['control'] = { d1: {} };
-        const auth: BackupFileV1_1['auth'] = { d1: {}, shards: {} };
+        const control: BackupData['control'] = { d1: {} };
+        const auth: BackupData['auth'] = { d1: {}, shards: {} };
         const databases: Record<string, DODump> = {};
         let dumped = 0;
 
@@ -889,28 +1013,37 @@ backupCommand
 
         // ── 5. R2 Storage (optional) ──
 
-        let storage: { objects: StorageObject[] } | undefined;
+        let storage: { objects: ArchivedStorageObject[] } | undefined;
         // Check for existing incomplete download (resume support)
         const flarebaseTmpDir = join(projectDir, '.flarebase', 'tmp');
 
         if (options.includeStorage) {
+          const sourceId = createHash('sha256').update(api.url).digest('hex');
           // Check for resumable incomplete download
-          let resumeManifest: DownloadManifest | null = null;
-          let resumeDir: string | null = null;
+          let resume: {
+            session: DownloadSessionPaths;
+            objects: ArchivedStorageObject[];
+            pending: ArchivedStorageObject[];
+          } | undefined;
 
           if (existsSync(flarebaseTmpDir)) {
-            const tmpDirs = readdirSync(flarebaseTmpDir)
-              .filter((d) => d.startsWith('backup-'))
+            const tmpDirs = readdirSync(flarebaseTmpDir, { withFileTypes: true })
+              .filter((entry) => entry.isDirectory() && entry.name.startsWith('backup-'))
+              .map((entry) => entry.name)
               .sort()
               .reverse();
             for (const dir of tmpDirs) {
-              const manifestPath = join(flarebaseTmpDir, dir, 'manifest.json');
+              const session = resolveDownloadSessionPaths(join(flarebaseTmpDir, dir));
+              const { manifestPath } = session;
               if (existsSync(manifestPath)) {
                 try {
-                  const manifest = JSON.parse(
-                    readFileSync(manifestPath, 'utf-8'),
-                  ) as DownloadManifest;
-                  const pending = manifest.objects.filter((o) => o.status === 'pending');
+                  const manifest: unknown = JSON.parse(readFileSync(manifestPath, 'utf-8'));
+                  if (!isDownloadManifest(manifest) || manifest.sourceId !== sourceId) continue;
+                  if (!lstatSync(session.storageDir, { throwIfNoEntry: false })?.isDirectory()) continue;
+                  const pending = manifest.objects.filter((object) => {
+                    const stats = lstatSync(join(session.storageDir, object.file), { throwIfNoEntry: false });
+                    return !stats?.isFile() || stats.size !== object.size;
+                  });
                   if (pending.length > 0) {
                     logHuman(
                       chalk.yellow(`  ⚠ Found incomplete R2 download from ${manifest.startedAt}`),
@@ -920,10 +1053,8 @@ backupCommand
                         `    ${pending.length} files remaining out of ${manifest.objects.length}`,
                       ),
                     );
-                    const resume = await confirmYN('    Resume download? (y/N): ', false);
-                    if (resume) {
-                      resumeManifest = manifest;
-                      resumeDir = join(flarebaseTmpDir, dir, 'storage');
+                    if (await confirmYN('    Resume download? (y/N): ', false)) {
+                      resume = { session, objects: manifest.objects, pending };
                       break;
                     }
                   }
@@ -934,30 +1065,28 @@ backupCommand
             }
           }
 
-          let objectList: StorageObject[];
+          let objectList: ArchivedStorageObject[];
           let totalBytes: number;
           let totalMB: string;
-          const sessionPaths = resolveDownloadSessionPaths(flarebaseTmpDir, timestamp, resumeDir);
-
-          if (resumeManifest && resumeDir) {
-            // Resume mode
-            objectList = resumeManifest.objects.map((o) => ({
-              key: o.key,
-              size: o.size,
-              etag: o.etag,
-              contentType: o.contentType,
-            }));
+          if (resume) {
+            objectList = resume.objects;
             totalBytes = objectList.reduce((sum, obj) => sum + obj.size, 0);
             totalMB = (totalBytes / (1024 * 1024)).toFixed(1);
           } else {
             // Fresh download
             const r2ListSpinner = spin('Listing R2 objects...');
             try {
-              const storageList = await apiCall<{ objects: StorageObject[]; total: number }>(
+              const storageList = await apiCall<{ objects: unknown; total: number }>(
                 api,
                 '/dump-storage?action=list',
               );
-              objectList = storageList.objects;
+              if (!Array.isArray(storageList.objects) || !storageList.objects.every(isStorageObject)) {
+                throw new Error('Backup API returned invalid storage metadata.');
+              }
+              objectList = storageList.objects.map((object, index) => ({
+                ...object,
+                file: `object-${index + 1}`,
+              }));
               totalBytes = objectList.reduce((sum, obj) => sum + obj.size, 0);
               totalMB = (totalBytes / (1024 * 1024)).toFixed(1);
               r2ListSpinner.succeed(`${storageList.total} R2 objects (${totalMB} MB)`);
@@ -980,49 +1109,46 @@ backupCommand
               logHuman(chalk.yellow('  Skipping R2 storage download.'));
               storage = undefined;
             } else {
-              storageStageDir = sessionPaths.storageDir;
-              storageCleanupDir = sessionPaths.sessionDir;
-              mkdirSync(sessionPaths.sessionDir, { recursive: true });
-              mkdirSync(sessionPaths.storageDir, { recursive: true });
+              mkdirSync(flarebaseTmpDir, { recursive: true, mode: 0o700 });
+              storageSession = resume?.session ?? resolveDownloadSessionPaths(
+                mkdtempSync(join(flarebaseTmpDir, `backup-${timestamp}-`)),
+              );
+              const { storageDir, manifestPath } = storageSession;
+              mkdirSync(storageDir, { recursive: true, mode: 0o700 });
 
-              // Create/update manifest for resume support (Gap 8)
-              let manifest: DownloadManifest;
-              if (resumeManifest) {
-                manifest = resumeManifest;
-              } else {
-                manifest = {
-                  objects: objectList.map((obj) => ({ ...obj, status: 'pending' as const })),
-                  startedAt: new Date().toISOString(),
-                  completedCount: 0,
+              if (!resume) {
+                const manifest: DownloadManifest = {
+                  version: '1.2', sourceId, objects: objectList, startedAt: new Date().toISOString(),
                 };
-                writeFileSync(sessionPaths.manifestPath, JSON.stringify(manifest, null, 2));
+                writeFileSync(manifestPath, JSON.stringify(manifest), { mode: 0o600 });
               }
 
-              const pendingObjects = manifest.objects.filter((obj) => obj.status === 'pending');
-              let downloadedCount = manifest.completedCount;
-              const totalToDownload = manifest.objects.length;
+              const pendingObjects = resume?.pending ?? objectList;
+              const totalToDownload = objectList.length;
+              let startedCount = totalToDownload - pendingObjects.length;
 
               const r2DownloadSpinner = spin('Downloading R2 files...');
-              const downloadTasks = pendingObjects.map((manifestObj) => async () => {
-                const idx = ++downloadedCount;
-                r2DownloadSpinner.text = `[${idx}/${totalToDownload}] Downloading ${manifestObj.key}...`;
+              const downloadDir = mkdtempSync(join(storageSession.sessionDir, '.download-'));
+              const downloadTasks = pendingObjects.map((object) => async () => {
+                const idx = ++startedCount;
+                r2DownloadSpinner.text = `[${idx}/${totalToDownload}] Downloading ${object.key}...`;
 
                 const { buffer } = await apiBinary(
                   api,
-                  `/dump-storage?action=get&key=${encodeURIComponent(manifestObj.key)}`,
+                  `/dump-storage?action=get&key=${encodeURIComponent(object.key)}`,
                 );
 
-                const filePath = join(sessionPaths.storageDir, manifestObj.key);
-                mkdirSync(dirname(filePath), { recursive: true });
-                writeFileSync(filePath, Buffer.from(buffer));
-
-                // Mark as done in manifest
-                manifestObj.status = 'done';
-                manifest.completedCount = downloadedCount;
-                writeFileSync(sessionPaths.manifestPath, JSON.stringify(manifest, null, 2));
+                if (buffer.byteLength !== object.size) {
+                  throw new Error(`Storage download size does not match metadata: ${object.key}`);
+                }
+                const stagedFile = join(downloadDir, object.file);
+                writeFileSync(stagedFile, Buffer.from(buffer), { mode: 0o600 });
+                renameSync(stagedFile, join(storageDir, object.file));
               });
 
-              const downloadResults = await throttleSettled(downloadTasks, 5);
+              const downloadResults = await throttleSettled(downloadTasks, 5).finally(() => {
+                rmSync(downloadDir, { recursive: true, force: true });
+              });
               const downloadFailures = collectSettledFailures(
                 downloadResults,
                 pendingObjects.map((obj) => obj.key),
@@ -1043,8 +1169,9 @@ backupCommand
 
         try {
           config = await apiCall<Record<string, unknown>>(api, '/config', 'GET');
-        } catch {
-          // Config endpoint may not exist on older servers
+        } catch (err) {
+          // Only older servers that do not expose the endpoint can omit the config.
+          if (!(err instanceof BackupApiError) || err.status !== 404) throw err;
         }
 
         // ── 7. Dump D1/Postgres data namespaces ──
@@ -1055,9 +1182,12 @@ backupCommand
           dataNamespaces = {};
           try {
             for (const namespace of directNamespaceNames) {
-              const dump = await apiCall<DataNamespaceDump>(api, '/dump-data', 'POST', {
+              const dump = await apiCall<unknown>(api, '/dump-data', 'POST', {
                 namespace,
               });
+              if (!isDataNamespaceDump(dump) || dump.namespace !== namespace) {
+                throw new Error(`Backup API returned an invalid dump for data namespace ${namespace}.`);
+              }
               dataNamespaces[namespace] = dump;
               totalRows += Object.values(dump.tables).reduce((sum, rows) => sum + rows.length, 0);
             }
@@ -1070,8 +1200,7 @@ backupCommand
 
         // ── 8. Build backup object ──
 
-        const backup: BackupFileV1_1 = {
-          version: '1.1',
+        const data: BackupData = {
           timestamp: new Date().toISOString(),
           source: isEdge
             ? 'cloudflare-edge'
@@ -1084,70 +1213,48 @@ backupCommand
           auth,
           databases,
         };
-        if (config) backup.config = config;
+        if (config) data.config = config;
         if (dataNamespaces && Object.keys(dataNamespaces).length > 0) {
-          backup.dataNamespaces = dataNamespaces;
+          data.dataNamespaces = dataNamespaces;
         }
-        if (secrets) backup.secrets = secrets;
-        if (storage) backup.storage = storage;
+        if (secrets) data.secrets = secrets;
+        const backup: BackupFile = storage
+          ? { version: '1.2', ...data, storage }
+          : { version: '1.1', ...data };
 
         // ── 9. Write output ──
 
+        outputStagingDir = mkdtempSync(join(outputDir, '.tmp-backup-'));
+        const stagedJson = join(outputStagingDir, 'backup.json');
+        writeFileSync(stagedJson, JSON.stringify(backup, null, 2), { mode: 0o600 });
+        let stagedOutput = stagedJson;
         let outputPath = backupJsonPath;
-        if (isArchive && storageStageDir && existsSync(storageStageDir)) {
+        if (backup.version === '1.2') {
           // Create tar.gz with backup.json + storage/ files
-          tarStagingDir = join(outputDir, `.tmp-tar-${timestamp}`);
-          mkdirSync(tarStagingDir, { recursive: true });
+          const storageDir = storageSession?.storageDir ?? join(outputStagingDir, 'storage');
+          if (!storageSession) mkdirSync(storageDir);
+          planStorageFiles(storageDir, backup.storage.objects, (object) => object.file);
 
-          // Copy backup.json into tar staging dir
-          writeFileSync(join(tarStagingDir, 'backup.json'), JSON.stringify(backup, null, 2));
-
-          // Copy storage files into tar staging dir
-          const storageDestDir = join(tarStagingDir, 'storage');
-          mkdirSync(storageDestDir, { recursive: true });
-
-          const storageFiles = collectFiles(storageStageDir);
-          for (const file of storageFiles) {
-            const dest = join(storageDestDir, file.rel);
-            mkdirSync(dirname(dest), { recursive: true });
-            writeFileSync(dest, readFileSync(file.path));
-          }
-
-          // Create tar.gz using shell tar (same pattern as deploy.ts)
+          stagedOutput = join(outputStagingDir, 'backup.tar.gz');
           execFileSync(
             'tar',
-            ['-czf', archivePath, '-C', tarStagingDir, 'backup.json', 'storage'],
+            ['-czf', stagedOutput, '-C', outputStagingDir, 'backup.json', '-C', dirname(storageDir), 'storage'],
             {
               stdio: 'pipe',
             },
           );
 
-          // Cleanup tmp dirs
-          if (storageCleanupDir) rmSync(storageCleanupDir, { recursive: true, force: true });
-          rmSync(tarStagingDir, { recursive: true, force: true });
-          tarStagingDir = null;
-
-          chmodSync(archivePath, 0o600);
+          chmodSync(stagedOutput, 0o600);
           outputPath = archivePath;
-
-          logHuman();
-          logHuman(chalk.green('✅ Backup complete!'));
-          logHuman(chalk.dim(`  File: ${archivePath}`));
-          logHuman(chalk.dim(`  Size: ${(statSync(archivePath).size / 1024).toFixed(1)} KB`));
-        } else {
-          // JSON-only backup
-          writeFileSync(backupJsonPath, JSON.stringify(backup, null, 2), 'utf-8');
-          chmodSync(backupJsonPath, 0o600);
-
-          logHuman();
-          logHuman(chalk.green('✅ Backup complete!'));
-          logHuman(chalk.dim(`  File: ${backupJsonPath}`));
-          logHuman(
-            chalk.dim(
-              `  Size: ${(Buffer.byteLength(JSON.stringify(backup)) / 1024).toFixed(1)} KB`,
-            ),
-          );
         }
+        const outputSize = statSync(stagedOutput).size;
+        linkSync(stagedOutput, outputPath);
+        if (storageSession) rmSync(storageSession.sessionDir, { recursive: true, force: true });
+
+        logHuman();
+        logHuman(chalk.green('✅ Backup complete!'));
+        logHuman(chalk.dim(`  File: ${outputPath}`));
+        logHuman(chalk.dim(`  Size: ${(outputSize / 1024).toFixed(1)} KB`));
 
         if (isJson()) {
           outputJson({
@@ -1183,12 +1290,6 @@ backupCommand
       } catch (err) {
         if (isCliStructuredError(err)) throw err;
 
-        if (existsSync(backupJsonPath)) rmSync(backupJsonPath, { force: true });
-        if (existsSync(archivePath)) rmSync(archivePath, { force: true });
-        if (tarStagingDir && existsSync(tarStagingDir)) {
-          rmSync(tarStagingDir, { recursive: true, force: true });
-        }
-
         logHuman();
         logHumanError(chalk.red(`✗ Backup failed: ${errorMessage(err)}`));
         raiseCliError({
@@ -1197,6 +1298,7 @@ backupCommand
         });
       } finally {
         process.off('SIGINT', sigintHandler);
+        if (outputStagingDir) rmSync(outputStagingDir, { recursive: true, force: true });
       }
     },
   );
@@ -1209,6 +1311,7 @@ backupCommand
   .requiredOption('--from <path>', 'Path to backup file (JSON or tar.gz)')
   .option('--url <url>', 'Worker URL (or FLAREBASE_URL env)')
   .option('--service-key <key>', 'Service Key (or FLAREBASE_SERVICE_KEY env)')
+  .option('--dry-run', 'Validate the backup and target and show the restore plan without applying it')
   .option('--yes', 'Skip confirmation prompt')
   .option('--skip-secrets', 'Skip restoring secrets even if present in backup')
   .option('--skip-storage', 'Skip restoring R2 storage even if present in backup')
@@ -1225,6 +1328,7 @@ backupCommand
       from: string;
       url?: string;
       serviceKey?: string;
+      dryRun?: boolean;
       yes?: boolean;
       skipSecrets?: boolean;
       skipStorage?: boolean;
@@ -1241,6 +1345,7 @@ backupCommand
       const projectDir = resolve('.');
       let storageDirPath: string | null = null;
       let extractDirPath: string | null = null;
+      let restoreStarted = false;
 
       try {
         if (!existsSync(backupPath)) {
@@ -1257,16 +1362,15 @@ backupCommand
         logHuman(chalk.blue(`🔄 Restoring from: ${backupPath}`));
         logHuman();
 
-        let backup: BackupFileV1_1;
+        let backup: BackupFile;
 
         if (backupPath.endsWith('.tar.gz') || backupPath.endsWith('.tgz')) {
-          extractDirPath = join(dirname(backupPath), `.tmp-restore-${Date.now()}`);
-          mkdirSync(extractDirPath, { recursive: true });
+          extractDirPath = mkdtempSync(join(dirname(backupPath), '.tmp-restore-'));
 
           execFileSync('tar', ['-xzf', backupPath, '-C', extractDirPath], { stdio: 'pipe' });
 
           const jsonPath = join(extractDirPath, 'backup.json');
-          if (!existsSync(jsonPath)) {
+          if (!existsSync(jsonPath) || !lstatSync(jsonPath).isFile()) {
             throw new Error('backup.json not found in archive.');
           }
 
@@ -1293,6 +1397,11 @@ backupCommand
             'Backup includes storage metadata but no extracted storage files were found. Restore from the .tar.gz archive or use --skip-storage.',
           );
         }
+        const filesToUpload = hasStorage && storageDirPath
+          ? backup.version === '1.2'
+            ? planStorageFiles(storageDirPath, backup.storage.objects, (object) => object.file)
+            : planStorageFiles(storageDirPath, backup.storage?.objects, (object) => object.key)
+          : [];
 
         logHuman(chalk.dim(`  Backup date: ${backup.timestamp}`));
         logHuman(chalk.dim(`  Source: ${backup.source}`));
@@ -1305,10 +1414,42 @@ backupCommand
           logHuman(chalk.dim(`  Secrets: ${Object.keys(backup.secrets!).length} keys`));
         }
         if (hasStorage) {
-          const fileCount = backup.storage?.objects.length ?? collectFiles(storageDirPath!).length;
-          logHuman(chalk.dim(`  R2 files: ${fileCount}`));
+          logHuman(chalk.dim(`  R2 files: ${filesToUpload.length}`));
         }
         logHuman();
+
+        if (!options.yes && !options.dryRun) assertInteractiveRestore();
+        const accountId = options.accountId || process.env.CLOUDFLARE_ACCOUNT_ID;
+        const apiToken = options.apiToken || process.env.CLOUDFLARE_API_TOKEN;
+        const cloudflare = accountId && apiToken ? { accountId, apiToken } : undefined;
+        writeHuman(chalk.dim('  Checking restore target...'));
+        const orphans = await preflightRestore(api, backup, hasStorage, cloudflare);
+        logHuman(chalk.green(' ✓'));
+        logHuman(chalk.dim(`  Target: ${api.url}`));
+        logHuman(chalk.dim(`  Orphan Durable Objects to wipe: ${orphans.length}`));
+        for (const orphan of orphans.slice(0, 10)) logHuman(chalk.dim(`    ${orphan.doName}`));
+        if (orphans.length > 10) logHuman(chalk.dim(`    … ${orphans.length - 10} more`));
+
+        if (options.dryRun) {
+          if (isJson()) {
+            outputJson({
+              status: 'dry-run',
+              operation: 'restore',
+              backupVersion: backup.version,
+              controlTables: controlTableCount,
+              authTables: d1TableCount,
+              authShards: authShardCount,
+              databaseDOs: Object.keys(backup.databases),
+              dataNamespaces: Object.keys(backup.dataNamespaces ?? {}),
+              storageObjects: hasStorage ? filesToUpload.length : null,
+              secretKeys: hasSecrets ? Object.keys(backup.secrets!).length : 0,
+              orphanDOs: orphans,
+            });
+          } else {
+            logHuman(chalk.green('✓ Restore preview complete.'));
+          }
+          return;
+        }
 
         if (hasSecrets && backup.secrets) {
           const backupDate = new Date(backup.timestamp);
@@ -1347,12 +1488,12 @@ backupCommand
           logHuman();
         }
 
-        const restoreAccountId = options.accountId || process.env.CLOUDFLARE_ACCOUNT_ID;
-        const restoreApiToken = options.apiToken || process.env.CLOUDFLARE_API_TOKEN;
-        const isRestoreEdge = !!(restoreAccountId && restoreApiToken);
         let restoredSecrets = false;
+        let usersSynced: number | null = null;
+        const warnings: string[] = [];
 
         writeHuman(chalk.dim('  Restoring internal control plane...'));
+        restoreStarted = true;
         try {
           await apiCall(api, '/restore-control-d1', 'POST', { tables: backup.control.d1 });
           logHuman(chalk.green(' ✓'));
@@ -1370,41 +1511,6 @@ backupCommand
           throw new Error(`AUTH_DB restore failed: ${errorMessage(err)}`);
         }
 
-        writeHuman(chalk.dim('  Checking for orphan DOs...'));
-        let currentDOs: { dos: DOInfo[]; total: number };
-        try {
-          if (isRestoreEdge) {
-            const cf: CloudflareAPIOptions = {
-              accountId: restoreAccountId!,
-              apiToken: restoreApiToken!,
-            };
-            const namespaces = await getCFNamespaces(cf);
-            const allHexIds: string[] = [];
-            for (const ns of namespaces) {
-              const ids = await enumerateDOsViaCFAPI(cf, ns.id);
-              allHexIds.push(...ids);
-            }
-            currentDOs = await apiCall<{ dos: DOInfo[]; total: number }>(api, '/list-dos', 'POST', {
-              hexIds: allHexIds,
-            });
-          } else {
-            currentDOs = await apiCall<{ dos: DOInfo[]; total: number }>(
-              api,
-              '/list-dos',
-              'POST',
-              {},
-            );
-          }
-        } catch (err) {
-          logHumanError(chalk.red(` ✗ ${errorMessage(err)}`));
-          throw new Error(`Orphan DO enumeration failed: ${errorMessage(err)}`);
-        }
-
-        const backupDoNames = new Set([
-          ...Object.keys(backup.auth.shards),
-          ...Object.keys(backup.databases),
-        ]);
-        const orphans = currentDOs.dos.filter((item) => !backupDoNames.has(item.doName));
         if (orphans.length > 0) {
           const orphanFailures: string[] = [];
           let wiped = 0;
@@ -1531,7 +1637,7 @@ backupCommand
           );
         }
 
-        if (hasStorage && storageDirPath) {
+        if (hasStorage) {
           writeHuman(chalk.dim('  Wiping existing R2 storage...'));
           try {
             const wipeResult = await apiCall<{ deleted: number }>(
@@ -1544,31 +1650,26 @@ backupCommand
             throw new Error(`R2 wipe failed: ${errorMessage(err)}`);
           }
 
-          const filesToUpload = collectFiles(storageDirPath);
           if (filesToUpload.length > 0) {
             let uploadCount = 0;
             const uploadTasks = filesToUpload.map((file) => async () => {
               uploadCount++;
               writeHuman(
-                `\r  [${uploadCount}/${filesToUpload.length}] Uploading ${file.rel}...`.padEnd(80),
+                `\r  [${uploadCount}/${filesToUpload.length}] Uploading ${file.key}...`.padEnd(80),
               );
-
-              const fileData = readFileSync(file.path);
-              const meta = backup.storage?.objects.find((obj) => obj.key === file.rel);
-              const contentType = meta?.contentType || 'application/octet-stream';
 
               await apiUpload(
                 api,
-                `/restore-storage?action=put&key=${encodeURIComponent(file.rel)}`,
-                fileData,
-                contentType,
+                `/restore-storage?action=put&key=${encodeURIComponent(file.key)}`,
+                readFileSync(file.path),
+                file.contentType,
               );
             });
 
             const uploadResults = await throttleSettled(uploadTasks, 5);
             const uploadFailures = collectSettledFailures(
               uploadResults,
-              filesToUpload.map((file) => file.rel),
+              filesToUpload.map((file) => file.key),
             );
             if (uploadFailures.length > 0) {
               logHumanError(
@@ -1585,13 +1686,18 @@ backupCommand
           const resyncResult = await apiCall<{
             ok: boolean;
             totalSynced: number;
+            failed?: number;
           }>(api, '/resync-users-public', 'POST');
-          logHuman(
-            chalk.green(
-              ` ✓ ${resyncResult.totalSynced} users synced`,
-            ),
-          );
+          usersSynced = resyncResult.totalSynced;
+          if (resyncResult.failed) {
+            const warning = `${usersSynced} users synced, ${resyncResult.failed} failed.`;
+            warnings.push(warning);
+            logHuman(chalk.yellow(` ⚠ ${warning}`));
+          } else {
+            logHuman(chalk.green(` ✓ ${usersSynced} users synced`));
+          }
         } catch (err) {
+          warnings.push('Public user profile resync failed.');
           logHuman(chalk.yellow(` ⚠ ${errorMessage(err)}`));
         }
 
@@ -1602,7 +1708,7 @@ backupCommand
             const targets = ['.dev.vars', '.flarebase/secrets.json'];
             const secretFailures: string[] = [];
 
-            if (isRestoreEdge) {
+            if (cloudflare) {
               for (const [key, value] of Object.entries(backup.secrets)) {
                 try {
                   execFileSync(npxCommand(), ['wrangler', 'secret', 'put', key], {
@@ -1636,6 +1742,12 @@ backupCommand
           }
         }
 
+        if (hasSecrets && !restoredSecrets) warnings.push('Secrets were partially restored or could not be restored.');
+        if (isJson()) {
+          outputJson({ status: 'success', operation: 'restore', usersSynced, restoredSecrets, warnings });
+          return;
+        }
+
         logHuman();
         logHuman(chalk.green('✅ Restore complete!'));
         if (hasSecrets) {
@@ -1655,18 +1767,18 @@ backupCommand
 
         logHuman();
         logHumanError(chalk.red(`✗ Restore failed: ${errorMessage(err)}`));
-        logHuman(
-          chalk.yellow('⚠'),
-          'Restore stopped before completion. Re-run from a clean target if needed.',
-        );
+        const hint = restoreStarted
+          ? 'Restore stopped after writes began. Re-run from a clean target if needed.'
+          : 'Restore stopped before writes began. Check the backup and retry.';
+        logHuman(chalk.yellow('⚠'), hint);
         raiseCliError({
           code: 'backup_restore_failed',
           message: errorMessage(err),
-          hint: 'Restore stopped before completion. Re-run from a clean target if needed.',
+          hint,
         });
       } finally {
         process.off('SIGINT', sigintHandler);
-        if (extractDirPath && extractDirPath.includes('.tmp-restore-')) {
+        if (extractDirPath) {
           rmSync(extractDirPath, { recursive: true, force: true });
         }
       }

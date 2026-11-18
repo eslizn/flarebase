@@ -10,6 +10,8 @@ FlareBase provides a portable backup/restore system that works across all deploy
 
 Open **System → Backup** and click **Download Full Backup** to export the listed Durable Objects and D1 data as JSON. To restore a dashboard backup, upload the JSON file, review the components, then choose **Restore Backup** and confirm. Restore overwrites data in the included components. Use the [CLI workflow](#cli-usage) for portable backups that include file storage or secrets.
 
+**D1 Only** exports can use the same dashboard restore flow. The dashboard reports incomplete exports and lists how many components failed or were skipped during restore.
+
 ## How It Works
 
 ```
@@ -76,7 +78,7 @@ The biggest challenge in backup is **finding all Durable Objects**. FlareBase so
 
 ### Restore Policy: Wipe & Restore
 
-Restore **replaces all existing data** — no merge logic. This guarantees 100% consistency:
+Restore replaces data in the target components. It applies the steps below in order. A failure can leave changes from earlier steps in place.
 
 1. Restore D1 control-plane data (CONTROL_DB)
 2. Restore D1 auth data (AUTH_DB)
@@ -94,7 +96,8 @@ Backup and restore are **fail-closed** for required state:
 - `backup restore` exits non-zero if `CONTROL_DB`, `AUTH_DB`, orphan DO cleanup, database/auth DO restore, or requested R2 restore fails.
 - `_users_public` resync is treated as derived state and remains a warning-only step.
 - If a backup includes storage metadata, restore must be run from the `.tar.gz` archive unless you explicitly pass `--skip-storage`.
-- In `--json` mode, stdout contains only the final JSON result. `backup restore` must be called with `--yes`, and `backup create --include-storage` proceeds non-interactively because `--include-storage` is already an explicit opt-in.
+- Storage archives are checked against their object list before restore writes to the target. An archive created with `--include-storage` includes an empty storage snapshot if the bucket is empty.
+- In `--json` mode, stdout contains only the final JSON result. Use `--yes` to apply a restore and `--dry-run` to preview it. `backup create --include-storage` proceeds non-interactively because including storage is already an explicit opt-in.
 
 ---
 
@@ -118,13 +121,20 @@ npm run flarebase -- backup create --include-secrets --include-storage
 # Edge environment (uses Cloudflare API for DO enumeration)
 npm run flarebase -- backup create --account-id <CF_ACCOUNT_ID> --api-token <CF_API_TOKEN>
 
-# Custom output path
-npm run flarebase -- backup create --output /backups/my-backup.json
+# Custom output directory
+npm run flarebase -- backup create --output /backups
 ```
 
 ### Restore Backup
 
+Preview with `--dry-run` before restoring to a new target. It validates the archive and checks database connectivity, configured namespace routing, tables in direct database namespaces, and R2 visibility when storage is included. It reports the Durable Objects that would be wiped and the components selected by the skip options.
+
+The same preflight runs before an applying restore, including with `--yes`. Both modes require a target Worker release that supports restore preflight. The checks verify connectivity and configuration at the time of the request. Restore writes still depend on permissions, data constraints, and the target staying available.
+
 ```bash
+# Preview, including the list of orphan Durable Objects
+npm run flarebase -- backup restore --from backup.tar.gz --url <URL> --service-key <KEY> --dry-run
+
 # Restore from JSON
 npm run flarebase -- backup restore --from backup.json --url <URL> --service-key <KEY>
 
@@ -151,6 +161,7 @@ npm run flarebase -- backup restore --from backup.json --skip-storage
 | `--account-id <id>`   | Both    | Cloudflare Account ID (Edge only)           |
 | `--api-token <token>` | Both    | Cloudflare API Token (Edge only)            |
 | `--from <path>`       | Restore | Path to backup file (`.json` or `.tar.gz`)  |
+| `--dry-run`           | Restore | Check the target and print the plan         |
 | `--yes`               | Restore | Skip confirmation prompt                    |
 | `--skip-secrets`      | Restore | Don't restore secrets even if present       |
 | `--skip-storage`      | Restore | Don't restore R2 files even if present      |
@@ -161,19 +172,37 @@ npm run flarebase -- backup restore --from backup.json --skip-storage
 
 ### JSON Only (default)
 
+Database-only backups use format v1.1.
+
 ```
-flarebase-backup-2026-02-16T21-30-00Z.json
+flarebase-backup-2026-02-16T21-30-00.json
 ```
 
 ### With Storage (`--include-storage`)
 
+Storage archives use format v1.2. The archive stores each object as a numbered file. The `storage.objects` manifest in `backup.json` maps the filename to the original R2 key, so keys that overlap as filesystem paths can coexist in the same backup.
+
 ```
-flarebase-backup-2026-02-16T21-30-00Z.tar.gz
-├── backup.json          ← DB data + metadata
-└── storage/             ← R2 file binaries
-    ├── avatars/user-123.jpg
-    └── docs/report.pdf
+flarebase-backup-2026-02-16T21-30-00.tar.gz
+├── backup.json
+└── storage/
+    ├── object-1
+    └── object-2
 ```
+
+```json
+{
+  "version": "1.2",
+  "storage": {
+    "objects": [
+      { "file": "object-1", "key": "reports/2026", "size": 12, "etag": "example-1", "contentType": "text/plain" },
+      { "file": "object-2", "key": "reports/2026/summary.csv", "size": 24, "etag": "example-2", "contentType": "text/csv" }
+    ]
+  }
+}
+```
+
+Use a CLI that supports v1.2 to restore these archives. The same CLI can restore v1.1 backups, including archives that store files under their R2 keys.
 
 ### Backup JSON Structure
 
@@ -182,20 +211,18 @@ flarebase-backup-2026-02-16T21-30-00Z.tar.gz
   "version": "1.1",
   "timestamp": "2026-02-16T17:56:00Z",
   "source": "cloudflare-edge",
-  "config": { /* flarebase.config.ts snapshot */ },
-  "secrets": { /* --include-secrets only */ },
   "control": {
     "d1": { "_meta": [] }
   },
   "auth": {
-    "d1": { "_email_index": [], "_oauth_index": [], ... }
+    "d1": { "_users": [] },
+    "shards": {}
   },
-  "databases": {
-    "db:posts": { "tables": { "posts": [] } }
-  },
-  "storage": { /* --include-storage only */ }
+  "databases": {}
 }
 ```
+
+The backup can also contain `config`, `dataNamespaces`, and `secrets`. Secrets are included when requested with `--include-secrets` and available locally.
 
 ---
 
@@ -232,11 +259,11 @@ npm run flarebase -- backup restore \
 R2 backup uses a **two-phase approach** to handle large buckets safely:
 
 1. **List phase** — fetch all object keys (cursor pagination)
-2. **Download phase** — download files 10-concurrent with progress display
+2. **Download phase** — download up to five files concurrently with progress display
 
 ### Resume Support
 
-If the download is interrupted, the CLI saves a manifest file tracking completion status. On re-run, it automatically detects the incomplete download and offers to resume:
+The CLI saves the manifest and publishes each completed download to its assigned filename. On an interactive re-run against the same source URL, it offers to resume an incomplete v1.2 download and fetches the files that are missing or have the wrong size. Incomplete downloads started by an older CLI start over with the new format.
 
 ```
 ? 2,847 files remaining from previous download. Resume? (y/N)

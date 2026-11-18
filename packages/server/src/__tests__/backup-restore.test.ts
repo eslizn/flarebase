@@ -11,7 +11,7 @@
  *   D. Edge cases: empty tables, missing namespace
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { backupRoute } from '../routes/backup.js';
 import { setConfig } from '../lib/do-router.js';
 import { resetSchemaInit } from '../lib/auth-d1.js';
@@ -32,6 +32,7 @@ interface DirectCall {
 
 function createMockD1(options?: {
   allResults?: Array<{ match: RegExp | string; results: unknown[] }>;
+  failRead?: string;
 }): D1Database & {
   _batchCalls: BatchCall[];
   _directCalls: DirectCall[];
@@ -69,6 +70,7 @@ function createMockD1(options?: {
       },
       all: async () => {
         directCalls.push({ sql: stmtData.sql, params: stmtData.params });
+        if (stmtData.sql === options?.failRead) throw new Error('Database read failed');
         return { results: getAllResults(stmtData.sql) };
       },
       run: async () => {
@@ -199,6 +201,118 @@ async function postRestore(
 }
 
 // ─── Tests ───────────────────────────────────────────────────────────────────
+
+describe('restore preflight', () => {
+  const inventory = { databaseDOs: [], authShards: false, dataNamespaces: [], storage: false };
+
+  afterEach(() => {
+    setConfig({});
+    vi.restoreAllMocks();
+  });
+
+  it('probes D1 and R2 and leaves a fresh dynamic registry uninitialized', async () => {
+    const auth = createMockD1();
+    const control = createMockD1();
+    const data = createMockD1();
+    const table = { schema: { title: { type: 'string' } } };
+    const { app, env } = createTestApp(auth, data, {
+      databases: {
+        shared: { provider: 'd1', tables: { posts: table } },
+        tenants: { instance: true, tables: { posts: table } },
+        standalone: { provider: 'do', tables: { posts: table } },
+      },
+    }, control);
+    env.DATABASE = {};
+    const list = vi.fn().mockResolvedValue({ objects: [] });
+    env.STORAGE = { list };
+
+    const result = await postRestore(app, env, '/restore-preflight', {
+      ...inventory,
+      databaseDOs: ['tenants:existing'],
+      dataNamespaces: [{ namespace: 'shared', tables: ['posts', '_meta'] }],
+      storage: true,
+    });
+    expect(result).toEqual({
+      status: 200,
+      json: { ok: true, dos: [{ doName: 'standalone', type: 'database', namespace: 'DATABASE' }] },
+    });
+    for (const db of [auth, control, data]) {
+      expect(db._batchCalls).toEqual([]);
+      expect(db._directSql()).toContain('SELECT 1');
+      expect(db._directSql().every((sql) => sql.startsWith('SELECT'))).toBe(true);
+    }
+    expect(control._directSql().some((sql) => sql.includes('sqlite_master'))).toBe(true);
+    expect(list).toHaveBeenCalledExactlyOnceWith({ limit: 1 });
+  });
+
+  it.each([
+    { input: { databaseDOs: ['shared'] }, status: 409, message: 'no longer uses Durable Objects' },
+    { input: { databaseDOs: ['missing'] }, status: 409, message: 'not found in config' },
+    { input: { dataNamespaces: [{ namespace: 'shared', tables: ['removed'] }] }, status: 409, message: 'is missing' },
+    { input: { storage: true }, status: 503, message: 'R2 storage' },
+  ])('rejects incompatible restore inventories with HTTP $status', async ({ input, status, message }) => {
+    const db = createMockD1();
+    const { app, env } = createTestApp(db);
+    const response = await postRestore(app, env, '/restore-preflight', { ...inventory, ...input });
+    expect(response.status).toBe(status);
+    expect(response.json.message).toContain(message);
+    expect(db._batchCalls).toEqual([]);
+  });
+
+  it('requires a backup Service Key before reading the target', async () => {
+    const db = createMockD1();
+    const { app, env } = createTestApp(db);
+    const response = await app.request('/admin/api/backup/restore-preflight', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(inventory),
+    }, env);
+    expect(response.status).toBe(403);
+    expect(db._directSql()).toEqual([]);
+    expect(db._batchCalls).toEqual([]);
+  });
+
+  it('checks PostgreSQL reachability through the dev sidecar without asking it to initialize schema', async () => {
+    const db = createMockD1();
+    const { app, env } = createTestApp(db, undefined, {
+      databases: { reports: { provider: 'postgres', tables: { posts: { schema: { title: { type: 'string' } } } } } },
+    });
+    Object.assign(env, {
+      DB_POSTGRES_REPORTS_URL: 'postgres://example.invalid/test',
+      FLAREBASE_RUNTIME_MODE: 'local-development',
+      FLAREBASE_DEV_SIDECAR_PORT: '9001',
+      JWT_ADMIN_SECRET: 'test-sidecar-secret',
+    });
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ rows: [] }));
+
+    const response = await postRestore(app, env, '/restore-preflight', {
+      ...inventory, dataNamespaces: [{ namespace: 'reports', tables: ['posts'] }],
+    });
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+      'http://127.0.0.1:9001/postgres/query',
+      expect.objectContaining({ body: JSON.stringify({ namespace: 'reports', sql: 'SELECT 1', params: [] }) }),
+    );
+    expect(db._batchCalls).toEqual([]);
+  });
+});
+
+describe('backup dump failures', () => {
+  afterEach(() => setConfig({}));
+
+  it.each([
+    ['/dump-d1', 'SELECT * FROM "_users"', {}],
+    ['/dump-control-d1', 'SELECT * FROM "_meta"', {}],
+    ['/dump-data', 'SELECT * FROM "posts"', { namespace: 'shared' }],
+  ] as const)('returns an error when %s cannot read a table', async (path, sql, body) => {
+    resetSchemaInit();
+    resetControlSchemaInit();
+    _resetD1SchemaCache();
+    const { app, env } = createTestApp(createMockD1({ failRead: sql }));
+    const { status } = await postRestore(app, env, path, body);
+    expect(status).toBe(500);
+  });
+});
 
 describe('A. restore-d1 — skipWipe behavior', () => {
   let authDb: ReturnType<typeof createMockD1>;

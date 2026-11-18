@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
 	toastSuccess: vi.fn(),
 	toastError: vi.fn(),
 	toastInfo: vi.fn(),
+	toastWarning: vi.fn(),
 }));
 
 vi.mock('$lib/api', () => ({
@@ -18,6 +19,7 @@ vi.mock('$lib/stores/toast.svelte', () => ({
 	toastSuccess: mocks.toastSuccess,
 	toastError: mocks.toastError,
 	toastInfo: mocks.toastInfo,
+	toastWarning: mocks.toastWarning,
 }));
 
 import BackupPage from './+page.svelte';
@@ -28,6 +30,7 @@ describe('backup page', () => {
 		mocks.toastSuccess.mockReset();
 		mocks.toastError.mockReset();
 		mocks.toastInfo.mockReset();
+		mocks.toastWarning.mockReset();
 		vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
 	});
 
@@ -71,6 +74,24 @@ describe('backup page', () => {
 			expect(mocks.toastSuccess).toHaveBeenCalledWith('Backup downloaded');
 		});
 		expect(URL.createObjectURL).toHaveBeenCalled();
+		expect(mocks.toastWarning).toHaveBeenCalledWith(expect.stringContaining('Backup is incomplete'));
+	});
+
+	it('restores a D1-only export and reports a rejected restore as an error', async () => {
+		mocks.apiFetch.mockResolvedValueOnce({ dos: [] }).mockRejectedValueOnce(new Error('Restore unavailable'));
+		const { container } = render(BackupPage);
+		const file = new File([], 'd1-backup.json', { type: 'application/json' });
+		file.text = vi.fn().mockResolvedValue(JSON.stringify({ type: 'd1', tables: { _users: [] } }));
+		await fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Restore Backup' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+
+		await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(expect.stringContaining('Restore unavailable')));
+		expect(mocks.apiFetch).toHaveBeenCalledWith('data/backup/restore-d1', {
+			method: 'POST',
+			body: { tables: { _users: [] } },
+		});
+		expect(mocks.toastSuccess).not.toHaveBeenCalled();
 	});
 
 	it('validates restore files and restores valid backup data', async () => {

@@ -330,6 +330,7 @@ const EXCLUDED_OPS: Record<string, string> = {
   adminBackupGetConfig: 'admin backup',
   adminBackupDumpData: 'admin backup',
   adminBackupRestoreData: 'admin backup',
+  backupRestorePreflight: 'admin backup',
   backupListDOs: 'admin backup',
   backupGetConfig: 'admin backup',
   backupWipeDO: 'admin backup',

@@ -1,10 +1,16 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { writeFileSync, readFileSync, mkdirSync, rmSync, existsSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { writeFileSync, readFileSync, mkdirSync, rmSync, existsSync, readdirSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
+import * as readline from 'node:readline';
 import { _internals, backupCommand } from '../src/commands/backup.js';
 import { setContext } from '../src/lib/cli-context.js';
+
+vi.mock('node:readline', async (importOriginal) => {
+  const actual = await importOriginal<typeof readline>();
+  return { ...actual, createInterface: vi.fn(actual.createInterface) };
+});
 
 const {
   readSecrets,
@@ -213,17 +219,12 @@ describe('1b. Backup Runtime Validation Helpers', () => {
   });
 
   it('resolveDownloadSessionPaths keeps storage inside the manifest session directory', () => {
-    const baseTmpDir = join(tmpDir, '.flarebase', 'tmp');
-    const fresh = resolveDownloadSessionPaths(baseTmpDir, '2026-03-07T00-00-00');
-
-    expect(fresh.sessionDir).toBe(join(baseTmpDir, 'backup-2026-03-07T00-00-00'));
-    expect(fresh.storageDir).toBe(join(baseTmpDir, 'backup-2026-03-07T00-00-00', 'storage'));
-    expect(fresh.manifestPath).toBe(
-      join(baseTmpDir, 'backup-2026-03-07T00-00-00', 'manifest.json'),
-    );
-
-    const resumed = resolveDownloadSessionPaths(baseTmpDir, 'ignored', fresh.storageDir);
-    expect(resumed).toEqual(fresh);
+    const sessionDir = join(tmpDir, '.flarebase', 'tmp', 'backup-2026-03-07T00-00-00-abcdef');
+    expect(resolveDownloadSessionPaths(sessionDir)).toEqual({
+      sessionDir,
+      storageDir: join(sessionDir, 'storage'),
+      manifestPath: join(sessionDir, 'manifest.json'),
+    });
   });
 
   it('suppresses human logs in json mode', () => {
@@ -310,7 +311,12 @@ describe('1b. Backup Runtime Validation Helpers', () => {
     expect(process.exitCode).toBeUndefined();
   });
 
-  it.each([0, 2])('restore reports %i users synced from the D1 resync response', async (totalSynced) => {
+  it.each([
+    { totalSynced: 0, json: false, failed: 0 },
+    { totalSynced: 2, json: false, failed: 0 },
+    { totalSynced: 2, json: true, failed: 1 },
+  ])('restore reports the D1 resync result ($totalSynced synced, JSON=$json)', async ({ totalSynced, json, failed }) => {
+    setContext({ json, quiet: false, verbose: false, nonInteractive: true });
     vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', '');
     vi.stubEnv('CLOUDFLARE_API_TOKEN', '');
     const backupPath = join(tmpDir, 'backup.json');
@@ -328,8 +334,8 @@ describe('1b. Backup Runtime Validation Helpers', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const path = new URL(String(input)).pathname;
       let payload: unknown;
-      if (path.endsWith('/list-dos')) payload = { dos: [], total: 0 };
-      else if (path.endsWith('/resync-users-public')) payload = { ok: true, totalSynced, source: 'd1' };
+      if (path.endsWith('/restore-preflight')) payload = { ok: true, dos: [] };
+      else if (path.endsWith('/resync-users-public')) payload = { ok: true, totalSynced, failed, source: 'd1' };
       else if (path.endsWith('/restore-control-d1') || path.endsWith('/restore-d1')) payload = { ok: true };
       else throw new Error(`Unexpected restore request: ${path}`);
       return Response.json(payload);
@@ -348,11 +354,297 @@ describe('1b. Backup Runtime Validation Helpers', () => {
     };
     await restore._actionHandler([], restoreCommand);
 
+    expect(fetchSpy).toHaveBeenNthCalledWith(
+      1,
+      'http://localhost:8787/admin/api/backup/restore-preflight',
+      expect.objectContaining({ method: 'POST' }),
+    );
     expect(fetchSpy).toHaveBeenCalledWith(
       'http://localhost:8787/admin/api/backup/resync-users-public',
       expect.objectContaining({ method: 'POST' }),
     );
-    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining(`${totalSynced} users synced`));
+    if (json) {
+      expect(logSpy).toHaveBeenCalledExactlyOnceWith(JSON.stringify({
+        status: 'success',
+        operation: 'restore',
+        usersSynced: totalSynced,
+        restoredSecrets: false,
+        warnings: [`${totalSynced} users synced, ${failed} failed.`],
+      }));
+    } else {
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining(`${totalSynced} users synced`));
+    }
+  });
+
+  it.each([
+    { dryRun: true, status: 200, expected: 'dry-run' },
+    { dryRun: false, status: 409, expected: 'backup_restore_preflight_failed' },
+    { dryRun: false, status: 404, expected: 'backup_restore_preflight_unsupported' },
+  ])('stops after the read-only preflight when dryRun=$dryRun and target status=$status', async ({ dryRun, status, expected }) => {
+    setContext({ json: true, quiet: false, verbose: false, nonInteractive: true });
+    vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', '');
+    vi.stubEnv('CLOUDFLARE_API_TOKEN', '');
+    vi.spyOn(process, 'cwd').mockReturnValue(tmpDir);
+    const backupPath = join(tmpDir, 'backup.json');
+    writeFileSync(backupPath, JSON.stringify({
+      version: '1.1', timestamp: '2026-03-17T00:00:00Z', source: 'local',
+      control: { d1: {} }, auth: { d1: {}, shards: {} }, databases: {},
+      dataNamespaces: { shared: {
+        type: 'data', namespace: 'shared', timestamp: '2026-03-17T00:00:00Z',
+        tables: { posts: [{ id: 'post-1' }] },
+      } },
+      secrets: { JWT_USER_SECRET: 'fixture-secret' },
+    }));
+
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const orphan = { doName: 'target-only', type: 'database', namespace: 'DATABASE' };
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      Response.json({ ok: status === 200, dos: [orphan] }, { status }),
+    );
+    const restoreCommand = backupCommand.commands.find((cmd) => cmd.name() === 'restore')!;
+    const restore = restoreCommand as {
+      _optionValues: Record<string, unknown>;
+      _actionHandler: (args: unknown[], command: unknown) => Promise<void>;
+    };
+    restore._optionValues = {
+      from: backupPath, url: 'http://localhost:8787', serviceKey: 'sk_test', dryRun, yes: !dryRun,
+    };
+    if (dryRun) {
+      await restore._actionHandler([], restoreCommand);
+      expect(logSpy).toHaveBeenCalledOnce();
+      expect(JSON.parse(logSpy.mock.calls[0][0])).toMatchObject({
+        status: expected, operation: 'restore', orphanDOs: [orphan], secretKeys: 1,
+      });
+      expect(logSpy.mock.calls[0][0]).not.toContain('fixture-secret');
+    } else {
+      await expect(restore._actionHandler([], restoreCommand)).rejects.toMatchObject({
+        payload: expect.objectContaining({ code: expected }),
+      });
+    }
+    expect(fetchSpy).toHaveBeenCalledExactlyOnceWith(
+      'http://localhost:8787/admin/api/backup/restore-preflight',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          databaseDOs: [], authShards: false, dataNamespaces: [{ namespace: 'shared', tables: ['posts'] }], storage: false,
+        }),
+      }),
+    );
+    expect(existsSync(join(tmpDir, '.dev.vars'))).toBe(false);
+    expect(existsSync(join(tmpDir, '.flarebase', 'secrets.json'))).toBe(false);
+  });
+
+  it.each([
+    { state: 'a missing file', version: '1.1', filename: 'object.txt', contents: null, message: 'object.txt' },
+    { state: 'a truncated file', version: '1.1', filename: 'object.txt', contents: 'ab', message: 'object.txt' },
+    { state: 'a missing v1.2 file', version: '1.2', filename: 'object-1', contents: null, message: 'object-1' },
+    { state: 'duplicate v1.2 filenames', version: '1.2', filename: 'object-1', contents: 'abcd', message: 'duplicate' },
+    { state: 'an invalid v1.2 filename', version: '1.2', filename: 'report.csv', contents: 'abcd', message: 'invalid storage metadata' },
+  ])(
+    'rejects an archive with $state before contacting the target',
+    async ({ state, version, filename, contents, message }) => {
+      setContext({ json: true, quiet: false, verbose: false, nonInteractive: true });
+      mkdirSync(join(tmpDir, 'storage'));
+      const object = { key: 'object.txt', size: 4, contentType: 'text/plain', etag: 'test' };
+      const objects = version === '1.2' ? [{ ...object, file: filename }] : [object];
+      if (state === 'duplicate v1.2 filenames') {
+        objects.push({ ...object, key: 'other.txt', file: filename });
+      }
+      writeFileSync(join(tmpDir, 'backup.json'), JSON.stringify({
+        version,
+        timestamp: '2026-03-17T00:00:00Z',
+        source: 'local',
+        control: { d1: {} },
+        auth: { d1: {}, shards: {} },
+        databases: {},
+        storage: { objects },
+      }));
+      if (contents !== null) writeFileSync(join(tmpDir, 'storage', filename), contents);
+      const archivePath = join(tmpDir, 'backup.tar.gz');
+      execSync(`tar -czf "${archivePath}" -C "${tmpDir}" backup.json storage`, { stdio: 'pipe' });
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected restore request'));
+      const restoreCommand = backupCommand.commands.find((cmd) => cmd.name() === 'restore')!;
+      const restore = restoreCommand as {
+        _optionValues: Record<string, unknown>;
+        _actionHandler: (args: unknown[], command: unknown) => Promise<void>;
+      };
+      restore._optionValues = {
+        from: archivePath,
+        url: 'http://localhost:8787',
+        serviceKey: 'sk_test',
+        yes: true,
+      };
+
+      await expect(restore._actionHandler([], restoreCommand)).rejects.toMatchObject({
+        payload: expect.objectContaining({
+          code: 'backup_restore_failed',
+          message: expect.stringContaining(message),
+        }),
+      });
+      expect(fetchSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps an earlier backup when another backup uses the same output name', async () => {
+    setContext({ json: true, quiet: false, verbose: false, nonInteractive: true });
+    vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', '');
+    vi.stubEnv('CLOUDFLARE_API_TOKEN', '');
+    vi.setSystemTime(new Date('2026-03-17T00:00:00Z'));
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const output = join(tmpDir, 'flarebase-backup-2026-03-17T00-00-00.json');
+    writeFileSync(output, 'previous backup');
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith('/list-dos')) return Response.json({ dos: [], total: 0 });
+      if (path.endsWith('/dump-control-d1') || path.endsWith('/dump-d1')) return Response.json({ tables: {} });
+      if (path.endsWith('/config')) return Response.json({});
+      throw new Error(`Unexpected backup request: ${path}`);
+    });
+    const createCommand = backupCommand.commands.find((cmd) => cmd.name() === 'create')!;
+    const create = createCommand as {
+      _optionValues: Record<string, unknown>;
+      _actionHandler: (args: unknown[], command: unknown) => Promise<void>;
+    };
+    create._optionValues = { output: tmpDir, url: 'http://localhost:8787', serviceKey: 'sk_test' };
+
+    try {
+      await expect(create._actionHandler([], createCommand)).rejects.toMatchObject({
+        payload: expect.objectContaining({
+          code: 'backup_create_failed',
+          message: expect.stringContaining('EEXIST'),
+        }),
+      });
+      expect(readFileSync(output, 'utf8')).toBe('previous backup');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    { name: 'a v1.2 empty storage snapshot', version: '1.2', keys: [], resume: false },
+    {
+      name: 'v1.2 keys that overlap as filesystem paths',
+      version: '1.2',
+      keys: ['reports/2026', 'reports/2026/summary.csv', 'reports//2026/summary.csv'],
+      resume: false,
+    },
+    { name: 'a resumed v1.2 archive', version: '1.2', keys: ['reports/2026', 'reports/2026/summary.csv'], resume: true },
+    { name: 'a pre-existing v1.1 archive', version: '1.1', keys: ['reports/legacy.csv'], resume: false },
+  ])('restores $name with the original keys and bytes', async ({ version, keys, resume }) => {
+    setContext({ json: true, quiet: false, verbose: false, nonInteractive: true });
+    vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', '');
+    vi.stubEnv('CLOUDFLARE_API_TOKEN', '');
+    vi.spyOn(process, 'cwd').mockReturnValue(tmpDir);
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const payloads = new Map(keys.map((key, index) => [key, Buffer.from(`report ${index}\n`)]));
+    const objects = Array.from(payloads, ([key, data]) => ({
+      key, size: data.byteLength, etag: 'test', contentType: 'text/csv',
+    }));
+    const restored = new Map<string, Buffer>();
+    let failDownload = resume;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const path = new URL(String(input));
+      const key = path.searchParams.get('key') ?? '';
+      const action = path.searchParams.get('action');
+      if (path.pathname.endsWith('/list-dos')) return Response.json({ dos: [], total: 0 });
+      if (path.pathname.endsWith('/restore-preflight')) return Response.json({ ok: true, dos: [] });
+      if (path.pathname.endsWith('/dump-control-d1') || path.pathname.endsWith('/dump-d1')) {
+        return Response.json({ tables: {} });
+      }
+      if (path.pathname.endsWith('/config')) return Response.json({});
+      if (path.pathname.endsWith('/dump-storage')) {
+        if (action === 'list') return Response.json({ objects, total: objects.length });
+        if (action === 'get') {
+          if (failDownload && key === keys[1]) {
+            failDownload = false;
+            throw new Error('Download interrupted');
+          }
+          return new Response(payloads.get(key));
+        }
+      }
+      if (path.pathname.endsWith('/restore-control-d1') || path.pathname.endsWith('/restore-d1')) {
+        return Response.json({ ok: true });
+      }
+      if (path.pathname.endsWith('/restore-storage')) {
+        if (action === 'wipe') {
+          restored.clear();
+          return Response.json({ ok: true, deleted: 0 });
+        }
+        if (action === 'put') {
+          expect(init?.headers).toMatchObject({ 'Content-Type': 'text/csv' });
+          expect(Buffer.isBuffer(init?.body)).toBe(true);
+          restored.set(key, init?.body as Buffer);
+          return Response.json({ ok: true });
+        }
+      }
+      if (path.pathname.endsWith('/resync-users-public')) return Response.json({ ok: true, totalSynced: 0 });
+      throw new Error(`Unexpected backup request: ${path}`);
+    });
+    const backendOptions = { url: 'http://localhost:8787', serviceKey: 'sk_test' };
+    const createCommand = backupCommand.commands.find((cmd) => cmd.name() === 'create')!;
+    const restoreCommand = backupCommand.commands.find((cmd) => cmd.name() === 'restore')!;
+    type TestCommand = {
+      _optionValues: Record<string, unknown>;
+      _actionHandler: (args: unknown[], command: unknown) => Promise<void>;
+    };
+    const create = createCommand as TestCommand;
+    const restore = restoreCommand as TestCommand;
+    let file: string;
+    if (version === '1.1') {
+      for (const [key, data] of payloads) {
+        const path = join(tmpDir, 'storage', key);
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, data);
+      }
+      writeFileSync(join(tmpDir, 'backup.json'), JSON.stringify({
+        version, timestamp: '2026-03-17T00:00:00Z', source: 'local',
+        control: { d1: {} }, auth: { d1: {}, shards: {} }, databases: {}, storage: { objects },
+      }));
+      file = join(tmpDir, 'legacy.tar.gz');
+      execFileSync('tar', ['-czf', file, '-C', tmpDir, 'backup.json', 'storage']);
+    } else {
+      create._optionValues = { ...backendOptions, output: tmpDir, includeStorage: true };
+      if (resume) {
+        await expect(create._actionHandler([], createCommand)).rejects.toMatchObject({
+          payload: expect.objectContaining({ code: 'backup_create_failed' }),
+        });
+        vi.mocked(readline.createInterface).mockReturnValue({
+          question: (_prompt: string, answer: (value: string) => void) => answer('y'),
+          close: () => {},
+        } as readline.Interface);
+        const tty = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
+        Object.defineProperty(process.stdin, 'isTTY', { configurable: true, value: true });
+        try {
+          setContext({ json: false, quiet: true, verbose: false, nonInteractive: false });
+          await create._actionHandler([], createCommand);
+        } finally {
+          if (tty) Object.defineProperty(process.stdin, 'isTTY', tty);
+          else Reflect.deleteProperty(process.stdin, 'isTTY');
+          setContext({ json: true, quiet: false, verbose: false, nonInteractive: true });
+        }
+        file = join(tmpDir, readdirSync(tmpDir).find((entry) => entry.endsWith('.tar.gz'))!);
+        const downloads = fetchSpy.mock.calls.map(([input]) => new URL(String(input)))
+          .filter((url) => url.pathname.endsWith('/dump-storage') && url.searchParams.get('action') === 'get')
+          .map((url) => url.searchParams.get('key'));
+        expect(downloads).toEqual([keys[0], keys[1], keys[1]]);
+      } else {
+        await create._actionHandler([], createCommand);
+        ({ file } = JSON.parse(logSpy.mock.calls[0][0]) as { file: string });
+      }
+      expect(file).toMatch(/\.tar\.gz$/);
+      const manifest = JSON.parse(execFileSync('tar', ['-xOzf', file, 'backup.json'], { encoding: 'utf8' }));
+      expect(manifest).toMatchObject({
+        version: '1.2', storage: { objects: objects.map((object, index) => ({ ...object, file: `object-${index + 1}` })) },
+      });
+    }
+
+    restore._optionValues = { ...backendOptions, from: file, yes: true };
+    await restore._actionHandler([], restoreCommand);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      'http://localhost:8787/admin/api/backup/restore-storage?action=wipe',
+      expect.objectContaining({ method: 'POST' }),
+    );
+    expect(restored).toEqual(payloads);
   });
 });
 

@@ -52,21 +52,13 @@ export async function dumpNamespaceTables(
         await ensurePgSchema(connStr, namespace, dbBlock.tables ?? {}, query);
       }
       for (const tableName of tableNames) {
-        try {
-          const result = await query(`SELECT * FROM "${tableName}"`, []);
-          tables[tableName] = result.rows.map((row) => stripInternalPgFields(row));
-        } catch {
-          tables[tableName] = [];
-        }
+        const result = await query(`SELECT * FROM "${tableName}"`, []);
+        tables[tableName] = result.rows.map((row) => stripInternalPgFields(row));
       }
 
       if (includeMeta) {
-        try {
-          const meta = await query('SELECT * FROM "_meta"', []);
-          tables['_meta'] = meta.rows;
-        } catch {
-          tables['_meta'] = [];
-        }
+        const meta = await query('SELECT * FROM "_meta"', []);
+        tables['_meta'] = meta.rows;
       }
     }, localDevOptions);
 
@@ -82,21 +74,13 @@ export async function dumpNamespaceTables(
 
     await ensureD1Schema(db, namespace, dbBlock.tables ?? {});
     for (const tableName of tableNames) {
-      try {
-        const result = await db.prepare(`SELECT * FROM "${tableName}"`).all();
-        tables[tableName] = result.results ?? [];
-      } catch {
-        tables[tableName] = [];
-      }
+      const result = await db.prepare(`SELECT * FROM "${tableName}"`).all();
+      tables[tableName] = result.results;
     }
 
     if (includeMeta) {
-      try {
-        const meta = await db.prepare('SELECT * FROM "_meta"').all();
-        tables['_meta'] = meta.results ?? [];
-      } catch {
-        tables['_meta'] = [];
-      }
+      const meta = await db.prepare('SELECT * FROM "_meta"').all();
+      tables['_meta'] = meta.results;
     }
 
     return tables;

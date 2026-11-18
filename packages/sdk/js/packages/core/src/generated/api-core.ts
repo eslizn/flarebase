@@ -654,6 +654,7 @@ export class ApiPaths {
   static readonly BACKUP_RESTORE_D1 = '/admin/api/backup/restore-d1';
   static readonly BACKUP_RESTORE_DATA = '/admin/api/backup/restore-data';
   static readonly BACKUP_RESTORE_DO = '/admin/api/backup/restore-do';
+  static readonly BACKUP_RESTORE_PREFLIGHT = '/admin/api/backup/restore-preflight';
   static readonly BACKUP_RESTORE_STORAGE = '/admin/api/backup/restore-storage';
   static readonly BACKUP_RESYNC_USERS_PUBLIC = '/admin/api/backup/resync-users-public';
   static readonly BACKUP_WIPE_DO = '/admin/api/backup/wipe-do';

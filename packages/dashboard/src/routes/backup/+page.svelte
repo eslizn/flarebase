@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { api } from '$lib/api';
 	import { describeActionError } from '$lib/error-messages';
-	import { toastSuccess, toastError, toastInfo } from '$lib/stores/toast.svelte';
+	import { toastSuccess, toastError, toastInfo, toastWarning } from '$lib/stores/toast.svelte';
 	import { downloadBlob } from '$lib/download';
 	import PageShell from '$lib/components/layout/PageShell.svelte';
 	import { backupDocs } from '$lib/docs-links';
@@ -16,14 +16,61 @@
 		namespace: string;
 	}
 
+	type TableDump = Record<string, Array<Record<string, unknown>>>;
+	type DurableObjectDump =
+		| { doName: string; type: 'auth' | 'database'; tables: TableDump }
+		| { doName: string; error: string };
+
+	interface DashboardBackup {
+		timestamp?: string;
+		dos: DurableObjectDump[];
+		d1?: { tables: TableDump };
+		d1Failed?: boolean;
+	}
+
+	function isRecord(value: unknown): value is Record<string, unknown> {
+		return !!value && typeof value === 'object' && !Array.isArray(value);
+	}
+
+	function isTableDump(value: unknown): value is TableDump {
+		return isRecord(value) && Object.values(value).every(
+			(rows) => Array.isArray(rows) && rows.every(isRecord),
+		);
+	}
+
+	function isDurableObjectDump(value: unknown): value is DurableObjectDump {
+		return isRecord(value) && typeof value.doName === 'string' && !!value.doName
+			&& (typeof value.error === 'string'
+				|| ((value.type === 'database' || value.type === 'auth') && isTableDump(value.tables)));
+	}
+
+	function parseDashboardBackup(value: unknown): DashboardBackup | null {
+		if (!isRecord(value)) return null;
+		const timestamp = typeof value.timestamp === 'string' ? value.timestamp : undefined;
+		if (value.type === 'd1' && isTableDump(value.tables)) {
+			return { timestamp, dos: [], d1: { tables: value.tables } };
+		}
+		const dos = value.dos ?? [];
+		if (!Array.isArray(dos) || !dos.every(isDurableObjectDump)) return null;
+		const d1 = isRecord(value.d1) && isTableDump(value.d1.tables)
+			? { tables: value.d1.tables }
+			: undefined;
+		// Older partial exports contain an empty D1 placeholder.
+		if (value.d1 !== undefined && !d1 && (!isRecord(value.d1) || Object.keys(value.d1).length > 0)) {
+			return null;
+		}
+		if (!d1 && !dos.some((dump) => 'tables' in dump)) return null;
+		return { timestamp, dos, d1, d1Failed: value.d1 !== undefined && !d1 };
+	}
+
 	let loading = $state(true);
-	let dos = $state<DOInfo[]>([]);
+	let dos = $state<DOInfo[] | null>(null);
 	let dumpingAll = $state(false);
 	let dumpingD1 = $state(false);
 
 	// Restore
 	let restoreFile = $state<File | null>(null);
-	let restoreData = $state<Record<string, unknown> | null>(null);
+	let restoreData = $state<DashboardBackup | null>(null);
 	let restoring = $state(false);
 	let restoreConfirmOpen = $state(false);
 
@@ -39,10 +86,12 @@
 	});
 
 	async function dumpAll() {
+		if (!dos) return;
 		dumpingAll = true;
 		try {
 			const backup: Record<string, unknown> = { version: 1, timestamp: new Date().toISOString(), dos: [] };
 			const doDumps: Array<Record<string, unknown>> = [];
+			let failed = 0;
 
 			for (const doInfo of dos) {
 				try {
@@ -52,6 +101,7 @@
 					});
 					doDumps.push(data);
 				} catch {
+					failed++;
 					doDumps.push({ doName: doInfo.doName, type: doInfo.type, error: 'Failed to dump' });
 				}
 			}
@@ -60,7 +110,9 @@
 			let d1Data: Record<string, unknown> = {};
 			try {
 				d1Data = await api.fetch<Record<string, unknown>>('data/backup/dump-d1', { method: 'POST' });
-			} catch (err) { console.warn('[FlareBase] D1 dump failed:', err); }
+			} catch {
+				failed++;
+			}
 
 			backup.dos = doDumps;
 			backup.d1 = d1Data;
@@ -70,6 +122,7 @@
 			downloadBlob(blob, `flarebase-backup-${new Date().toISOString().slice(0, 10)}.json`);
 
 			toastSuccess('Backup downloaded');
+			if (failed) toastWarning(`Backup is incomplete. ${failed} component(s) failed to export.`);
 		} catch (err) {
 			toastError(describeActionError(err, 'Backup failed.'));
 		} finally {
@@ -93,13 +146,20 @@
 
 	async function handleRestoreFile(e: Event) {
 		const input = e.target as HTMLInputElement;
-		if (!input.files?.[0]) return;
-		restoreFile = input.files[0];
+		const file = input.files?.[0] ?? null;
+		restoreFile = file;
+		restoreData = null;
+		restoreConfirmOpen = false;
+		if (!file) return;
 		try {
-			const text = await restoreFile.text();
-			restoreData = JSON.parse(text);
-			toastInfo(`Backup loaded: ${restoreFile.name}`);
+			const text = await file.text();
+			if (restoreFile !== file) return;
+			const backup = parseDashboardBackup(JSON.parse(text));
+			if (!backup) throw new Error('Invalid dashboard backup.');
+			restoreData = backup;
+			toastInfo(`Backup loaded: ${file.name}`);
 		} catch {
+			if (restoreFile !== file) return;
 			toastError('Invalid backup file. Please select a valid FlareBase JSON backup file.');
 			restoreFile = null;
 			restoreData = null;
@@ -108,38 +168,49 @@
 
 	async function handleRestore() {
 		restoreConfirmOpen = false;
-		if (!restoreData) return;
+		if (!restoreData || restoring) return;
 		restoring = true;
 
 		try {
-			const backup = restoreData as Record<string, unknown>;
+			const backup = restoreData;
 			let restoredCount = 0;
+			const failures: string[] = [];
+			if (backup.d1Failed) failures.push('D1: missing from backup');
 
 			// Restore DOs
-			const doDumps = (backup.dos ?? []) as Array<Record<string, unknown>>;
-			for (const dump of doDumps) {
-				if (dump.error || !dump.tables) continue;
+			for (const dump of backup.dos) {
+				if ('error' in dump) {
+					failures.push(`${dump.doName}: missing from backup`);
+					continue;
+				}
 				try {
 					await api.fetch('data/backup/restore-do', {
 						method: 'POST',
 						body: { doName: dump.doName, type: dump.type, tables: dump.tables },
 					});
 					restoredCount++;
-				} catch { /* continue */ }
+				} catch (err) {
+					failures.push(`${dump.doName}: ${describeActionError(err, 'Restore failed.')}`);
+				}
 			}
 
 			// Restore D1
-			const d1Data = backup.d1 as Record<string, unknown> | undefined;
-			if (d1Data?.tables) {
+			if (backup.d1) {
 				try {
 					await api.fetch('data/backup/restore-d1', {
 						method: 'POST',
-						body: { tables: d1Data.tables },
+						body: { tables: backup.d1.tables },
 					});
 					restoredCount++;
-				} catch { /* continue */ }
+				} catch (err) {
+					failures.push(`D1: ${describeActionError(err, 'Restore failed.')}`);
+				}
 			}
 
+			if (failures.length > 0) {
+				toastError(`Restored ${restoredCount} component(s). ${failures.length} failed or were skipped. ${failures[0]}`);
+				return;
+			}
 			toastSuccess(`Restored ${restoredCount} components`);
 			restoreFile = null;
 			restoreData = null;
@@ -163,7 +234,7 @@
 					<p class="card__loading">Loading DO list...</p>
 				{:else}
 					<div class="do-list">
-						{#each dos as doInfo (doInfo.doName)}
+						{#each dos ?? [] as doInfo (doInfo.doName)}
 							<div class="do-item">
 								<Badge variant={doInfo.type === 'auth' ? 'warning' : 'primary'} text={doInfo.type} />
 								<span class="do-item__name">{doInfo.doName}</span>
@@ -172,8 +243,8 @@
 					</div>
 
 					<div class="card__actions">
-						<Button variant="primary" onclick={dumpAll} loading={dumpingAll}>
-							Download Full Backup ({dos.length} DOs + D1)
+						<Button variant="primary" onclick={dumpAll} loading={dumpingAll} disabled={!dos}>
+							Download Full Backup ({dos?.length ?? 0} DOs + D1)
 						</Button>
 						<Button variant="secondary" onclick={dumpD1Only} loading={dumpingD1}>
 							D1 Only
@@ -190,14 +261,14 @@
 				<p class="card__desc">Upload a backup JSON file to restore. This will <strong>overwrite existing data</strong>.</p>
 
 				<div class="restore-upload">
-					<input type="file" accept=".json" onchange={handleRestoreFile} class="restore-input" />
+					<input type="file" accept=".json" onchange={handleRestoreFile} class="restore-input" disabled={restoring} />
 				</div>
 
 				{#if restoreData}
 					<div class="restore-preview">
 						<p class="restore-preview__label">Backup Contents:</p>
 						<ul class="restore-preview__list">
-							<li>DOs: {((restoreData.dos ?? []) as unknown[]).length} components</li>
+							<li>DOs: {restoreData.dos.length} components</li>
 							<li>D1: {restoreData.d1 ? 'Included' : 'Not included'}</li>
 							<li>Timestamp: {String(restoreData.timestamp ?? 'Unknown')}</li>
 						</ul>

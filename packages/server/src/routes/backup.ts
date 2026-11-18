@@ -5,6 +5,7 @@
  *
  * Endpoints:
  *   POST /admin/api/backup/list-dos         — enumerate all DO instances from config
+ *   POST /admin/api/backup/restore-preflight — check restore targets without writing data
  *   POST /admin/api/backup/dump-do          — dump a specific DO's data
  *   POST /admin/api/backup/restore-do       — restore a specific DO's data
  *   POST /admin/api/backup/dump-d1          — dump auth database tables
@@ -19,7 +20,7 @@
  */
 import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
 import type { Env } from '../types.js';
-import { FlareBaseError } from '@flarebase/shared';
+import { FlareBaseError, type FlareBaseConfig } from '@flarebase/shared';
 import { validateKey, buildConstraintCtx, resolveServiceKeyCandidate } from '../lib/service-key.js';
 import {
   ensureAuthSchema,
@@ -29,12 +30,13 @@ import {
 import {
   parseConfig,
   callDO,
-  callDOByHexId,
   getDbDoName,
   isDynamicDbBlock,
   parseDbDoName,
   shouldRouteToD1,
   getD1BindingName,
+  resolveDbTarget,
+  formatDbTargetValidationIssue,
 } from '../lib/do-router.js';
 import { zodDefaultHook, jsonResponseSchema, errorResponseSchema } from '../lib/schemas.js';
 import { resolveAuthDb, type AuthDb } from '../lib/auth-db-adapter.js';
@@ -259,28 +261,210 @@ async function cleanupPluginTablesInDO(
   return { tables: plan.tables, metaKeys: plan.metaKeys };
 }
 
+function usesDatabaseDO(config: FlareBaseConfig, namespace: string): boolean {
+  const block = config.databases?.[namespace];
+  return block !== undefined && block.provider !== 'neon' && block.provider !== 'postgres'
+    && !shouldRouteToD1(namespace, config);
+}
+
 /** Enumerate static Database DOs from config and dynamic Database DOs from the control database. */
 async function enumerateDOs(env: Env): Promise<DOInfo[]> {
   if (!env.DATABASE) return [];
   const config = parseConfig(env);
   const blocks = config.databases ?? {};
   const names = Object.entries(blocks)
-    .filter(([namespace, block]) => !isDynamicDbBlock(block)
-      && !shouldRouteToD1(namespace, config)
-      && block.provider !== 'neon' && block.provider !== 'postgres')
+    .filter(([namespace, block]) => !isDynamicDbBlock(block) && usesDatabaseDO(config, namespace))
     .map(([namespace]) => getDbDoName(namespace));
 
-  if (Object.values(blocks).some(isDynamicDbBlock)) {
+  if (Object.entries(blocks).some(([name, block]) => isDynamicDbBlock(block) && usesDatabaseDO(config, name))) {
     const controlDb = getControlDb({ env });
-    await ensureControlSchema(controlDb);
-    const instances = await controlDb.query<{ name: string }>('SELECT name FROM _database_instances ORDER BY name');
+    // A fresh target might not have a registry yet. Enumeration is read-only.
+    const registry = await controlDb.first(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_database_instances'",
+    );
+    const instances = registry
+      ? await controlDb.query<{ name: string }>('SELECT name FROM _database_instances ORDER BY name')
+      : [];
     for (const { name } of instances) {
       const { namespace, id } = parseDbDoName(name);
-      if (id && isDynamicDbBlock(blocks[namespace])) names.push(name);
+      if (id && isDynamicDbBlock(blocks[namespace]) && usesDatabaseDO(config, namespace)) names.push(name);
     }
   }
   return names.map((doName) => ({ doName, type: 'database', namespace: 'DATABASE' }));
 }
+
+async function enumerateBackupDOs(env: Env, hexIds?: string[]): Promise<DOInfo[]> {
+  if (!hexIds) return enumerateDOs(env);
+
+  const dos: DOInfo[] = [];
+  for (const hexId of hexIds) {
+    for (const [namespace, type, path] of [
+      ['DATABASE', 'database', '/internal/backup/name'],
+      ['AUTH', 'auth', '/internal/backup/dump'],
+    ] as const) {
+      const binding = env[namespace];
+      if (!binding) continue;
+      // Cloudflare supplies IDs from different namespaces. Test membership
+      // before calling a matching stub, so a read failure can reach the caller.
+      let id: DurableObjectId;
+      try {
+        id = binding.idFromString(hexId);
+      } catch {
+        continue;
+      }
+      const response = await binding.get(id).fetch(`http://do${path}`);
+      if (!response.ok) throw new FlareBaseError(503, `Unable to enumerate the ${namespace} Durable Objects.`);
+      const { doName } = await response.json() as { doName?: string | null };
+      if (doName && doName !== 'unknown') dos.push({ doName, type, namespace });
+      break;
+    }
+  }
+  return dos;
+}
+
+function resolveBackupDataTarget(env: Env, config: FlareBaseConfig, namespace: string) {
+  const block = Object.hasOwn(config.databases ?? {}, namespace) ? config.databases?.[namespace] : undefined;
+  if (!block) throw new FlareBaseError(404, `Namespace '${namespace}' not found in config.`);
+
+  const tables = block.tables ?? {};
+  const envRecord = env as unknown as Record<string, unknown>;
+  if (block.provider === 'neon' || block.provider === 'postgres') {
+    const binding = getProviderBindingName(namespace);
+    const hyperdrive = envRecord[binding] as { connectionString?: string } | undefined;
+    const connectionString = hyperdrive?.connectionString
+      ?? (envRecord[block.connectionString ?? `${binding}_URL`] as string | undefined);
+    if (!connectionString) {
+      throw new FlareBaseError(500, `PostgreSQL connection not available for '${namespace}'.`);
+    }
+    return {
+      provider: 'postgres' as const,
+      tables,
+      connectionString,
+      localDevOptions: getLocalDevPostgresExecOptions(envRecord, namespace),
+    };
+  }
+
+  if (!shouldRouteToD1(namespace, config)) {
+    throw new FlareBaseError(409, `Namespace '${namespace}' uses Durable Objects and needs a Durable Object backup.`);
+  }
+  const binding = getD1BindingName(namespace);
+  const db = envRecord[binding] as D1Database | undefined;
+  if (!db) {
+    throw new FlareBaseError(500, `D1 binding '${binding}' not available for '${namespace}'.`);
+  }
+  return { provider: 'd1' as const, tables, db };
+}
+
+async function probeRestoreTarget(label: string, read: () => Promise<unknown>): Promise<void> {
+  try {
+    await read();
+  } catch (error) {
+    if (error instanceof FlareBaseError) throw error;
+    console.error(`Backup restore preflight failed for ${label}:`, error instanceof Error ? error.name : 'Unknown error');
+    throw new FlareBaseError(503, `Unable to read ${label} on the restore target. Check its binding and connectivity.`);
+  }
+}
+
+const restorePreflightBodySchema = z.object({
+  databaseDOs: z.array(z.string().min(1)),
+  authShards: z.boolean(),
+  dataNamespaces: z.array(z.object({ namespace: z.string().min(1), tables: z.array(z.string()) })),
+  storage: z.boolean(),
+  hexIds: z.array(z.string()).optional(),
+});
+
+const restorePreflight = createRoute({
+  operationId: 'backupRestorePreflight',
+  method: 'post',
+  path: '/restore-preflight',
+  tags: ['admin'],
+  summary: 'Check restore targets without applying changes',
+  request: {
+    body: {
+      required: true,
+      content: {
+        'application/json': { schema: restorePreflightBodySchema },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: 'The target passed preflight and returned its Durable Object inventory',
+      content: { 'application/json': { schema: z.object({
+        ok: z.literal(true),
+        dos: z.array(z.object({
+          doName: z.string(),
+          type: z.enum(['database', 'auth']),
+          namespace: z.enum(['DATABASE', 'AUTH']),
+        })),
+      }) } },
+    },
+    400: {
+      description: 'Invalid restore inventory',
+      content: { 'application/json': { schema: errorResponseSchema } },
+    },
+    409: {
+      description: 'The restore inventory is incompatible with the target configuration',
+      content: { 'application/json': { schema: errorResponseSchema } },
+    },
+    500: {
+      description: 'The target has a missing or invalid database binding',
+      content: { 'application/json': { schema: errorResponseSchema } },
+    },
+    503: {
+      description: 'A required target binding is unavailable',
+      content: { 'application/json': { schema: errorResponseSchema } },
+    },
+  },
+});
+
+backupRoute.openapi(restorePreflight, async (c) => {
+  const input = c.req.valid('json') as z.infer<typeof restorePreflightBodySchema>;
+  const config = parseConfig(c.env);
+
+  for (const doName of input.databaseDOs) {
+    const { namespace, id } = parseDbDoName(doName);
+    if (!Object.hasOwn(config.databases ?? {}, namespace)) {
+      throw new FlareBaseError(409, `Namespace '${namespace}' not found in config.`);
+    }
+    const target = resolveDbTarget(config, namespace, id);
+    if (!target.ok) {
+      throw new FlareBaseError(409, formatDbTargetValidationIssue(target.issue, namespace));
+    }
+    if (!usesDatabaseDO(config, namespace)) {
+      throw new FlareBaseError(409, `Namespace '${namespace}' no longer uses Durable Objects.`);
+    }
+  }
+  if (!c.env.DATABASE && Object.keys(config.databases ?? {}).some((name) => usesDatabaseDO(config, name))) {
+    throw new FlareBaseError(503, 'DATABASE Durable Object binding is not available on the restore target.');
+  }
+  if (input.authShards && !c.env.AUTH) {
+    throw new FlareBaseError(503, 'AUTH Durable Object binding is not available on the restore target.');
+  }
+
+  await probeRestoreTarget('CONTROL_DB', () => getControlDb(c).query('SELECT 1'));
+  await probeRestoreTarget('AUTH_DB', () => getAuthDb(c).query('SELECT 1'));
+  for (const { namespace, tables } of input.dataNamespaces) {
+    if (!Object.hasOwn(config.databases ?? {}, namespace)) {
+      throw new FlareBaseError(409, `Namespace '${namespace}' not found in config.`);
+    }
+    const target = resolveBackupDataTarget(c.env, config, namespace);
+    for (const table of tables) {
+      if (table !== '_meta' && !Object.hasOwn(target.tables, table)) {
+        throw new FlareBaseError(409, `Table '${table}' from the backup is missing in namespace '${namespace}'.`);
+      }
+    }
+    await probeRestoreTarget(`namespace '${namespace}'`, () => target.provider === 'd1'
+      ? target.db.prepare('SELECT 1').first()
+      : executePostgresQuery(target.connectionString, 'SELECT 1', [], target.localDevOptions));
+  }
+  if (input.storage) {
+    await probeRestoreTarget('R2 storage', () => c.env.STORAGE.list({ limit: 1 }));
+  }
+
+  const dos = await enumerateBackupDOs(c.env, input.hexIds);
+  return c.json({ ok: true, dos });
+});
 
 // ─── Routes ───
 
@@ -319,50 +503,7 @@ const listDOs = createRoute({
 
 backupRoute.openapi(listDOs, async (c) => {
   const body = await c.req.json<{ hexIds?: string[] }>().catch(() => ({}) as { hexIds?: string[] });
-
-  if (body.hexIds) {
-    // Edge mode: resolve hex IDs to DO names
-    const dos: DOInfo[] = [];
-
-    for (const hexId of body.hexIds) {
-      // Database DO: call dump to get _meta doName
-      if (c.env.DATABASE) {
-        try {
-          const resp = await callDOByHexId(c.env.DATABASE, hexId, '/internal/backup/dump');
-          if (resp.ok) {
-            const data = (await resp.json()) as { doName?: string };
-            if (data.doName && data.doName !== 'unknown') {
-              dos.push({ doName: data.doName, type: 'database', namespace: 'DATABASE' });
-              continue;
-            }
-          }
-        } catch {
-          /* not a Database DO */
-        }
-      }
-
-      // Try as Auth DO (non-shard, e.g. future expansion)
-      if (c.env.AUTH) {
-        try {
-          const resp = await callDOByHexId(c.env.AUTH, hexId, '/internal/backup/dump');
-          if (resp.ok) {
-            const data = (await resp.json()) as { doName?: string };
-            if (data.doName && data.doName !== 'unknown') {
-              dos.push({ doName: data.doName, type: 'auth', namespace: 'AUTH' });
-              continue;
-            }
-          }
-        } catch {
-          /* not an Auth DO */
-        }
-      }
-    }
-
-    return c.json({ dos, total: dos.length });
-  }
-
-  // Config-scan mode: enumerate via config + membership
-  const dos = await enumerateDOs(c.env);
+  const dos = await enumerateBackupDOs(c.env, body.hexIds);
   return c.json({
     dos,
     total: dos.length,
@@ -706,11 +847,7 @@ backupRoute.openapi(dumpD1, async (c) => {
   const tables: Record<string, unknown[]> = {};
 
   for (const tableName of D1_TABLES) {
-    try {
-      tables[tableName] = await authDb.query(`SELECT * FROM "${tableName}"`);
-    } catch {
-      tables[tableName] = [];
-    }
+    tables[tableName] = await authDb.query(`SELECT * FROM "${tableName}"`);
   }
 
   return c.json({
@@ -859,12 +996,7 @@ backupRoute.openapi(dumpControlD1, async (c) => {
   const controlDb = getControlDb(c);
   await ensureControlSchema(controlDb);
 
-  const tables: Record<string, unknown[]> = {};
-  try {
-    tables._meta = await controlDb.query('SELECT * FROM "_meta"');
-  } catch {
-    tables._meta = [];
-  }
+  const tables = { _meta: await controlDb.query('SELECT * FROM "_meta"') };
 
   return c.json({
     type: 'd1',
@@ -1052,33 +1184,19 @@ backupRoute.openapi(restoreData, async (c) => {
   if (!body.namespace) throw new FlareBaseError(400, 'namespace is required.');
   if (!body.tables) throw new FlareBaseError(400, 'tables data is required.');
 
-  const config = parseConfig(c.env);
-  const dbBlock = config.databases?.[body.namespace];
-  if (!dbBlock) throw new FlareBaseError(404, `Namespace '${body.namespace}' not found in config.`);
-
-  const userTables = dbBlock.tables ?? {};
+  const target = resolveBackupDataTarget(c.env, parseConfig(c.env), body.namespace);
+  const userTables = target.tables;
   const userTableNames = Object.keys(userTables);
-  const provider = dbBlock.provider;
   const BATCH_SIZE = 100;
 
-  if (provider === 'neon' || provider === 'postgres') {
-    // PostgreSQL path
-    const bindingName = getProviderBindingName(body.namespace);
-    const envRecord = c.env as unknown as Record<string, unknown>;
-    const hyperdrive = envRecord[bindingName] as { connectionString: string } | undefined;
-    const envKey = dbBlock.connectionString ?? `${bindingName}_URL`;
-    const connStr =
-      hyperdrive?.connectionString ?? (envRecord[envKey] as string | undefined);
-    if (!connStr)
-      throw new FlareBaseError(500, `PostgreSQL connection not available for '${body.namespace}'.`);
-
-    const localDevOptions = getLocalDevPostgresExecOptions(c.env as unknown as Record<string, unknown>, body.namespace);
+  if (target.provider === 'postgres') {
+    const { connectionString, localDevOptions } = target;
     if (localDevOptions) {
       await ensureLocalDevPostgresSchema(localDevOptions);
     }
-    await withPostgresConnection(connStr, async (query) => {
+    await withPostgresConnection(connectionString, async (query) => {
       if (!localDevOptions) {
-        await ensurePgSchema(connStr, body.namespace, dbBlock.tables ?? {}, query);
+        await ensurePgSchema(connectionString, body.namespace, userTables, query);
       }
 
       if (!body.skipWipe) {
@@ -1120,14 +1238,7 @@ backupRoute.openapi(restoreData, async (c) => {
       }
     }, localDevOptions);
   } else {
-    // D1 path
-    const bindingName = getD1BindingName(body.namespace);
-    const db = (c.env as unknown as Record<string, unknown>)[bindingName] as D1Database | undefined;
-    if (!db)
-      throw new FlareBaseError(
-        500,
-        `D1 binding '${bindingName}' not available for '${body.namespace}'.`,
-      );
+    const { db } = target;
 
     // Restore may find schema hashes in a legacy shared D1 binding before its
     // namespace tables exist. Materialize base tables before reconciliation.
@@ -1406,6 +1517,7 @@ backupRoute.openapi(resyncUsersPublic, async (c) => {
     return c.json({
       ok: true,
       totalSynced,
+      failed: users.length - totalSynced,
       source: 'd1',
     });
   } catch (err) {

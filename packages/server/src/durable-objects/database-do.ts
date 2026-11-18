@@ -197,6 +197,10 @@ export class DatabaseDO extends DurableObject<DOEnv> {
     await this.ensureRuntimeReady();
     // Determine DO name from header or URL
     const doNameHeader = request.headers.get('X-DO-Name');
+    if (!doNameHeader && request.method === 'GET' && new URL(request.url).pathname === '/internal/backup/name') {
+      const metaTable = [...this.sql("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_meta'")];
+      return Response.json({ doName: metaTable.length > 0 ? this.getMeta('doName') : null });
+    }
 
     if (doNameHeader) this.doName = doNameHeader;
 

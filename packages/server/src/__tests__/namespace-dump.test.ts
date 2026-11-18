@@ -77,4 +77,21 @@ describe('namespace dump helpers', () => {
     expect(dump.posts).toEqual([{ id: 'post-1', title: 'visible' }]);
     expect(mocks.ensurePgSchema).toHaveBeenCalledOnce();
   });
+
+  it('propagates a PostgreSQL read failure to the export caller', async () => {
+    const config = defineConfig({
+      databases: {
+        shared: {
+          provider: 'postgres',
+          tables: { posts: { schema: { title: { type: 'string' } } } },
+        },
+      },
+    });
+    const failure = new Error('Database connection lost');
+    mocks.query.mockRejectedValue(failure);
+
+    await expect(dumpNamespaceTables({
+      DB_POSTGRES_SHARED_URL: 'postgres://flarebase:test@localhost/shared',
+    } as never, config, 'shared')).rejects.toBe(failure);
+  });
 });

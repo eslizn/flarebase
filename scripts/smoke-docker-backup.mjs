@@ -95,6 +95,7 @@ export async function smokeDockerBackup(project, env) {
     assert.equal(archive.length, 1);
 
     const target = await boot('target');
+    cli(['backup', 'restore', '--from', join('populated-backup', archive[0]), '--dry-run', '--skip-secrets'], target);
     cli(['backup', 'restore', '--from', join('populated-backup', archive[0]), '--yes', '--skip-secrets'], target);
     script(setup + `
       for (const [namespace, id, table, marker] of cases) {

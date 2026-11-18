@@ -1200,6 +1200,23 @@ describe('Smoke: admin', () => {
     expect(status).toBeLessThan(500);
   });
 
+  it('backupRestorePreflight: POST /admin/api/backup/restore-preflight → not 5xx', async () => {
+    const { status, data } = await api('POST', '/admin/api/backup/restore-preflight', {
+      headers: { 'X-FlareBase-Service-Key': SK },
+      body: { databaseDOs: [], authShards: false, dataNamespaces: [], storage: false },
+    });
+    expect(status).toBeLessThan(500);
+  });
+
+  it('backupRestorePreflight: bad input → 400', async () => {
+    const { status } = await api('POST', '/admin/api/backup/restore-preflight', {
+      headers: { 'X-FlareBase-Service-Key': SK },
+      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+    });
+    expect(status).toBeGreaterThanOrEqual(400);
+    expect(status).toBeLessThan(500);
+  });
+
   it('backupListDOs: POST /admin/api/backup/list-dos → not 5xx', async () => {
     const { status, data } = await api('POST', '/admin/api/backup/list-dos', {
       headers: { 'X-FlareBase-Service-Key': SK },

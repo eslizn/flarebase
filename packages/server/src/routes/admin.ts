@@ -3246,15 +3246,12 @@ const adminBackupDumpD1 = createRoute({
 });
 
 api.openapi(adminBackupDumpD1, async (c) => {
-  await ensureAuthSchema(getAuthDb(c));
+  const authDb = getAuthDb(c);
+  await ensureAuthSchema(authDb);
   const tables: Record<string, unknown[]> = {};
 
   for (const tbl of AUTH_BACKUP_TABLES) {
-    try {
-      tables[tbl] = await getAuthDb(c).query(`SELECT * FROM ${quoteSqlIdentifier(tbl)}`);
-    } catch {
-      tables[tbl] = [];
-    }
+    tables[tbl] = await authDb.query(`SELECT * FROM ${quoteSqlIdentifier(tbl)}`);
   }
 
   return c.json({ type: 'd1', tables, timestamp: new Date().toISOString() });

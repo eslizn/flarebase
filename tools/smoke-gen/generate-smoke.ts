@@ -236,6 +236,7 @@ function sampleBody(operationId: string): string {
     adminResetPassword: '{ token: "smoke-token", password: "Reset1234!" }',
 
     // Backup
+    backupRestorePreflight: '{ databaseDOs: [], authShards: false, dataNamespaces: [], storage: false }',
     backupListDOs: '{ namespaces: ["shared"] }',
     backupDumpDO: '{ namespace: "shared", instanceId: "default" }',
     backupRestoreDO: '{ namespace: "shared", instanceId: "default", data: {} }',

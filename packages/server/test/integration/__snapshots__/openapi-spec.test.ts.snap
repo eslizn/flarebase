@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`OpenAPI spec stability > operation list matches snapshot 1`] = `202`;
+exports[`OpenAPI spec stability > operation list matches snapshot 1`] = `203`;
 
 exports[`OpenAPI spec stability > operation list matches snapshot 2`] = `
 [
@@ -106,6 +106,7 @@ exports[`OpenAPI spec stability > operation list matches snapshot 2`] = `
   "POST /admin/api/backup/restore-d1",
   "POST /admin/api/backup/restore-data",
   "POST /admin/api/backup/restore-do",
+  "POST /admin/api/backup/restore-preflight",
   "POST /admin/api/backup/restore-storage",
   "POST /admin/api/backup/resync-users-public",
   "POST /admin/api/backup/wipe-do",

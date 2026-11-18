@@ -1,4 +1,4 @@
-import { env, SELF } from 'cloudflare:test';
+import { env, runInDurableObject, SELF } from 'cloudflare:test';
 import { expect, it } from 'vitest';
 
 const origin = 'http://localhost';
@@ -28,6 +28,16 @@ it('restores a dumped D1 namespace and removes records added after the backup', 
   const metadataKey = `backup-test:${crypto.randomUUID()}`;
   await db.prepare('INSERT INTO _meta (key, value) VALUES (?, ?)').bind(metadataKey, 'other namespace').run();
 
+  const preview = await post('/admin/api/backup/restore-preflight', {
+    databaseDOs: [],
+    authShards: false,
+    dataNamespaces: [{ namespace: 'shared', tables: Object.keys((dump as { tables: object }).tables) }],
+    storage: true,
+  });
+  expect(preview).toMatchObject({ ok: true, dos: expect.any(Array) });
+  const beforeRestore = await SELF.fetch(`${origin}${path}/${extra.id}`, { headers });
+  expect(beforeRestore.status).toBe(200);
+
   await post('/admin/api/backup/restore-data', dump);
 
   const restored = await SELF.fetch(`${origin}${path}/${original.id}`, { headers });
@@ -38,4 +48,20 @@ it('restores a dumped D1 namespace and removes records added after the backup', 
   const metadata = await db.prepare('SELECT value FROM _meta WHERE key = ?').bind(metadataKey).first('value');
   expect(metadata).toBe('other namespace');
   await db.prepare('DELETE FROM _meta WHERE key = ?').bind(metadataKey).run();
+});
+
+it('resolves a cold Durable Object by its persisted name during backup enumeration', async () => {
+  const doName = `db:backup-${crypto.randomUUID()}`;
+  const namespace = env.DATABASE as DurableObjectNamespace;
+  const id = namespace.idFromName(doName);
+  await runInDurableObject(namespace.get(id), (_instance, state) => {
+    state.storage.sql.exec('CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT)');
+    state.storage.sql.exec("INSERT INTO _meta (key, value) VALUES ('doName', ?)", doName);
+  });
+
+  const result = await post('/admin/api/backup/list-dos', { hexIds: [id.toString()] });
+  expect(result).toEqual({
+    dos: [{ doName, type: 'database', namespace: 'DATABASE' }],
+    total: 1,
+  });
 });

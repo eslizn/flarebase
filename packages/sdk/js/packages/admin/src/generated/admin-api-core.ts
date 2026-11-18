@@ -179,6 +179,8 @@ export interface GeneratedAdminApi {
   adminChangePassword(id: string, body: unknown): Promise<unknown>;
   /** Delete all Cloudflare resources and the Worker itself (self-destruct) — POST /admin/api/data/destroy-app */
   adminDestroyApp(body: unknown): Promise<unknown>;
+  /** Check restore targets without applying changes — POST /admin/api/backup/restore-preflight */
+  backupRestorePreflight(body: unknown): Promise<unknown>;
   /** List all DO instances — POST /admin/api/backup/list-dos */
   backupListDOs(body: unknown): Promise<unknown>;
   /** Return parsed config snapshot — GET /admin/api/backup/config */
@@ -567,6 +569,10 @@ export class DefaultAdminApi implements GeneratedAdminApi {
 
   async adminDestroyApp(body: unknown): Promise<unknown> {
     return this.transport.request('POST', '/admin/api/data/destroy-app', { body });
+  }
+
+  async backupRestorePreflight(body: unknown): Promise<unknown> {
+    return this.transport.request('POST', '/admin/api/backup/restore-preflight', { body });
   }
 
   async backupListDOs(body: unknown): Promise<unknown> {
