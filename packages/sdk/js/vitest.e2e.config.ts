@@ -10,6 +10,7 @@ export default defineConfig({
   test: {
     include: ['test/**/*.e2e.test.ts'],
     environment: 'happy-dom',
+    setupFiles: ['./test/setup-browser.ts'],
     hookTimeout: Number(process.env['VITEST_HOOK_TIMEOUT_MS'] || process.env['FLAREBASE_E2E_TIMEOUT_MS'] || '30000'),
     testTimeout: Number(process.env['VITEST_TEST_TIMEOUT_MS'] || process.env['FLAREBASE_E2E_TIMEOUT_MS'] || '30000'),
     env: {

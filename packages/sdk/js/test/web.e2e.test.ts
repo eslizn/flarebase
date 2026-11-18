@@ -469,9 +469,14 @@ describe('js-web:auth — requestPasswordReset', () => {
     const source = createClient(SERVER);
     const session = await source.auth.signUp({ email, password: 'Callback1234!' });
 
-    const receiver = createClient(SERVER);
-    const start = await receiver.auth.signInWithOAuth('google', { navigate: false });
+    const initiator = createClient(SERVER);
+    const start = await initiator.auth.signInWithOAuth('google', { navigate: false });
     const recoveryNonce = new URL(start.url).searchParams.get('oauth_recovery_nonce')!;
+    initiator.destroy();
+
+    // Navigation recreates the SDK client; the callback must recover its
+    // pending nonce from browser storage rather than the initiating instance.
+    const receiver = createClient(SERVER);
     const callbackUrl =
       `http://localhost:4173/auth/callback#access_token=${encodeURIComponent(session.accessToken)}`
       + `&refresh_token=${encodeURIComponent(session.refreshToken)}`
