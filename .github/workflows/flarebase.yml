@@ -14,10 +14,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  verify:
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:16.13-alpine
@@ -30,6 +34,95 @@ jobs:
           --health-interval 2s
           --health-timeout 5s
           --health-retries 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - run: pnpm build
+      - name: Run workspace tests, including CLI distribution
+        env:
+          FLAREBASE_TEST_POSTGRES_URL: postgresql://postgres:flarebase-ci@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
+          FLAREBASE_RUN_PORTABLE_DISTRIBUTION_SMOKE: '1'
+        run: pnpm test:unit
+
+  integration:
+    name: Server integration (${{ matrix.shard }}/${{ strategy.job-total }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - run: pnpm -r --filter @flarebase/shared --filter @flarebase/core build
+      - name: Run server integration shard
+        id: integration
+        env:
+          TOTAL_SHARDS: ${{ strategy.job-total }}
+          SHARD_INDEX: ${{ matrix.shard }}
+          INTEGRATION_LOG_DIR: ${{ runner.temp }}/flarebase-integration
+        run: |
+          status=0
+          pnpm --dir packages/server run test:integration || status=$?
+          if compgen -G "$INTEGRATION_LOG_DIR/r2-*.log" > /dev/null; then
+            echo 'retried=true' >> "$GITHUB_OUTPUT"
+          fi
+          exit "$status"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() && (steps.integration.outcome == 'failure' || steps.integration.outputs.retried == 'true') }}
+        with:
+          name: server-integration-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/flarebase-integration/*.log
+          retention-days: 7
+
+  sdk-e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - run: node scripts/sdk-role-contracts.mjs verify && node tools/sdk-codegen/test-wrappers.ts
+      - name: Test SDKs against a local Worker
+        run: |
+          node scripts/run-with-services.mjs --server --mock-fcm --cwd packages/sdk/js -- pnpm run test:e2e
+          pnpm --dir packages/server run test:e2e
+
+  dashboard-e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - run: pnpm -r --filter '@flarebase/cli...' --filter @flarebase/dashboard build
+      - name: Test the management dashboard in Chromium
+        run: |
+          pnpm --dir packages/dashboard exec playwright install --with-deps chromium
+          pnpm --dir packages/dashboard run test:e2e --workers=2
+          pnpm --dir packages/dashboard run test:e2e:live
+
+  docs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - run: pnpm --dir docs verify
+      - run: pnpm --dir docs build
+
+  release-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     outputs:
       release_tag: ${{ steps.release.outputs.tag }}
       bundle_sha256: ${{ steps.release.outputs.bundle_sha256 }}
@@ -37,29 +130,8 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
-        with:
-          node-version-file: .node-version
-      - run: npm exec --yes --package=pnpm@9.15.0 -- pnpm install --frozen-lockfile
-      - run: npm exec --yes --package=pnpm@9.15.0 -- pnpm build
-      - name: Run unit and integration tests
-        env:
-          FLAREBASE_TEST_POSTGRES_URL: postgresql://postgres:flarebase-ci@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
-          FLAREBASE_RUN_PORTABLE_DISTRIBUTION_SMOKE: '1'
-          TOTAL_SHARDS: '4'
-        run: npm exec --yes --package=pnpm@9.15.0 -- pnpm test
-      - name: Test SDKs against a local Worker
-        run: |
-          npm exec --yes --package=pnpm@9.15.0 -- node scripts/run-with-services.mjs --server --mock-fcm --cwd packages/sdk/js -- pnpm run test:e2e
-          npm exec --yes --package=pnpm@9.15.0 -- pnpm --dir packages/server run test:e2e
-      - name: Test the management dashboard in Chromium
-        run: |
-          npm exec --yes --package=pnpm@9.15.0 -- pnpm --dir packages/dashboard exec playwright install --with-deps chromium
-          npm exec --yes --package=pnpm@9.15.0 -- pnpm --dir packages/dashboard run test:e2e --workers=2
-          npm exec --yes --package=pnpm@9.15.0 -- pnpm --dir packages/dashboard run test:e2e:live
-      - run: node scripts/sdk-role-contracts.mjs verify && node tools/sdk-codegen/test-wrappers.ts
-      - run: npm exec --yes --package=pnpm@9.15.0 -- pnpm --dir docs verify
-      - run: npm exec --yes --package=pnpm@9.15.0 -- pnpm --dir docs build
+      - uses: ./.github/actions/setup-workspace
+      - run: pnpm build
       - name: Build and install a candidate Git package
         id: release
         run: |
@@ -84,10 +156,27 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  verify:
+    if: ${{ always() }}
+    needs: [unit, integration, sdk-e2e, dashboard-e2e, docs, release-smoke]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      release_tag: ${{ needs.release-smoke.outputs.release_tag }}
+      bundle_sha256: ${{ needs.release-smoke.outputs.bundle_sha256 }}
+    steps:
+      - name: Require every verification job to pass
+        env:
+          CHECKS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$CHECKS"
+          jq -e 'all(.[]; .result == "success")' <<< "$CHECKS" > /dev/null
+
   publish:
     if: github.event_name == 'workflow_dispatch' && inputs.publish
     needs: verify
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write

@@ -13,13 +13,35 @@
 # 사용법:
 #   ./scripts/run-integration-shards.sh           # packages/server/ 에서 실행
 #   TOTAL_SHARDS=8 ./scripts/run-integration-shards.sh  # shard 수 조절
+#   TOTAL_SHARDS=4 SHARD_INDEX=3 ./scripts/run-integration-shards.sh
 
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SERVER_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-LOG_DIR="/tmp/integration-shard-logs-$$"
-mkdir -p "$LOG_DIR"
+TOTAL_SHARDS="${TOTAL_SHARDS:-16}"
+SHARD_INDEX="${SHARD_INDEX:-}"
+
+if ! [[ "$TOTAL_SHARDS" =~ ^[1-9][0-9]*$ ]] || ! [ "$TOTAL_SHARDS" -gt 0 ]; then
+  echo "TOTAL_SHARDS must be a positive integer." >&2
+  exit 2
+fi
+if [ -n "$SHARD_INDEX" ]; then
+  if ! [[ "$SHARD_INDEX" =~ ^[1-9][0-9]*$ ]] || ! [ "$SHARD_INDEX" -le "$TOTAL_SHARDS" ]; then
+    echo "SHARD_INDEX must be between 1 and $TOTAL_SHARDS." >&2
+    exit 2
+  fi
+  SHARDS=("$SHARD_INDEX")
+else
+  SHARDS=($(seq 1 "$TOTAL_SHARDS"))
+fi
+
+if [ -n "${INTEGRATION_LOG_DIR:-}" ]; then
+  LOG_DIR="$INTEGRATION_LOG_DIR"
+  mkdir -p "$LOG_DIR" || exit 1
+else
+  LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/integration-shard-logs.XXXXXX")" || exit 1
+fi
 source "$SCRIPT_DIR/lib/owned-process-groups.sh"
 owned_process_init "$LOG_DIR/owned-processes" "$SCRIPT_DIR/lib/owned-process-runner.mjs"
 OWNED_PROCESS_CHILD_TMPDIR="/tmp"
@@ -27,8 +49,6 @@ DEV_VARS_PATH="$SERVER_DIR/.dev.vars"
 TEST_DEV_VARS_PATH="$SERVER_DIR/.dev.vars.test"
 DEV_VARS_BACKUP_PATH=""
 TEMP_CONFIG_FILES=()
-
-TOTAL_SHARDS="${TOTAL_SHARDS:-16}"
 
 # Per-invocation wall-clock cap so a wedged workerd/vitest can never hang the
 # whole run. Without it, a single process that fails to exit blocks the `wait`
@@ -95,6 +115,17 @@ trap 'exit 129' HUP
 trap 'exit 131' QUIT
 activate_test_dev_vars
 
+report_attempt() {
+  local label="$1" status="$2" log_file="$3"
+  printf '  %s: exit=%s\n' "$label" "$status"
+  if [ "$status" -ne 0 ]; then
+    echo '    Recent test file results:'
+    perl -pe 's/\x1b\[[0-9;]*[mK]//g' "$log_file" \
+      | perl -ne 'print "      $1\n" if /^\s*(?:✓|❯|×|FAIL)\s+(test\/integration\/\S+\.test\.ts)(?:\s|$)/' \
+      | tail -n 5
+  fi
+}
+
 # 실패 파일을 개별 프로세스로 병렬 재실행하는 함수
 # 인자: round_num file1 file2 ...
 # 출력: 여전히 실패한 파일을 STILL_FAILED 배열에 저장
@@ -141,12 +172,15 @@ EOF
   done
 
   STILL_FAILED=()
-  local pass=0 fail=0
+  local pass=0 fail=0 status
 
   for idx in $(seq 0 $((${#pids[@]} - 1))); do
     local f="${file_map[$idx]}"
     local retry_log="${log_map[$idx]}"
-    if owned_process_wait "${pids[$idx]}"; then
+    status=0
+    owned_process_wait "${pids[$idx]}" || status=$?
+    report_attempt "round $round file $f" "$status" "$retry_log"
+    if [ "$status" -eq 0 ]; then
       echo -e "  ${GRN}✅ ${f} — 통과 (flake)${RST}"
       pass=$((pass + 1))
     else
@@ -195,12 +229,15 @@ retry_failed_shards() {
   done
 
   STILL_FAILED_SHARDS=()
-  local pass=0 fail=0
+  local pass=0 fail=0 status
 
   for idx in $(seq 0 $((${#pids[@]} - 1))); do
     local shard="${shard_map[$idx]}"
     local retry_log="${log_map[$idx]}"
-    if owned_process_wait "${pids[$idx]}"; then
+    status=0
+    owned_process_wait "${pids[$idx]}" || status=$?
+    report_attempt "round $round shard $shard/$TOTAL_SHARDS" "$status" "$retry_log"
+    if [ "$status" -eq 0 ]; then
       echo -e "  ${GRN}✅ shard ${shard}/${TOTAL_SHARDS} — 통과 (flake/teardown hang)${RST}"
       pass=$((pass + 1))
     else
@@ -221,42 +258,49 @@ retry_failed_shards() {
 
 START=$(date +%s)
 
-# ─── 1차: 16-shard 병렬 실행 ─────────────────────────────────────────────────
+# ─── 1차: 선택된 shard 실행 ──────────────────────────────────────────────────
 
 echo ""
-echo -e "${BOLD}${CYN}▶ [1차] Integration Tests — ${TOTAL_SHARDS} shards 병렬 실행${RST}"
+echo -e "${BOLD}${CYN}▶ [1차] Integration Tests — ${#SHARDS[@]}/${TOTAL_SHARDS} shards${RST}"
 
 SHARD_PIDS=()
 PASS_COUNT=0
 FAIL_COUNT=0
 
-for i in $(seq 1 "$TOTAL_SHARDS"); do
-  safe_label="shard-${i}-${TOTAL_SHARDS}"
+for shard in "${SHARDS[@]}"; do
+  safe_label="shard-${shard}-${TOTAL_SHARDS}"
   log_file="$LOG_DIR/${safe_label}.log"
   owned_process_start "$safe_label" "$SERVER_DIR" "$log_file" \
     "${VITEST_COMMAND[@]}" run --passWithNoTests \
     --config vitest.integration.config.ts \
-    "--shard=${i}/${TOTAL_SHARDS}"
+    "--shard=${shard}/${TOTAL_SHARDS}"
   SHARD_PIDS+=("$OWNED_PROCESS_LAST_PID")
 done
 
 FAILED_SHARD_IDX=()
-for i in $(seq 0 $((TOTAL_SHARDS - 1))); do
-  if owned_process_wait "${SHARD_PIDS[$i]}"; then
+SHARD_STATUS=()
+for i in "${!SHARD_PIDS[@]}"; do
+  shard="${SHARDS[$i]}"
+  status=0
+  owned_process_wait "${SHARD_PIDS[$i]}" || status=$?
+  SHARD_STATUS[$shard]="$status"
+  if [ "$status" -eq 0 ]; then
     PASS_COUNT=$((PASS_COUNT + 1))
   else
     FAIL_COUNT=$((FAIL_COUNT + 1))
-    FAILED_SHARD_IDX+=("$((i + 1))")  # 1-based shard number
+    FAILED_SHARD_IDX+=("$shard")
   fi
 done
+printf 'First round: %ss (%s passed, %s failed)\n' "$(( $(date +%s) - START ))" "$PASS_COUNT" "$FAIL_COUNT"
 
 # shard 통계 출력
 echo ""
-for i in $(seq 1 "$TOTAL_SHARDS"); do
-  safe_label="shard-${i}-${TOTAL_SHARDS}"
+for shard in "${SHARDS[@]}"; do
+  safe_label="shard-${shard}-${TOTAL_SHARDS}"
   log_file="$LOG_DIR/${safe_label}.log"
+  report_attempt "round 1 shard $shard/$TOTAL_SHARDS" "${SHARD_STATUS[$shard]}" "$log_file"
   raw_files=$(perl -pe 's/\x1b\[[0-9;]*[mK]//g' "$log_file" 2>/dev/null | grep -E '^ Test Files\s+' | head -1) || raw_files=""
-  [ -n "$raw_files" ] && echo -e "  ${BOLD}[shard ${i}/${TOTAL_SHARDS}]${RST} ${raw_files}"
+  [ -n "$raw_files" ] && echo -e "  ${BOLD}[shard ${shard}/${TOTAL_SHARDS}]${RST} ${raw_files}"
 done
 
 # ─── 실패 파일 수집 ──────────────────────────────────────────────────────────
@@ -266,6 +310,13 @@ UNIDENTIFIED_SHARDS=()
 if [ "$FAIL_COUNT" -gt 0 ]; then
   for sidx in "${FAILED_SHARD_IDX[@]}"; do
     log_file="$LOG_DIR/shard-${sidx}-${TOTAL_SHARDS}.log"
+    # A timed-out or killed runner may have left some files unexecuted.
+    case "${SHARD_STATUS[$sidx]}" in
+      124|137)
+        UNIDENTIFIED_SHARDS+=("$sidx")
+        continue
+        ;;
+    esac
     shard_failed_files=()
     while IFS= read -r file; do
       if [ -n "$file" ]; then

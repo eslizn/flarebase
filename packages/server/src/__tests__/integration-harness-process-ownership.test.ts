@@ -175,48 +175,72 @@ describe.skipIf(process.platform === 'win32')('integration harness process owner
     expect(harness).toContain('retry_failed_shards 3 "${ROUND2_FAILED_SHARDS[@]}"');
   });
 
-  it('retries a failed shard when its log contains no identifiable test path', () => {
+  it.each([
+    {
+      scenario: 'a failure without a test path in local mode',
+      shardIndex: '',
+      totalShards: '1',
+      expectedShard: '1/1',
+      initialOutput: 'worker teardown timed out without a test path',
+      initialStatus: 1,
+    },
+    {
+      scenario: 'a timeout after a test path was logged in single-shard mode',
+      shardIndex: '3',
+      totalShards: '4',
+      expectedShard: '3/4',
+      initialOutput: '❯ test/integration/example.test.ts (1 failed)',
+      initialStatus: 124,
+    },
+  ])('retries the whole shard on $scenario', async ({
+    shardIndex, totalShards, expectedShard, initialOutput, initialStatus,
+  }) => {
     const fixtureDir = mkdtempSync(join(tmpdir(), 'flarebase-unidentified-shard-'));
     const fakePnpmPath = join(fixtureDir, 'pnpm');
-    const invocationCountPath = join(fixtureDir, 'pnpm-count.txt');
+    const invocationPath = join(fixtureDir, 'pnpm-invocations.txt');
+    const logDir = join(fixtureDir, 'logs');
 
     try {
       writeFileSync(fakePnpmPath, `#!/bin/bash
 set -uo pipefail
-count=0
-if [ -f "$FAKE_PNPM_COUNT" ]; then
-  count=$(<"$FAKE_PNPM_COUNT")
+if [ ! -f "$FAKE_PNPM_INVOCATIONS" ]; then
+  printf '%s\\n' "$*" > "$FAKE_PNPM_INVOCATIONS"
+  echo "$FAKE_PNPM_INITIAL_OUTPUT" >&2
+  exit "$FAKE_PNPM_INITIAL_STATUS"
 fi
-count=$((count + 1))
-printf '%s' "$count" > "$FAKE_PNPM_COUNT"
-if [ "$count" -eq 1 ]; then
-  echo 'worker teardown timed out without a test path' >&2
-  exit 124
-fi
+printf '%s\\n' "$*" >> "$FAKE_PNPM_INVOCATIONS"
 echo ' Test Files  1 passed (1)'
 echo '      Tests  1 passed (1)'
 `);
       chmodSync(fakePnpmPath, 0o755);
 
-      const result = spawnSync('/bin/bash', [HARNESS_PATH], {
-        cwd: SERVER_DIR,
-        env: {
-          ...process.env,
-          PATH: `${fixtureDir}:${process.env.PATH ?? ''}`,
-          TOTAL_SHARDS: '1',
-          SHARD_TIMEOUT: '10',
-          FAKE_PNPM_COUNT: invocationCountPath,
-        },
-        encoding: 'utf8',
-        timeout: localCiTimeout(30_000),
+      const harness = spawnBash('exec /bin/bash "$HARNESS_PATH"', {
+        HARNESS_PATH,
+        PATH: `${fixtureDir}:${process.env.PATH ?? ''}`,
+        TOTAL_SHARDS: totalShards,
+        SHARD_INDEX: shardIndex,
+        SHARD_TIMEOUT: '10',
+        INTEGRATION_LOG_DIR: logDir,
+        FAKE_PNPM_INVOCATIONS: invocationPath,
+        FAKE_PNPM_INITIAL_OUTPUT: initialOutput,
+        FAKE_PNPM_INITIAL_STATUS: String(initialStatus),
       });
-      const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
+      const result = await waitForExit(harness.child);
+      const output = harness.output();
 
-      expect(result.error, output).toBeUndefined();
-      expect(result.status, output).toBe(0);
-      expect(readFileSync(invocationCountPath, 'utf8')).toBe('2');
+      expect(result, output).toEqual({ code: 0, signal: null });
+      const shardFlags = readFileSync(invocationPath, 'utf8').match(/--shard=\S+/g);
+      expect(shardFlags).toEqual([`--shard=${expectedShard}`, `--shard=${expectedShard}`]);
+      const shardLabel = expectedShard.replace('/', '-');
+      expect(readdirSync(logDir).filter((name) => name.endsWith('.log')).sort()).toEqual([
+        `r2-shard-${shardLabel}.log`,
+        `shard-${shardLabel}.log`,
+      ]);
+      expect(output).toContain(`round 1 shard ${expectedShard}: exit=${initialStatus}`);
+      expect(output).toContain(`round 2 shard ${expectedShard}: exit=0`);
+      if (initialStatus === 124) expect(output).toContain('      test/integration/example.test.ts');
       expect(output).toContain('[2차] 1개 미식별 실패 shard 재실행');
-      expect(output).toContain('shard 1/1 — 통과');
+      expect(output).toContain(`shard ${expectedShard} — 통과`);
     } finally {
       rmSync(fixtureDir, { recursive: true, force: true });
     }
