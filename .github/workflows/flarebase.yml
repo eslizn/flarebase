@@ -103,11 +103,13 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-workspace
       - run: pnpm -r --filter '@flarebase/cli...' --filter @flarebase/dashboard build
+      - name: Install Chromium headless shell
+        timeout-minutes: 5
+        run: pnpm --dir packages/dashboard exec playwright install --with-deps --only-shell chromium
       - name: Test the management dashboard in Chromium
-        run: |
-          pnpm --dir packages/dashboard exec playwright install --with-deps chromium
-          pnpm --dir packages/dashboard run test:e2e --workers=2
-          pnpm --dir packages/dashboard run test:e2e:live
+        run: pnpm --dir packages/dashboard run test:e2e --workers=2
+      - name: Test the management dashboard against a local Worker
+        run: pnpm --dir packages/dashboard run test:e2e:live
 
   docs:
     runs-on: ubuntu-24.04
