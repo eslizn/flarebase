@@ -509,6 +509,7 @@ export default defineConfig({
         launcher: {
           defaultOpenPath: string;
           defaultPort: number;
+          portSearchLimit: number;
           appDataDirName: string;
           stateDir: string;
           runtimeDir: string;
@@ -590,8 +591,12 @@ export default defineConfig({
       );
 
       expect(dryRun.status).toBe(0);
-      const launchPlan = JSON.parse(dryRun.stdout) as { openUrl: string; persistDir: string; wranglerArgs: string[] };
-      expect(launchPlan.openUrl).toBe(`http://127.0.0.1:${payload.packManifest.launcher.defaultPort}/admin`);
+      const launchPlan = JSON.parse(dryRun.stdout) as { port: number; openUrl: string; persistDir: string; wranglerArgs: string[] };
+      expect(launchPlan.port).toBeGreaterThanOrEqual(payload.packManifest.launcher.defaultPort);
+      expect(launchPlan.port).toBeLessThan(
+        payload.packManifest.launcher.defaultPort + payload.packManifest.launcher.portSearchLimit,
+      );
+      expect(launchPlan.openUrl).toBe(`http://127.0.0.1:${launchPlan.port}/admin`);
       expect(launchPlan.persistDir).toBe(join(appDataRoot, payload.packManifest.launcher.stateDir));
       expect(launchPlan.wranglerArgs).toEqual(expect.arrayContaining([
         '--config',

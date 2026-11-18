@@ -101,6 +101,7 @@ afterEach(() => {
   setContext({ verbose: false, quiet: false, json: false, nonInteractive: false });
   process.exitCode = undefined;
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   rmSync(tmpDir, { recursive: true, force: true });
 });
 
@@ -307,6 +308,51 @@ describe('1b. Backup Runtime Validation Helpers', () => {
     });
     expect(logSpy).not.toHaveBeenCalled();
     expect(process.exitCode).toBeUndefined();
+  });
+
+  it.each([0, 2])('restore reports %i users synced from the D1 resync response', async (totalSynced) => {
+    vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', '');
+    vi.stubEnv('CLOUDFLARE_API_TOKEN', '');
+    const backupPath = join(tmpDir, 'backup.json');
+    writeFileSync(backupPath, JSON.stringify({
+      version: '1.1',
+      timestamp: '2026-03-17T00:00:00Z',
+      source: 'local',
+      control: { d1: {} },
+      auth: { d1: {}, shards: {} },
+      databases: {},
+    }));
+
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const path = new URL(String(input)).pathname;
+      let payload: unknown;
+      if (path.endsWith('/list-dos')) payload = { dos: [], total: 0 };
+      else if (path.endsWith('/resync-users-public')) payload = { ok: true, totalSynced, source: 'd1' };
+      else if (path.endsWith('/restore-control-d1') || path.endsWith('/restore-d1')) payload = { ok: true };
+      else throw new Error(`Unexpected restore request: ${path}`);
+      return Response.json(payload);
+    });
+
+    const restoreCommand = backupCommand.commands.find((cmd) => cmd.name() === 'restore')!;
+    const restore = restoreCommand as {
+      _optionValues: Record<string, unknown>;
+      _actionHandler: (args: unknown[], command: unknown) => Promise<void>;
+    };
+    restore._optionValues = {
+      from: backupPath,
+      url: 'http://localhost:8787',
+      serviceKey: 'sk_test',
+      yes: true,
+    };
+    await restore._actionHandler([], restoreCommand);
+
+    expect(fetchSpy).toHaveBeenCalledWith(
+      'http://localhost:8787/admin/api/backup/resync-users-public',
+      expect.objectContaining({ method: 'POST' }),
+    );
+    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining(`${totalSynced} users synced`));
   });
 });
 

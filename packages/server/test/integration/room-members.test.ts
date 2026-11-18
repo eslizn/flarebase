@@ -108,29 +108,23 @@ function waitForKicked(ws: WebSocket, timeout = 1500): Promise<{ type: 'kicked';
   });
 }
 
-function collectFrames(
+function recordFrames(
   ws: WebSocket,
   predicate: (msg: any) => boolean,
-  durationMs = 500,
-): Promise<any[]> {
-  return new Promise((resolve) => {
-    const frames: any[] = [];
-    const handler = (event: MessageEvent) => {
-      try {
-        const msg = JSON.parse(event.data as string);
-        if (predicate(msg)) {
-          frames.push(msg);
-        }
-      } catch {
-        // Ignore invalid frames.
+): { frames: any[]; stop: () => void } {
+  const frames: any[] = [];
+  const handler = (event: MessageEvent) => {
+    try {
+      const msg = JSON.parse(event.data as string);
+      if (predicate(msg)) {
+        frames.push(msg);
       }
-    };
-    ws.addEventListener('message', handler);
-    setTimeout(() => {
-      ws.removeEventListener('message', handler);
-      resolve(frames);
-    }, durationMs);
-  });
+    } catch {
+      // Ignore invalid frames.
+    }
+  };
+  ws.addEventListener('message', handler);
+  return { frames, stop: () => ws.removeEventListener('message', handler) };
 }
 
 async function connectToRoomWithToken(
@@ -271,10 +265,9 @@ describe('Rooms runtime — members', () => {
     const session = await createSession();
     const first = await connectToRoomWithToken('test-members', roomId, session.accessToken);
 
-    const duplicateJoinEvents = collectFrames(
+    const duplicateJoinEvents = recordFrames(
       first.ws,
       (msg) => msg.type === 'member_join',
-      400,
     );
     const syncUpdatePromise = waitForFrame(
       first.ws,
@@ -287,12 +280,12 @@ describe('Rooms runtime — members', () => {
 
     const second = await connectToRoomWithToken('test-members', roomId, session.accessToken);
     const syncUpdate = await syncUpdatePromise;
-    const joinEvents = await duplicateJoinEvents;
+    duplicateJoinEvents.stop();
 
     expect(syncUpdate.members[0].connectionCount).toBe(2);
     expect(second.membersSync.members).toHaveLength(1);
     expect(second.membersSync.members[0].connectionCount).toBe(2);
-    expect(joinEvents).toHaveLength(0);
+    expect(duplicateJoinEvents.frames).toHaveLength(0);
 
     first.ws.close();
     second.ws.close();
@@ -303,49 +296,59 @@ describe('Rooms runtime — members', () => {
     const reconnecting = await createSession();
     const first = await connectToRoomWithToken('test-members', roomId, reconnecting.accessToken);
     const observer = await connectToRoom('test-members', roomId);
-
-    const transientSyncPromise = waitForFrame(
-      observer.ws,
-      (msg) =>
-        msg.type === 'members_sync' &&
-        msg.members.some((member: any) => member.memberId === first.userId && member.connectionCount === 0),
-      1000,
-    );
-    const memberEventsDuringGrace = collectFrames(
+    const replacement = await createWS('test-members', roomId);
+    const memberEventsDuringGrace = recordFrames(
       observer.ws,
       (msg) =>
         (msg.type === 'member_join' || msg.type === 'member_leave') &&
         msg.member.memberId === first.userId,
-      500,
     );
 
-    first.ws.close();
-    await transientSyncPromise;
+    try {
+      // Complete the HTTP upgrade and authentication before starting the short
+      // reconnect grace period, so this exercises reconnection even on busy CI.
+      const authenticated = waitForFrame(replacement, (msg) => msg.type === 'auth_success');
+      replacement.send(JSON.stringify({ type: 'auth', token: reconnecting.accessToken }));
+      await authenticated;
 
-    const restoredSyncPromise = waitForFrame(
-      observer.ws,
-      (msg) =>
-        msg.type === 'members_sync' &&
-        msg.members.some((member: any) => member.memberId === first.userId && member.connectionCount === 1),
-      1000,
-    );
-    const reconnected = await connectToRoomWithToken('test-members', roomId, reconnecting.accessToken);
-    const restoredSync = await restoredSyncPromise;
-    const lifecycleEvents = await memberEventsDuringGrace;
+      const transientSyncPromise = waitForFrame(
+        observer.ws,
+        (msg) =>
+          msg.type === 'members_sync' &&
+          msg.members.some((member: any) => member.memberId === first.userId && member.connectionCount === 0),
+        1000,
+      );
+      first.ws.close();
+      await transientSyncPromise;
 
-    const restoredMember = restoredSync.members.find((member: any) => member.memberId === first.userId);
-    expect(restoredMember.connectionCount).toBe(1);
-    expect(lifecycleEvents).toHaveLength(0);
+      const restoredSyncPromise = waitForFrame(
+        observer.ws,
+        (msg) =>
+          msg.type === 'members_sync' &&
+          msg.members.some((member: any) => member.memberId === first.userId && member.connectionCount === 1),
+        1000,
+      );
+      const sync = waitForFrame(replacement, (msg) => msg.type === 'sync');
+      const membersSync = waitForFrame(replacement, (msg) => msg.type === 'members_sync');
+      replacement.send(JSON.stringify({ type: 'join' }));
+      const [restoredSync] = await Promise.all([restoredSyncPromise, sync, membersSync]);
 
-    const metadata = await waitForMetadata(
-      'test-members',
-      roomId,
-      (meta) => meta?.lastSessionEvent?.type === 'reconnect',
-    );
-    expect(metadata.lastSessionEvent.userId).toBe(first.userId);
+      const restoredMember = restoredSync.members.find((member: any) => member.memberId === first.userId);
+      expect(restoredMember.connectionCount).toBe(1);
 
-    observer.ws.close();
-    reconnected.ws.close();
+      const metadata = await waitForMetadata(
+        'test-members',
+        roomId,
+        (meta) => meta?.lastSessionEvent?.type === 'reconnect',
+      );
+      expect(metadata.lastSessionEvent.userId).toBe(first.userId);
+      expect(memberEventsDuringGrace.frames).toHaveLength(0);
+    } finally {
+      memberEventsDuringGrace.stop();
+      first.ws.close();
+      observer.ws.close();
+      replacement.close();
+    }
   });
 
   it('emits timeout leave when reconnect grace expires', async () => {

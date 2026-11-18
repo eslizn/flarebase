@@ -941,10 +941,11 @@ export default defineConfig({
 
     expect(launchPlan.artifactRoot).toBe(realpathSync(join(projectDir, 'packed')));
     expect(launchPlan.host).toBe('127.0.0.1');
-    expect(launchPlan.port).toBe(manifest.launcher.defaultPort);
+    expect(launchPlan.port).toBeGreaterThanOrEqual(manifest.launcher.defaultPort);
+    expect(launchPlan.port).toBeLessThan(manifest.launcher.defaultPort + manifest.launcher.portSearchLimit);
     expect(launchPlan.protocol).toBe('http');
     expect(launchPlan.externalHost).toBe('127.0.0.1');
-    expect(launchPlan.externalPort).toBe(manifest.launcher.defaultPort);
+    expect(launchPlan.externalPort).toBe(launchPlan.port);
     expect(launchPlan.internalHost).toBe('127.0.0.1');
     expect(launchPlan.internalPort).not.toBe(launchPlan.externalPort);
     expect(launchPlan.gatewayUpstream).toBe(`http://127.0.0.1:${launchPlan.internalPort}`);
@@ -958,7 +959,7 @@ export default defineConfig({
     expect(launchPlan.statePath).toBe(join(appDataRoot, 'launcher-state.json'));
     expect(launchPlan.lockPath).toBe(join(appDataRoot, 'launcher-lock.json'));
     expect(launchPlan.existingInstance).toBe(false);
-    expect(launchPlan.openUrl).toBe(`http://127.0.0.1:${manifest.launcher.defaultPort}/admin`);
+    expect(launchPlan.openUrl).toBe(`http://127.0.0.1:${launchPlan.port}/admin`);
     expect(launchPlan.wranglerBin).toContain('wrangler');
     expect(launchPlan.wranglerArgs).toEqual(expect.arrayContaining([
       'dev',
@@ -1055,6 +1056,44 @@ export default defineConfig({
         manifest.launcher.runtimeDir,
         '.dev.vars',
       ))).toBe(false);
+
+      // An explicit occupied port must fail, while a saved occupied port must
+      // automatically fall back within the configured search window.
+      writeFileSync(
+        join(collisionDataRoot, 'launcher-state.json'),
+        JSON.stringify({ port: occupiedPort }),
+      );
+      const fallbackLaunch = await runBufferedProcess(
+        process.execPath,
+        [
+          join(projectDir, 'packed', 'launcher.mjs'),
+          '--dry-run',
+          '--json',
+          '--data-dir',
+          collisionDataRoot,
+        ],
+        {
+          cwd: join(projectDir, 'packed'),
+          encoding: 'utf-8',
+          timeout: 30_000,
+        },
+      );
+      expect(fallbackLaunch.status, fallbackLaunch.stderr || fallbackLaunch.stdout).toBe(0);
+      const fallbackPlan = JSON.parse(fallbackLaunch.stdout) as {
+        port: number;
+        externalPort: number;
+        internalPort: number;
+        openUrl: string;
+      };
+      expect(fallbackPlan.port).toBeGreaterThan(occupiedPort);
+      expect(fallbackPlan.port).toBeLessThan(occupiedPort + manifest.launcher.portSearchLimit);
+      expect(fallbackPlan.externalPort).toBe(fallbackPlan.port);
+      expect(fallbackPlan.internalPort).not.toBe(fallbackPlan.port);
+      expect(fallbackPlan.openUrl).toBe(`http://127.0.0.1:${fallbackPlan.port}/admin`);
+      expect(JSON.parse(readFileSync(join(collisionDataRoot, 'launcher-state.json'), 'utf-8')))
+        .toMatchObject({ port: fallbackPlan.port, externalPort: fallbackPlan.port });
+      expect(existsSync(join(collisionDataRoot, 'launcher-lock.json'))).toBe(false);
+      expect(existsSync(join(collisionDataRoot, manifest.launcher.runtimeDir, '.dev.vars'))).toBe(false);
     } finally {
       await new Promise<void>((resolveClose) => occupiedGateway.close(() => resolveClose()));
     }
@@ -1295,7 +1334,7 @@ export default defineConfig({
     expect(existsSync(join(projectDir, 'artifact', '.flarebase', 'runtime', 'server', 'bundle', 'config', 'flarebase.config.bundle.js'))).toBe(true);
 
     const manifest = JSON.parse(readFileSync(join(projectDir, 'artifact', 'flarebase-pack.json'), 'utf-8')) as {
-      launcher: { defaultOpenPath: string; defaultPort: number; appDataDirName: string; stateDir: string; runtimeDir: string };
+      launcher: { defaultOpenPath: string; defaultPort: number; portSearchLimit: number; appDataDirName: string; stateDir: string; runtimeDir: string };
     };
     expect(manifest.launcher.defaultOpenPath).toBe('/app');
     appDataDirs.push(resolveAppDataRoot(manifest.launcher.appDataDirName));

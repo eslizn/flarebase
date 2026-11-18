@@ -1585,11 +1585,10 @@ backupCommand
           const resyncResult = await apiCall<{
             ok: boolean;
             totalSynced: number;
-            shards: Array<{ shardId: number; userCount: number }>;
           }>(api, '/resync-users-public', 'POST');
           logHuman(
             chalk.green(
-              ` ✓ ${resyncResult.totalSynced} users synced from ${resyncResult.shards.length} shards`,
+              ` ✓ ${resyncResult.totalSynced} users synced`,
             ),
           );
         } catch (err) {
