@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -67,6 +67,22 @@ describe('analytics page', () => {
 				'data/analytics?metric=overview&range=24h&excludeCategory=admin',
 			);
 		});
+	});
+
+	it('keeps the latest range result when the previous analytics request finishes later', async () => {
+		let finishPrevious!: (response: typeof analyticsResponse) => void;
+		mocks.apiFetch.mockReturnValueOnce(new Promise((resolve) => { finishPrevious = resolve; }));
+
+		render(AnalyticsPage);
+		await fireEvent.click(screen.getByRole('button', { name: '1H' }));
+		expect(await screen.findByText('200')).toBeInTheDocument();
+		expect(mocks.apiFetch).toHaveBeenLastCalledWith(expect.stringContaining('range=1h'));
+
+		await act(() => finishPrevious({
+			...analyticsResponse,
+			summary: { ...analyticsResponse.summary, totalRequests: 99 },
+		}));
+		expect(screen.getByText('200')).toBeInTheDocument();
 	});
 
 	it('validates and applies custom date ranges with an appropriate grouping', async () => {

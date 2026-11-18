@@ -53,12 +53,17 @@ async function buildAuthError(res: Response, fallback: string): Promise<Error> {
 	);
 }
 
+function browserStorage(key: 'localStorage' | 'sessionStorage'): Storage | null {
+	try {
+		return typeof window === 'undefined' ? null : window[key] ?? null;
+	} catch {
+		return null;
+	}
+}
+
 function takeLegacyRefreshToken(): string | null {
 	let refreshToken: string | null = null;
-	for (const storage of [
-		typeof localStorage === 'undefined' ? null : localStorage,
-		typeof sessionStorage === 'undefined' ? null : sessionStorage,
-	]) {
+	for (const storage of [browserStorage('localStorage'), browserStorage('sessionStorage')]) {
 		if (!storage) continue;
 		try {
 			const raw = storage.getItem(ADMIN_AUTH_STORAGE_KEY);
@@ -77,10 +82,7 @@ function takeLegacyRefreshToken(): string | null {
 }
 
 function clearLegacyAuthStorage(): void {
-	for (const storage of [
-		typeof localStorage === 'undefined' ? null : localStorage,
-		typeof sessionStorage === 'undefined' ? null : sessionStorage,
-	]) {
+	for (const storage of [browserStorage('localStorage'), browserStorage('sessionStorage')]) {
 		try { storage?.removeItem(ADMIN_AUTH_STORAGE_KEY); } catch { /* noop */ }
 	}
 }
@@ -92,22 +94,30 @@ let authGeneration = 0;
 let refreshInFlight: Promise<boolean> | null = null;
 let initializeInFlight: Promise<boolean> | null = null;
 let activeSessionRequestController: AbortController | null = null;
+let pendingLogoutInMemory = false;
+let localSessionLock: Promise<unknown> = Promise.resolve();
 
 function browserLocalStorage(): Storage | null {
-	return typeof localStorage === 'undefined' ? null : localStorage;
+	return browserStorage('localStorage');
 }
 
 function hasPendingLogout(): boolean {
-	try { return browserLocalStorage()?.getItem(ADMIN_LOGOUT_PENDING_KEY) !== null; } catch { return false; }
+	if (pendingLogoutInMemory) return true;
+	try { return (browserLocalStorage()?.getItem(ADMIN_LOGOUT_PENDING_KEY) ?? null) !== null; } catch { return false; }
 }
 
 function markPendingLogout(): void {
+	pendingLogoutInMemory = true;
 	try {
-		browserLocalStorage()?.setItem(ADMIN_LOGOUT_PENDING_KEY, JSON.stringify({ version: 1, at: Date.now() }));
+		const storage = browserLocalStorage();
+		if (!storage) return;
+		storage.setItem(ADMIN_LOGOUT_PENDING_KEY, JSON.stringify({ version: 1, at: Date.now() }));
+		pendingLogoutInMemory = false;
 	} catch { /* no durable marker available */ }
 }
 
 function clearPendingLogout(): void {
+	pendingLogoutInMemory = false;
 	try { browserLocalStorage()?.removeItem(ADMIN_LOGOUT_PENDING_KEY); } catch { /* noop */ }
 }
 
@@ -156,9 +166,15 @@ function readLease(storage: Storage): { owner: string; expiresAt: number } | nul
 	return null;
 }
 
+function withLocalSessionLock<T>(task: () => Promise<T>): Promise<T> {
+	const request = localSessionLock.then(task);
+	localSessionLock = request.then(() => undefined, () => undefined);
+	return request;
+}
+
 async function withStorageLease<T>(task: () => Promise<T>): Promise<T> {
 	const storage = browserLocalStorage();
-	if (!storage) return task();
+	if (!storage) return withLocalSessionLock(task);
 	const owner = randomOwnerId();
 
 	for (;;) {
@@ -171,7 +187,7 @@ async function withStorageLease<T>(task: () => Promise<T>): Promise<T> {
 					expiresAt: now + LEASE_TTL_MS,
 				}));
 			} catch {
-				return task();
+				return withLocalSessionLock(task);
 			}
 			// Yield before verifying ownership. Separate tabs can both observe an
 			// empty lease and write; only the last surviving owner may enter.
@@ -351,6 +367,7 @@ function refresh(): Promise<boolean> {
 async function settlePendingLogout(): Promise<boolean> {
 	if (!hasPendingLogout()) return true;
 	return withAdminSessionLock(async () => {
+		if (!hasPendingLogout()) return true;
 		try {
 			const res = await requestSession('auth/logout', {});
 			if (!res.ok) return false;

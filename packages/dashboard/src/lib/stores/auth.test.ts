@@ -144,6 +144,40 @@ describe('authStore HttpOnly-cookie sessions', () => {
 		stop();
 	});
 
+	it.each(['missing', 'blocked', 'read-only'])('keeps cookie login and logout usable with %s browser storage', async (mode) => {
+		const blocked = () => { throw new DOMException('Storage unavailable', 'SecurityError'); };
+		const storage = mode === 'missing' ? undefined : {
+			getItem: mode === 'blocked' ? blocked : () => null,
+			setItem: blocked,
+			removeItem: blocked,
+		};
+		try {
+			vi.stubGlobal('localStorage', storage);
+			vi.stubGlobal('sessionStorage', storage);
+			const fetchMock = vi.fn()
+				.mockResolvedValueOnce(sessionResponse('access-1'))
+				.mockRejectedValueOnce(new Error('Offline'))
+				.mockResolvedValueOnce(new Response(null, { status: 204 }))
+				.mockResolvedValueOnce(sessionResponse('access-2'));
+			vi.stubGlobal('fetch', fetchMock);
+
+			const { authStore } = await import('./auth');
+			await authStore.login('admin@example.com', 'Password123!');
+			await authStore.logout();
+			await expect(authStore.refresh()).resolves.toBe(false);
+			expect(fetchMock).toHaveBeenCalledTimes(2);
+			await authStore.login('admin@example.com', 'Password123!');
+			expect(fetchMock.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+				'/admin/api/auth/login',
+				'/admin/api/auth/logout',
+				'/admin/api/auth/logout',
+				'/admin/api/auth/login',
+			]);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it('does not let a late refresh reopen state after local-first logout', async () => {
 		let resolveRefresh!: (response: Response) => void;
 		const fetchMock = vi.fn()

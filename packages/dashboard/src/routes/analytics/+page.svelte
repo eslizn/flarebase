@@ -7,7 +7,7 @@
   import { onMount } from 'svelte';
   import { api } from '$lib/api';
   import { describeActionError } from '$lib/error-messages';
-  import { getAnalyticsTimeFormatter, type AnalyticsRange } from '$lib/analytics-range';
+  import { getAnalyticsTimeFormatter, type AnalyticsRange, type PresetAnalyticsRange } from '$lib/analytics-range';
   import { toastError } from '$lib/stores/toast.svelte';
   import PageShell from '$lib/components/layout/PageShell.svelte';
   import { adminDashboardAnalyticsDocs } from '$lib/docs-links';
@@ -33,6 +33,8 @@
   let autoRefresh = $state(true);
   let lastUpdated = $state('');
   let excludeAdminTraffic = $state(false);
+  let appliedRange = $state<PresetAnalyticsRange | { start: string; end: string }>('24h');
+  let latestRequest = 0;
 
   const ranges: Array<{ value: AnalyticsRange; label: string }> = [
     { value: '1h', label: '1H' },
@@ -59,31 +61,34 @@
   // ─── Data Fetching ───
 
   async function fetchAnalytics() {
+    const request = ++latestRequest;
     try {
       const params = new URLSearchParams({ metric: 'overview' });
-      if (range === 'custom' && customStart && customEnd) {
-        params.set('start', new Date(customStart).toISOString());
-        params.set('end', new Date(customEnd).toISOString());
+      if (typeof appliedRange === 'string') {
+        params.set('range', appliedRange);
       } else {
-        params.set('range', range);
+        params.set('start', appliedRange.start);
+        params.set('end', appliedRange.end);
       }
       if (excludeAdminTraffic) {
         params.set('excludeCategory', 'admin');
       }
       const url = `data/analytics?${params.toString()}`;
       const res = await api.fetch<AnalyticsData>(url);
+      if (request !== latestRequest) return;
       data = res;
       lastUpdated = new Date().toLocaleTimeString();
     } catch (err) {
-      toastError(describeActionError(err, 'Failed to load analytics data.'));
+      if (request === latestRequest) toastError(describeActionError(err, 'Failed to load analytics data.'));
     } finally {
-      loading = false;
+      if (request === latestRequest) loading = false;
     }
   }
 
   function handleRangeChange(newRange: AnalyticsRange) {
     range = newRange;
     if (newRange !== 'custom') {
+      appliedRange = newRange;
       loading = true;
       void fetchAnalytics();
     }
@@ -91,10 +96,8 @@
 
   function handleExcludeAdminTrafficToggle() {
     excludeAdminTraffic = !excludeAdminTraffic;
-    if (range !== 'custom' || (customStart && customEnd && !customRangeError())) {
-      loading = true;
-      void fetchAnalytics();
-    }
+    loading = true;
+    void fetchAnalytics();
   }
 
   function applyCustomRange() {
@@ -103,6 +106,10 @@
       toastError(customRangeError());
       return;
     }
+    appliedRange = {
+      start: new Date(customStart).toISOString(),
+      end: new Date(customEnd).toISOString(),
+    };
     loading = true;
     void fetchAnalytics();
   }
@@ -118,7 +125,10 @@
       }
     }, 30_000); // 30s refresh
 
-    return () => clearInterval(interval);
+    return () => {
+      latestRequest++;
+      clearInterval(interval);
+    };
   });
 
   // ─── Derived values ───
@@ -137,7 +147,9 @@
     }));
   });
 
-  const chartTimeFormatter = $derived(getAnalyticsTimeFormatter(range, customStart, customEnd));
+  const chartTimeFormatter = $derived(typeof appliedRange === 'string'
+    ? getAnalyticsTimeFormatter(appliedRange)
+    : getAnalyticsTimeFormatter('custom', appliedRange.start, appliedRange.end));
 
   const breakdownItems = $derived(() => {
     if (!data?.breakdown) return [];

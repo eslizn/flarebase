@@ -42,14 +42,17 @@
     }
   });
 
+  let latestRequest = 0;
+
   async function fetchAnalytics() {
+    const request = ++latestRequest;
     try {
       const res = await api.fetch<AnalyticsData>(`data/analytics?range=${range}&category=function&metric=overview&groupBy=${groupBy()}`);
-      data = res;
+      if (request === latestRequest) data = res;
     } catch (err) {
-      toastError(describeActionError(err, 'Failed to load functions analytics.'));
+      if (request === latestRequest) toastError(describeActionError(err, 'Failed to load functions analytics.'));
     } finally {
-      loading = false;
+      if (request === latestRequest) loading = false;
     }
   }
 
@@ -62,7 +65,10 @@
   onMount(() => {
     fetchAnalytics();
     const interval = setInterval(fetchAnalytics, 30_000);
-    return () => clearInterval(interval);
+    return () => {
+      latestRequest++;
+      clearInterval(interval);
+    };
   });
 
   const errorRate = $derived(() => {

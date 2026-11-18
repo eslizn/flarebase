@@ -34,14 +34,17 @@
     { value: '30d', label: '30D' },
   ];
 
+  let latestRequest = 0;
+
   async function fetchAnalytics() {
+    const request = ++latestRequest;
     try {
       const res = await api.fetch<AnalyticsData>(`data/analytics?range=${range}&category=db&metric=overview`);
-      data = res;
+      if (request === latestRequest) data = res;
     } catch (err) {
-      toastError(describeActionError(err, 'Failed to load database analytics.'));
+      if (request === latestRequest) toastError(describeActionError(err, 'Failed to load database analytics.'));
     } finally {
-      loading = false;
+      if (request === latestRequest) loading = false;
     }
   }
 
@@ -54,7 +57,10 @@
   onMount(() => {
     void fetchAnalytics();
     const interval = setInterval(() => void fetchAnalytics(), 30_000);
-    return () => clearInterval(interval);
+    return () => {
+      latestRequest++;
+      clearInterval(interval);
+    };
   });
 
   const errorRate = $derived(() => {
