@@ -1679,6 +1679,7 @@ describe('Dockerfile detection', () => {
     expect(runtimeEntrypoint).toContain('path: persistDir');
     expect(runtimeEntrypoint).toContain('storageAdmissionController: filesystemAdmissionController');
     expect.soft(runtimeEntrypoint).toContain('maxConnections: process.env.FLAREBASE_GATEWAY_MAX_CONNECTIONS');
+    expect.soft(runtimeEntrypoint).toContain('proxyMode: process.env.FLAREBASE_PROXY_MODE');
     expect.soft(runtimeEntrypoint).toContain('maxRequestBodyBytes: process.env.FLAREBASE_GATEWAY_MAX_REQUEST_BODY_BYTES');
     expect.soft(runtimeEntrypoint).toContain('headersTimeoutMs: process.env.FLAREBASE_GATEWAY_HEADERS_TIMEOUT_MS');
     expect.soft(runtimeEntrypoint).toContain('requestTimeoutMs: process.env.FLAREBASE_GATEWAY_REQUEST_TIMEOUT_MS');

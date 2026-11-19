@@ -68,7 +68,8 @@ Long-running commands still treat `Ctrl+C` as an immediate cancellation. If a us
 | `CLOUDFLARE_API_TOKEN` | Non-interactive Cloudflare deploy/destroy and operations that touch account-level resources |
 | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare operations that need account scoping, especially backup and plugin cleanup flows |
 | `NEON_API_KEY` | Optional `flarebase neon setup` helper when you want non-interactive Neon provisioning |
-| `FLAREBASE_TRUSTED_PROXY_CIDRS` | Docker/pack launcher peers whose complete forwarded header set may be preserved |
+| `FLAREBASE_PROXY_MODE` | Docker/pack forwarding mode, `cidr` by default or `fly` for Fly Proxy HTTP ingress |
+| `FLAREBASE_TRUSTED_PROXY_CIDRS` | Comma-separated trusted proxy hop addresses or CIDRs in `cidr` mode |
 | `LOCAL_PROTOCOL`, `HTTPS_CERT_PATH`, `HTTPS_KEY_PATH` | Explicit TLS termination at the generated Docker/pack gateway |
 | `FLAREBASE_GATEWAY_MAX_CONNECTIONS` | Docker/pack public-gateway connection cap; default `512`, range 1–65,535 |
 | `FLAREBASE_GATEWAY_MAX_REQUEST_BODY_BYTES` | Streaming request cap; default and maximum `5368709120` (5 GiB) |
@@ -546,12 +547,11 @@ instance that presents its fresh control secret. It validates durable schedule
 state and runs the manifest-derived supervisor before opening the gateway. The
 gateway is the only external listener; direct HTTP and WebSocket requests to
 internal or scheduled control paths receive `404`. Use `LOCAL_PROTOCOL=https`
-with `HTTPS_CERT_PATH` and `HTTPS_KEY_PATH` for direct TLS, or set
-`FLAREBASE_TRUSTED_PROXY_CIDRS` to exact reverse-proxy peers so their single
-complete forwarded client/protocol/host set can be preserved. Forwarding
-headers from every other peer are overwritten. The gateway strips any supplied
-internal-proof header and injects a fresh launcher-owned proof before each HTTP
-or WebSocket request reaches the Worker.
+with `HTTPS_CERT_PATH` and `HTTPS_KEY_PATH` for direct TLS. For a
+TLS-terminating proxy, configure the launcher's
+[proxy trust settings](/docs/getting-started/self-hosting#3-https-reverse-proxy).
+The gateway normalizes forwarding metadata and injects its own internal proof
+before each HTTP or WebSocket request reaches the Worker.
 
 `GET /__flarebase/health` is the launcher readiness endpoint. It returns schema
 version 1, `200` with `outcome: "ok"` or `"degraded"` only when external

@@ -51,6 +51,20 @@ async function loadWorker() {
 }
 
 describe('frontend routing', () => {
+  it('serves root metadata without redirecting to an external dashboard', async () => {
+    const worker = await loadWorker();
+    const env = createEnv({ ADMIN_ORIGIN: 'https://admin.example.test' }) as never;
+
+    const root = await worker.fetch(new Request('http://localhost:8787/'), env, createExecutionContext());
+    expect(root.status).toBe(200);
+    expect(root.headers.has('location')).toBe(false);
+    await expect(root.json()).resolves.toMatchObject({ docs: '/openapi.json', admin: '/admin' });
+
+    const admin = await worker.fetch(new Request('http://localhost:8787/admin'), env, createExecutionContext());
+    expect(admin.status).toBe(302);
+    expect(admin.headers.get('location')).toBe('https://admin.example.test/');
+  });
+
   it('serves the frontend root when a root-mounted bundle is configured', async () => {
     const assetsFetch = vi.fn(async (request: Request) => {
       const pathname = new URL(request.url).pathname;
@@ -198,9 +212,12 @@ describe('frontend routing', () => {
       env,
       createExecutionContext(),
     );
+    const root = await worker.fetch(new Request('http://localhost:8787/'), env, createExecutionContext());
 
     expect(await mounted.text()).toBe('asset:/app/index.html');
     expect(api.status).toBe(200);
+    expect(root.status).toBe(200);
+    expect(root.headers.has('location')).toBe(false);
     expect(assetsFetch).toHaveBeenCalledTimes(1);
   });
 

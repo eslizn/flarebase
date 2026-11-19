@@ -164,8 +164,8 @@ async function resetAdminState() {
   await (globalThis as any).env.AUTH_DB.exec('DELETE FROM _admin_sessions; DELETE FROM _admins;');
 }
 
-describe('1-21 admin — root redirect', () => {
-  it('GET / → /admin redirect when admin assets are present', async () => {
+describe('1-21 admin — root metadata', () => {
+  it('GET / → API metadata with an admin link when admin assets are present', async () => {
     const res = await fetchWithEnv('/', {
       ASSETS: {
         fetch() {
@@ -174,8 +174,13 @@ describe('1-21 admin — root redirect', () => {
       },
     });
 
-    expect(res.status).toBe(302);
-    expect(res.headers.get('location')).toBe('/admin');
+    expect(res.status).toBe(200);
+    expect(res.headers.has('location')).toBe(false);
+    await expect(res.json()).resolves.toMatchObject({
+      name: 'FlareBase API',
+      docs: '/openapi.json',
+      admin: '/admin',
+    });
   });
 
   it('GET / → API metadata when admin assets are not deployed', async () => {

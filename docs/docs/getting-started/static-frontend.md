@@ -7,6 +7,13 @@ title: Static Frontend Guide
 
 Use `frontend` when you want FlareBase to serve a prebuilt static app from the same origin as your API and admin UI.
 
+To publish a home page, put `index.html` in a directory such as `public/` and
+set `frontend: { directory: './public' }` in `flarebase.config.ts`. FlareBase
+serves that page at `/` and can also serve files such as `/about.html` from
+the same directory. The default mount is `/`. When no frontend is mounted
+there, `/` returns JSON API metadata and the dashboard is available separately
+at `/admin` when deployed.
+
 ## What `frontend` Controls
 
 ```ts title="flarebase.config.ts"

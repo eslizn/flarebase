@@ -466,6 +466,7 @@ try {
     upstreamPort: internalPort,
     protocol,
     ...(tls ? { tls } : {}),
+    proxyMode: process.env.FLAREBASE_PROXY_MODE,
     trustedProxyCidrs,
     workerTrustSecret: gatewaySecret,
     maxConnections: process.env.FLAREBASE_GATEWAY_MAX_CONNECTIONS,

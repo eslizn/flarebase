@@ -663,6 +663,7 @@ export default defineConfig({
     expect(launcherSource).toContain('healthProvider: () => scheduleSupervisor?.getStatus()');
     expect(launcherSource).toContain('admissionGuard: () => (');
     expect.soft(launcherSource).toContain('maxConnections: process.env.FLAREBASE_GATEWAY_MAX_CONNECTIONS');
+    expect.soft(launcherSource).toContain('proxyMode: process.env.FLAREBASE_PROXY_MODE');
     expect.soft(launcherSource).toContain('maxRequestBodyBytes: process.env.FLAREBASE_GATEWAY_MAX_REQUEST_BODY_BYTES');
     expect.soft(launcherSource).toContain('headersTimeoutMs: process.env.FLAREBASE_GATEWAY_HEADERS_TIMEOUT_MS');
     expect.soft(launcherSource).toContain('requestTimeoutMs: process.env.FLAREBASE_GATEWAY_REQUEST_TIMEOUT_MS');

@@ -241,12 +241,12 @@ constraints: {
 The client IP is extracted from:
 
 - `CF-Connecting-IP` only in CLI-declared Cloudflare/local-development modes
-- `X-Forwarded-For` in self-hosted environments only when `trustSelfHostedProxy: true`
+- Gateway-normalized `X-Forwarded-For` with the internal proof in generated Docker and pack deployments
+- Proxy-overwritten `X-Forwarded-For` in legacy manual runtimes with `trustSelfHostedProxy: true`
 
-Docker and packaged runtimes ignore client-supplied `CF-Connecting-IP`. If you
-self-host and want `ipCidr` constraints to match the real client IP, place
-FlareBase behind a reverse proxy that overwrites `X-Forwarded-For`, then enable
-`trustSelfHostedProxy: true` in `flarebase.config.ts`.
+For self-hosted deployments behind a reverse proxy, configure the gateway's
+proxy trust so `ipCidr` matches the real client IP.
+[Self-hosted proxy configuration](/docs/getting-started/self-hosting#3-https-reverse-proxy)
 
 ### `tenant`
 
@@ -270,7 +270,7 @@ All constraints except `expiresAt` are **fail-closed**:
 | Constraint | Context Missing | Result |
 |------------|----------------|--------|
 | `env` | `ENVIRONMENT` not set | ❌ Denied |
-| `ipCidr` | No trusted client IP (for example self-hosted without `trustSelfHostedProxy`) | ❌ Denied |
+| `ipCidr` | No trusted client IP | ❌ Denied |
 | `tenant` | No instance ID in path | ❌ Denied |
 | `expiresAt` | — | Always enforced |
 

@@ -221,26 +221,29 @@ pm2 save
 
 ## 3. HTTPS Reverse Proxy
 
-HTTPS is required for production. Use Caddy or Nginx as a reverse proxy.
+Use HTTPS in production. The generated gateway supports Caddy, Nginx,
+Traefik, and Fly Proxy for TLS termination.
 
 :::danger Security: Name Every Trusted Proxy Peer
 FlareBase uses a verified user ID for ordinary authenticated API limits, and the
 client IP address for anonymous/auth/custom-Bearer limits, brute-force
-protection, and service-key network constraints. Generated Docker and pack
-gateways discard client-supplied
-forwarding headers and write their own values. They preserve an upstream
-`X-Forwarded-For`, `X-Forwarded-Proto`, and `X-Forwarded-Host` set only when the
-immediate peer matches `FLAREBASE_TRUSTED_PROXY_CIDRS`.
+protection, and service-key network constraints. In the default `cidr` mode,
+set `FLAREBASE_TRUSTED_PROXY_CIDRS` to the actual proxy hop addresses or narrow
+CIDRs. An unlisted socket peer is treated as the client. For a listed peer,
+the gateway reads `X-Forwarded-For` from right to left and stops at the first
+unlisted address. Every listed hop must append its observed peer or replace
+the header with that peer's address.
 
-Set that variable to the exact Caddy/Nginx peer addresses or CIDRs. Do not use
-a broad private network when other workloads can connect from it. The gateway
-adds a fresh internal proof before forwarding to the Worker, and strips any
-client copy of that proof first. A matching public header alone therefore
-cannot establish proxy authority.
+Configure the proxy chain to set or sanitize single-valued
+`X-Forwarded-Proto` and `X-Forwarded-Host`. If omitted, FlareBase uses the
+gateway's connection protocol and the request's `Host`, respectively. The
+gateway sends one normalized value for each field with its internal proof.
 :::
 
+Pass the trust list as an environment variable to the container or pack launcher.
+
 ```bash title=".env.release"
-# Example only: use the actual immediate proxy peers for your topology.
+# Example for a proxy connecting over loopback. Use the addresses seen by the gateway.
 FLAREBASE_TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128
 ```
 
@@ -259,11 +262,7 @@ Caddyfile configuration:
 
 ```
 your-domain.com {
-    reverse_proxy localhost:8787 {
-        # FlareBase preserves this set only when Caddy's peer address is listed
-        # in FLAREBASE_TRUSTED_PROXY_CIDRS.
-        header_up X-Forwarded-For {remote_host}
-    }
+    reverse_proxy localhost:8787
 }
 ```
 
@@ -271,10 +270,8 @@ your-domain.com {
 sudo systemctl reload caddy
 ```
 
-> Caddy automatically configures Let's Encrypt. No manual SSL certificate
-> management is needed. Add Caddy's immediate peer address to
-> `FLAREBASE_TRUSTED_PROXY_CIDRS`; the generated gateway then preserves Caddy's
-> overwritten forwarding set and proves that gateway hop to the Worker.
+Caddy provisions HTTPS and supplies the forwarding headers by default.
+Add the address FlareBase sees for Caddy to `FLAREBASE_TRUSTED_PROXY_CIDRS`.
 
 ### Nginx + Let's Encrypt
 
@@ -296,10 +293,9 @@ server {
         proxy_set_header Connection "upgrade";
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        # IMPORTANT: Use $remote_addr (not $proxy_add_x_forwarded_for) to prevent
-        # clients from injecting fake IPs. This overwrites any client-sent header.
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
     }
 }
 ```
@@ -315,9 +311,41 @@ sudo systemctl reload nginx
 The `Upgrade` header configuration is required for WebSocket support.
 :::
 
-If you enable Service Key `ipCidr` constraints or rely on per-client rate
-limiting behind a reverse proxy, exact `FLAREBASE_TRUSTED_PROXY_CIDRS` peer
-configuration plus overwritten forwarding headers is required.
+### Traefik
+
+Point the Traefik service at the FlareBase gateway and add Traefik's peer
+address to `FLAREBASE_TRUSTED_PROXY_CIDRS`. When another proxy sits in front of
+Traefik, set the entry point's `forwardedHeaders.trustedIPs` to those upstream
+proxy addresses and list the corresponding hops in FlareBase.
+[Traefik forwarded headers](https://doc.traefik.io/traefik/reference/install-configuration/entrypoints/#forwarded-headers)
+
+### Fly.io
+
+Use Fly Proxy's HTTP service with its public HTTPS termination. Bind the
+gateway to IPv4 only and expose that port exclusively through the HTTP
+service. Fly's private Machine network uses IPv6, so the IPv4 listener
+accepts ingress through Fly Proxy. Keep `FLAREBASE_TRUSTED_PROXY_CIDRS`
+unset in this mode.
+[Fly ingress guidance](https://community.fly.io/t/security-guidance-verifying-fly-proxy-socket-peers-and-forwarded-headers/28891)
+
+```toml title="fly.toml"
+[env]
+  HOST = "0.0.0.0"
+  FLAREBASE_PROXY_MODE = "fly"
+
+[http_service]
+  internal_port = 8787
+  force_https = true
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/__flarebase/health"
+```
+
+The gateway uses Fly's `Fly-Client-IP` and `Fly-Forwarded-Proto` together with
+the request's `Host`. Its health endpoint works with Fly's direct probes.
+For SQLite, mount a Fly Volume at `/data` and run a single Machine.
+[Fly scheme header](https://community.fly.io/t/are-both-sides-of-reverse-proxy-configured-to-handle-x-forwarded-headers/18314)
 
 ---
 

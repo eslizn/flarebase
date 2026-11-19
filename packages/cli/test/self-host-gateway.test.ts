@@ -12,7 +12,7 @@ import { connect, type Socket } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 interface GatewayHandle {
   server: Server;
@@ -226,6 +226,7 @@ async function closeServer(server: Server): Promise<void> {
 }
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const gateway of gateways.splice(0).reverse()) {
     await gateway.stop({ drainTimeoutMs: 0 }).catch(() => {});
   }
@@ -817,6 +818,8 @@ describe('self-host gateway HTTP fidelity', () => {
         'X-Forwarded-For': '198.51.100.10, 203.0.113.20',
         'X-Forwarded-Proto': 'https, http',
         'X-Forwarded-Host': 'attacker.invalid, public.example.test:9443',
+        'Fly-Client-IP': '198.51.100.10',
+        'Fly-Forwarded-Proto': 'https',
         'X-FlareBase-Self-Host-Gateway': 'b'.repeat(64),
         Connection: 'close, x-remove-me',
         'X-Remove-Me': 'hop-secret',
@@ -828,6 +831,8 @@ describe('self-host gateway HTTP fidelity', () => {
     expect(receivedHeaders.cookie).toBe('session=synthetic');
     expect(receivedHeaders.origin).toBe('https://public.example.test');
     expect(receivedHeaders.forwarded).toBeUndefined();
+    expect(receivedHeaders['fly-client-ip']).toBeUndefined();
+    expect(receivedHeaders['fly-forwarded-proto']).toBeUndefined();
     expect(receivedHeaders['x-forwarded-for']).toBe('127.0.0.1');
     expect(receivedHeaders['x-forwarded-proto']).toBe('http');
     expect(receivedHeaders['x-forwarded-host']).toBe('public.example.test:9443');
@@ -848,7 +853,7 @@ describe('self-host gateway HTTP fidelity', () => {
     expect(response.trailers['x-upstream-trailer']).toBe('trailer-value');
   });
 
-  it('preserves one complete forwarding context only from an explicitly trusted proxy CIDR', async () => {
+  it('accepts a trusted proxy address and uses Host and socket protocol for omitted headers', async () => {
     let receivedHeaders: IncomingHttpHeaders = {};
     let upstreamRequests = 0;
     const upstreamPort = await listen(createServer((request, response) => {
@@ -878,14 +883,107 @@ describe('self-host gateway HTTP fidelity', () => {
     expect(receivedHeaders['x-forwarded-proto']).toBe('https');
     expect(receivedHeaders['x-forwarded-host']).toBe('public.example.test');
 
-    const incomplete = await httpRoundTrip(gateway.port, '/spoof', {
+    const addressOnly = await httpRoundTrip(gateway.port, '/address-only', {
       headers: {
         Host: 'docker-proxy.internal:8787',
         'X-Forwarded-For': '203.0.113.99',
       },
     });
+    expect(addressOnly.statusCode).toBe(200);
+    expect(receivedHeaders['x-forwarded-for']).toBe('203.0.113.99');
+    expect(receivedHeaders['x-forwarded-host']).toBe('docker-proxy.internal:8787');
+    expect(receivedHeaders['x-forwarded-proto']).toBe('http');
+
+    const incomplete = await httpRoundTrip(gateway.port, '/spoof', {
+      headers: { 'X-Forwarded-Proto': 'https' },
+    });
     expect(incomplete.statusCode).toBe(400);
-    expect(upstreamRequests).toBe(1);
+    const ambiguous = await httpRoundTrip(gateway.port, '/ambiguous', {
+      headers: {
+        'X-Forwarded-For': '203.0.113.99',
+        'X-Forwarded-Proto': 'https, http',
+      },
+    });
+    expect(ambiguous.statusCode).toBe(400);
+    expect(upstreamRequests).toBe(2);
+  });
+
+  it('walks multiple X-Forwarded-For lines from the nearest trusted hop', async () => {
+    const upstreamPort = await listen(createServer((request, response) => {
+      response.end(request.headers['x-forwarded-for']);
+    }));
+    const gateway = await startGateway(upstreamPort, {
+      trustedProxyCidrs: ['127.0.0.1/32', '192.0.2.0/24', '2001:db8:1::/48'],
+    });
+    const request = 'GET /chain HTTP/1.1\r\nHost: public.example.test\r\nConnection: close\r\n'
+      + 'X-Forwarded-For: client-supplied, 203.0.113.99\r\n';
+    const response = await rawRoundTrip(
+      gateway.port,
+      request + 'X-Forwarded-For: 2001:db8:2::10, 2001:db8:1::2, 192.0.2.4\r\n\r\n',
+    );
+    expect(response).toContain(' 200 OK\r\n');
+    expect(response).toContain('2001:db8:2::10');
+
+    const invalid = await rawRoundTrip(
+      gateway.port,
+      request + 'X-Forwarded-For: invalid-nearest-hop, 192.0.2.4\r\n\r\n',
+    );
+    expect(invalid).toContain(' 400 Bad Request\r\n');
+  });
+
+  it('uses Fly Proxy IP and protocol headers in Fly mode with the request Host', async () => {
+    vi.stubEnv('FLY_MACHINE_ID', 'test-machine');
+    const upstreamPort = await listen(createServer((request, response) => {
+      response.end(JSON.stringify(request.headers));
+    }));
+    const gateway = await startGateway(upstreamPort, {
+      host: '0.0.0.0',
+      proxyMode: 'fly',
+    });
+    const headers = {
+      Host: 'test.fly.dev',
+      'Fly-Client-IP': '198.51.100.42',
+      'Fly-Forwarded-Proto': 'https',
+      'X-Forwarded-For': '203.0.113.4, 198.51.100.42, 192.0.2.5',
+      'X-Forwarded-Host': 'client-supplied.invalid',
+      'X-Forwarded-Proto': 'http',
+    };
+    const response = await httpRoundTrip(gateway.port, '/', { headers });
+    expect(response.statusCode).toBe(200);
+    const forwarded = JSON.parse(response.body);
+    expect(forwarded).toMatchObject({
+      'x-forwarded-for': '198.51.100.42',
+      'x-forwarded-proto': 'https',
+      'x-forwarded-host': 'test.fly.dev',
+    });
+    expect(forwarded['fly-client-ip']).toBeUndefined();
+    expect(forwarded['fly-forwarded-proto']).toBeUndefined();
+
+    const malformed = await httpRoundTrip(gateway.port, '/', {
+      headers: { ...headers, 'Fly-Client-IP': '198.51.100.42, 192.0.2.5' },
+    });
+    expect(malformed.statusCode).toBe(400);
+    expect((await httpRoundTrip(gateway.port, '/')).statusCode).toBe(400);
+    expect((await httpRoundTrip(gateway.port, '/__flarebase/health')).statusCode).toBe(200);
+  });
+
+  it('requires an IPv4 HTTP listener on a Fly Machine to enable Fly mode', async () => {
+    vi.stubEnv('FLY_MACHINE_ID', '');
+    await expect(startGateway(8788, { host: '0.0.0.0', proxyMode: 'fly' }))
+      .rejects.toThrow('FLY_MACHINE_ID');
+    vi.stubEnv('FLY_MACHINE_ID', 'test-machine');
+    await expect(startGateway(8788, { host: '::', proxyMode: 'fly' }))
+      .rejects.toThrow('0.0.0.0');
+    await expect(startGateway(8788, { host: '0.0.0.0', protocol: 'https', proxyMode: 'fly' }))
+      .rejects.toThrow('HTTP');
+    await expect(startGateway(8788, {
+      host: '0.0.0.0', proxyMode: 'fly', trustedProxyCidrs: ['127.0.0.1/32'],
+    })).rejects.toThrow('FLAREBASE_TRUSTED_PROXY_CIDRS');
+  });
+
+  it('rejects a trusted proxy CIDR with a missing prefix', async () => {
+    await expect(startGateway(8788, { trustedProxyCidrs: ['127.0.0.1/'] }))
+      .rejects.toThrow('invalid prefix length');
   });
 
   it('fails closed before upstream for missing, duplicated, or invalid Host authority', async () => {
@@ -1492,7 +1590,7 @@ describe('self-host gateway scheduler health admission', () => {
 });
 
 describe('self-host gateway WebSocket and shutdown behavior', () => {
-  it('preserves trusted proxy HTTPS and client identity for WebSocket upgrade only as one complete set', async () => {
+  it('normalizes the trusted proxy chain and HTTPS for a WebSocket upgrade', async () => {
     const captured = deferred<IncomingHttpHeaders>();
     const upstream = createServer();
     upstream.on('upgrade', (request, socket) => {
@@ -1509,7 +1607,7 @@ describe('self-host gateway WebSocket and shutdown behavior', () => {
     });
     const upstreamPort = await listen(upstream);
     const gateway = await startGateway(upstreamPort, {
-      trustedProxyCidrs: ['127.0.0.1/32'],
+      trustedProxyCidrs: ['127.0.0.1/32', '192.0.2.0/24'],
     });
     const response = await rawRoundTrip(
       gateway.port,
@@ -1518,7 +1616,7 @@ describe('self-host gateway WebSocket and shutdown behavior', () => {
       + 'Connection: Upgrade\r\nUpgrade: websocket\r\n'
       + 'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n'
       + 'Cookie: session=synthetic\r\nOrigin: https://public.example.test\r\n'
-      + 'X-Forwarded-For: 198.51.100.42\r\n'
+      + 'X-Forwarded-For: 203.0.113.4, 198.51.100.42, 192.0.2.5\r\n'
       + 'X-Forwarded-Proto: https\r\n'
       + 'X-Forwarded-Host: public.example.test\r\n\r\n',
     );

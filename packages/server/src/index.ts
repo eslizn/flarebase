@@ -221,6 +221,11 @@ async function buildApp() {
       return null;
     }
 
+    const assetRequest = createFrontendAssetRequest(c.req.raw, frontend);
+    if (!assetRequest) {
+      return null;
+    }
+
     if (!c.env.ASSETS) {
       return new Response(
         JSON.stringify({ code: 404, message: assetUnavailableMessage('frontend bundle') }),
@@ -229,11 +234,6 @@ async function buildApp() {
           headers: { 'content-type': 'application/json; charset=UTF-8' },
         },
       );
-    }
-
-    const assetRequest = createFrontendAssetRequest(c.req.raw, frontend);
-    if (!assetRequest) {
-      return null;
     }
 
     const assetResponse = await fetchFrontendAssetResponse(c.env.ASSETS, assetRequest);
@@ -250,17 +250,10 @@ async function buildApp() {
     if (frontendResponse) {
       return frontendResponse;
     }
-    const externalAdminUrl = resolveAdminRedirectTarget(c.req.url, env.ADMIN_ORIGIN);
-    if (externalAdminUrl) {
-      return c.redirect(externalAdminUrl, 302);
-    }
-    if (env.ASSETS) {
-      return c.redirect('/admin', 302);
-    }
     return c.json({
       name: 'FlareBase API',
       docs: '/openapi.json',
-      admin: null,
+      admin: env.ASSETS || env.ADMIN_ORIGIN?.trim() ? '/admin' : null,
     });
   });
 

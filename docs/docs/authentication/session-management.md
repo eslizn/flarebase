@@ -116,8 +116,7 @@ and opaque `Origin: null` requests are deliberately rejected. Prefer serving
 the app and FlareBase from the same origin. An unavoidable cross-site deployment
 must explicitly set `sameSite: 'none'`; FlareBase fails fast rather than issuing
 a Strict/Lax cookie that the browser would silently omit. `SameSite=None`
-requires HTTPS (or `trustSelfHostedProxy: true` with a verified
-`X-Forwarded-Proto: https` request). FlareBase rejects cookie auth over plain
+requires HTTPS, including when a trusted proxy terminates TLS. FlareBase rejects cookie auth over plain
 HTTP when `SameSite=None` is configured instead of returning a successful
 response with a cookie the browser would drop. Third-party-cookie blocking can
 still prevent that topology from working.
@@ -135,10 +134,10 @@ These remain HTTP 403 responses. `incompatible-cookie-config` remains the
 separate error for a trusted cross-site request whose SameSite mode cannot
 carry the cookie.
 
-`Secure` is derived from the request URL. A self-hosted TLS-terminating reverse
-proxy may forward `X-Forwarded-Proto: https` only when
-`trustSelfHostedProxy: true` is configured; FlareBase intentionally ignores that
-client-spoofable header otherwise.
+`Secure` is derived from the request URL or the verified proxy scheme.
+Configure proxy trust for a self-hosted deployment that terminates TLS
+upstream of the gateway.
+[Self-hosted proxy configuration](/docs/getting-started/self-hosting#3-https-reverse-proxy)
 
 The `__Host-` migration is fail closed. Secure deployments do not read or
 migrate predecessor `__Secure-` cookies or the old unprefixed `/api/auth`

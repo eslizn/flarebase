@@ -197,11 +197,10 @@ schedule manifest, or non-recoverable schedule-state filesystem/quarantine
 check fails. Invalid regular schedule-state content is quarantined and rebuilt
 before admission. `LOCAL_PROTOCOL=https`
 terminates TLS at this gateway and requires `HTTPS_CERT_PATH` plus
-`HTTPS_KEY_PATH`. When a reverse proxy terminates TLS, list only its exact peer
-addresses in `FLAREBASE_TRUSTED_PROXY_CIDRS`; untrusted peers cannot supply
-forwarded client, protocol, or host authority. The launcher also injects a
-fresh internal gateway proof into every Worker request, so a client cannot make
-forged forwarding headers authoritative by copying the public header name.
+`HTTPS_KEY_PATH`. When a reverse proxy terminates TLS, configure
+[proxy trust](/docs/getting-started/self-hosting#3-https-reverse-proxy) for
+your ingress. The gateway derives the client, protocol, and host from that
+trust boundary and injects a fresh internal proof into each Worker request.
 
 Custom Dockerfiles remain supported only when the final image still launches
 the generated protected entrypoint. `flarebase docker build` checks the final

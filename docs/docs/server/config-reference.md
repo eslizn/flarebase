@@ -95,7 +95,7 @@ export default defineConfig({
   // ─── Release Mode ──────────────────────────────────────
   release: false,  // Set to true before production deployment
   baseUrl: 'https://api.example.com',
-  trustSelfHostedProxy: true, // Self-hosted only: trust proxy-overwritten X-Forwarded-For
+  trustSelfHostedProxy: true, // Legacy manual runtime: trust proxy-overwritten X-Forwarded-For
 
   // ─── Databases ──────────────────────────────────────────
   databases: {
@@ -288,9 +288,11 @@ Links.
 ## Trusted Proxy Headers
 
 Generated Docker and pack launchers own the production proxy boundary. Set
-`FLAREBASE_TRUSTED_PROXY_CIDRS` to the exact immediate reverse-proxy peers; the
-gateway overwrites forwarding headers for every other peer and injects a fresh
-internal proof before the Worker trusts them.
+`FLAREBASE_TRUSTED_PROXY_CIDRS` to the trusted reverse-proxy hops in CIDR mode,
+or use `FLAREBASE_PROXY_MODE=fly` with Fly Proxy's HTTP service. The gateway
+normalizes the forwarding headers and injects a fresh internal proof before
+the Worker trusts them.
+[Self-hosted proxy configuration](/docs/getting-started/self-hosting#3-https-reverse-proxy)
 
 `trustSelfHostedProxy: true` is the legacy explicit opt-in for local/manual
 development setups that do not have a generated gateway secret. Use it only
@@ -321,8 +323,6 @@ export default defineConfig({
 });
 ```
 
-If you self-host FlareBase behind Nginx or Caddy and want per-client IP behavior, enable `trustSelfHostedProxy: true`. If you expose FlareBase directly to the internet, leave it `false`.
-
 `rateLimiting` is an **abuse-protection configuration**, not a strict global quota system.
 
 | Field | Meaning |
@@ -341,7 +341,7 @@ Notes:
 | Section | Description |
 |---------|-------------|
 | `baseUrl` | Canonical public server origin used for OAuth callbacks and auth/email redirects |
-| `trustSelfHostedProxy` | Trust proxy-overwritten `X-Forwarded-For`; self-hosted runtimes otherwise ignore every forwarded IP header |
+| `trustSelfHostedProxy` | Legacy manual-runtime opt-in to trust proxy-overwritten `X-Forwarded-For` |
 | `release` | Release mode — `true` enables deny-by-default, `false` (default) bypasses access checks |
 | `databases` | DB blocks (app, namespace:\{id\}...) with tables, schemas, and access policies |
 | `auth` | OAuth providers, anonymous auth settings |

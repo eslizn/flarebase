@@ -7,6 +7,7 @@ import {
 import { createServer as createHttpsServer } from 'node:https';
 import { readFileSync, statfsSync } from 'node:fs';
 import { BlockList, isIP } from 'node:net';
+import { env } from 'node:process';
 import { clearTimeout, setTimeout } from 'node:timers';
 import { URL } from 'node:url';
 
@@ -51,17 +52,20 @@ const HOP_BY_HOP_HEADERS = new Set([
   'transfer-encoding',
   'upgrade',
 ]);
-const FORBIDDEN_TRAILER_HEADERS = new Set([
-  ...HOP_BY_HOP_HEADERS,
-  'content-length',
-  'host',
-]);
 const SPOOFABLE_FORWARDING_HEADERS = new Set([
   'forwarded',
   'x-forwarded-for',
   'x-forwarded-host',
   'x-forwarded-proto',
+  'fly-client-ip',
+  'fly-forwarded-proto',
   WORKER_TRUST_HEADER,
+]);
+const FORBIDDEN_TRAILER_HEADERS = new Set([
+  ...HOP_BY_HOP_HEADERS,
+  ...SPOOFABLE_FORWARDING_HEADERS,
+  'content-length',
+  'host',
 ]);
 const HEADER_TOKEN_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
@@ -690,11 +694,10 @@ function createTrustedProxyMatcher(value) {
     const address = separator === -1 ? candidate : candidate.slice(0, separator);
     const family = isIP(address);
     if (family === 0) throw new TypeError(`trustedProxyCidrs[${index}] has an invalid IP address.`);
-    const prefix = separator === -1
-      ? (family === 4 ? 32 : 128)
-      : Number(candidate.slice(separator + 1));
     const maximum = family === 4 ? 32 : 128;
-    if (!Number.isInteger(prefix) || prefix < 0 || prefix > maximum) {
+    const prefixText = separator === -1 ? String(maximum) : candidate.slice(separator + 1);
+    const prefix = Number(prefixText);
+    if (!/^\d+$/.test(prefixText) || prefix > maximum) {
       throw new TypeError(`trustedProxyCidrs[${index}] has an invalid prefix length.`);
     }
     blockList.addSubnet(address, prefix, family === 4 ? 'ipv4' : 'ipv6');
@@ -710,45 +713,69 @@ function createTrustedProxyMatcher(value) {
   };
 }
 
-function trustedForwardingContext(rawHeaders) {
-  const forwardedFor = rawHeaderValues(rawHeaders, 'x-forwarded-for');
-  const forwardedProto = rawHeaderValues(rawHeaders, 'x-forwarded-proto');
-  const forwardedHost = rawHeaderValues(rawHeaders, 'x-forwarded-host');
-  const present = forwardedFor.length + forwardedProto.length + forwardedHost.length;
-  if (present === 0) return { kind: 'absent' };
-  if (forwardedFor.length !== 1 || forwardedProto.length !== 1 || forwardedHost.length !== 1) {
-    return { kind: 'invalid' };
+function forwardedIpAddress(value) {
+  const address = normalizeIpAddress(value);
+  return isIP(address) !== 0 && !address.includes('%') ? address : null;
+}
+
+function clientAddressFromChain(values, trustedProxyMatcher) {
+  const chain = values.join(',').split(',');
+  // Proxies append their observed peer. Values left of the first untrusted
+  // address can have been supplied by that peer and have no authority.
+  for (let index = chain.length - 1; index >= 0; index -= 1) {
+    const address = forwardedIpAddress(chain[index]);
+    if (!address || index === 0 || !trustedProxyMatcher.check(address)) return address;
   }
-  const clientAddress = normalizeIpAddress(forwardedFor[0]);
-  const protocol = forwardedProto[0].trim().toLowerCase();
-  const host = validatedAuthority(forwardedHost[0].trim());
+  return null;
+}
+
+function resolveForwardingContext(rawHeaders, nominations, direct, proxyMode, trustedProxyMatcher) {
+  const fly = proxyMode === 'fly';
+  if (!fly && !trustedProxyMatcher.check(direct.clientAddress)) return direct;
+
+  const forHeader = fly ? 'fly-client-ip' : 'x-forwarded-for';
+  const protoHeader = fly ? 'fly-forwarded-proto' : 'x-forwarded-proto';
+  const forwardedFor = rawHeaderValues(rawHeaders, forHeader);
+  const forwardedProto = rawHeaderValues(rawHeaders, protoHeader);
+  const forwardedHost = fly ? [] : rawHeaderValues(rawHeaders, 'x-forwarded-host');
+  if (!fly && forwardedFor.length + forwardedProto.length + forwardedHost.length === 0) {
+    return direct;
+  }
   if (
-    isIP(clientAddress) === 0
-    || /[\s,]/.test(clientAddress)
-    || (protocol !== 'http' && protocol !== 'https')
-    || !host
-  ) {
-    return { kind: 'invalid' };
-  }
-  return { kind: 'trusted', clientAddress, protocol, host };
+    nominations.has(forHeader)
+    || nominations.has(protoHeader)
+    || (!fly && nominations.has('x-forwarded-host'))
+    || forwardedProto.length > 1
+    || forwardedHost.length > 1
+    || (fly && (forwardedFor.length !== 1 || forwardedProto.length !== 1))
+  ) return null;
+
+  const clientAddress = fly
+    ? forwardedIpAddress(forwardedFor[0])
+    : clientAddressFromChain(forwardedFor, trustedProxyMatcher);
+  const protocol = forwardedProto[0]?.trim().toLowerCase() ?? direct.protocol;
+  const host = forwardedHost.length ? validatedAuthority(forwardedHost[0]) : direct.host;
+  if (!clientAddress || (protocol !== 'http' && protocol !== 'https') || !host) return null;
+  return { clientAddress, protocol, host };
 }
 
 function prepareRequestHeaders(rawHeaders, {
   protocol,
   remoteAddress,
   upgrade,
-  trustedProxy,
+  proxyMode,
+  trustedProxyMatcher,
   workerTrustSecret,
 }) {
   const nominations = connectionNominations(rawHeaders);
   const trailerNames = upgrade ? new Set() : declaredTrailerNames(rawHeaders, nominations);
   const host = validatedInboundHost(rawHeaders);
-  const forwarding = trustedProxy ? trustedForwardingContext(rawHeaders) : { kind: 'absent' };
-  if (forwarding.kind === 'invalid') return null;
-  const clientAddress = forwarding.kind === 'trusted'
-    ? forwarding.clientAddress
-    : validatedRemoteAddress(normalizeIpAddress(remoteAddress));
+  const clientAddress = validatedRemoteAddress(normalizeIpAddress(remoteAddress));
   if (!host || !clientAddress) return null;
+  const forwarding = resolveForwardingContext(
+    rawHeaders, nominations, { clientAddress, protocol, host }, proxyMode, trustedProxyMatcher,
+  );
+  if (!forwarding) return null;
   const output = [];
 
   for (let index = 0; index + 1 < rawHeaders.length; index += 2) {
@@ -765,9 +792,9 @@ function prepareRequestHeaders(rawHeaders, {
   output.push('Host', host);
   if (trailerNames.size > 0) output.push('Trailer', [...trailerNames].join(', '));
   if (upgrade) output.push('Connection', 'Upgrade', 'Upgrade', 'websocket');
-  output.push('X-Forwarded-For', clientAddress);
-  output.push('X-Forwarded-Proto', forwarding.kind === 'trusted' ? forwarding.protocol : protocol);
-  output.push('X-Forwarded-Host', forwarding.kind === 'trusted' ? forwarding.host : host);
+  output.push('X-Forwarded-For', forwarding.clientAddress);
+  output.push('X-Forwarded-Proto', forwarding.protocol);
+  output.push('X-Forwarded-Host', forwarding.host);
   output.push('X-FlareBase-Self-Host-Gateway', workerTrustSecret);
 
   return { rawHeaders: output, trailerNames };
@@ -1119,6 +1146,20 @@ export async function startSelfHostGateway(options = {}) {
   const port = normalizePort(options.port ?? 8787, 'port', true);
   const upstreamPort = normalizePort(options.upstreamPort, 'upstreamPort');
   const protocol = options.protocol ?? 'http';
+  const proxyMode = options.proxyMode ?? 'cidr';
+  const trustedProxyMatcher = createTrustedProxyMatcher(options.trustedProxyCidrs);
+  if (proxyMode !== 'cidr' && proxyMode !== 'fly') {
+    throw new TypeError('FLAREBASE_PROXY_MODE must be cidr or fly.');
+  }
+  if (proxyMode === 'fly') {
+    // An IPv6 listener would be reachable directly by peers on Fly's private network.
+    if (!env.FLY_MACHINE_ID?.trim() || host !== '0.0.0.0' || protocol !== 'http') {
+      throw new TypeError('Fly proxy mode requires FLY_MACHINE_ID and an HTTP listener on 0.0.0.0.');
+    }
+    if (trustedProxyMatcher.cidrs.length > 0) {
+      throw new TypeError('Fly proxy mode requires FLAREBASE_TRUSTED_PROXY_CIDRS to be empty.');
+    }
+  }
   const defaultDrainTimeoutMs = normalizeDrainTimeout(options.drainTimeoutMs);
   const maxConnections = normalizeBoundedInteger(
     options.maxConnections,
@@ -1168,7 +1209,6 @@ export async function startSelfHostGateway(options = {}) {
     DEFAULT_EVENT_COALESCE_WINDOW_MS,
     60_000,
   );
-  const trustedProxyMatcher = createTrustedProxyMatcher(options.trustedProxyCidrs);
   const workerTrustSecret = options.workerTrustSecret;
   const healthProvider = options.healthProvider;
   const admissionGuard = options.admissionGuard;
@@ -1437,7 +1477,8 @@ export async function startSelfHostGateway(options = {}) {
       protocol,
       remoteAddress: clientRequest.socket.remoteAddress,
       upgrade: false,
-      trustedProxy: trustedProxyMatcher.check(clientRequest.socket.remoteAddress),
+      proxyMode,
+      trustedProxyMatcher,
       workerTrustSecret,
     });
     if (!preparedRequestHeaders) {
@@ -1445,7 +1486,7 @@ export async function startSelfHostGateway(options = {}) {
         clientRequest,
         clientResponse,
         400,
-        'Invalid Host authority.\n',
+        'Invalid request authority.\n',
         'invalid_authority',
       );
       return;
@@ -1656,11 +1697,12 @@ export async function startSelfHostGateway(options = {}) {
       protocol,
       remoteAddress: request.socket.remoteAddress,
       upgrade: true,
-      trustedProxy: trustedProxyMatcher.check(request.socket.remoteAddress),
+      proxyMode,
+      trustedProxyMatcher,
       workerTrustSecret,
     });
     if (!preparedHeaders) {
-      rejectRaw(clientSocket, 400, 'Invalid Host authority.\n', 'invalid_authority');
+      rejectRaw(clientSocket, 400, 'Invalid request authority.\n', 'invalid_authority');
       return;
     }
     let peerSocket;

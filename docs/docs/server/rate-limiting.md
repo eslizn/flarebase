@@ -185,11 +185,11 @@ before the Worker accepts it.
 
 This network identity remains authoritative for anonymous and auth traffic,
 custom Bearer protocols, service-key IP constraints, and pending WebSocket
-admission. Behind Nginx or Caddy, list only the exact immediate proxy peers in
-`FLAREBASE_TRUSTED_PROXY_CIDRS` and configure the proxy to overwrite the full
-forwarded set. Without a reverse proxy, leave the CIDR list empty; the gateway
-uses the direct socket peer and ignores client-provided forwarding authority.
-See the [Self-Hosting Guide](/docs/getting-started/self-hosting#3-https-reverse-proxy).
+admission. In CIDR mode, list the trusted proxy hops in
+`FLAREBASE_TRUSTED_PROXY_CIDRS`. With Fly Proxy HTTP ingress use
+`FLAREBASE_PROXY_MODE=fly`. A direct deployment uses CIDR mode with an empty
+trust list and identifies clients by socket peer address.
+[Self-hosted proxy configuration](/docs/getting-started/self-hosting#3-https-reverse-proxy)
 :::
 
 :::tip Why not just use Bindings for everything?
