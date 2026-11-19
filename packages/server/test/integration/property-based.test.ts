@@ -37,26 +37,26 @@ describe('property-based query contract', () => {
   const SEED_COUNT = 50;
 
   beforeAll(async () => {
-    // Create 50 records with diverse data
-    for (let i = 0; i < SEED_COUNT; i++) {
+    const inserts = Array.from({ length: SEED_COUNT }, (_, i) => {
       const views = Math.floor(Math.random() * 100);
-      const { data } = await api('POST', ADMIN_URL, {
+      return {
         title: `${PREFIX}Post-${String(i).padStart(3, '0')}`,
         views,
         isPublished: views >= 50,
-      });
-      if (data?.id) seedIds.push(data.id);
-    }
+      };
+    });
+    const { status, data } = await api('POST', `${DO_URL}/batch`, { inserts });
+    expect(status).toBe(200);
+    seedIds.push(...data.inserted.map(({ id }: { id: string }) => id));
+    expect(seedIds).toHaveLength(SEED_COUNT);
   }, 60_000);
 
   afterAll(async () => {
-    // Batch cleanup
-    for (let i = 0; i < seedIds.length; i += 100) {
-      const chunk = seedIds.slice(i, i + 100);
-      for (const id of chunk) {
-        await api('DELETE', `${ADMIN_URL}/${id}`).catch(() => {});
-      }
-    }
+    if (seedIds.length === 0) return;
+
+    const { status, data } = await api('POST', `${DO_URL}/batch`, { deletes: seedIds });
+    expect(status).toBe(200);
+    expect(data.deleted).toBe(seedIds.length);
   }, 30_000);
 
   // Helper: fetch our seed data only (filter by PREFIX)

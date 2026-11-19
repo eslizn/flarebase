@@ -5,9 +5,17 @@
  * signal, session, and state hooks in the proper order and with
  * the correct context.
  */
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect } from 'vitest';
 
 const BASE = 'http://localhost';
+const sockets = new Set<WebSocket>();
+
+afterEach(() => {
+  for (const ws of sockets) {
+    if (ws.readyState === WebSocket.OPEN) ws.close();
+  }
+  sockets.clear();
+});
 
 async function createSession(email?: string) {
   const e = email ?? `room-hooks-${crypto.randomUUID().slice(0, 8)}@test.com`;
@@ -30,6 +38,7 @@ async function createWS(namespace: string, roomId: string): Promise<WebSocket> {
   const ws = (res as any).webSocket;
   if (!ws) throw new Error(`WebSocket upgrade failed: status=${res.status}`);
   ws.accept();
+  sockets.add(ws);
   return ws;
 }
 
