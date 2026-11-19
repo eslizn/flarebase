@@ -105,7 +105,8 @@ jobs:
       - run: pnpm -r --filter '@flarebase/cli...' --filter @flarebase/dashboard build
       - name: Install Chromium headless shell
         timeout-minutes: 5
-        run: pnpm --dir packages/dashboard exec playwright install --with-deps --only-shell chromium
+        # The ubuntu-24.04 hosted runner already includes Chromium's runtime libraries.
+        run: pnpm --dir packages/dashboard exec playwright install --only-shell chromium
       - name: Test the management dashboard in Chromium
         run: pnpm --dir packages/dashboard run test:e2e --workers=2
       - name: Test the management dashboard against a local Worker
