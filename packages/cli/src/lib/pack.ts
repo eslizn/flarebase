@@ -7,6 +7,7 @@ import {
   type CreateAppBundleOptions,
   type FlareBaseAppManifest,
 } from './app-bundle.js';
+import { setWranglerMain } from './cloudflare-wrangler-resources.js';
 import { loadConfigSafe } from './load-config.js';
 import {
   generateTempWranglerToml,
@@ -19,7 +20,6 @@ import {
 } from './pack-artifact-publication.js';
 
 const FLAREBASE_CONFIG_FILES = ['flarebase.config.ts', 'flarebase.config.js'];
-const PACK_RUNTIME_MAIN = '.flarebase/runtime/server/src/index.ts';
 const PACK_DEFAULT_COMPATIBILITY_DATE = '2025-02-10';
 
 export interface FlareBasePackManifest {
@@ -859,25 +859,26 @@ export function createArchiveFromPortableArtifact(
   });
 }
 
-function ensurePackRuntimeMain(wranglerToml: string): string {
+function ensurePackRuntimeMain(
+  wranglerToml: string,
+  serverEntry: FlareBaseAppManifest['runtime']['serverEntry'],
+): string {
+  wranglerToml = setWranglerMain(wranglerToml, serverEntry);
   const firstSection = /^[ \t]*\[/m.exec(wranglerToml);
   const rootEnd = firstSection?.index ?? wranglerToml.length;
   let root = wranglerToml.slice(0, rootEnd);
   const remainder = wranglerToml.slice(rootEnd);
-  const mainAssignment = /^[ \t]*main[ \t]*=.*$/m;
-  const normalizedMain = `main = "${PACK_RUNTIME_MAIN}"`;
-  if (mainAssignment.test(root)) {
-    root = root.replace(mainAssignment, normalizedMain);
-  } else {
-    root = `${root.replace(/\s*$/, '')}\n${normalizedMain}\n`;
-  }
   if (!/^[ \t]*compatibility_date[ \t]*=/m.test(root)) {
     root = `${root.replace(/\s*$/, '')}\ncompatibility_date = "${PACK_DEFAULT_COMPATIBILITY_DATE}"\n`;
   }
   return `${root}${remainder}`;
 }
 
-function finalizePackWrangler(projectDir: string, outputDir: string): void {
+function finalizePackWrangler(
+  projectDir: string,
+  outputDir: string,
+  serverEntry: FlareBaseAppManifest['runtime']['serverEntry'],
+): void {
   const configFile = FLAREBASE_CONFIG_FILES
     .map((name) => join(projectDir, name))
     .find((path) => existsSync(path));
@@ -899,6 +900,7 @@ function finalizePackWrangler(projectDir: string, outputDir: string): void {
 
   const finalized = ensurePackRuntimeMain(
     readFileSync(generatedPath ?? wranglerPath, 'utf-8'),
+    serverEntry,
   );
   writeFileSync(wranglerPath, finalized, 'utf-8');
   if (generatedPath) rmSync(generatedPath, { force: true });
@@ -2255,7 +2257,7 @@ export function createDirPackArtifact(
     portableDependencies: true,
     dependencyProfile: 'portable',
     stagedGenerationFinalizer(stagingDir, preliminaryManifest) {
-      finalizePackWrangler(projectDir, stagingDir);
+      finalizePackWrangler(projectDir, stagingDir, preliminaryManifest.runtime.serverEntry);
       manifest = buildPackManifest(
         preliminaryManifest.outputDir,
         preliminaryManifest,

@@ -1264,9 +1264,10 @@ export default defineConfig({
       .toContain('self-host startup failed');
   });
 
-  it('includes configured frontend assets in the packed runtime scaffold', { timeout: 90_000 }, async () => {
+  it('packs configured frontend assets with the business Worker entry', { timeout: 90_000 }, async () => {
     const projectDir = createTempProject('frontend');
     mkdirSync(join(projectDir, 'functions'), { recursive: true });
+    mkdirSync(join(projectDir, 'src'), { recursive: true });
     mkdirSync(join(projectDir, 'web', 'dist', 'assets'), { recursive: true });
 
     writeFileSync(
@@ -1294,6 +1295,11 @@ export default defineConfig({
     writeFileSync(join(projectDir, 'functions', 'health.ts'), 'export default async () => new Response("ok");\n');
     writeFileSync(join(projectDir, 'web', 'dist', 'index.html'), '<!doctype html><html><body>frontend</body></html>\n');
     writeFileSync(join(projectDir, 'web', 'dist', 'assets', 'main.12345678.js'), 'console.log("frontend");\n');
+    writeFileSync(join(projectDir, 'wrangler.toml'), 'name = "packed-frontend"\nmain = "src/worker.ts"\n');
+    writeFileSync(join(projectDir, 'src', 'worker.ts'), [
+      'export { default } from "../.flarebase/runtime/server/src/index.js";',
+      'export * from "../.flarebase/runtime/server/src/index.js";',
+    ].join('\n'));
 
     const result = await runPack(projectDir, 'artifact');
 
@@ -1333,6 +1339,9 @@ export default defineConfig({
     expect(existsSync(join(projectDir, 'artifact', '.flarebase', 'runtime', 'server', 'app-assets', 'app', 'index.html'))).toBe(true);
     expect(existsSync(join(projectDir, 'artifact', '.flarebase', 'runtime', 'server', 'app-assets', 'app', 'assets', 'main.12345678.js'))).toBe(true);
     expect(existsSync(join(projectDir, 'artifact', '.flarebase', 'runtime', 'server', 'bundle', 'config', 'flarebase.config.bundle.js'))).toBe(true);
+    const businessWorkerEntry = '.flarebase/runtime/server/bundle/worker/index.js';
+    expect(existsSync(join(projectDir, 'artifact', businessWorkerEntry))).toBe(true);
+    expect(readFileSync(join(projectDir, 'artifact', 'wrangler.toml'), 'utf-8')).toContain(`main = "${businessWorkerEntry}"`);
 
     const manifest = JSON.parse(readFileSync(join(projectDir, 'artifact', 'flarebase-pack.json'), 'utf-8')) as {
       launcher: { defaultOpenPath: string; defaultPort: number; portSearchLimit: number; appDataDirName: string; stateDir: string; runtimeDir: string };

@@ -516,7 +516,9 @@ console.log(JSON.stringify({ beforeCleanup, afterCleanup, entryPath }));
     expect(runtimeArgsEnd).toBeGreaterThan(runtimeArgsStart);
     const runtimeArgs = entrypointSource.slice(runtimeArgsStart, runtimeArgsEnd);
     expect(runtimeArgs).toContain('runtimeBundle.entryPath');
-    expect(runtimeArgs).toContain("'--no-bundle'");
+    expect(runtimeArgs).toContain('wranglerRuntimePath');
+    expect(runtimeArgs).toContain('wranglerTool.cliPath');
+    expect(runtimeArgs).not.toContain('--var');
   });
 
   it('launches through an isolated FlareBase-owned Wrangler proxy runtime', async () => {
@@ -542,7 +544,7 @@ console.log(JSON.stringify({ beforeCleanup, afterCleanup, entryPath }));
     const fixtureFiles = new Map([
       ['package.json', JSON.stringify({
         name: 'wrangler',
-        version: '4.103.0-fixture',
+        version: '3.114.17',
         type: 'module',
         bin: { wrangler: './bin/wrangler.js' },
       })],
@@ -554,12 +556,22 @@ console.log(JSON.stringify({ beforeCleanup, afterCleanup, entryPath }));
       ],
       ['wrangler-dist/InspectorProxyWorker.js', 'export default {};\n'],
       ['wrangler-dist/ProxyWorker.js', originalProxy],
+      ['node_modules/miniflare/package.json', JSON.stringify({
+        name: 'miniflare',
+        version: '3.20250718.3',
+      })],
     ]);
     for (const [relativePath, content] of fixtureFiles) {
       const path = join(packageDir, relativePath);
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, content);
     }
+    const bundledWranglerDir = join(tmpDir, 'node_modules', 'wrangler');
+    mkdirSync(bundledWranglerDir, { recursive: true });
+    writeFileSync(join(bundledWranglerDir, 'package.json'), JSON.stringify({
+      name: 'wrangler',
+      version: '4.114.0',
+    }));
     chmodSync(join(packageDir, 'bin', 'wrangler.js'), 0o755);
     const fixtureDependencyDir = join(dependencyRoot, 'fixture-dependency');
     mkdirSync(fixtureDependencyDir, { recursive: true });
@@ -591,6 +603,7 @@ console.log(JSON.stringify({ beforeCleanup, afterCleanup, entryPath }));
       }): {
         command: string;
         argsPrefix: string[];
+        cliPath: string;
         runtimeDir: string;
       };
     };
@@ -606,6 +619,7 @@ console.log(JSON.stringify({ beforeCleanup, afterCleanup, entryPath }));
     expect(prepared.argsPrefix).toEqual([
       join(prepared.runtimeDir, 'bin', 'wrangler.js'),
     ]);
+    expect(prepared.cliPath).toBe(join(prepared.runtimeDir, 'wrangler-dist', 'cli.js'));
     expect(readFileSync(join(packageDir, 'wrangler-dist', 'ProxyWorker.js'), 'utf8'))
       .toBe(originalProxy);
     expect(readFileSync(join(prepared.runtimeDir, 'wrangler-dist', 'ProxyWorker.js'), 'utf8'))
@@ -628,7 +642,7 @@ console.log(JSON.stringify({ beforeCleanup, afterCleanup, entryPath }));
     expect(entrypointSource).toContain('assets.proxyWorker.path');
     expect(entrypointSource).toContain('prepareSelfHostWranglerTool');
     expect(entrypointSource).toContain('spawn(wranglerTool.command');
-    expect(entrypointSource).toContain('[...wranglerTool.argsPrefix, ...wranglerArgs]');
+    expect(entrypointSource).toContain('spawn(wranglerTool.command, wranglerArgs');
     expect(entrypointSource).not.toContain("spawn('wrangler', wranglerArgs");
   });
 });
@@ -1669,7 +1683,13 @@ describe('Dockerfile detection', () => {
     expect(dockerfile).toContain('> /usr/local/bin/flarebase-entrypoint.sh && chmod +x');
     expect(dockerfile).toContain('/__flarebase/health');
     expect(dockerfile).toContain('USER root');
-    expect(runtimeEntrypoint).toContain("'--ip', '127.0.0.1'");
+    const wranglerRuntime = readFileSync(
+      join(cliPackageDir, 'src', 'templates', 'self-host', 'self-host-wrangler-runtime.mjs'),
+      'utf8',
+    );
+    expect(wranglerRuntime).toContain("ip: '127.0.0.1'");
+    expect(wranglerRuntime).toContain('local: true');
+    expect(wranglerRuntime).toContain('bundle: false');
     expect(runtimeEntrypoint).toContain('x-flarebase-self-host-control');
     expect(runtimeEntrypoint).toContain('FLAREBASE_SELF_HOST_GATEWAY_SECRET');
     expect(runtimeEntrypoint).toContain('FLAREBASE_SELF_HOST_APP_GENERATION');

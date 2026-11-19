@@ -15,6 +15,37 @@ FlareBase is configured through a single `flarebase.config.ts` file at your proj
 `wrangler.toml` still exists, but it is the **Cloudflare runtime base template** for worker-level settings such as the Worker name, compatibility flags, assets, and advanced Wrangler-only options.
 :::
 
+## Business Worker entry
+
+Set top-level `main = "src/worker.ts"` in `wrangler.toml` to handle custom
+routes or export business Durable Objects in the same Worker. Keep the
+FlareBase bindings and migrations, then add the business bindings and
+migrations to the same file.
+
+```typescript
+// src/worker.ts
+import flarebase from '../.flarebase/runtime/server/src/index.js';
+export * from '../.flarebase/runtime/server/src/index.js';
+export { GameSession } from './game-session.js';
+
+export default {
+  ...flarebase,
+  fetch(request, env, ctx) {
+    if (new URL(request.url).pathname === '/api/v1/status') {
+      return Response.json({ online: true });
+    }
+    return flarebase.fetch(request, env, ctx);
+  },
+} satisfies typeof flarebase;
+```
+
+Delegating the other routes lets FlareBase handle authentication, functions,
+assets, and the protected self-host startup routes. App bundling compiles the
+business module and its imports into the staged Worker entry, with the
+generated FlareBase runtime beside it. Docker and packed artifacts use that
+staged entry. Restart `flarebase dev` after editing the business Worker or its
+imports so it rebuilds the staged entry.
+
 ## The Big Picture
 
 Before diving in, here's how the main pieces of `flarebase.config.ts` fit together:

@@ -68,6 +68,23 @@ function readTopLevelTomlString(content: string, key: string): string | undefine
   return readTomlString(topLevelLines.join('\n'), key);
 }
 
+const WRANGLER_MAIN_KEY = `(?:main|"main"|'main')`;
+
+export function readWranglerMain(content: string): string | undefined {
+  return readTopLevelTomlString(content, WRANGLER_MAIN_KEY);
+}
+
+export function setWranglerMain(content: string, main: string): string {
+  const rootEnd = /^[ \t]*\[/m.exec(content)?.index ?? content.length;
+  const root = content.slice(0, rootEnd);
+  const assignment = new RegExp(`^[ \\t]*${WRANGLER_MAIN_KEY}[ \\t]*=.*$`, 'm');
+  const line = `main = ${JSON.stringify(main)}`;
+  const updated = assignment.test(root)
+    ? root.replace(assignment, () => line)
+    : `${root.trimEnd()}\n${line}\n`;
+  return updated + content.slice(rootEnd);
+}
+
 export function parseWranglerResourceConfig(content: string): WranglerResourceConfig {
   const workerName = readTopLevelTomlString(content, 'name') ?? '';
   const accountId = readTopLevelTomlString(content, 'account_id');

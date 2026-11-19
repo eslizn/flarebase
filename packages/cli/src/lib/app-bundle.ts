@@ -15,9 +15,11 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildSync } from 'esbuild';
 import { buildBundleWithEsbuild } from './node-tools.js';
+import { readWranglerMain, setWranglerMain } from './cloudflare-wrangler-resources.js';
 import { loadConfigSafe } from './load-config.js';
 import type { FrontendConfigLike } from './frontend-config.js';
 import {
@@ -52,6 +54,9 @@ const SELF_HOST_SCHEDULE_SUPERVISOR_ASSET = `${SELF_HOST_ASSET_ROOT}/self-host-s
 const SELF_HOST_DOCKER_ENTRYPOINT_ASSET = `${SELF_HOST_ASSET_ROOT}/self-host-docker-entrypoint.mjs` as const;
 const SELF_HOST_WRANGLER_RUNTIME_ASSET = `${SELF_HOST_ASSET_ROOT}/self-host-wrangler-runtime.mjs` as const;
 const SELF_HOST_PROXY_WORKER_ASSET = `${SELF_HOST_ASSET_ROOT}/self-host-proxy-worker.js` as const;
+const DEFAULT_WORKER_ENTRY = '.flarebase/runtime/server/src/index.ts';
+const BUNDLED_WORKER_ENTRY = '.flarebase/runtime/server/bundle/worker/index.js';
+type AppWorkerEntry = typeof DEFAULT_WORKER_ENTRY | typeof BUNDLED_WORKER_ENTRY;
 
 export interface FlareBaseSelfHostAssetManifest<Path extends string = string> {
   path: Path;
@@ -87,7 +92,7 @@ export interface FlareBaseAppManifest {
   };
   runtime: {
     root: '.flarebase/runtime/server';
-    serverEntry: '.flarebase/runtime/server/src/index.ts';
+    serverEntry: AppWorkerEntry;
     assetsDir: '.flarebase/runtime/server/app-assets';
     bundleDir: '.flarebase/runtime/server/bundle';
     registry: '.flarebase/runtime/server/src/_functions-registry.ts';
@@ -379,17 +384,56 @@ function ensureOutputWranglerToml(outputDir: string, projectSlug: string): void 
   writeFileSync(join(outputDir, 'wrangler.toml'), buildDefaultWranglerToml(undefined, projectSlug), 'utf-8');
 }
 
-function copyProjectWranglerToml(projectDir: string, outputDir: string): boolean {
+function bundleProjectWorker(projectDir: string, outputDir: string, main: string): void {
+  const root = realpathSync(projectDir);
+  const source = realpathSync(resolve(root, main));
+  const localPath = relative(root, source);
+  if (isAbsolute(localPath) || localPath === '..' || localPath.startsWith(`..${sep}`)) {
+    throw new Error('The Wrangler main entry must be a path inside the FlareBase project.');
+  }
+
+  // Use the matching location in the source project for esbuild's relative
+  // imports. The generated runtime itself is supplied by the staged bundle.
+  const bundle = buildSync({
+    absWorkingDir: root,
+    entryPoints: [source],
+    outfile: join(root, BUNDLED_WORKER_ENTRY),
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    conditions: ['workerd', 'worker', 'browser'],
+    external: ['cloudflare:*', join(getRuntimeServerSrcDir(root), '*')],
+    write: false,
+    logLevel: 'silent',
+  });
+  if (bundle.outputFiles.length !== 1) {
+    throw new Error('The FlareBase application Worker must bundle to a single JavaScript module.');
+  }
+  const output = join(outputDir, BUNDLED_WORKER_ENTRY);
+  mkdirSync(dirname(output), { recursive: true });
+  writeFileSync(output, bundle.outputFiles[0].contents);
+}
+
+function stageProjectWranglerToml(projectDir: string, outputDir: string): AppWorkerEntry {
   const sourceWranglerPath = join(projectDir, 'wrangler.toml');
   if (!existsSync(sourceWranglerPath)) {
-    return false;
+    ensureOutputWranglerToml(outputDir, deriveProjectSlug(projectDir));
+    return DEFAULT_WORKER_ENTRY;
   }
 
   const sourceWranglerToml = readFileSync(sourceWranglerPath, 'utf-8');
   assertNoProtectedWranglerRuntimeSelectors(sourceWranglerToml);
   const { normalized } = normalizeLegacyFlareBaseAssetsDirectory(sourceWranglerToml);
-  writeFileSync(join(outputDir, 'wrangler.toml'), normalized, 'utf-8');
-  return true;
+  const main = readWranglerMain(normalized);
+  const outputWranglerPath = join(outputDir, 'wrangler.toml');
+  if (!main || resolve(projectDir, main) === resolve(projectDir, DEFAULT_WORKER_ENTRY)) {
+    writeFileSync(outputWranglerPath, normalized, 'utf-8');
+    return DEFAULT_WORKER_ENTRY;
+  }
+
+  bundleProjectWorker(projectDir, outputDir, main);
+  writeFileSync(outputWranglerPath, setWranglerMain(normalized, BUNDLED_WORKER_ENTRY), 'utf-8');
+  return BUNDLED_WORKER_ENTRY;
 }
 
 function bundleConfigModule(projectDir: string, outputDir: string, configFile: string): void {
@@ -541,6 +585,7 @@ function buildAppManifest(
   hasTestConfigModule: boolean,
   schedules: ManagedScheduleManifest,
   selfHost: FlareBaseSelfHostManifest,
+  serverEntry: AppWorkerEntry,
   generation: `sha256:${string}`,
 ): FlareBaseAppManifest {
   return {
@@ -562,7 +607,7 @@ function buildAppManifest(
       : { enabled: false },
     runtime: {
       root: '.flarebase/runtime/server',
-      serverEntry: '.flarebase/runtime/server/src/index.ts',
+      serverEntry,
       assetsDir: '.flarebase/runtime/server/app-assets',
       bundleDir: '.flarebase/runtime/server/bundle',
       registry: '.flarebase/runtime/server/src/_functions-registry.ts',
@@ -754,9 +799,7 @@ function buildAppBundleGeneration(
     testConfigFile,
   );
   const functions = syncAppBundleFunctions(projectDir, outputDir);
-  if (!copyProjectWranglerToml(projectDir, outputDir)) {
-    ensureOutputWranglerToml(outputDir, deriveProjectSlug(projectDir));
-  }
+  const serverEntry = stageProjectWranglerToml(projectDir, outputDir);
 
   const selfHost = replaceSelfHostRuntimeAssets(outputDir);
   options.publicationFaultInjector?.('after-self-host-assets');
@@ -775,6 +818,7 @@ function buildAppBundleGeneration(
     hasBundledTestConfigModule,
     schedules,
     selfHost,
+    serverEntry,
     preliminaryGeneration,
   );
   const manifestPath = join(outputDir, 'flarebase-app.json');
@@ -795,6 +839,7 @@ function buildAppBundleGeneration(
       hasBundledTestConfigModule,
       schedules,
       selfHost,
+      serverEntry,
       generation,
     );
     writeFileAtomic(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);

@@ -10,7 +10,7 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates && \
     rm -rf /var/lib/apt/lists/* && \
     npm install -g npm@12.0.1 && \
-    npm install -g wrangler@4.114.0
+    npm install -g --ignore-scripts wrangler@3.114.17
 
 WORKDIR /app
 
@@ -43,9 +43,8 @@ RUN { \
     echo '  chown flarebase:flarebase "${GENERATED_CONFIG_PATH}"'; \
     echo 'fi'; \
     echo ''; \
-    echo '# A .dev.vars file makes Wrangler ignore the container process environment.'; \
-    echo '# Remove any bundled copy and opt in to process-env bindings so application-'; \
-    echo '# specific variables are not silently dropped by the generic FlareBase image.'; \
+    echo '# Docker supplies Worker variables to the Wrangler v3 API at startup.'; \
+    echo '# Remove any bundled development variables from the application directory.'; \
     echo 'rm -f /app/.dev.vars'; \
     echo 'export CLOUDFLARE_INCLUDE_PROCESS_ENV="${CLOUDFLARE_INCLUDE_PROCESS_ENV:-true}"'; \
     echo '# Docker ingress is self-hosted. Never let an env file relabel client-supplied'; \

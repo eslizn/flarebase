@@ -165,8 +165,76 @@ async function main() {
   cleanupTasks.push(() => rmSync(tempRoot, { recursive: true, force: true }));
 
   const projectDir = join(tempRoot, 'app');
+  const smokeEnvValue = 'FlareBase Docker runtime smoke\n"quoted value" with $dollar';
   mkdirSync(join(projectDir, 'functions'), { recursive: true });
+  mkdirSync(join(projectDir, 'src'), { recursive: true });
   mkdirSync(join(projectDir, 'web', 'dist'), { recursive: true });
+
+  const { buildDefaultWranglerToml } = await import('../dist/lib/runtime-scaffold.js');
+  const wranglerConfig = buildDefaultWranglerToml(undefined, 'flarebase-docker-smoke')
+    .replace(/^main = .*$/m, 'main = "src/worker.ts"')
+    .replace('[durable_objects]\nbindings = [', '[durable_objects]\nbindings = [\n  { name = "SMOKE_ROOM", class_name = "SmokeRoom" },');
+  writeFileSync(join(projectDir, 'wrangler.toml'), `${wranglerConfig}
+[[migrations]]
+tag = "smoke-room-v1"
+new_sqlite_classes = ["SmokeRoom"]
+`);
+  writeFileSync(join(projectDir, 'src', 'worker.ts'), `
+import flarebase from '../.flarebase/runtime/server/src/index.js';
+export * from '../.flarebase/runtime/server/src/index.js';
+export { SmokeRoom } from './smoke-room.js';
+
+export default {
+  ...flarebase,
+  async fetch(request, env, ctx) {
+    const pathname = new URL(request.url).pathname;
+    const room = env.SMOKE_ROOM.get(env.SMOKE_ROOM.idFromName('smoke'));
+    if (pathname === '/api/v1/smoke-room') return room.fetch(request);
+
+    const response = await flarebase.fetch(request, env, ctx);
+    if (pathname === '/__flarebase/internal/self-host/ready' && response.ok) {
+      const recovered = await room.fetch('http://smoke-room/recover', { method: 'POST' });
+      if (!recovered.ok) return recovered;
+    }
+    return response;
+  },
+};
+`);
+  writeFileSync(join(projectDir, 'src', 'smoke-room.ts'), `
+import { DurableObject } from 'cloudflare:workers';
+
+export class SmokeRoom extends DurableObject {
+  async fetch(request) {
+    const storage = this.ctx.storage;
+    if (request.method === 'POST') {
+      if (new URL(request.url).pathname === '/recover') {
+        const deadline = await storage.get('deadline');
+        if (deadline && deadline <= Date.now()) await this.alarm();
+        else if (deadline) await storage.setAlarm(deadline + 1);
+      } else {
+        const deadline = Date.now() + 8_000;
+        await storage.transaction(async transaction => {
+          await transaction.put({ deadline, timedOut: 0 });
+          await transaction.setAlarm(deadline);
+        });
+      }
+    }
+    return Response.json({
+      deadline: await storage.get('deadline'),
+      timedOut: await storage.get('timedOut'),
+    });
+  }
+
+  async alarm() {
+    await this.ctx.storage.transaction(async transaction => {
+      const deadline = await transaction.get('deadline');
+      if (!deadline || deadline > Date.now()) return;
+      await transaction.delete('deadline');
+      await transaction.put('timedOut', (await transaction.get('timedOut')) + 1);
+    });
+  }
+}
+`);
 
   writeFileSync(
     join(projectDir, 'flarebase.config.ts'),
@@ -176,7 +244,10 @@ export default defineConfig({
   release: true,
   databases: {
     shared: {
-      tables: {},
+      provider: 'do',
+      tables: {
+        checks: { schema: { marker: { type: 'string', required: true } } },
+      },
     },
   },
   frontend: {
@@ -195,8 +266,17 @@ export default defineConfig({
   );
   writeFileSync(
     join(projectDir, 'functions', 'hello.ts'),
-    `export async function GET() {
-  return Response.json({ ok: true, source: 'docker-smoke' });
+    `export async function GET({ admin }) {
+  const { items } = await admin.db('shared').table('checks').getList();
+  return Response.json({
+    envMatches: process.env.FLAREBASE_DOCKER_SMOKE === ${JSON.stringify(smokeEnvValue)},
+    markers: items.map(({ marker }) => marker),
+  });
+}
+
+export async function POST({ admin }) {
+  await admin.db('shared').table('checks').insert({ marker: 'saved in Docker' });
+  return Response.json({ ok: true });
 }
 `,
     'utf-8',
@@ -267,6 +347,8 @@ export default defineConfig({
     '--name',
     containerName,
     ...(dockerNetwork ? ['--network', dockerNetwork] : ['-p', `${port}:8787`]),
+    '-e',
+    `FLAREBASE_DOCKER_SMOKE=${smokeEnvValue}`,
     '-v',
     `${persistDir}:/data`,
     tag,
@@ -282,6 +364,13 @@ export default defineConfig({
     '-lc',
     'test -s /etc/ssl/certs/ca-certificates.crt',
   ], { capture: true, timeout: 20_000 });
+  const versions = run('docker', ['exec', containerName, 'node', '-e', [
+    'const { realpathSync } = require("node:fs");',
+    'const { createRequire } = require("node:module");',
+    'const read = createRequire(realpathSync("/usr/local/bin/wrangler"));',
+    'console.log(read("../package.json").version, read("miniflare/package.json").version);',
+  ].join(' ')], { timeout: 20_000 }).trim();
+  ensure(versions === '3.114.17 3.20250718.3', `Unexpected Docker runtime versions: ${versions}`);
 
   const probeHost = dockerNetwork ? containerName : '127.0.0.1';
   const baseUrl = `http://${probeHost}:${port}`;
@@ -318,7 +407,30 @@ export default defineConfig({
     forgedAnonymous.status === 403,
     `Self-hosted runtime trusted a forged CF loopback header (status ${forgedAnonymous.status}).`,
   );
-  log(`Docker smoke passed: ${healthUrl} and ${frontendUrl}`);
+
+  const functionUrl = `${baseUrl}/api/functions/hello`;
+  const initial = await fetch(functionUrl);
+  ensure(initial.ok && (await initial.json()).envMatches, 'Worker did not receive the exact container environment value.');
+  const saved = await fetch(functionUrl, { method: 'POST' });
+  ensure(saved.ok, `Could not write the Docker smoke record: HTTP ${saved.status}.`);
+
+  const roomUrl = `${baseUrl}/api/v1/smoke-room`;
+  const scheduled = await fetch(roomUrl, { method: 'POST' });
+  ensure(scheduled.ok, 'The business Worker could not schedule a room alarm.');
+  const { deadline } = await scheduled.json();
+  ensure(Number.isFinite(deadline), 'The business Worker did not persist the room deadline.');
+
+  log('Restarting Docker container to verify Durable Object storage and recovery...');
+  run('docker', ['stop', '--time', '2', containerName], { timeout: 60_000 });
+  await new Promise((resolvePromise) => setTimeout(resolvePromise, Math.max(0, deadline - Date.now() + 100)));
+  run('docker', ['start', containerName], { timeout: 60_000 });
+  const restored = await waitForHttp(functionUrl, (response) => response.ok);
+  const { envMatches, markers } = await restored.json();
+  ensure(envMatches && markers.includes('saved in Docker'), 'Docker restart did not restore the record and environment.');
+  const recovered = await fetch(roomUrl);
+  ensure(recovered.ok && (await recovered.json()).timedOut === 1, 'The business Worker did not recover the expired room alarm at startup.');
+  ensure(!readDockerLogs(containerName).includes('FlareBase Docker runtime smoke'), 'Container environment values were printed in logs.');
+  log(`Docker smoke passed: health, frontend, business Worker, bindings, DO storage and alarm recovery on Wrangler/Miniflare ${versions}`);
   if (keepImage) {
     log(`Retained verified image for follow-up scanning: ${tag}`);
   }

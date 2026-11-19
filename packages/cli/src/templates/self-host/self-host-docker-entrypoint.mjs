@@ -282,9 +282,8 @@ const gatewayModule = await import(pathToFileURL(join(APP_ROOT, assets.gateway.p
 const supervisorModule = await import(
   pathToFileURL(join(APP_ROOT, assets.scheduleSupervisor.path)).href
 );
-const wranglerRuntimeModule = await import(
-  pathToFileURL(join(APP_ROOT, assets.wranglerRuntime.path)).href
-);
+const wranglerRuntimePath = join(APP_ROOT, assets.wranglerRuntime.path);
+const wranglerRuntimeModule = await import(pathToFileURL(wranglerRuntimePath).href);
 const validatedManifest = await supervisorModule.readSelfHostAppManifest(MANIFEST_PATH);
 if (
   validatedManifest.generation !== manifest.generation
@@ -329,23 +328,16 @@ const runtimeBundle = prebuildSelfHostRuntime({
 });
 process.once('exit', runtimeBundle.cleanup);
 const wranglerArgs = [
-  'dev',
+  wranglerRuntimePath,
+  wranglerTool.cliPath,
   runtimeBundle.entryPath,
-  '--no-bundle',
-  '--config', wranglerConfig,
-  '--port', String(internalPort),
-  '--ip', '127.0.0.1',
-  '--persist-to', persistDir,
-  '--show-interactive-dev-session=false',
-  '--var', 'FLAREBASE_RUNTIME_MODE:self-hosted',
-  '--var', `FLAREBASE_SELF_HOST_CONTROL_SECRET:${controlSecret}`,
-  '--var', `FLAREBASE_SELF_HOST_GATEWAY_SECRET:${gatewaySecret}`,
-  '--var', `FLAREBASE_SELF_HOST_APP_GENERATION:${runtimeAuthority.generation}`,
-  '--var', `FLAREBASE_SELF_HOST_SCHEDULE_DIGEST:${runtimeAuthority.scheduleDigest}`,
+  wranglerConfig,
+  String(internalPort),
+  persistDir,
 ];
-const child = spawn(wranglerTool.command, [...wranglerTool.argsPrefix, ...wranglerArgs], {
+const child = spawn(wranglerTool.command, wranglerArgs, {
   cwd: APP_ROOT,
-  env: process.env,
+  env: { ...process.env, WRANGLER_SEND_METRICS: 'false' },
   stdio: 'inherit',
   detached: process.platform !== 'win32',
 });

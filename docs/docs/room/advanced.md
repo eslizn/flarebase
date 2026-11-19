@@ -248,7 +248,9 @@ For use cases like real-time cursor tracking or typing indicators:
 
 ### Docker / Self-Hosted
 
-Room requires Durable Objects, which are a Cloudflare-specific primitive. In Docker / self-hosted deployments, Room uses an in-memory fallback with the same API but no cross-instance persistence. This is suitable for development and testing but not production multi-instance deployments.
+The default Docker image runs the Room Durable Object in Miniflare 3 using
+local workerd. Mount the `/data` volume to preserve saved room state across
+container restarts. Each self-hosted instance owns its local room data.
 
 ---
 

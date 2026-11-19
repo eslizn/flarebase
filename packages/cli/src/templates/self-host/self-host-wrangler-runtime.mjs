@@ -16,7 +16,9 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { createRequire } from 'node:module';
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const RUNTIME_MARKER = '.flarebase-self-host-runtime.json';
 const MAX_PROXY_ASSET_BYTES = 2 * 1024 * 1024;
@@ -149,11 +151,11 @@ export function prepareSelfHostWranglerTool({
   if (!proxyWorkerPath) throw new Error('Self-host proxyWorkerPath is required.');
   assertRegularFile(proxyWorkerPath, 'FlareBase self-host proxy asset', MAX_PROXY_ASSET_BYTES);
 
-  const packageJsonPath = findWranglerPackageFromBase(baseDir)
-    ?? findWranglerPackageFromCommand(wranglerCommand);
+  const packageJsonPath = findWranglerPackageFromCommand(wranglerCommand)
+    ?? findWranglerPackageFromBase(baseDir);
   if (!packageJsonPath) {
     throw new Error(
-      'Could not locate Wrangler for FlareBase self-hosting. Install Wrangler 4.x and retry.',
+      'Could not locate Wrangler for FlareBase Docker. Install Wrangler 3 with Miniflare 3.',
     );
   }
 
@@ -161,8 +163,13 @@ export function prepareSelfHostWranglerTool({
   const dependencyRoot = resolveWranglerDependencyRoot(sourcePackageDir);
   const packageJson = JSON.parse(readFileSync(join(sourcePackageDir, 'package.json'), 'utf8'));
   const version = packageJson.version ?? 'unknown';
-  if (!/^4\./.test(version)) {
-    throw new Error(`FlareBase self-host proxy supports Wrangler 4.x; found ${version}.`);
+  if (!/^3\./.test(version)) {
+    throw new Error(`FlareBase Docker requires Wrangler 3 with Miniflare 3; found Wrangler ${version}.`);
+  }
+  const requireWranglerDependency = createRequire(join(sourcePackageDir, 'package.json'));
+  const miniflareVersion = requireWranglerDependency('miniflare/package.json').version;
+  if (!/^3\./.test(miniflareVersion)) {
+    throw new Error(`FlareBase Docker requires Miniflare 3; found ${miniflareVersion}.`);
   }
 
   const relativeBin = wranglerBinRelativePath(packageJson);
@@ -187,6 +194,7 @@ export function prepareSelfHostWranglerTool({
   const proxyAssetHash = sha256File(proxyWorkerPath);
   const fingerprint = createHash('sha256')
     .update(version)
+    .update(miniflareVersion)
     .update(sha256File(sourceBin))
     .update(sha256File(sourceCli))
     .update(sha256File(sourceInspectorProxy))
@@ -244,6 +252,43 @@ export function prepareSelfHostWranglerTool({
   return {
     command: process.execPath,
     argsPrefix: [join(runtimeDir, relativeBin)],
+    cliPath: join(runtimeDir, 'wrangler-dist', 'cli.js'),
     runtimeDir,
   };
+}
+
+async function runDockerWorker() {
+  const [cliPath, entryPath, config, port, persistTo] = process.argv.slice(2);
+  const require = createRequire(import.meta.url);
+  const { unstable_dev } = require(cliPath);
+  const vars = Object.fromEntries(Object.entries(process.env).filter(([key]) => (
+    process.env.CLOUDFLARE_INCLUDE_PROCESS_ENV === 'true'
+    || key === 'FLAREBASE_RUNTIME_MODE'
+    || key.startsWith('FLAREBASE_SELF_HOST_')
+  )));
+
+  // Keep binding values out of the command line and Wrangler's binding logs.
+  const worker = await unstable_dev(entryPath, {
+    config,
+    ip: '127.0.0.1',
+    port: Number(port),
+    persistTo,
+    local: true,
+    bundle: false,
+    logLevel: 'warn',
+    vars,
+    experimental: { disableDevRegistry: true, disableExperimentalWarning: true },
+  });
+  const stop = () => {
+    void worker.stop().catch(() => {
+      process.exitCode = 1;
+    });
+  };
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
+  await worker.waitUntilExit();
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  await runDockerWorker();
 }

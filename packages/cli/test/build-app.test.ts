@@ -245,6 +245,42 @@ beforeEach(async () => {
 });
 
 describe('build-app command', () => {
+  it('bundles a business Worker and keeps its generated FlareBase runtime import local', () => {
+    const projectDir = createTempProject('business-worker');
+    mkdirSync(join(projectDir, 'src'), { recursive: true });
+    writeFileSync(join(projectDir, 'flarebase.config.ts'), 'export default {};\n');
+    writeFileSync(join(projectDir, 'wrangler.toml'), [
+      'name = "business-worker"',
+      `"main" = 'src/worker.ts'`,
+      '[durable_objects]',
+      'bindings = [{ name = "ROOM", class_name = "GameSession" }]',
+      '',
+    ].join('\n'));
+    writeFileSync(join(projectDir, 'src', 'worker.ts'), [
+      'import flarebase from "../.flarebase/runtime/server/src/index.js";',
+      'export * from "../.flarebase/runtime/server/src/index.js";',
+      'export { GameSession } from "./session.js";',
+      'export default flarebase;',
+    ].join('\n'));
+    writeFileSync(join(projectDir, 'src', 'session.ts'), [
+      'import { DurableObject } from "cloudflare:workers";',
+      'export class GameSession extends DurableObject {}',
+    ].join('\n'));
+
+    const result = createAppBundle(projectDir, { outputDir: 'app' });
+    const { serverEntry } = result.manifest.runtime;
+    expect(serverEntry).toBe('.flarebase/runtime/server/bundle/worker/index.js');
+    expect(readFileSync(join(result.outputDir, 'wrangler.toml'), 'utf-8')).toContain(
+      `main = "${serverEntry}"\n[durable_objects]\nbindings = [{ name = "ROOM", class_name = "GameSession" }]`,
+    );
+    const worker = readFileSync(join(result.outputDir, serverEntry), 'utf-8');
+    expect(worker).toContain('from "../../src/index.js"');
+    expect(worker).toContain('from "cloudflare:workers"');
+    expect(worker).toContain('GameSession');
+    const runtimePath = resolve(dirname(join(result.outputDir, serverEntry)), '../../src/index.ts');
+    expect(existsSync(runtimePath)).toBe(true);
+  });
+
   it('rejects protected compile selectors while copying the source Wrangler config', () => {
     const projectDir = createTempProject('protected-wrangler-selector');
     writeFileSync(

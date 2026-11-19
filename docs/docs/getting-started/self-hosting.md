@@ -10,7 +10,7 @@ production self-host launchers.
 
 ## Why Self-Hosting is Still Fast
 
-FlareBase runs on [workerd](https://github.com/cloudflare/workerd), an open-source JavaScript runtime built on the V8 engine. The **exact same code** that runs on the cloud edge also runs in Docker/Node.js.
+FlareBase runs on [workerd](https://github.com/cloudflare/workerd), an open-source JavaScript runtime built on the V8 engine. The default Docker image pins Wrangler 3.114.17, which embeds Miniflare 3.20250718.3 and workerd. Node.js runs the container launcher and public gateway. Miniflare runs the Worker and its local Durable Objects.
 
 |                    | Traditional BaaS         | FlareBase (Self-Hosted)           |
 | ------------------ | ------------------------ | -------------------------------- |
@@ -46,6 +46,9 @@ npm run flarebase -- docker build
 npm run flarebase -- docker run -d
 
 ```
+
+For a project with an existing Dockerfile, update its Wrangler install to
+`npm install -g --ignore-scripts wrangler@3.114.17` before rebuilding.
 
 On first run, `npm run flarebase -- docker run` automatically creates `.env.release` with secure random `JWT_USER_SECRET` and `JWT_ADMIN_SECRET` values. See the [Environment Variables](#environment-variables) section below for details.
 
@@ -92,10 +95,9 @@ docker run --env-file .env.release -p 127.0.0.1:8787:8787 -v flarebase-data:/dat
 ```
 
 That `SERVICE_KEY` is the same credential consumed by all Admin SDKs.
-The container forwards the complete process environment to Wrangler, so custom
-application variables in the same env file are available to functions and
-runtime config as well. The entrypoint removes any bundled `.dev.vars` file;
-otherwise Wrangler would ignore the container process environment.
+The container passes environment variables to the Wrangler v3 API as Worker
+bindings. Custom application variables are available to functions and runtime
+config. The entrypoint removes any bundled `.dev.vars` file.
 
 :::tip
 For local Docker development, use `.env.development` instead:
