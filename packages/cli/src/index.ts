@@ -9,16 +9,12 @@ import { deployCommand } from './commands/deploy.js';
 import { destroyCommand } from './commands/destroy.js';
 import { secretCommand } from './commands/secret.js';
 import { keysCommand } from './commands/keys.js';
-import { backupCommand } from './commands/backup.js';
-import { exportCommand } from './commands/export.js';
 import { typegenCommand } from './commands/typegen.js';
 import { logsCommand } from './commands/logs.js';
 import { migrationCommand } from './commands/migration.js';
-import { migrateCommand } from './commands/migrate.js';
 import { upgradeCommand } from './commands/upgrade.js';
 import { seedCommand } from './commands/seed.js';
 import { adminCommand } from './commands/admin.js';
-import { neonCommand } from './commands/neon.js';
 import { dockerCommand } from './commands/docker.js';
 import { packCommand } from './commands/pack.js';
 import { pluginsCommand } from './commands/plugins.js';
@@ -138,12 +134,8 @@ program.addCommand(upgradeCommand);
 
 // ─── Database ───
 program.addCommand(migrationCommand);
-program.addCommand(migrateCommand);
 program.addCommand(seedCommand);
-program.addCommand(backupCommand);
-program.addCommand(exportCommand);
 program.addCommand(typegenCommand);
-program.addCommand(neonCommand);
 
 // ─── Security ───
 program.addCommand(secretCommand);
@@ -163,14 +155,14 @@ program.addCommand(telemetryCommand);
 program.addHelpText('after', `
 Commands by category:
   Core:         init, build-app, dev (dv), deploy (dp), destroy, logs (l), upgrade (up)
-  Database:     migration (mg), migrate, seed, backup (bk), export, typegen (tg), neon
+  Database:     migration (mg), seed, typegen (tg)
   Security:     secret, keys, admin
   Plugins:      plugins, create-plugin, docker, pack, webhook-test
   Utilities:    describe, telemetry
 
 Environment variables:
   NO_COLOR=1              Disable colored output
-  FLAREBASE_SERVICE_KEY    Service Key for backup/export/admin commands
+  FLAREBASE_SERVICE_KEY    Service Key for seed and admin commands
   FLAREBASE_URL            Default server URL for remote commands
 `);
 

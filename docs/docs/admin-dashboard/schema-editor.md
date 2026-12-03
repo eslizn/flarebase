@@ -4,7 +4,7 @@ sidebar_position: 1
 
 # Schema Editor
 
-A visual schema editor built into the Admin Dashboard for modifying `flarebase.config.ts` during development.
+The local Schema Editor modifies application tables under `database.tables` in `flarebase.config.ts`. Plugin tables appear in the catalog, but their definitions are read-only here; edit them in the plugin source.
 
 :::warning Dev Mode Only
 The schema editor is available only when running `npm run flarebase -- dev`. It is not available in production deployments. Production schema changes must be made directly in `flarebase.config.ts` and redeployed.
@@ -29,7 +29,7 @@ Dashboard UI ── POST /schema/tables ──> CLI Sidecar (:8788)
 | Component | Location | Role |
 |-----------|----------|------|
 | **Config Editor** | `packages/cli/src/lib/config-editor.ts` | Uses `ts-morph` to modify `flarebase.config.ts` via AST manipulation. Preserves comments, formatting, and function code (rules, hooks). |
-| **Sidecar Server** | `packages/cli/src/lib/dev-sidecar.ts` | HTTP server with REST endpoints, Admin JWT verification, and CORS support. |
+| **Sidecar Server** | `packages/cli/src/lib/dev-sidecar.ts` | Loopback-only HTTP server. Requires a valid Admin JWT and an active Worker session. |
 | **Dev Info Endpoint** | `GET /admin/api/data/dev-info` | Returns `{ devMode, sidecarPort }` so the dashboard can auto-discover the sidecar. |
 
 ## Enabling the Schema Editor
@@ -37,7 +37,7 @@ Dashboard UI ── POST /schema/tables ──> CLI Sidecar (:8788)
 The sidecar starts automatically when all of these conditions are met:
 
 1. You are running `npm run flarebase -- dev`
-2. `JWT_ADMIN_SECRET` is set in `.env.development`
+2. The local admin signing secret is available (normal dev initialization generates it)
 3. The sidecar port (default: `8788`, which is the main dev server port + 1) is available
 
 The CLI passes `FLAREBASE_DEV_SIDECAR_PORT` via `wrangler --var` and injects a
@@ -50,30 +50,20 @@ those user-controlled forms are rejected.
 
 The schema editor provides a visual interface for all schema operations:
 
-### Database Blocks
-
-- **Create a new database block** -- Open `Database -> Tables`, then use `+ DB` to add a new block directly to `flarebase.config.ts`.
-- **Choose topology** -- Create either a `Single DB` block for app-wide data or a `Per-tenant DB` block for isolated instances.
-- **Choose provider** -- Single DB blocks can start on D1, Durable Objects, or Postgres. Per-tenant DB blocks currently use Durable Objects.
-- **Write admin discovery hints** -- Per-tenant DB creation can also write target labels, placeholder text, and helper copy so the dashboard knows how to pick an instance ID later.
-
-### Postgres and Neon Setup
-
-- **Recommended env key first** -- PostgreSQL-backed blocks always store a connection-string env key in config. The dashboard shows the recommended key up front and lets you override it only when needed.
-- **Optional Neon shortcuts** -- When creating a PostgreSQL block in dev mode, the dashboard can either connect an existing Neon project or create a new Neon project for you. Both flows still end in the same runtime model: `provider: 'postgres'` plus a connection-string env key in `flarebase.config.ts`.
-- **Manual connection strings still work** -- If you already have a Postgres or Neon connection string, you can ignore the Neon helper section, keep the recommended env key, and finish the block creation directly.
-
 ### Tables
 
-- **Add a new table** -- Creates a new table entry under the selected database block
+- **Add a new table** -- Adds a table definition to the project configuration
 - **Edit a table** -- Modify table settings (FTS fields, index configuration)
-- **Remove a table** -- Removes the table definition from config
+- **Remove a table** -- Removes the table definition, not its stored data
+- **Rename a table** -- Moves the local D1 table, its configured indexes, FTS data, and migration metadata. Rename of a table referenced by a configured foreign key requires a coordinated schema migration.
+
+The Worker only accepts a short-lived signed rename command from the local sidecar. If writing the config fails after renaming the backing table, the sidecar requests a physical rollback. It does not expose arbitrary SQL.
 
 ### Fields
 
 - **Add a field** -- Add a new column with type, default, constraints (required, unique, min, max, pattern)
 - **Edit a field** -- Change field properties
-- **Remove a field** -- Remove a column definition
+- **Remove a field** -- Remove the field definition (this does not drop the physical column)
 
 ### Indexes
 
@@ -84,32 +74,6 @@ The schema editor provides a visual interface for all schema operations:
 
 - **Enable FTS** -- Specify which fields to include in FTS5 search
 - **Disable FTS** -- Remove FTS configuration from a table
-
-### Provider Upgrades
-
-- **Upgrade a single-instance D1 block to Postgres** -- From a table detail page, use `Upgrade to Postgres` to migrate the entire database block, not just the current table.
-- **Reuse the same Neon helper choices** -- The upgrade modal uses the same two Neon paths as database creation: connect an existing Neon project or create a new Neon project.
-- **Block-wide migration** -- FlareBase exports every table in the block, restarts the dev worker on Postgres, then restores the full block after the provider change.
-
-## Typical Dev Flows
-
-### Create a new database block
-
-1. Open `Database -> Tables`.
-2. Click `+ DB`.
-3. Choose the block name, topology, and provider.
-4. If you picked Postgres, either:
-   - Keep the recommended env key and click `Create Database`, or
-   - Use the optional Neon helper to connect an existing project or create a new one.
-5. After the block is written to `flarebase.config.ts`, create the first table with `+ Table`.
-
-### Upgrade a D1 block to Postgres
-
-1. Open any table inside the target block.
-2. Click `Upgrade to Postgres`.
-3. Review the generated env key.
-4. Choose whether to connect an existing Neon project or create a new one.
-5. Wait for the block-wide export, worker restart, and restore to complete.
 
 ## How Changes Are Applied
 

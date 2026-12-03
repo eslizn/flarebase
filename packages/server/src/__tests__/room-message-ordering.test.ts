@@ -13,8 +13,8 @@ vi.mock('cloudflare:workers', () => ({
 // state" despite correct client-side ordering.
 describe('room websocket message ordering', () => {
   async function makeRoom() {
-    const { RoomRuntimeBaseDO } = await import('../durable-objects/room-runtime-base.js');
-    return Object.create(RoomRuntimeBaseDO.prototype) as {
+    const { RoomRuntimeBase } = await import('../durable-objects/room-runtime-base.js');
+    return Object.create(RoomRuntimeBase.prototype) as {
       webSocketMessage: (ws: unknown, message: string) => Promise<void>;
       processWebSocketMessage: (ws: unknown, message: string) => Promise<void>;
     };

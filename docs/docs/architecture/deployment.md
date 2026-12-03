@@ -14,7 +14,7 @@ FlareBase runs on `workerd`, Cloudflare's open-source Workers runtime. Because `
 
 | Mode                 | Command                   | Runtime               | Best For                           |
 | -------------------- | ------------------------- | --------------------- | ---------------------------------- |
-| **Cloudflare Edge**  | `npm run flarebase -- deploy`     | Cloudflare Workers    | Production, global ~0ms cold start |
+| **Cloudflare Edge**  | `npm run flarebase -- deploy`     | Cloudflare Workers    | Cloudflare-managed production |
 | **Docker**           | `npm run flarebase -- docker run` | workerd in container  | Self-hosted, full data control     |
 | **Local development** | `npm run flarebase -- dev`      | workerd via Miniflare | Hot reload and local iteration     |
 
@@ -28,26 +28,26 @@ FlareBase configuration is defined in `flarebase.config.ts` and injected at **bu
 npm run flarebase -- deploy
   │
   ├─ 1. Read flarebase.config.ts
-  ├─ 2. Serialize config to JSON
-  ├─ 3. Inline JSON into Worker code (esbuild)
+  ├─ 2. Validate the primary database catalog
+  ├─ 3. Bundle project configuration and functions (esbuild)
   ├─ 4. Deploy bundled Worker
-  └─ 5. Each DO runs Lazy Schema Init on first request
+  └─ 5. The Worker initializes configured tables in the primary DB on demand
 ```
 
 This means config changes require a redeployment — there is no runtime config fetch. This is intentional: config defines your schema and security rules, so changing it is equivalent to a schema migration and should go through a deploy cycle.
 
 ```typescript
 // flarebase.config.ts — evaluated at build time
+import { defineConfig } from 'flarebase';
+
 export default defineConfig({
-  databases: {
-    app: {
-      tables: {
-        posts: {
-          schema: { title: 'string', body: 'text' },
-          access: {
-            read: () => true,
-            insert: (auth) => auth !== null,
-          },
+  database: {
+    tables: {
+      posts: {
+        schema: { title: { type: 'string' }, body: { type: 'text' } },
+        access: {
+          read: () => true,
+          insert: (auth) => auth !== null,
         },
       },
     },
@@ -59,22 +59,21 @@ Build-time environment variables and conditional logic are supported:
 
 ```typescript
 export default defineConfig({
-  databases: {
-    app: {
-      tables: {
-        posts: {
-          access:
-            process.env.NODE_ENV === 'development'
-              ? { read: () => true, insert: () => true }
-              : { read: () => true, insert: (auth) => auth !== null },
-        },
+  database: {
+    tables: {
+      posts: {
+        access:
+          process.env.NODE_ENV === 'development'
+            ? { read: () => true, insert: () => true }
+            : { read: () => true, insert: (auth) => auth !== null },
       },
     },
   },
 });
 ```
 
-Runtime dynamic logic (function references, async operations) cannot be serialized and is not supported.
+Access rules execute in the Worker. Deployment metadata such as the table
+catalog and managed schedules is determined when the application is bundled.
 
 ## DO Deterministic Hashing
 
@@ -95,15 +94,14 @@ This means:
 
 | Binding Name | Class        | Role                                                          |
 | ------------ | ------------ | ------------------------------------------------------------- |
-| `DATABASE`   | `DatabaseDO` | Business data (static, per-user, per-workspace, etc.)         |
-| `AUTH`       | `AuthDO`     | Key-sharded, atomically consumed OAuth state and link continuations; legacy backup routes remain compatibility no-ops |
+| `AUTH`       | `AuthDO`     | Key-sharded, atomically consumed OAuth state and link continuations |
 | `DATABASE_LIVE` | `DatabaseLiveDO` | DB subscription streaming and server broadcast                |
 | `ROOMS`      | `RoomsDO`    | Room state, presence, broadcast channels                      |
 | `LOGS`       | `LogsDO`     | Analytics log aggregation (Docker/self-hosted)                |
 
 ## Cloudflare Edge Deployment
 
-The production deployment mode. Worker code runs at 300+ edge locations worldwide.
+The production deployment mode runs on Cloudflare Workers.
 
 ```bash
 npm run flarebase -- deploy
@@ -112,11 +110,15 @@ npm run flarebase -- deploy
 The deploy process:
 
 1. Build the app bundle and its immutable managed-schedule manifest from filesystem functions, plugin functions, `cloudflare.extraCrons`, and system schedules
-2. Provision internal D1 bindings (`AUTH_DB`, `CONTROL_DB`) plus any user-defined native resources (`config.kv`, `config.d1`, `config.vectorize`) via Wrangler CLI
-3. For DB blocks or auth configured with `provider: 'postgres'`, provision or reuse the matching Hyperdrive bindings automatically (legacy `provider: 'neon'` configs are still accepted during transition)
-4. If `captcha: true`, acquire an expiring remote `CONTROL_DB` lease, re-read authoritative Worker state, keep the live Turnstile site-key/secret tuple, stage `old∪new` hostnames with pre/post live-version checks, publish the version-bound Worker secret and exact runtime policy, renew the lease after Wrangler and immediately before the final PUT, verify the reported version alone serves 100% of traffic, finalize exact widget hostnames, and release the lease
-5. Generate temporary `wrangler.toml` with all bindings and the expression-deduplicated cron list from `flarebase-app.json`
-6. Run `wrangler deploy`
+2. Provision or verify ownership of the primary `DB` binding and the configured managed KV, R2, and Vectorize resources. Explicit external resources are bound, not adopted for cleanup.
+3. For managed Turnstile, hold a deployment lease in primary D1 while publishing the Worker and finalizing the allowed hostnames.
+4. Generate a temporary `wrangler.toml` with the resource bindings and the canonical, deduplicated cron expressions from `flarebase-app.json`.
+5. Run `wrangler deploy` and record the deployed resource identities.
+
+The CLI decides which resources it owns, records pending operations before
+creation, and checks that the recorded identities still match before reuse or
+deletion. The Node-only `DeployPort` adapter handles Wrangler and Cloudflare
+management calls. It is not part of the Worker or browser preset.
 
 Notes on config ownership:
 
@@ -124,6 +126,7 @@ Notes on config ownership:
 - `wrangler.toml` is treated as the base Cloudflare runtime template for Worker-level settings such as the Worker name, compatibility flags, assets, and advanced Wrangler-only fields.
 - `wrangler.toml` `[triggers]` is generated deploy input, not a manually merged schedule registry.
 - `cloudflare.extraCrons` adds extra wake-ups for the Worker's `scheduled()` handler; it does not automatically route execution into a specific App Function.
+- Worker cron events and the authenticated self-host launcher use the same delivery ledger in primary D1. A cron event runs only the targets configured for that expression, even if another expression matches the same minute. Redelivery skips a previously successful attempt; ambiguous timeouts are not automatically rerun.
 - Docker and directory/portable pack manifests carry the same schedule manifest digest as the app bundle, so self-hosted runtimes do not rescan project source.
 - Generated Docker and pack launchers verify the manifest plus SHA-256/byte contracts for the gateway, schedule supervisor, and Docker entrypoint before launch. They bind Wrangler to loopback HTTP, prove ownership through a fresh authenticated control secret, validate schedule state, run the first supervisor pass, and only then open the external gateway. Invalid regular schedule-state content is moved to one fixed `.corrupt` sibling and rebuilt through the manifest plus durable delivery authority; path, permission, or quarantine failures stay fatal. The gateway is the sole public listener and blocks every internal/scheduled control path for HTTP and WebSocket requests.
 - Self-host launchers log each initial schedule outcome once. Later successful passes stay quiet; failed or ambiguous attempts remain error-level records with their target and boundary identity, and the first later success for that target emits one recovery record.
@@ -131,11 +134,10 @@ Notes on config ownership:
 
 Infrastructure services:
 
-- **D1**: Cloudflare's distributed SQLite (AUTH_DB — all auth data, CONTROL_DB — internal operational metadata)
-- **Hyperdrive**: Auto-managed PostgreSQL connectivity for `provider: 'postgres'` blocks and auth (legacy `provider: 'neon'` configs still map here)
-- **KV**: Cloudflare KV (ephemeral caches, WebSocket pending, push tokens, and a best-effort legacy OAuth migration mirror)
-- **R2**: Cloudflare R2 (file storage, $0 egress)
-- **DO Storage**: Managed by Cloudflare (database/room state plus key-sharded, atomically consumed OAuth callback authority)
+- **D1**: Cloudflare's distributed SQLite (primary DB for auth, business tables, and retained operational data)
+- **KV**: Cloudflare KV (ephemeral caches, pending WebSocket slots, and push delivery logs)
+- **R2**: Cloudflare R2 file storage
+- **DO Storage**: Room state, realtime and analytics services, and short-lived OAuth coordination. Business tables do not live in Durable Objects.
 
 ### Post-Deploy Verification
 
@@ -144,43 +146,29 @@ Treat deployment success and application readiness as separate checks.
 After `flarebase deploy`, verify both:
 
 - A public route such as `GET /api/functions/ping`
-- A service-key-backed admin path that touches managed resources, such as `admin.sql('app', 'SELECT 1')` or `admin.auth.listUsers()`
+- A service-key-backed admin path that touches managed resources, such as `admin.auth.listUsers()`
 
 This catches broken D1/KV/resource wiring that a public-only smoke test can miss.
 
 Deploy also writes `.flarebase/cloudflare-deploy-manifest.json`. That manifest is the project-scoped source of truth for managed Cloudflare resources and is used later by cleanup and destroy flows.
 
-The manifest is a fail-closed trust boundary: only a bounded regular file with
-valid account, Worker, resource ID, ownership, and source fields is accepted.
-A v1 manifest preserves identity compatibility but grants no resource deletion
-authority unless an operator explicitly acknowledges untracked recovery.
-Destroy uses only a name-bound `workers.dev` origin recorded by deployment for
-automatic Storage cleanup; custom URLs need a separate explicit override.
+Destroy requires a valid Lean Core manifest and verifies the recorded account,
+Worker immutable ID, and each managed resource's identity before deleting
+anything. It does not remove external bindings or adopt resources by name.
+The CLI only purges objects from a verified non-empty R2 bucket if you
+explicitly pass `--purge-storage`.
 
-Account-global auto-provisioned resources are isolated by Worker. KV namespace,
-D1 database, default R2 bucket, Vectorize index, and Hyperdrive config names
-include a deterministic, length-bounded Worker identity; newly provisioned
-resources for two Workers in the same Cloudflare account do not collide merely
-because their config bindings or database names match. Older FlareBase releases
-used account-global or truncation-only legacy names. Deploy
-reuses a legacy resource only when the previous local deploy manifest belongs
-to the current Cloudflare account and proves the same binding (and, when
-recorded, the same resource ID). Without that
-proof, a new project creates its own Worker-scoped resource instead of adopting
-another project's legacy resource.
+Automatically named D1 databases, managed KV namespaces, and managed Vectorize
+indexes use Worker-scoped names. A name is not proof of ownership. Keep the
+completed manifest and any pending ownership records together with the project
+when retrying a failed deployment. An older deployment is not adopted by 1.0.
 
 Provisioning is fail-closed. FlareBase must successfully list and validate the
 current resource inventory, create or resolve every requested binding, and
 parse every returned resource ID before Wrangler can publish the Worker. An
-authentication error, timeout, malformed Wrangler response, missing PostgreSQL
-connection string, unsupported plan, or failed resource create aborts the
-deployment rather than publishing a Worker with partial bindings. Preserve
-`.flarebase/cloudflare-deploy-manifest.json` when migrating an older deployment
-that must keep using its legacy resources.
-
-### Worker Bundle Size
-
-The FlareBase server bundles to approximately **434 KB** (88 KB gzipped), well within Cloudflare's 10 MB limit for paid plans (~1% utilization).
+authentication error, timeout, malformed Wrangler response, unsupported plan,
+or failed resource creation aborts deployment rather than publishing a Worker
+with partial bindings.
 
 ## Docker Deployment
 
@@ -216,15 +204,13 @@ All state persists under a single `/data` directory, which maps to a Docker Name
 
 | Data              | Path           | Description                                       |
 | ----------------- | -------------- | ------------------------------------------------- |
-| D1 (Auth)         | `/data/v3/d1/` | AUTH_DB: auth data and indexes                    |
-| D1 (Control)      | `/data/v3/d1/` | CONTROL_DB: plugin versions and internal metadata |
-| DO SQLite         | `/data/v3/do/` | Database/room instances and atomic OAuth state    |
-| KV (internal)     | `/data/v3/kv/` | Caches, WebSocket pending, push tokens, legacy OAuth mirror |
+| D1 (Primary)      | `/data/v3/d1/` | DB: auth, business tables, scheduled delivery, and deployment leases |
+| DO SQLite         | `/data/v3/do/` | Actor state for rooms, presence, and OAuth        |
+| KV (internal)     | `/data/v3/kv/` | Caches, pending WebSocket slots, push delivery logs |
 | R2 (files)        | `/data/v3/r2/` | Uploaded files                                    |
 | KV (user-defined) | `/data/v3/kv/` | User-defined KV namespaces                        |
-| D1 (user-defined) | `/data/v3/d1/` | User-defined D1 databases                         |
 
-Because DO instances use deterministic name hashing, preserving the `/data` volume is sufficient to restore **all** state — all dynamically created Database DOs, all isolated tenant DOs, and D1 auth data.
+To recreate the same Docker deployment, retain both the named `/data` volume and its original `FLAREBASE_DOCKER_DEPLOYMENT_ID`. The entrypoint checks the data format and ownership marker before opening persistent storage. Use a new empty volume for the first 1.0 install; a populated 0.5 volume is never adopted.
 
 ### Docker Operations
 
@@ -237,7 +223,7 @@ npm run docker:run
 
 # Or manually with Docker
 docker run \
-  -v flarebase-data:/data \
+  --mount type=volume,source=flarebase-data,target=/data,volume-nocopy \
   --env-file .env.release \
   -p 127.0.0.1:8787:8787 \
   flarebase:latest
@@ -299,8 +285,7 @@ Worker (Hono)
   ├─ Request routing
   └─ Policy enforcement
        │
-       ├─→ D1 (AUTH_DB) ─── All auth data (users, sessions, tokens)
-       ├─→ D1 (CONTROL_DB) ─ Internal operational metadata
+       ├─→ D1 (DB) ─── Primary tables, authentication, and operational state
        ├─→ Database DO ──── Business data (DB-block based isolation)
        ├─→ DatabaseLive DO ─ DB subscription streaming & server broadcast
        └─→ Rooms DO ──────── Room state, presence, broadcast channels

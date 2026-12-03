@@ -18,6 +18,7 @@
  *   GET  /internal/logs/recent — query recent raw request logs
  */
 import { DurableObject } from 'cloudflare:workers';
+import { cloudflareScheduleAlarm } from '@flarebase/platform-cloudflare';
 
 const SERVER_ERROR_STATUS = 500;
 
@@ -27,6 +28,7 @@ interface LogsDOEnv {
 
 export class LogsDO extends DurableObject<LogsDOEnv> {
   private initialized = false;
+  private readonly alarmPort = cloudflareScheduleAlarm(this.ctx.storage);
 
   // ─── Schema ───
 
@@ -148,7 +150,9 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
     const next = new Date();
     next.setMinutes(0, 0, 0);
     next.setHours(next.getHours() + 1);
-    this.ctx.storage.setAlarm(next.getTime());
+    void this.alarmPort.scheduleAt(next.getTime()).catch((error) => {
+      console.error('[LogsDO] Could not schedule the next aggregation alarm:', error);
+    });
   }
 
   async alarm(): Promise<void> {

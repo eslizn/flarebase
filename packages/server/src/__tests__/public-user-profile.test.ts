@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AuthDb } from '../lib/auth-db-adapter.js';
+import type { AuthRecordsPort, KvPort } from '@flarebase/ports';
+import { bindAuthRecords } from '@flarebase/adapter-sql/auth-port';
 import {
   deletePublicUserProjection,
   getPublicProfileWithCache,
@@ -13,7 +14,7 @@ type PublicProfile = Record<string, unknown>;
 
 function createMockAuthDb(
   initialProfiles: Array<[string, PublicProfile]> = [],
-): AuthDb & {
+): AuthRecordsPort & {
   _profiles: Map<string, PublicProfile>;
   _firstCalls: number;
 } {
@@ -74,17 +75,21 @@ function createMockAuthDb(
     },
   };
 
-  return db;
+  return Object.defineProperties(bindAuthRecords(db), {
+    _profiles: { value: profiles },
+    _firstCalls: { get: () => firstCalls },
+  }) as AuthRecordsPort & { _profiles: Map<string, PublicProfile>; _firstCalls: number };
 }
 
 function createMockKv(options: {
   putError?: Error;
   deleteError?: Error;
   initial?: Record<string, string>;
-} = {}): KVNamespace & { _store: Record<string, string> } {
+} = {}): KvPort & { _store: Record<string, string> } {
   const store = { ...(options.initial ?? {}) };
   return {
-    get: async (key: string) => store[key] ?? null,
+    get: async key => store[key] ?? null,
+    getJson: async key => key in store ? JSON.parse(store[key]) : null,
     put: async (key: string, value: string) => {
       if (options.putError) throw options.putError;
       store[key] = value;
@@ -93,10 +98,9 @@ function createMockKv(options: {
       if (options.deleteError) throw options.deleteError;
       delete store[key];
     },
-    list: async () => ({ keys: [], list_complete: true, cacheStatus: null }),
-    getWithMetadata: async () => ({ value: null, metadata: null, cacheStatus: null }),
+    list: async () => ({ keys: [] }),
     _store: store,
-  } as unknown as KVNamespace & { _store: Record<string, string> };
+  };
 }
 
 function createExecutionContext(): {
@@ -152,6 +156,15 @@ describe('getPublicProfileWithCache', () => {
     expect(first).toEqual(profile);
     expect(second).toEqual(profile);
     expect(authDb._firstCalls).toBe(1);
+  });
+
+  it('reads the JSON cache without querying the auth store', async () => {
+    const userId = nextUserId();
+    const profile = { id: userId, displayName: 'Cached profile' };
+    const kv = createMockKv({ initial: { [`kv:users_public:${userId}`]: JSON.stringify(profile) } });
+    const authDb = createMockAuthDb();
+    await expect(getPublicProfileWithCache(authDb, userId, { kv })).resolves.toEqual(profile);
+    expect(authDb._firstCalls).toBe(0);
   });
 
   it('treats KV population failures as best-effort when no execution context is available', async () => {

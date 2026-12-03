@@ -44,7 +44,6 @@ const overviewResponse = {
 	project: {
 		totalUsers: 12,
 		totalTables: 4,
-		databases: [{ name: 'shared', tableCount: 4 }],
 		storageBuckets: ['avatars'],
 		serviceKeyCount: 1,
 		authProviders: ['google'],

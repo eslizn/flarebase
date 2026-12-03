@@ -4,7 +4,7 @@ sidebar_position: 10
 
 # Native Resources API
 
-Access user-defined Cloudflare KV, D1, and Vectorize resources. All endpoints require Service Key authentication.
+Access user-defined Cloudflare KV and Vectorize resources. All endpoints require Service Key authentication.
 
 ---
 
@@ -49,39 +49,6 @@ Delete request:
 
 - KV is eventually consistent and writes to the same key are limited to 1 per second.
 - `ttl` uses KV expiration TTL semantics, so values less than 60 seconds are not supported by Cloudflare KV.
-
----
-
-## D1
-
-### `POST /api/d1/:database`
-
-Execute SQL on a user-defined D1 database. The database must be declared in `config.d1`.
-
-**Auth**: Service Key required.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `query` | string | Yes | SQL query |
-| `params` | array | No | Parameter bindings |
-
-**Request example:**
-```json
-{ "query": "SELECT * FROM events WHERE type = ? LIMIT 10", "params": ["click"] }
-```
-
-Delete example:
-```json
-{ "query": "DELETE FROM events WHERE created_at < ?", "params": ["2025-01-01"] }
-```
-
-**Response** `200`:
-```json
-{
-  "results": [{ "id": 1, "type": "click", "createdAt": "..." }],
-  "meta": { "changes": 0, "duration": 1.23, "rows_read": 10, "rows_written": 0 }
-}
-```
 
 ---
 

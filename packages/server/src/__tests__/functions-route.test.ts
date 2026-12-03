@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FunctionDefinition } from '@flarebase/shared';
 import { OpenAPIHono } from '../lib/hono.js';
-import { setConfig } from '../lib/do-router.js';
+import { setConfig } from '../lib/runtime-config.js';
 import {
   clearFunctionRegistry,
   clearMiddlewareRegistry,
@@ -57,7 +57,7 @@ function createEnv(overrides: Partial<Env> = {}): Env {
         fetch: async () => new Response('unexpected auth fetch', { status: 500 }),
       }),
     } as unknown as DurableObjectNamespace,
-    AUTH_DB: {} as D1Database,
+    DB: {} as D1Database,
     KV: {} as KVNamespace,
     ...overrides,
   } as Env;

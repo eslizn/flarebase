@@ -92,7 +92,7 @@ describe('1-22 uuid — 시간순 정렬성', () => {
 
 describe('1-22 uuid — API 통합', () => {
   it('posts 생성 → id 필드가 UUID v7 형식', async () => {
-    const res = await (globalThis as any).SELF.fetch('http://localhost/api/db/shared/tables/posts', {
+    const res = await (globalThis as any).SELF.fetch('http://localhost/api/db/tables/posts', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -105,7 +105,7 @@ describe('1-22 uuid — API 통합', () => {
     if (data?.id) {
       expect(data.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
       // Cleanup
-      await (globalThis as any).SELF.fetch(`http://localhost/api/db/shared/tables/posts/${data.id}`, {
+      await (globalThis as any).SELF.fetch(`http://localhost/api/db/tables/posts/${data.id}`, {
         method: 'DELETE',
         headers: { 'X-FlareBase-Service-Key': 'test-service-key-for-admin' },
       });
@@ -113,7 +113,7 @@ describe('1-22 uuid — API 통합', () => {
   });
 
   it('생성된 id로 GET → 일치', async () => {
-    const createRes = await (globalThis as any).SELF.fetch('http://localhost/api/db/shared/tables/posts', {
+    const createRes = await (globalThis as any).SELF.fetch('http://localhost/api/db/tables/posts', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -124,13 +124,13 @@ describe('1-22 uuid — API 통합', () => {
     const created = await createRes.json() as any;
     if (created?.id) {
       const getRes = await (globalThis as any).SELF.fetch(
-        `http://localhost/api/db/shared/tables/posts/${created.id}`,
+        `http://localhost/api/db/tables/posts/${created.id}`,
         { headers: { 'X-FlareBase-Service-Key': 'test-service-key-for-admin' } }
       );
       const got = await getRes.json() as any;
       expect(got.id).toBe(created.id);
 
-      await (globalThis as any).SELF.fetch(`http://localhost/api/db/shared/tables/posts/${created.id}`, {
+      await (globalThis as any).SELF.fetch(`http://localhost/api/db/tables/posts/${created.id}`, {
         method: 'DELETE',
         headers: { 'X-FlareBase-Service-Key': 'test-service-key-for-admin' },
       });

@@ -5,13 +5,13 @@ slug: /getting-started
 
 # Introduction
 
-**FlareBase** is an open-source edge-native BaaS built on Workers, Durable Objects, D1, and R2. Auth, Database, Realtime, Storage, and Functions share one serverless edge architecture, while shared blocks can switch to PostgreSQL when you need it. Develop locally on Node.js, then run the built app with Docker or a Pack artifact, or deploy globally on Cloudflare's edge. No vendor lock-in, MIT licensed.
+**FlareBase** is an open-source edge-native BaaS built on Workers, Durable Objects, D1, and R2. Auth, Database, Realtime, Storage, and Functions share one serverless edge architecture, with one primary D1 database per deployment. Develop locally on Node.js, then run the built app with Docker or a Pack artifact, or deploy globally on Cloudflare's edge. No vendor lock-in, MIT licensed.
 
 ## Why FlareBase?
 
 | | Firebase | Supabase | PocketBase | **FlareBase** |
 |---|---|---|---|---|
-| **Database** | NoSQL (Firestore) | PostgreSQL | SQLite | **SQLite + PostgreSQL** |
+| **Database** | NoSQL (Firestore) | PostgreSQL | SQLite | **D1 (SQLite)** |
 | **Auth Cost** | $275/100K MAU | Included in $25/mo | Free | **Free** |
 | **Cold Start** | ~200ms | ~500ms | N/A | **~0ms** |
 | **Egress** | $0.12/GB | $0.09/GB | Server-dependent | **$0** |
@@ -20,9 +20,12 @@ slug: /getting-started
 | **Edge Deploy** | No | No | No | **Yes** |
 | **Open Source** | No | Yes (AGPL) | Yes (MIT) | **Yes (MIT)** |
 
-### Scale-Out by Design
+### One Primary Database
 
-Every other BaaS funnels traffic through a single database. When your app grows, you need replicas, connection pooling, and sharding. FlareBase gives each user/tenant its own Durable Object with embedded SQLite — more users means more instances, not more load on a bottleneck. **10 users and 10 million users run the same code and config.**
+Define application tables under `database.tables`. Each deployment uses a
+single D1 binding for application and internal data. Use access rules and
+trusted writes to isolate rows by user or workspace. See
+[Data Isolation & Multi-tenancy](/docs/why-flarebase/data-isolation).
 
 ### Runs Everywhere
 
@@ -71,18 +74,11 @@ MIT licensed. Export your data anytime. Run it anywhere.
 ## Architecture
 
 ```
-Client SDK ──→ Worker (Hono) ──→ Durable Objects (isolated DB blocks, subscriptions, rooms, atomic OAuth state)
-                               ──→ D1 (auth + single-instance DB blocks)
-                               ──→ R2 (File Storage)
-                               ──→ KV (ephemeral cache + legacy OAuth migration mirror)
+Client SDK ──→ Worker (Hono) ──→ D1 (primary business and auth database)
+                               ──→ Durable Objects (realtime, rooms, OAuth coordination, logs)
+                               ──→ R2 (file storage)
+                               ──→ KV (ephemeral state and caches)
 ```
-
-DB blocks come in two types. **Single-instance** blocks (no instance ID) default to D1 — good for globally shared data. **Dynamic** blocks (`instance: true`) create a separate Durable Object per ID — good for isolated data. The block name is just a config key you choose; there are no reserved names.
-
-- **Single-instance** (e.g., `app`, `catalog`, `public`) — one database, D1 by default.
-- **Dynamic** (e.g., `mydata:{userId}`, `team:{teamId}`) — one Durable Object per ID, physically isolated.
-
-Tables that need SQL JOINs share the same Durable Object by being defined under the same `databases.{namespace}.tables` block.
 
 The same built application contract runs on cloud edge, the generated Docker container, and the generated Pack launcher. `npm run dev` is the local development entry point; the generated self-host launchers provide the production lifecycle. KV and R2 are emulated by the self-host runtime.
 

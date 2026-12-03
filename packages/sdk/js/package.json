@@ -1,6 +1,6 @@
 {
     "name": "@flarebase/sdk",
-    "version": "0.5.0",
+    "version": "1.0.0",
     "private": true,
     "description": "FlareBase SDK — unified JavaScript/TypeScript client for FlareBase",
     "license": "MIT",

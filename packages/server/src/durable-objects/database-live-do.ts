@@ -1,11 +1,15 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
   getTableAccess,
+  getAuthEnrichHandler,
+  resolveDatabaseTables,
+  type AuthContext,
   type FlareBaseConfig,
+  type TableRules,
 } from '@flarebase/shared';
 import { verifyAccessToken } from '../lib/jwt.js';
-import { parseConfig as getGlobalConfig } from '../lib/do-router.js';
-import { isDbLiveChannel } from '../lib/database-live-emitter.js';
+import { parseConfig as getGlobalConfig } from '../lib/runtime-config.js';
+import { parseFlatLiveChannel, type FlatLiveChange } from '../lib/database-live-emitter.js';
 import { resolveDbLiveAuthTimeoutMs } from '../lib/database-live-config.js';
 import { ensureServerStartup } from '../lib/runtime-startup.js';
 import {
@@ -15,18 +19,8 @@ import {
 
 interface DOEnv {
   JWT_USER_SECRET?: string;
-  AUTH_DB?: unknown;
+  DB?: unknown;
   FLAREBASE_CONFIG?: unknown;
-}
-
-interface DatabaseLiveEvent {
-  type: 'added' | 'modified' | 'removed';
-  channel: string;
-  table: string;
-  docId: string;
-  data: Record<string, unknown> | null;
-  timestamp: string;
-  deliveryId?: string;
 }
 
 export type DatabaseLiveFilterCondition = [
@@ -41,7 +35,7 @@ interface WSMeta {
   authenticated: boolean;
   userId?: string;
   sessionId?: string;
-  role?: string;
+  authContext?: AuthContext;
   connectionId: string;
   subscribedChannels: string[];
   channelFilters: Map<string, FilterCondition[]>;
@@ -56,7 +50,7 @@ interface PersistedWSMeta {
   authenticated: boolean;
   userId?: string;
   sessionId?: string;
-  role?: string;
+  authContext?: AuthContext;
   connectionId: string;
   subscribedChannels: string[];
   channelFilters: [string, FilterCondition[]][];
@@ -75,7 +69,7 @@ function serializeWSMeta(meta: WSMeta): PersistedWSMeta {
     authenticated: meta.authenticated,
     userId: meta.userId,
     sessionId: meta.sessionId,
-    role: meta.role,
+    authContext: meta.authContext,
     connectionId: meta.connectionId,
     subscribedChannels: meta.subscribedChannels,
     channelFilters: Array.from(meta.channelFilters.entries()),
@@ -89,11 +83,13 @@ function deserializeWSMeta(value: unknown): WSMeta | null {
   if (!value || typeof value !== 'object') return null;
   const v = value as Partial<PersistedWSMeta>;
   if (typeof v.connectionId !== 'string') return null;
+  // Old attachments have no primary-table authorization context.
+  if (v.authenticated && (!isRecord(v.authContext) || v.authContext.id !== v.userId)) return null;
   return {
     authenticated: !!v.authenticated,
     userId: v.userId,
     sessionId: v.sessionId,
-    role: v.role,
+    authContext: v.authContext,
     connectionId: v.connectionId,
     subscribedChannels: Array.isArray(v.subscribedChannels) ? v.subscribedChannels : [],
     channelFilters: new Map(Array.isArray(v.channelFilters) ? v.channelFilters : []),
@@ -205,12 +201,13 @@ export class DatabaseLiveDO extends DurableObject<DOEnv> {
   private pendingAuth = new Map<string, ReturnType<typeof setTimeout>>();
   // A single database transaction can fan out into table and document events
   // at the same time. All of those deliveries must verify the same session,
-  // but issuing one AUTH_DB query per event amplifies a slow local persistence
+  // but issuing one DB query per event amplifies a slow local persistence
   // layer and can build a seconds-long delivery backlog. Share only checks
   // that are currently in flight; once a check settles, the next delivery
   // reads the authoritative session row again, preserving prompt revocation.
   private sessionAuthorityInFlight = new Map<string, Promise<boolean>>();
   private metaCache = new Map<WebSocket, WSMeta>();
+  private authUpgradeRequests = new WeakMap<WebSocket, { url: string; headers: [string, string][] }>();
   private recentDeliveryIds = new Map<string, number>();
   private runtimeReadyPromise: Promise<void> | null = null;
 
@@ -223,30 +220,25 @@ export class DatabaseLiveDO extends DurableObject<DOEnv> {
     await this.ensureRuntimeReady();
     const url = new URL(request.url);
 
-    if (url.pathname === '/internal/event') {
-      return this.handleInternalEvent(request);
+    if (url.pathname === '/internal/primary-publish' && request.method === 'POST') {
+      return this.handlePrimaryPublication(request);
     }
 
-    if (url.pathname === '/internal/batch-event') {
-      return this.handleInternalBatchEvent(request);
-    }
-
-    if (url.pathname === '/internal/broadcast') {
-      return this.handleInternalBroadcast(request);
-    }
-
-    if (url.pathname === '/internal/stats') {
+    if (url.pathname === '/internal/stats' && request.method === 'GET') {
       return this.handleStats();
     }
 
-    if (request.headers.get('Upgrade') === 'websocket') {
-      return this.handleWebSocketUpgrade();
+    if (url.pathname === '/primary/websocket' && request.method === 'GET') {
+      if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
+        return Response.json({ error: 'Expected WebSocket upgrade' }, { status: 400 });
+      }
+      return this.handleWebSocketUpgrade(request);
     }
 
-    return Response.json({ error: 'Expected WebSocket or internal request' }, { status: 400 });
+    return Response.json({ error: 'Not found' }, { status: 404 });
   }
 
-  private handleWebSocketUpgrade(): Response {
+  private handleWebSocketUpgrade(request: Request): Response {
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
 
@@ -262,6 +254,14 @@ export class DatabaseLiveDO extends DurableObject<DOEnv> {
 
     this.ctx.acceptWebSocket(server, [connectionId]);
     this.metaCache.set(server, meta);
+    if (getAuthEnrichHandler(getGlobalConfig(this.env))) {
+      // Request headers stay in memory only, not in a hibernation attachment.
+      const url = new URL(request.url);
+      url.pathname = '/api/db/subscribe';
+      const headers: [string, string][] = [];
+      request.headers.forEach((value, name) => { headers.push([name, value]); });
+      this.authUpgradeRequests.set(server, { url: url.href, headers });
+    }
 
     const authTimeoutMs = resolveDbLiveAuthTimeoutMs(this.config);
     const timer = setTimeout(() => {
@@ -411,10 +411,35 @@ export class DatabaseLiveDO extends DurableObject<DOEnv> {
       if (!active) {
         throw new Error('Authentication session was revoked or expired.');
       }
+      const authContext: AuthContext = {
+        id: verified.sub,
+        sessionId,
+        role: typeof verified.role === 'string' ? verified.role : 'user',
+        email: typeof verified.email === 'string' ? verified.email : undefined,
+        isAnonymous: verified.isAnonymous === true,
+        custom: isRecord(verified.custom) ? verified.custom : undefined,
+        meta: {},
+      };
+      const enrich = getAuthEnrichHandler(getGlobalConfig(this.env));
+      if (enrich) {
+        const upgrade = this.authUpgradeRequests.get(ws);
+        if (!upgrade) throw new Error('Reconnect to refresh request-scoped Live authorization.');
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        try {
+          authContext.meta = await Promise.race([
+            Promise.resolve(enrich(authContext, new Request(upgrade.url, { headers: upgrade.headers }))),
+            new Promise<never>((_, reject) => {
+              timeout = setTimeout(() => reject(new Error('Live auth enrichment timed out.')), 50);
+            }),
+          ]);
+        } finally {
+          if (timeout !== undefined) clearTimeout(timeout);
+        }
+      }
       meta.authenticated = true;
       meta.userId = verified.sub;
       meta.sessionId = sessionId;
-      meta.role = (verified as Record<string, unknown>).role as string | undefined;
+      meta.authContext = authContext;
       if (sdkVersion) {
         meta.sdkVersion = sdkVersion;
         meta.supportsBatch = true;
@@ -481,12 +506,13 @@ export class DatabaseLiveDO extends DurableObject<DOEnv> {
     filters?: unknown,
     orFilters?: unknown,
   ): Promise<void> {
-    if (!channel) {
+    if (typeof channel !== 'string' || !channel) {
       ws.send(JSON.stringify({ type: 'error', code: 'INVALID_CHANNEL', message: 'Channel name required' }));
       return;
     }
 
-    if (!isDbLiveChannel(channel)) {
+    const target = parseFlatLiveChannel(channel);
+    if (!target) {
       ws.send(JSON.stringify({
         type: 'error',
         code: 'INVALID_CHANNEL',
@@ -512,6 +538,11 @@ export class DatabaseLiveDO extends DurableObject<DOEnv> {
         code: 'INVALID_FILTERS',
         message: normalizedOrFilters.message,
       }));
+      return;
+    }
+
+    if (target.kind !== 'records' && (normalizedFilters.value?.length || normalizedOrFilters.value?.length)) {
+      ws.send(JSON.stringify({ type: 'error', code: 'INVALID_FILTERS', message: 'Filters require a table channel.' }));
       return;
     }
 
@@ -546,6 +577,120 @@ export class DatabaseLiveDO extends DurableObject<DOEnv> {
       channel,
       serverFilter: meta.channelFilters.has(channel) || meta.channelOrFilters.has(channel),
     }));
+  }
+
+  private async handlePrimaryPublication(request: Request): Promise<Response> {
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return Response.json({ error: 'Invalid Live publication' }, { status: 400 });
+    }
+    if (!isRecord(body) || !isRecord(body.message) || typeof body.topic !== 'string'
+      || typeof body.deliveryId !== 'string' || !body.deliveryId) {
+      return Response.json({ error: 'Invalid Live publication' }, { status: 400 });
+    }
+    const target = parseFlatLiveChannel(body.topic);
+    const topic = body.topic;
+    const message = body.message;
+    if (!target) return Response.json({ error: 'Invalid Live topic' }, { status: 400 });
+
+    if (target.kind !== 'records') {
+      if (message.type !== 'broadcast' || typeof message.event !== 'string' || !message.event) {
+        return Response.json({ error: 'Invalid custom-channel publication' }, { status: 400 });
+      }
+      if (this.isDuplicateDelivery(body.deliveryId)) return Response.json({ ok: true, duplicate: true });
+      const payload = JSON.stringify({ type: 'broadcast_event', channel: topic, event: message.event, payload: message.payload });
+      await this.forEachSocketBounded(this.ctx.getWebSockets(), async (ws) => {
+        const meta = this.getWSMeta(ws);
+        if (!meta?.authenticated || !meta.subscribedChannels.includes(topic)) return;
+        if (await this.ensureLiveSessionAuthority(ws, meta)) this.sendIfOpen(ws, payload);
+      });
+      return Response.json({ ok: true });
+    }
+
+    const config = getGlobalConfig(this.env);
+    const tables = resolveDatabaseTables(config);
+    if (target.docId || !Object.hasOwn(tables, target.table)) {
+      return Response.json({ error: 'Invalid business table topic' }, { status: 400 });
+    }
+    if (message.type !== 'changes' || !Array.isArray(message.changes)
+      || !message.changes.length || message.changes.length > 100) {
+      return Response.json({ error: 'Invalid row-change publication' }, { status: 400 });
+    }
+    type Change = FlatLiveChange & { timestamp: string };
+    const changes: Change[] = [];
+    for (const change of message.changes as unknown[]) {
+      if (!isRecord(change) || (change.type !== 'added' && change.type !== 'modified' && change.type !== 'removed')
+        || typeof change.docId !== 'string' || !change.docId || change.docId.includes(':')
+        || !isRecord(change.data) || change.data.id !== change.docId || typeof change.timestamp !== 'string') {
+        return Response.json({ error: 'Invalid row change' }, { status: 400 });
+      }
+      changes.push({ type: change.type, docId: change.docId, data: change.data, timestamp: change.timestamp });
+    }
+    if (this.isDuplicateDelivery(body.deliveryId)) return Response.json({ ok: true, duplicate: true });
+    const rule = getTableAccess(tables[target.table])?.read;
+    const docTopics = new Map(changes.map(change => [change.docId, `${topic}:${change.docId}`]));
+    await this.forEachSocketBounded(this.ctx.getWebSockets(), async (ws) => {
+      const meta = this.getWSMeta(ws);
+      if (!meta?.authenticated) return;
+      const subscribed = new Set(meta.subscribedChannels);
+      const tableSub = subscribed.has(topic);
+      if (!tableSub && !changes.some(change => subscribed.has(docTopics.get(change.docId)!))) return;
+      if (!(await this.ensureLiveSessionAuthority(ws, meta))) return;
+
+      const tableChanges: Change[] = [];
+      const send = (channel: string, change: Change) => this.sendIfOpen(ws, JSON.stringify({
+        type: 'db_change', channel, changeType: change.type, table: target.table,
+        docId: change.docId, data: change.data, timestamp: change.timestamp,
+      }));
+      const matches = (channel: string, change: Change) =>
+        evaluateDatabaseLiveFilters(change.data, meta.channelFilters.get(channel) ?? [], meta.channelOrFilters.get(channel) ?? []);
+      for (const change of changes) {
+        const docTopic = docTopics.get(change.docId)!;
+        if (!tableSub && !subscribed.has(docTopic)) continue;
+        if (!(await this.evaluatePrimaryRow(rule, config.release === true, meta.authContext, change.data))) continue;
+        if (subscribed.has(docTopic) && matches(docTopic, change)) send(docTopic, change);
+        if (tableSub && matches(topic, change)) tableChanges.push(change);
+      }
+      if (!tableChanges.length) return;
+      if (message.batch === true && meta.supportsBatch) {
+        this.sendIfOpen(ws, JSON.stringify({
+          type: 'batch_changes', channel: topic, total: tableChanges.length,
+          changes: tableChanges.map(({ type, ...change }) => ({ ...change, event: type })),
+        }));
+      } else {
+        for (const change of tableChanges) send(topic, change);
+      }
+    });
+    return Response.json({ ok: true });
+  }
+
+  private sendIfOpen(ws: WebSocket, message: string): void {
+    try {
+      ws.send(message);
+    } catch {
+      // Socket may be closing.
+    }
+  }
+
+  private async evaluatePrimaryRow(rule: TableRules['read'], release: boolean, auth: AuthContext | undefined, row: Record<string, unknown>): Promise<boolean> {
+    if (!auth) return false;
+    if (rule === undefined) return !release;
+    if (typeof rule !== 'function') return rule === true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const allowed = rule(structuredClone(auth), structuredClone(row));
+      if (typeof allowed === 'boolean') return allowed;
+      return (await Promise.race([
+        allowed,
+        new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), 500); }),
+      ])) === true;
+    } catch {
+      return false;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
   }
 
   private handleUnsubscribe(ws: WebSocket, meta: WSMeta, channel: string): void {
@@ -616,195 +761,6 @@ export class DatabaseLiveDO extends DurableObject<DOEnv> {
     }));
   }
 
-  private async handleInternalEvent(request: Request): Promise<Response> {
-    let event: DatabaseLiveEvent;
-    try {
-      event = await request.json() as DatabaseLiveEvent;
-    } catch {
-      return Response.json({ error: 'Invalid event body' }, { status: 400 });
-    }
-
-    if (this.isDuplicateDelivery(event.deliveryId)) {
-      return Response.json({ ok: true, duplicate: true });
-    }
-
-    await this.broadcastWithFilters({
-      type: 'db_change',
-      channel: event.channel,
-      changeType: event.type,
-      table: event.table,
-      docId: event.docId,
-      data: event.data,
-      timestamp: event.timestamp,
-    }, event.data);
-
-    return Response.json({ ok: true });
-  }
-
-  private async handleInternalBatchEvent(request: Request): Promise<Response> {
-    let batch: {
-      type: 'batch_changes';
-      channel: string;
-      table: string;
-      changes: Array<{ type: string; docId: string; data: Record<string, unknown> | null; timestamp: string }>;
-      total: number;
-      deliveryId?: string;
-    };
-    try {
-      batch = await request.json() as typeof batch;
-    } catch {
-      return Response.json({ error: 'Invalid batch event body' }, { status: 400 });
-    }
-
-    if (this.isDuplicateDelivery(batch.deliveryId)) {
-      return Response.json({ ok: true, duplicate: true });
-    }
-
-    const sockets = this.ctx.getWebSockets();
-    const batchMsg = {
-      type: 'batch_changes' as const,
-      channel: batch.channel,
-      changes: batch.changes.map((change) => ({
-        event: change.type,
-        docId: change.docId,
-        data: change.data,
-        timestamp: change.timestamp,
-      })),
-      total: batch.total,
-    };
-    const batchMsgStr = JSON.stringify(batchMsg);
-
-    await this.forEachSocketBounded(sockets, async (ws) => {
-      const meta = this.getWSMeta(ws);
-      if (!meta?.authenticated) return;
-      if (!meta.subscribedChannels.includes(batch.channel)) return;
-      if (!(await this.ensureLiveSessionAuthority(ws, meta))) return;
-
-      if (meta.supportsBatch) {
-        const filteredChanges: typeof batchMsg.changes = [];
-        for (const change of batchMsg.changes) {
-          const canRead = await this.evaluateRowReadAccess(batch.table, meta, change.data as Record<string, unknown> | null);
-          if (!canRead) continue;
-
-          let shouldSend = true;
-          if (meta.channelFilters.size > 0 || meta.channelOrFilters.size > 0) {
-            const filters = meta.channelFilters.get(batch.channel) || [];
-            const orFilters = meta.channelOrFilters.get(batch.channel) || [];
-            if (filters.length > 0 || orFilters.length > 0) {
-              shouldSend = change.data
-                ? evaluateDatabaseLiveFilters(change.data as Record<string, unknown>, filters, orFilters)
-                : true; // DELETE events (null data) pass filters
-            }
-          }
-
-          if (shouldSend) {
-            filteredChanges.push(change);
-          }
-        }
-
-        if (filteredChanges.length > 0) {
-          const payload = filteredChanges.length === batchMsg.changes.length
-            ? batchMsgStr
-            : JSON.stringify({
-                ...batchMsg,
-                changes: filteredChanges,
-                total: filteredChanges.length,
-              });
-          try {
-            ws.send(payload);
-          } catch {
-            // Socket may be closing.
-          }
-        }
-        return;
-      }
-
-      for (const change of batch.changes) {
-        const canRead = await this.evaluateRowReadAccess(batch.table, meta, change.data);
-        if (!canRead) continue;
-
-        let shouldSend = true;
-        if (meta.channelFilters.size > 0 || meta.channelOrFilters.size > 0) {
-          const filters = meta.channelFilters.get(batch.channel) || [];
-          const orFilters = meta.channelOrFilters.get(batch.channel) || [];
-          if (filters.length > 0 || orFilters.length > 0) {
-            shouldSend = change.data
-              ? evaluateDatabaseLiveFilters(change.data as Record<string, unknown>, filters, orFilters)
-              : true; // DELETE events (null data) pass filters
-          }
-        }
-
-        if (!shouldSend) continue;
-
-        try {
-          ws.send(JSON.stringify({
-            type: 'db_change',
-            channel: batch.channel,
-            changeType: change.type,
-            table: batch.table,
-            docId: change.docId,
-            data: change.data,
-            timestamp: change.timestamp,
-          }));
-        } catch {
-          // Socket may be closing.
-        }
-      }
-    });
-
-    return Response.json({ ok: true });
-  }
-
-  /**
-   * Handle server-side broadcast from HookCtx.databaseLive.broadcast().
-   * Sends a custom broadcast_event to all clients subscribed to matching DB channels.
-   */
-  private async handleInternalBroadcast(request: Request): Promise<Response> {
-    let body: { channel?: string; event?: string; payload?: Record<string, unknown>; deliveryId?: string };
-    try {
-      body = await request.json() as typeof body;
-    } catch {
-      return Response.json({ error: 'Invalid broadcast body' }, { status: 400 });
-    }
-
-    if (this.isDuplicateDelivery(body.deliveryId)) {
-      return Response.json({ ok: true, duplicate: true });
-    }
-
-    const { channel, event, payload } = body;
-    if (!channel || typeof channel !== 'string') {
-      return Response.json({ error: 'channel is required' }, { status: 400 });
-    }
-    if (!event || typeof event !== 'string') {
-      return Response.json({ error: 'event is required' }, { status: 400 });
-    }
-
-    const msg = JSON.stringify({
-      type: 'broadcast_event',
-      channel,
-      event,
-      payload: payload ?? {},
-    });
-
-    const sockets = this.ctx.getWebSockets();
-    await this.forEachSocketBounded(sockets, async (ws) => {
-      const meta = this.getWSMeta(ws);
-      if (!meta?.authenticated) return;
-      // Deliver to clients subscribed to the target channel or any parent channel
-      if (!meta.subscribedChannels.some(sub => channel === sub || channel.startsWith(`${sub}:`))) {
-        return;
-      }
-      if (!(await this.ensureLiveSessionAuthority(ws, meta))) return;
-      try {
-        ws.send(msg);
-      } catch {
-        // Socket may be closing.
-      }
-    });
-
-    return Response.json({ ok: true });
-  }
-
   private handleStats(): Response {
     const sockets = this.ctx.getWebSockets();
     const channelMap = new Map<string, number>();
@@ -829,45 +785,6 @@ export class DatabaseLiveDO extends DurableObject<DOEnv> {
       authenticatedConnections: authenticated,
       channels: channelMap.size,
       channelDetails,
-    });
-  }
-
-  private async broadcastWithFilters(
-    msg: Record<string, unknown>,
-    eventData: Record<string, unknown> | null,
-  ): Promise<void> {
-    const msgStr = JSON.stringify(msg);
-    const sockets = this.ctx.getWebSockets();
-    const msgChannel = typeof msg.channel === 'string' ? msg.channel : null;
-    const tableName = typeof msg.table === 'string' ? msg.table : '';
-
-    await this.forEachSocketBounded(sockets, async (ws) => {
-      const meta = this.getWSMeta(ws);
-      if (!meta?.authenticated) return;
-      if (msgChannel && !meta.subscribedChannels.includes(msgChannel)) return;
-      if (!(await this.ensureLiveSessionAuthority(ws, meta))) return;
-
-      const canRead = await this.evaluateRowReadAccess(tableName, meta, eventData);
-      if (!canRead) return;
-
-      let shouldSend = true;
-      if ((meta.channelFilters.size > 0 || meta.channelOrFilters.size > 0) && msgChannel) {
-        const filters = meta.channelFilters.get(msgChannel) || [];
-        const orFilters = meta.channelOrFilters.get(msgChannel) || [];
-        if (filters.length > 0 || orFilters.length > 0) {
-          shouldSend = eventData
-            ? evaluateDatabaseLiveFilters(eventData, filters, orFilters)
-            : true; // DELETE events (null data) pass filters
-        }
-      }
-
-      if (!shouldSend) return;
-
-      try {
-        ws.send(msgStr);
-      } catch {
-        // Socket may be closing.
-      }
     });
   }
 
@@ -1076,91 +993,17 @@ export class DatabaseLiveDO extends DurableObject<DOEnv> {
     }
   }
 
-  private getTableReadRule(tableName: string):
-    | ((auth: Record<string, unknown> | null, row: Record<string, unknown>) => boolean | Promise<boolean>)
-    | boolean
-    | undefined {
-    for (const dbBlock of Object.values(this.config.databases ?? {})) {
-      const tableConfig = dbBlock.tables?.[tableName];
-      if (tableConfig) {
-        return getTableAccess(tableConfig)?.read as
-          | ((auth: Record<string, unknown> | null, row: Record<string, unknown>) => boolean | Promise<boolean>)
-          | boolean
-          | undefined;
-      }
-    }
-
-    return undefined;
-  }
-
-  private async evaluateRowReadAccess(
-    tableName: string,
-    meta: WSMeta,
-    row: Record<string, unknown> | null,
-  ): Promise<boolean> {
-    const rule = this.getTableReadRule(tableName);
-    if (rule === undefined) return meta.authenticated;
-    if (typeof rule === 'boolean') return rule;
-    if (!row) return false;
-
-    const authCtx = meta.authenticated
-      ? { id: meta.userId ?? '', role: meta.role ?? null, email: null }
-      : null;
-
-    try {
-      const result = await Promise.race([
-        Promise.resolve(rule(authCtx as Record<string, unknown> | null, row)),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('Database live row access timeout')), 500),
-        ),
-      ]);
-      return Boolean(result);
-    } catch (e) {
-      if (e instanceof Error && e.message.includes('timeout')) {
-        console.warn('DatabaseLive: row access rule timed out after 500ms');
-      }
-      return false;
-    }
-  }
-
   private async evaluateChannelAccess(channel: string, meta: WSMeta): Promise<boolean> {
     if (!meta.authenticated || !meta.userId) return false;
-    if (!isDbLiveChannel(channel)) return false;
-
-    const tableName = this.extractTableName(channel.split(':'));
-    if (!tableName) return false;
-
-    const tableRules = this.getTableReadRule(tableName);
-    if (tableRules === undefined) return meta.authenticated;
-    if (typeof tableRules === 'boolean') return tableRules;
-
-    const authCtx = meta.authenticated
-      ? { id: meta.userId ?? '', role: meta.role ?? null, email: null }
-      : null;
-
-    try {
-      const result = await Promise.race([
-        Promise.resolve(tableRules(authCtx as Record<string, unknown> | null, {})),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('Database live channel access timeout')), 500),
-        ),
-      ]);
-      return Boolean(result);
-    } catch (e) {
-      if (e instanceof Error && e.message.includes('timeout')) {
-        console.warn('DatabaseLive: channel access rule timed out after 500ms');
-      }
-      return false;
-    }
-  }
-
-  private extractTableName(parts: string[]): string | null {
-    if (parts.length === 3) return parts[2];
-    if (parts.length === 4) {
-      return parts[1] === 'shared' ? parts[2] : parts[3];
-    }
-    if (parts.length >= 5) return parts[3];
-    return null;
+    const target = parseFlatLiveChannel(channel);
+    if (!target) return false;
+    if (target.kind !== 'records') return true;
+    const config = getGlobalConfig(this.env);
+    const tables = resolveDatabaseTables(config);
+    if (!Object.hasOwn(tables, target.table)) return false;
+    const rule = getTableAccess(tables[target.table])?.read;
+    // A table subscription does not authorize any particular row.
+    return rule === true || typeof rule === 'function' || (rule === undefined && config.release !== true);
   }
 
   private async ensureRuntimeReady(): Promise<void> {

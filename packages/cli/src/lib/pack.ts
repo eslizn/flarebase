@@ -886,12 +886,11 @@ function finalizePackWrangler(
     throw new Error(`No FlareBase config file found in ${projectDir}.`);
   }
 
-  const config = loadConfigSafe(configFile, projectDir, {
-    allowRegexFallback: false,
-  }) as Record<string, unknown>;
+  const config = loadConfigSafe(configFile, projectDir) as Record<string, unknown>;
   const wranglerPath = join(outputDir, 'wrangler.toml');
   const generatedPath = generateTempWranglerToml(wranglerPath, {
     bindings: resolveLocalDevBindings(config),
+    requirePrimaryD1: true,
     triggerMode: 'preserve',
     runtimeMode: 'self-hosted',
     requiredCompatibilityFlags: RUNTIME_PROCESS_ENV_COMPATIBILITY_FLAGS,
@@ -954,7 +953,6 @@ const NEVER_FORWARD_PROCESS_ENV_KEYS = new Set([
   RUNTIME_ENV_ALLOWLIST_KEY,
 ]);
 const DEFAULT_APPLICATION_PROCESS_ENV_KEYS = new Set([
-  'AUTH_POSTGRES_URL',
   'DATABASE_URL',
   'JWT_ADMIN_SECRET',
   'JWT_USER_SECRET',

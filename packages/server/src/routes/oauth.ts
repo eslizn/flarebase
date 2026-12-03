@@ -7,12 +7,13 @@
  * POST /api/auth/oauth/link/:provider         → Start authenticated account linking redirect
  * GET  /api/auth/oauth/link/:provider/callback → Handle link OAuth callback
  */
+import { getOAuthStatePort, getRateLimitCeiling, requireRequestBackground } from '../lib/request-ports.js';
 import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
 import type { Context, MiddlewareHandler } from 'hono';
 import type { Env } from '../types.js';
 import { FlareBaseError, getAuthAccess } from '@flarebase/shared';
 import type { AuthAccess } from '@flarebase/shared';
-import { parseConfig } from '../lib/do-router.js';
+import { parseConfig } from '../lib/runtime-config.js';
 import {
   appendRedirectParams,
   parseClientRedirectInput,
@@ -36,20 +37,9 @@ import {
   type OIDCProviderConfig,
   type SupportedProvider,
 } from '../lib/oauth-providers.js';
-import {
-  ensureAuthSchema,
-  lookupOAuth,
-  registerOAuthPending,
-  deleteOAuthPending,
-  lookupEmail,
-  registerEmailPending,
-  confirmEmail,
-  deleteEmailPending,
-  upsertUserPublic,
-} from '../lib/auth-d1.js';
-import type { UserPublicData } from '../lib/auth-d1.js';
+import type { UserPublicData } from '@flarebase/ports';
 import { captchaMiddleware } from '../middleware/captcha-verify.js';
-import * as authService from '../lib/auth-d1-service.js';
+import * as authView from '../lib/auth-view.js';
 import { generateId } from '../lib/uuid.js';
 import { resolveAuthDb, type AuthDb } from '../lib/auth-db-adapter.js';
 import { getTrustedClientIp } from '../lib/client-ip.js';
@@ -71,18 +61,9 @@ import {
   verifyOAuthStateCookie,
   verifyOAuthBrowserGeneration,
 } from '../lib/auth-session-cookie.js';
-import {
-  claimOAuthCompletion,
-  checkpointOAuthCompletion,
-  completeOAuthCompletion,
-  consumeOAuthTransient,
-  putOAuthTransient,
-  releaseOAuthCompletion,
-  renewOAuthCompletion,
-} from '../lib/oauth-state-store.js';
 import { createSessionAndTokens, executeAuthHook } from './auth.js';
 
-/** Resolve AuthDb from Hono context. Defaults to D1 (AUTH_DB binding). */
+/** Resolve AuthDb from Hono context. Defaults to D1 (DB binding). */
 function getAuthDb(c: { env: unknown }): AuthDb {
   return resolveAuthDb(c.env as Record<string, unknown>);
 }
@@ -401,7 +382,7 @@ function createOAuthLifecycleHooks(
     }
     await executeAuthHook(
       c.env,
-      c.executionCtx,
+      requireRequestBackground(c),
       event === 'signUp' ? 'beforeSignUp' : 'beforeSignIn',
       userData,
       {
@@ -441,7 +422,7 @@ function createOAuthLifecycleHooks(
       avatarUrl: userInfo.avatarUrl,
       provider,
     }),
-    beforeSignIn: (user) => run('signIn', authService.sanitizeUser(user)),
+    beforeSignIn: (user) => run('signIn', authView.sanitizeUser(user)),
     assertFinalizeOutcome: (created) => {
       const committedEvent: OAuthLifecycleEvent = created ? 'signUp' : 'signIn';
       if (beforeEvent !== committedEvent) {
@@ -463,10 +444,10 @@ function scheduleOAuthAfterLifecycleHook(
   authProvider: SupportedProvider,
 ): void {
   const trigger = event === 'signUp' ? 'afterSignUp' : 'afterSignIn';
-  c.executionCtx.waitUntil(
+  requireRequestBackground(c).waitUntil(
     executeAuthHook(
       c.env,
-      c.executionCtx,
+      requireRequestBackground(c),
       trigger,
       user,
       {
@@ -503,7 +484,7 @@ async function claimCompletionWithWait(env: Env, storageKey: string) {
   const claimId = generateState();
   const deadline = Date.now() + 10_000;
   while (true) {
-    const claim = await claimOAuthCompletion(env, storageKey, claimId);
+    const claim = await getOAuthStatePort(env).claim(storageKey, claimId);
     if (claim.status !== 'in-progress') return claim;
     if (Date.now() >= deadline) {
       throw new FlareBaseError(
@@ -525,7 +506,7 @@ function startCompletionLeaseHeartbeat(env: Env, storageKey: string, claimId: st
     pending = pending.then(async () => {
       if (stopped || lost) return;
       try {
-        if (!await renewOAuthCompletion(env, storageKey, claimId)) lost = true;
+        if (!await getOAuthStatePort(env).renew(storageKey, claimId)) lost = true;
       } catch {
         // A transient coordinator failure is retried on the next heartbeat;
         // exact ownership is checked synchronously again before completion.
@@ -775,9 +756,9 @@ oauthRoute.use('*', async (c, next) => {
     c.header('Retry-After', String(counter.getRetryAfter(counterKey)));
     throw new FlareBaseError(429, 'Too many requests. Try again later.', undefined, 'rate-limited');
   }
-  if (c.env?.AUTH_RATE_LIMITER) {
-    const { success } = await c.env.AUTH_RATE_LIMITER.limit({ key: ip });
-    if (!success) {
+  const limiter = getRateLimitCeiling(c.env, 'auth');
+  if (limiter) {
+    if (!(await limiter.consume(ip))) {
       c.header('Retry-After', '60');
       throw new FlareBaseError(429, 'Too many requests. Try again later.', undefined, 'rate-limited');
     }
@@ -786,7 +767,7 @@ oauthRoute.use('*', async (c, next) => {
 });
 
 oauthRoute.use('*', async (c, next) => {
-  await ensureAuthSchema(getAuthDb(c));
+  await getAuthDb(c).ensureAuthSchema();
   await next();
 });
 
@@ -886,8 +867,7 @@ oauthRoute.openapi(oauthRedirect, async (c) => {
   const browserGeneration = ensureOAuthBrowserGeneration(c);
 
   // Store callback authority in the strongly consistent coordinator.
-  await putOAuthTransient(
-    c.env,
+  await getOAuthStatePort(c.env).put(
     oauthStateKey(providerName, state),
     JSON.stringify({
       provider: providerName,
@@ -1015,12 +995,12 @@ oauthRoute.openapi(oauthExchange, async (c) => {
     const newUserId = completion.newUserId ?? generateId();
     if (!completion.newUserId) {
       completion.newUserId = newUserId;
-      await checkpointOAuthCompletion(c.env, storageKey, claim.claimId, JSON.stringify(completion));
+      await getOAuthStatePort(c.env).checkpoint(storageKey, claim.claimId, JSON.stringify(completion));
     }
     const lifecycleHooks = createOAuthLifecycleHooks(
       c,
       completion,
-      () => checkpointOAuthCompletion(c.env, storageKey, claim.claimId, JSON.stringify(completion)),
+      () => getOAuthStatePort(c.env).checkpoint(storageKey, claim.claimId, JSON.stringify(completion)),
     );
     const result = await processOAuthCallback(
       c.env,
@@ -1043,9 +1023,8 @@ oauthRoute.openapi(oauthExchange, async (c) => {
         : {}),
     };
     await heartbeat.assertAndRenew();
-    await completeOAuthCompletion(
-      c.env,
-      storageKey,
+    await getOAuthStatePort(c.env).complete(
+    storageKey,
       claim.claimId,
       JSON.stringify(cached),
       OAUTH_COMPLETION_TTL_SECONDS,
@@ -1059,7 +1038,7 @@ oauthRoute.openapi(oauthExchange, async (c) => {
     return oauthCompletionResponse(c, cached);
   } catch (error) {
     await heartbeat.stop();
-    await releaseOAuthCompletion(c.env, storageKey, claim.claimId).catch(() => undefined);
+    await getOAuthStatePort(c.env).release(storageKey, claim.claimId).catch(() => undefined);
     throw error;
   } finally {
     await heartbeat.stop();
@@ -1081,7 +1060,7 @@ async function handleOAuthCallback(c: Context<HonoEnv>, input: OAuthCallbackInpu
       if (!verifyOAuthStateCookie(c, state)) {
         throw new FlareBaseError(400, 'OAuth state is not bound to this browser.', undefined, 'invalid-token');
       }
-      const stateData = await consumeOAuthTransient(c.env, oauthStateKey(providerName, state));
+      const stateData = await getOAuthStatePort(c.env).consume(oauthStateKey(providerName, state));
       if (stateData) {
         clearOAuthStateCookie(c, state, stateCookieOptions);
         // A provider error is terminal for the exact state regardless of
@@ -1131,7 +1110,7 @@ async function handleOAuthCallback(c: Context<HonoEnv>, input: OAuthCallbackInpu
   }
 
   // Browser proof precedes the strongly consistent one-shot consume.
-  const stateData = await consumeOAuthTransient(c.env, oauthStateKey(providerName, state));
+  const stateData = await getOAuthStatePort(c.env).consume(oauthStateKey(providerName, state));
   if (!stateData) {
     throw new FlareBaseError(400, 'Invalid or expired OAuth state.', undefined, 'invalid-token');
   }
@@ -1235,7 +1214,7 @@ async function handleOAuthCallback(c: Context<HonoEnv>, input: OAuthCallbackInpu
       completionTransport,
       null,
     ]);
-    await putOAuthTransient(c.env, storageKey, JSON.stringify({
+    await getOAuthStatePort(c.env).put(storageKey, JSON.stringify({
       kind: 'signin',
       provider: providerName,
       userInfo: ticketUserInfo(userInfo),
@@ -1335,7 +1314,7 @@ oauthRoute.openapi(oauthLinkStart, async (c) => {
   const userId = auth.id;
   await ensureAuthActionAllowed(c, 'oauthLinkStart', { provider: providerName, userId });
 
-  const currentUser = await authService.getUserById(getAuthDb(c), userId);
+  const currentUser = await getAuthDb(c).getUserById(userId);
   if (!currentUser) {
     throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
   }
@@ -1377,8 +1356,7 @@ oauthRoute.openapi(oauthLinkStart, async (c) => {
     codeVerifier = pkce.codeVerifier;
   }
 
-  await putOAuthTransient(
-    c.env,
+  await getOAuthStatePort(c.env).put(
     oauthLinkStateKey(providerName, state),
     JSON.stringify({
       provider: providerName,
@@ -1398,8 +1376,7 @@ oauthRoute.openapi(oauthLinkStart, async (c) => {
 
   const authUrl = provider.getAuthorizationUrl(state, redirectUri, codeChallenge);
   const continueTicket = generateState();
-  await putOAuthTransient(
-    c.env,
+  await getOAuthStatePort(c.env).put(
     `oauth:link-continue:${continueTicket}`,
     JSON.stringify({ provider: providerName, state, authUrl }),
     60,
@@ -1437,7 +1414,7 @@ oauthRoute.openapi(oauthLinkContinue, async (c) => {
     throw new FlareBaseError(400, 'Invalid OAuth link continuation.', undefined, 'invalid-token');
   }
   const key = `oauth:link-continue:${ticket}`;
-  const raw = await consumeOAuthTransient(c.env, key);
+  const raw = await getOAuthStatePort(c.env).consume(key);
   if (!raw) {
     throw new FlareBaseError(400, 'Invalid or expired OAuth link continuation.', undefined, 'invalid-token');
   }
@@ -1587,11 +1564,10 @@ oauthRoute.openapi(oauthLinkComplete, async (c) => {
     }
     const userInfo = normalizeOAuthUserInfo(completion.userInfo);
     const authDb = getAuthDb(c);
-    const currentUser = await authService.getUserById(authDb, auth.id);
+    const currentUser = await authDb.getUserById(auth.id);
     const expectedAnonymous = completion.linkMode === 'anonymous-upgrade';
     const currentAnonymous = currentUser ? Boolean(Number(currentUser.isAnonymous)) : null;
-    const linkedOwner = await lookupOAuth(
-      authDb,
+    const linkedOwner = await authDb.lookupOAuth(
       completion.provider,
       userInfo.providerUserId,
     );
@@ -1614,10 +1590,7 @@ oauthRoute.openapi(oauthLinkComplete, async (c) => {
         'auth-state-changed',
       );
     }
-    const initiatingSession = await authDb.first<Record<string, unknown>>(
-      'SELECT userId, expiresAt FROM _sessions WHERE id = ?',
-      [completion.linkSessionId],
-    );
+    const initiatingSession = await authDb.getSessionOwner(completion.linkSessionId);
     const initiatingSessionValid = initiatingSession?.userId === completion.linkUserId
       && new Date(String(initiatingSession.expiresAt ?? '')).getTime() > Date.now();
     if (!initiatingSessionValid && !recoverableFinalizedMutation) {
@@ -1630,7 +1603,7 @@ oauthRoute.openapi(oauthLinkComplete, async (c) => {
     }
     if (!sameOwnerAlreadyFinalized && !completion.identityMutationStarted) {
       completion.identityMutationStarted = true;
-      await checkpointOAuthCompletion(c.env, storageKey, claim.claimId, JSON.stringify(completion));
+      await getOAuthStatePort(c.env).checkpoint(storageKey, claim.claimId, JSON.stringify(completion));
     }
     await ensureAuthActionAllowed(c, 'oauthLinkCallback', {
       provider: completion.provider,
@@ -1666,9 +1639,8 @@ oauthRoute.openapi(oauthLinkComplete, async (c) => {
         : {}),
     };
     await heartbeat.assertAndRenew();
-    await completeOAuthCompletion(
-      c.env,
-      storageKey,
+    await getOAuthStatePort(c.env).complete(
+    storageKey,
       claim.claimId,
       JSON.stringify(cached),
       OAUTH_COMPLETION_TTL_SECONDS,
@@ -1676,7 +1648,7 @@ oauthRoute.openapi(oauthLinkComplete, async (c) => {
     return oauthCompletionResponse(c, cached);
   } catch (error) {
     await heartbeat.stop();
-    await releaseOAuthCompletion(c.env, storageKey, claim.claimId).catch(() => undefined);
+    await getOAuthStatePort(c.env).release(storageKey, claim.claimId).catch(() => undefined);
     throw error;
   } finally {
     await heartbeat.stop();
@@ -1698,7 +1670,7 @@ async function handleOAuthLinkCallback(c: Context<HonoEnv>, input: OAuthCallback
       if (!verifyOAuthStateCookie(c, state)) {
         throw new FlareBaseError(400, 'OAuth state is not bound to this browser.', undefined, 'invalid-token');
       }
-      const stateData = await consumeOAuthTransient(c.env, oauthLinkStateKey(providerName, state));
+      const stateData = await getOAuthStatePort(c.env).consume(oauthLinkStateKey(providerName, state));
       if (stateData) {
         clearOAuthStateCookie(c, state, stateCookieOptions);
         // Link-state errors obey the same one-shot rule as sign-in state.
@@ -1728,7 +1700,7 @@ async function handleOAuthLinkCallback(c: Context<HonoEnv>, input: OAuthCallback
     throw new FlareBaseError(400, 'OAuth state is not bound to this browser.', undefined, 'invalid-token');
   }
 
-  const stateData = await consumeOAuthTransient(c.env, oauthLinkStateKey(providerName, state));
+  const stateData = await getOAuthStatePort(c.env).consume(oauthLinkStateKey(providerName, state));
   if (!stateData) {
     throw new FlareBaseError(400, 'Invalid or expired OAuth link state.', undefined, 'invalid-token');
   }
@@ -1828,7 +1800,7 @@ async function handleOAuthLinkCallback(c: Context<HonoEnv>, input: OAuthCallback
     linkUserId,
     null,
   ]);
-  await putOAuthTransient(c.env, storageKey, JSON.stringify({
+  await getOAuthStatePort(c.env).put(storageKey, JSON.stringify({
     kind: 'link',
     provider: providerName,
     userInfo: ticketUserInfo(userInfo),
@@ -1889,10 +1861,9 @@ async function syncOAuthPublicProjection(
   db: AuthDb,
   user: Record<string, unknown>,
 ): Promise<void> {
-  await upsertUserPublic(
-    db,
+  await db.upsertUserPublic(
     String(user.id),
-    authService.buildPublicUserData(user) as unknown as UserPublicData,
+    authView.buildPublicUserData(user) as unknown as UserPublicData,
   );
 }
 
@@ -1912,12 +1883,12 @@ async function processOAuthCallback(
 ): Promise<OAuthResult> {
   const db = getAuthDbFromEnv(env);
   // Step 1: Check _oauth_index in D1 for existing OAuth account
-  const oauthRecord = await lookupOAuth(db, providerName, userInfo.providerUserId);
+  const oauthRecord = await db.lookupOAuth(providerName, userInfo.providerUserId);
 
   // Case A: Existing OAuth account → just sign in
   if (oauthRecord) {
     const { userId } = oauthRecord;
-    const user = await authService.getUserById(db, userId);
+    const user = await db.getUserById(userId);
     if (!user) throw new FlareBaseError(500, 'User not found for OAuth account.', undefined, 'internal-error');
     if (Number(user.disabled) === 1) {
       throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
@@ -1930,12 +1901,12 @@ async function processOAuthCallback(
       request,
       completionSessionId,
     );
-    return { user: authService.sanitizeUser(user), accessToken, refreshToken, sessionId, created: false };
+    return { user: authView.sanitizeUser(user), accessToken, refreshToken, sessionId, created: false };
   }
 
   // Step 2: Check _email_index in D1 for auto-linking
   if (userInfo.email) {
-    const emailRecord = await lookupEmail(db, userInfo.email);
+    const emailRecord = await db.lookupEmail(userInfo.email);
 
     if (emailRecord) {
       // Auto-link: email_verified check
@@ -1953,16 +1924,13 @@ async function processOAuthCallback(
       // email_verified = false → create new account (email 미제공 정책 동일 흐름)
       userInfo = { ...userInfo, email: null };
     } else {
-      const existingUser = await db.first<{ id: string }>(
-        `SELECT id FROM _users WHERE lower(email) = lower(?)`,
-        [userInfo.email],
-      );
+      const existingUser = await db.getCanonicalUserIdByEmail(userInfo.email);
       if (existingUser) {
         if (userInfo.emailVerified) {
           const existingUserId = String(existingUser.id);
           try {
-            const emailReservationId = await registerEmailPending(db, userInfo.email, existingUserId);
-            await confirmEmail(db, userInfo.email, existingUserId, emailReservationId);
+            const emailReservationId = await db.registerEmailPending(userInfo.email, existingUserId);
+            await db.confirmEmail(userInfo.email, existingUserId, emailReservationId);
           } catch (err) {
             if ((err as Error).message !== 'EMAIL_ALREADY_REGISTERED') {
               throw err;
@@ -2010,12 +1978,12 @@ async function processLinkOAuthCallback(
   completionSessionId?: string,
 ): Promise<OAuthResult> {
   const db = getAuthDbFromEnv(env);
-  const currentUser = await authService.getUserById(db, linkUserId);
+  const currentUser = await db.getUserById(linkUserId);
   if (!currentUser) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
   if (Number(currentUser.disabled) === 1) {
     throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
   }
-  const oauthRecord = await lookupOAuth(db, providerName, userInfo.providerUserId);
+  const oauthRecord = await db.lookupOAuth(providerName, userInfo.providerUserId);
   if (oauthRecord) {
     if (
       completionSessionId
@@ -2030,7 +1998,7 @@ async function processLinkOAuthCallback(
         completionSessionId,
       );
       return {
-        user: authService.sanitizeUser(currentUser),
+        user: authView.sanitizeUser(currentUser),
         accessToken,
         refreshToken,
         sessionId,
@@ -2045,7 +2013,7 @@ async function processLinkOAuthCallback(
 
   const reservedEmail = userInfo.email && userInfo.emailVerified ? userInfo.email : null;
   if (reservedEmail) {
-    const emailRecord = await lookupEmail(db, reservedEmail);
+    const emailRecord = await db.lookupEmail(reservedEmail);
     if (emailRecord) {
       throw new FlareBaseError(409, 'Email is already registered to another account.', undefined, 'email-already-exists');
     }
@@ -2053,8 +2021,7 @@ async function processLinkOAuthCallback(
 
   let oauthReservationId: string;
   try {
-    oauthReservationId = await registerOAuthPending(
-      db,
+    oauthReservationId = await db.registerOAuthPending(
       providerName,
       userInfo.providerUserId,
       linkUserId,
@@ -2069,10 +2036,9 @@ async function processLinkOAuthCallback(
   let emailReservationId: string | null = null;
   if (reservedEmail) {
     try {
-      emailReservationId = await registerEmailPending(db, reservedEmail, linkUserId);
+      emailReservationId = await db.registerEmailPending(reservedEmail, linkUserId);
     } catch {
-      await deleteOAuthPending(
-        db,
+      await db.deleteOAuthPending(
         providerName,
         userInfo.providerUserId,
         linkUserId,
@@ -2088,7 +2054,7 @@ async function processLinkOAuthCallback(
   if (userInfo.avatarUrl) updates.avatarUrl = userInfo.avatarUrl;
   if (userInfo.emailVerified) updates.verified = 1;
   try {
-    await authService.finalizeOAuthIdentity(db, {
+    await db.finalizeOAuthIdentity({
       oauthAccount: {
         id: generateId(),
         userId: linkUserId,
@@ -2113,21 +2079,20 @@ async function processLinkOAuthCallback(
       revokeSessionsOnUpgrade: true,
     });
   } catch (err) {
-    await deleteOAuthPending(
-      db,
+    await db.deleteOAuthPending(
       providerName,
       userInfo.providerUserId,
       linkUserId,
       oauthReservationId,
     ).catch(() => {});
     if (reservedEmail && emailReservationId) {
-      await deleteEmailPending(db, reservedEmail, linkUserId, emailReservationId).catch(() => {});
+      await db.deleteEmailPending(reservedEmail, linkUserId, emailReservationId).catch(() => {});
     }
     if (err instanceof FlareBaseError) throw err;
     throw new FlareBaseError(500, `Link failed: ${(err as Error).message}`, undefined, 'internal-error');
   }
 
-  const user = await authService.getUserById(db, linkUserId);
+  const user = await db.getUserById(linkUserId);
   if (!user) throw new FlareBaseError(500, 'User not found after link.', undefined, 'internal-error');
   await syncOAuthPublicProjection(db, user);
   const { accessToken, refreshToken, sessionId } = await createOAuthSessionAndTokens(
@@ -2137,7 +2102,7 @@ async function processLinkOAuthCallback(
     completionSessionId,
   );
 
-  return { user: authService.sanitizeUser(user), accessToken, refreshToken, sessionId, created: false };
+  return { user: authView.sanitizeUser(user), accessToken, refreshToken, sessionId, created: false };
 }
 
 /**
@@ -2152,13 +2117,13 @@ async function processAttachOAuthCallback(
   completionSessionId?: string,
 ): Promise<OAuthResult> {
   const db = getAuthDbFromEnv(env);
-  const currentUser = await authService.getUserById(db, linkUserId);
+  const currentUser = await db.getUserById(linkUserId);
   if (!currentUser) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
   if (Number(currentUser.disabled) === 1) {
     throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
   }
 
-  const oauthRecord = await lookupOAuth(db, providerName, userInfo.providerUserId);
+  const oauthRecord = await db.lookupOAuth(providerName, userInfo.providerUserId);
   if (oauthRecord) {
     if (oauthRecord.userId === linkUserId) {
       if (completionSessionId) {
@@ -2170,7 +2135,7 @@ async function processAttachOAuthCallback(
           completionSessionId,
         );
         return {
-          user: authService.sanitizeUser(currentUser),
+          user: authView.sanitizeUser(currentUser),
           accessToken,
           refreshToken,
           sessionId,
@@ -2196,7 +2161,7 @@ async function processAttachOAuthCallback(
 
   if (userInfo.email && userInfo.emailVerified) {
     if (!currentEmail) {
-      const emailRecord = await lookupEmail(db, userInfo.email);
+      const emailRecord = await db.lookupEmail(userInfo.email);
       if (emailRecord && emailRecord.userId !== linkUserId) {
         throw new FlareBaseError(409, 'Email is already registered to another account.', undefined, 'email-already-exists');
       }
@@ -2212,8 +2177,7 @@ async function processAttachOAuthCallback(
 
   let oauthReservationId: string;
   try {
-    oauthReservationId = await registerOAuthPending(
-      db,
+    oauthReservationId = await db.registerOAuthPending(
       providerName,
       userInfo.providerUserId,
       linkUserId,
@@ -2227,10 +2191,9 @@ async function processAttachOAuthCallback(
 
   if (pendingEmail) {
     try {
-      emailReservationId = await registerEmailPending(db, pendingEmail, linkUserId);
+      emailReservationId = await db.registerEmailPending(pendingEmail, linkUserId);
     } catch (err) {
-      await deleteOAuthPending(
-        db,
+      await db.deleteOAuthPending(
         providerName,
         userInfo.providerUserId,
         linkUserId,
@@ -2242,7 +2205,7 @@ async function processAttachOAuthCallback(
   }
 
   try {
-    await authService.finalizeOAuthIdentity(db, {
+    await db.finalizeOAuthIdentity({
       oauthAccount: {
         id: generateId(),
         userId: linkUserId,
@@ -2265,21 +2228,20 @@ async function processAttachOAuthCallback(
       },
     });
   } catch (err) {
-    await deleteOAuthPending(
-      db,
+    await db.deleteOAuthPending(
       providerName,
       userInfo.providerUserId,
       linkUserId,
       oauthReservationId,
     ).catch(() => {});
     if (pendingEmail && emailReservationId) {
-      await deleteEmailPending(db, pendingEmail, linkUserId, emailReservationId).catch(() => {});
+      await db.deleteEmailPending(pendingEmail, linkUserId, emailReservationId).catch(() => {});
     }
     if (err instanceof FlareBaseError) throw err;
     throw new FlareBaseError(500, `Link failed: ${(err as Error).message}`, undefined, 'internal-error');
   }
 
-  const user = await authService.getUserById(db, linkUserId);
+  const user = await db.getUserById(linkUserId);
   if (!user) throw new FlareBaseError(500, 'User not found after link.', undefined, 'internal-error');
   await syncOAuthPublicProjection(db, user);
   const { accessToken, refreshToken, sessionId } = await createOAuthSessionAndTokens(
@@ -2289,7 +2251,7 @@ async function processAttachOAuthCallback(
     completionSessionId,
   );
 
-  return { user: authService.sanitizeUser(user), accessToken, refreshToken, sessionId, created: false };
+  return { user: authView.sanitizeUser(user), accessToken, refreshToken, sessionId, created: false };
 }
 
 /**
@@ -2309,7 +2271,7 @@ async function autoLinkOAuth(
 
   // Validate the target before reserving a global identity. Disabled/missing
   // targets must not leave a fresh five-minute pending reservation behind.
-  const currentUser = await authService.getUserById(db, userId);
+  const currentUser = await db.getUserById(userId);
   if (!currentUser) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
   if (Number(currentUser.disabled) === 1) {
     throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
@@ -2317,8 +2279,7 @@ async function autoLinkOAuth(
 
   let oauthReservationId: string;
   try {
-    oauthReservationId = await registerOAuthPending(
-      db,
+    oauthReservationId = await db.registerOAuthPending(
       providerName,
       userInfo.providerUserId,
       userId,
@@ -2333,8 +2294,7 @@ async function autoLinkOAuth(
   try {
     await lifecycleHooks?.checkpointOAuthReservation(oauthReservationId);
   } catch (err) {
-    await deleteOAuthPending(
-      db,
+    await db.deleteOAuthPending(
       providerName,
       userInfo.providerUserId,
       userId,
@@ -2359,7 +2319,7 @@ async function autoLinkOAuth(
 
   try {
     await lifecycleHooks?.beforeSignIn(currentUser);
-    const finalization = await authService.finalizeOAuthIdentity(db, {
+    const finalization = await db.finalizeOAuthIdentity({
       oauthAccount: {
         id: generateId(),
         userId,
@@ -2376,8 +2336,7 @@ async function autoLinkOAuth(
     });
     lifecycleHooks?.assertFinalizeOutcome(finalization.created);
   } catch (err) {
-    await deleteOAuthPending(
-      db,
+    await db.deleteOAuthPending(
       providerName,
       userInfo.providerUserId,
       userId,
@@ -2388,7 +2347,7 @@ async function autoLinkOAuth(
   }
 
   // Get user and create session
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(500, 'User not found.', undefined, 'internal-error');
   await syncOAuthPublicProjection(db, user);
   const { accessToken, refreshToken, sessionId } = await createOAuthSessionAndTokens(
@@ -2398,7 +2357,7 @@ async function autoLinkOAuth(
     completionSessionId,
   );
 
-  return { user: authService.sanitizeUser(user), accessToken, refreshToken, sessionId, created: false };
+  return { user: authView.sanitizeUser(user), accessToken, refreshToken, sessionId, created: false };
 }
 
 /**
@@ -2419,8 +2378,7 @@ async function createOAuthUser(
 
   let oauthReservationId: string;
   try {
-    oauthReservationId = await registerOAuthPending(
-      db,
+    oauthReservationId = await db.registerOAuthPending(
       providerName,
       userInfo.providerUserId,
       userId,
@@ -2435,8 +2393,7 @@ async function createOAuthUser(
   try {
     await lifecycleHooks?.checkpointOAuthReservation(oauthReservationId);
   } catch (err) {
-    await deleteOAuthPending(
-      db,
+    await db.deleteOAuthPending(
       providerName,
       userInfo.providerUserId,
       userId,
@@ -2448,15 +2405,13 @@ async function createOAuthUser(
   let emailReservationId: string | null = null;
   if (reservedEmail) {
     try {
-      emailReservationId = await registerEmailPending(
-        db,
+      emailReservationId = await db.registerEmailPending(
         reservedEmail,
         userId,
         lifecycleHooks?.emailReservationId,
       );
     } catch (err) {
-      await deleteOAuthPending(
-        db,
+      await db.deleteOAuthPending(
         providerName,
         userInfo.providerUserId,
         userId,
@@ -2471,9 +2426,8 @@ async function createOAuthUser(
     try {
       await lifecycleHooks?.checkpointEmailReservation(emailReservationId);
     } catch (err) {
-      await deleteEmailPending(db, reservedEmail, userId, emailReservationId).catch(() => {});
-      await deleteOAuthPending(
-        db,
+      await db.deleteEmailPending(reservedEmail, userId, emailReservationId).catch(() => {});
+      await db.deleteOAuthPending(
         providerName,
         userInfo.providerUserId,
         userId,
@@ -2485,7 +2439,7 @@ async function createOAuthUser(
 
   try {
     await lifecycleHooks?.beforeSignUp(userId, providerName, userInfo);
-    const finalization = await authService.finalizeOAuthIdentity(db, {
+    const finalization = await db.finalizeOAuthIdentity({
       oauthAccount: {
         id: generateId(),
         userId,
@@ -2516,25 +2470,21 @@ async function createOAuthUser(
     lifecycleHooks?.assertFinalizeOutcome(finalization.created);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    await deleteOAuthPending(
-      db,
+    await db.deleteOAuthPending(
       providerName,
       userInfo.providerUserId,
       userId,
       oauthReservationId,
     ).catch(() => {});
     if (reservedEmail && emailReservationId) {
-      await deleteEmailPending(db, reservedEmail, userId, emailReservationId).catch(() => {});
+      await db.deleteEmailPending(reservedEmail, userId, emailReservationId).catch(() => {});
     }
     if (reservedEmail && userInfo.emailVerified && /_users\.email|idx_users_email|unique/i.test(message)) {
-      const existingUser = await db.first<{ id: string }>(
-        `SELECT id FROM _users WHERE lower(email) = lower(?)`,
-        [reservedEmail],
-      );
+      const existingUser = await db.getCanonicalUserIdByEmail(reservedEmail);
       if (existingUser) {
         try {
-          const healingReservationId = await registerEmailPending(db, reservedEmail, existingUser.id);
-          await confirmEmail(db, reservedEmail, existingUser.id, healingReservationId);
+          const healingReservationId = await db.registerEmailPending(reservedEmail, existingUser.id);
+          await db.confirmEmail(reservedEmail, existingUser.id, healingReservationId);
         } catch (healingErr) {
           if ((healingErr as Error).message !== 'EMAIL_ALREADY_REGISTERED') {
             throw healingErr;
@@ -2550,7 +2500,7 @@ async function createOAuthUser(
     throw new FlareBaseError(500, `OAuth user creation failed: ${(err as Error).message}`, undefined, 'internal-error');
   }
 
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(500, 'User not found after OAuth creation.', undefined, 'internal-error');
   await syncOAuthPublicProjection(db, user);
   const { accessToken, refreshToken, sessionId } = await createOAuthSessionAndTokens(
@@ -2560,5 +2510,5 @@ async function createOAuthUser(
     completionSessionId,
   );
 
-  return { user: authService.sanitizeUser(user), accessToken, refreshToken, sessionId, created: true };
+  return { user: authView.sanitizeUser(user), accessToken, refreshToken, sessionId, created: true };
 }

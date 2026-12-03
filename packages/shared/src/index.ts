@@ -2,7 +2,6 @@ export {
   CURRENT_PLUGIN_API_VERSION,
   defineConfig,
   defineFunction,
-  getDbAccess,
   getTableAccess,
   getTableHooks,
   getStorageBucketAccess,
@@ -22,6 +21,9 @@ export {
   getRoomTimerHandlers,
   normalizeFrontendMountPath,
   materializeConfig,
+  assertSingleD1ProjectConfig,
+  resolveDatabaseTables,
+  resolvePluginFunctions,
   resolveCaptchaHostnames,
 } from './config.js';
 export {
@@ -44,19 +46,8 @@ export type {
   FlareBaseConfig,
   FrontendConfig,
   // ─── Database-first (§1,) ───
-  DbBlock,
-  DbAdminConfig,
-  DbProvider,
-  DbAccess,
-  DbLevelRules,
-  DbRuleCtx,
-  AdminInstanceDiscovery,
-  AdminInstanceDiscoveryContext,
-  AdminInstanceDiscoveryOption,
-  ManualAdminInstanceDiscovery,
-  TableAdminInstanceDiscovery,
-  FunctionAdminInstanceDiscovery,
   TableConfig,
+  DatabaseConfig,
   TableAccess,
   TableRules,
   TableHandlers,
@@ -146,10 +137,9 @@ export type {
   // ─── KV / D1 / Vectorize ───
   KvNamespaceConfig,
   KvNamespaceRules,
-  D1DatabaseConfig,
   VectorizeConfig,
   // ─── Room v2 ───
-  RoomNamespaceConfig,
+  RoomConfig,
   RoomAccess,
   RoomRuntimeConfig,
   RoomRuntimeTarget,
@@ -172,17 +162,10 @@ export type {
   RoomServerAPI,
   RoomHandlerContext,
   RoomTableProxy,
-  RoomDbProxy,
 } from './config.js';
 
 export { FlareBaseError, createErrorResponse, FunctionError, FunctionErrorCode } from './errors.js';
 export type { ErrorResponse, FieldError, FunctionErrorCodeType } from './errors.js';
-
-export {
-  UNSAFE_NEGATIVE_EXPECTATION_MESSAGE,
-  validateNegativeTransactExpectations,
-} from './transact.js';
-export type { RawTransactOperation, TransactRevisionFence } from './transact.js';
 
 export type { FilterOperator, SortDirection } from './types.js';
 
@@ -210,3 +193,18 @@ export type {
   SelfHostScheduleWireOutcome,
   SelfHostScheduleControlResponse,
 } from './self-host-schedule.js';
+
+export {
+  isR2BucketName, isR2CreationDate, isR2Jurisdiction, r2Management,
+  type R2BucketGeneration, type R2BucketTarget, type R2Jurisdiction,
+} from './r2-management.js';
+
+export {
+  isManagedWorkerName, parseWorkerOwnership, workerManagement, WORKER_OWNERSHIP_FORMAT,
+  type WorkerIdentity, type WorkerOwnership,
+} from './worker-management.js';
+
+export {
+  callTurnstileApi, deleteOwnedTurnstile, matchesTurnstileIdentity, ownedTurnstileIdentity,
+  parseTurnstileIdentity, verifyTurnstileWidget, TURNSTILE_OWNERSHIP_FORMAT, type TurnstileIdentity,
+} from './turnstile-management.js';

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { setConfig } from '../lib/do-router.js';
+import { setConfig } from '../lib/runtime-config.js';
 
 vi.mock('cloudflare:workers', () => ({
   DurableObject: class DurableObject {},

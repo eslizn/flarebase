@@ -50,7 +50,7 @@ That's it. Deploy and the plugin's tables, functions, hooks, and manifest metada
       icon: '🗄️',
       title: 'Tables',
       description:
-        'Custom database tables with schema, access, handlers, and indexes. Automatically namespaced to prevent collisions.',
+        'Custom database tables with schema, access, handlers, and indexes. Shares the primary database with app tables.',
     },
     {
       icon: '⚡',
@@ -71,12 +71,6 @@ That's it. Deploy and the plugin's tables, functions, hooks, and manifest metada
         'Intercept file uploads, downloads, and deletions with blocking (before*) and non-blocking (after*) hooks.',
     },
     {
-      icon: '🔄',
-      title: 'Migrations',
-      description:
-        'Version-keyed migration system with onInstall callback and semver-ordered upgrade scripts.',
-    },
-    {
       icon: '🧾',
       title: 'Manifest',
       description:
@@ -91,18 +85,16 @@ That's it. Deploy and the plugin's tables, functions, hooks, and manifest metada
   columns={3}
 />
 
-### Namespace Isolation
+### Shared Names
 
-All plugin resources are automatically prefixed with the plugin name to prevent collisions:
+Plugin tables and functions use their declared names. A plugin table named
+`customers` belongs to the primary database, and a function named
+`create-checkout` defaults to `/api/functions/create-checkout`.
 
-```
-Plugin: plugin-stripe
-Table:     customers    →  plugin-stripe/customers
-Function:  create-checkout  →  plugin-stripe/create-checkout
-Hook:      onTokenRefresh   →  __hook__/plugin-stripe/onTokenRefresh
-```
-
-Multiple plugins can coexist without any naming conflicts.
+Duplicate names are rejected rather than overwritten. Choose table and function
+names that are unique across the host app and its plugins. Internal auth and
+storage hook identifiers and scheduled-delivery identities still include the
+plugin name.
 
 ### Manifest Metadata
 
@@ -130,15 +122,12 @@ Plugins are resolved entirely at build time. No runtime scanning, no dynamic imp
 ```
 flarebase.config.ts  (plugins: [stripePlugin({...})])
   → esbuild bundle  (import graph pulls in plugin handler code)
-  → mergePluginTables()  (namespace-prefixed merge into DB blocks)
-  → materializeConfig()  (plugin tables become first-class config)
+  → resolveDatabaseTables()  (validate one catalog of app and plugin tables)
   → generateFunctionRegistry()  (plugin functions + hooks registered)
   → wrangler deploy
-  → first relevant runtime request / scheduled trigger
-  → executePluginMigrations()  (reconciles pending plugin migrations once per isolate)
 ```
 
-**Low runtime overhead**: Plugin code is part of the Worker bundle. The runtime does not scan for plugins or dynamically import them; it executes the already-registered tables/functions and lazily reconciles plugin migrations when needed.
+**Low runtime overhead**: Plugin code is part of the Worker bundle. The runtime does not scan for plugins or dynamically import them; it executes the already-registered tables/functions.
 
 ---
 
@@ -155,7 +144,7 @@ flarebase.config.ts  (plugins: [stripePlugin({...})])
                        │ build time
           ┌────────────┼────────────┐
           ▼            ▼            ▼
-   mergePluginTables  initFunctionRegistry   wrangler deploy
+   Primary catalog    initFunctionRegistry   wrangler deploy
    (tables → DB)      (functions + auth/
                        storage hooks)
           │            │            │
@@ -163,8 +152,6 @@ flarebase.config.ts  (plugins: [stripePlugin({...})])
                        ▼
               Worker Bundle (single JS)
               — server sees: tables + functions
-              — runtime lazily reconciles plugin migrations
-                before plugin-capable routes and scheduled runs
 ```
 
 ---
@@ -191,13 +178,7 @@ That trust model is intentional: the extension point is build-time composition, 
 
 ## Cleanup
 
-Removing a plugin from `flarebase.config.ts` stops its functions and hooks immediately, but data cleanup is a separate explicit step:
-
-```bash
-npm run flarebase -- plugins cleanup my-plugin
-```
-
-The cleanup command removes namespaced plugin tables and plugin migration metadata from the internal control-plane D1 (`CONTROL_DB`). On Cloudflare Edge, pass `--account-id` and `--api-token` when the plugin may have touched dynamic Durable Object instances so the CLI can discover and clean those instances too.
+Removing a plugin from `flarebase.config.ts` stops its functions and hooks on the next deploy. It does not delete stored records.
 
 ---
 
@@ -218,6 +199,4 @@ npm run flarebase -- create-plugin my-plugin
 # List installed plugins (tables, functions, hooks)
 npm run flarebase -- plugins list
 
-# Remove namespaced data for a removed plugin
-npm run flarebase -- plugins cleanup my-plugin
 ```

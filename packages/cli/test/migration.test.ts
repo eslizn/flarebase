@@ -30,18 +30,16 @@ describe('getMaxMigrationVersion', () => {
 import { defineConfig } from 'flarebase';
 
 export default defineConfig({
-  databases: {
-    shared: {
-      tables: {
-        posts: {
-          schema: {
-            title: { type: 'string', required: true },
-          },
-          migrations: [
-            { version: 2, description: 'add slug', up: 'ALTER TABLE posts ADD COLUMN slug TEXT' },
-            { version: 3, description: 'add views', up: 'ALTER TABLE posts ADD COLUMN views REAL DEFAULT 0' },
-          ],
+  database: {
+    tables: {
+      posts: {
+        schema: {
+          title: { type: 'string', required: true },
         },
+        migrations: [
+          { version: 2, description: 'add slug', up: 'ALTER TABLE posts ADD COLUMN slug TEXT' },
+          { version: 3, description: 'add views', up: 'ALTER TABLE posts ADD COLUMN views REAL DEFAULT 0' },
+        ],
       },
     },
   },
@@ -58,13 +56,11 @@ export default defineConfig({
 import { defineConfig } from 'flarebase';
 
 export default defineConfig({
-  databases: {
-    shared: {
-      tables: {
-        posts: {
-          schema: {
-            title: { type: 'string' },
-          },
+  database: {
+    tables: {
+      posts: {
+        schema: {
+          title: { type: 'string' },
         },
       },
     },
@@ -82,12 +78,10 @@ export default defineConfig({
 import { defineConfig } from 'flarebase';
 
 export default defineConfig({
-  databases: {
-    shared: {
-      tables: {
-        posts: {
-          schema: {},
-        },
+  database: {
+    tables: {
+      posts: {
+        schema: {},
       },
     },
   },
@@ -102,15 +96,13 @@ export default defineConfig({
   it('handles single migration (version 2)', () => {
     const configContent = `
 export default defineConfig({
-  databases: {
-    shared: {
-      tables: {
-        tasks: {
-          schema: { title: { type: 'string' } },
-          migrations: [
-            { version: 2, description: 'add priority', up: 'ALTER TABLE tasks ADD COLUMN priority INTEGER DEFAULT 0' },
-          ],
-        },
+  database: {
+    tables: {
+      tasks: {
+        schema: { title: { type: 'string' } },
+        migrations: [
+          { version: 2, description: 'add priority', up: 'ALTER TABLE tasks ADD COLUMN priority INTEGER DEFAULT 0' },
+        ],
       },
     },
   },
@@ -125,17 +117,15 @@ export default defineConfig({
   it('finds max from non-sequential versions', () => {
     const configContent = `
 export default defineConfig({
-  databases: {
-    shared: {
-      tables: {
-        items: {
-          schema: {},
-          migrations: [
-            { version: 2, description: 'v2', up: '' },
-            { version: 5, description: 'v5', up: '' },
-            { version: 3, description: 'v3', up: '' },
-          ],
-        },
+  database: {
+    tables: {
+      items: {
+        schema: {},
+        migrations: [
+          { version: 2, description: 'v2', up: '' },
+          { version: 5, description: 'v5', up: '' },
+          { version: 3, description: 'v3', up: '' },
+        ],
       },
     },
   },
@@ -210,16 +200,14 @@ describe('generateMigrationSnippet', () => {
   it('auto-calculates next version from config', () => {
     const configContent = `
 export default defineConfig({
-  databases: {
-    shared: {
-      tables: {
-        posts: {
-          schema: {},
-          migrations: [
-            { version: 2, description: 'v2', up: '' },
-            { version: 3, description: 'v3', up: '' },
-          ],
-        },
+  database: {
+    tables: {
+      posts: {
+        schema: {},
+        migrations: [
+          { version: 2, description: 'v2', up: '' },
+          { version: 3, description: 'v3', up: '' },
+        ],
       },
     },
   },

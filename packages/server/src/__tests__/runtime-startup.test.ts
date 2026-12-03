@@ -14,7 +14,7 @@ afterEach(() => {
 describe('runtime startup bootstrap', () => {
   it('initializes runtime config idempotently for lazy server and DO entrypoints', async () => {
     const { ensureServerStartup } = await import('../lib/runtime-startup.js');
-    const { parseConfig } = await import('../lib/do-router.js');
+    const { parseConfig } = await import('../lib/runtime-config.js');
 
     await expect(ensureServerStartup()).resolves.toBeUndefined();
     const firstConfig = parseConfig();
@@ -28,7 +28,7 @@ describe('runtime startup bootstrap', () => {
 
   it('does not clobber an explicitly injected runtime config', async () => {
     const { ensureServerStartup } = await import('../lib/runtime-startup.js');
-    const { parseConfig, setConfig } = await import('../lib/do-router.js');
+    const { parseConfig, setConfig } = await import('../lib/runtime-config.js');
 
     setConfig({
       release: false,

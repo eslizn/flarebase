@@ -1,19 +1,15 @@
+import { DurableObject } from 'cloudflare:workers';
+import { cloudflareActorInstance, cloudflareKv } from '@flarebase/platform-cloudflare';
 import {
   type AuthContext as SharedAuthContext,
   type RoomMemberInfo,
-  type RoomNamespaceConfig,
+  type RoomConfig,
   type RoomSender,
   type RoomServerAPI,
 } from '@flarebase/shared';
-import { RoomRuntimeBaseDO, type RoomWSMeta } from './room-runtime-base.js';
+import { RoomRuntimeBase, type RoomRuntimeEnv, type RoomWSMeta } from './room-runtime-base.js';
 
-/**
- * Parallel `rooms` runtime entrypoint.
- *
- * It currently preserves legacy Room behavior while giving rollout routing a
- * separate Durable Object class to target. New room-runtime capabilities can
- * evolve here without mutating the legacy RoomDO class in place.
- */
+/** Room actor entrypoint for state, member presence and signals. */
 
 interface SignalMessage {
   type: 'signal';
@@ -61,7 +57,6 @@ interface RoomMemberPresence {
 }
 
 interface RoomSummaryResponse {
-  namespace: string;
   roomId: string;
   metadata: Record<string, unknown>;
   occupancy: {
@@ -90,8 +85,8 @@ const DEFAULT_MEMBER_RECONNECT_TIMEOUT_MS = 30000;
 const SIGNAL_DENIED = Symbol('rooms.signal.denied');
 const WEBSOCKET_OPEN = 1;
 
-function getRoomHooks(namespaceConfig?: RoomNamespaceConfig | null) {
-  return namespaceConfig?.hooks;
+function getRoomHooks(roomConfig?: RoomConfig | null) {
+  return roomConfig?.hooks;
 }
 
 function computeStateDelta(
@@ -121,7 +116,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-export class RoomsDO extends RoomRuntimeBaseDO {
+export class RoomRuntime extends RoomRuntimeBase {
   private readonly joinedConnectionIds = new Set<string>();
   private readonly members = new Map<string, RoomMemberPresence>();
   private readonly blockedMembers = new Set<string>();
@@ -150,7 +145,7 @@ export class RoomsDO extends RoomRuntimeBaseDO {
     this.blockedMembers.clear();
     this.memberRoles.clear();
 
-    for (const ws of this.ctx.getWebSockets()) {
+    for (const ws of this.actor.sockets()) {
       const meta = this.getWSMeta(ws);
       if (!meta?.authenticated || !meta.userId) {
         continue;
@@ -194,14 +189,14 @@ export class RoomsDO extends RoomRuntimeBaseDO {
   }
 
   private async handleSummaryGet(url: URL): Promise<Response> {
-    this.hydrateRoomIdentityFromUrl(url);
+    await this.ensureRuntimeReady();
+    if (!this.hydrateRoomIdentityFromUrl(url)) return new Response('Invalid room identity', { status: 400 });
     const metadata = await this.getRoomMetadataSnapshot();
     const activeMembers = Array.from(this.members.values()).filter(
       (member) => this.getVisibleMemberConnectionIds(member).length > 0
     ).length;
 
     return this.jsonResponse<RoomSummaryResponse>(200, {
-      namespace: this.namespace ?? '',
       roomId: this.roomId ?? '',
       metadata,
       occupancy: {
@@ -244,10 +239,10 @@ export class RoomsDO extends RoomRuntimeBaseDO {
       return;
     }
 
-    // RoomsDO handles these protocol extensions before delegating to the base
+    // RoomRuntime handles these protocol extensions before delegating to the base
     // processor, so it must apply the authoritative sid check to extensions
-    // here. Base protocol messages are checked by RoomRuntimeBaseDO; checking
-    // every non-auth message in both layers would issue two sequential AUTH_DB
+    // here. Base protocol messages are checked by RoomRuntimeBase; checking
+    // every non-auth message in both layers would issue two sequential DB
     // reads for join/send/ping/leave.
     if (
       msg.type === 'signal'
@@ -439,7 +434,7 @@ export class RoomsDO extends RoomRuntimeBaseDO {
       return;
     }
 
-    const reconnectTimeout = this.namespaceConfig?.reconnectTimeout ?? DEFAULT_MEMBER_RECONNECT_TIMEOUT_MS;
+    const reconnectTimeout = this.roomConfig?.reconnectTimeout ?? DEFAULT_MEMBER_RECONNECT_TIMEOUT_MS;
     if (!kicked && reconnectTimeout > 0) {
       member.reconnectUntil = Date.now() + reconnectTimeout;
       this.refreshMemberSocketAttachments(userId);
@@ -818,14 +813,14 @@ export class RoomsDO extends RoomRuntimeBaseDO {
     event: string,
     payload: unknown,
   ): Promise<boolean> {
-    if (!this.namespaceConfig?.access?.signal || !this.roomId) {
+    if (!this.roomConfig?.access?.signal || !this.roomId) {
       return !this.config.release;
     }
 
     try {
       const accessCtx = await this.buildHandlerContext();
       return await Promise.resolve(
-        this.namespaceConfig.access.signal(
+        this.roomConfig.access.signal(
           this.buildAuthFromMeta(meta),
           this.roomId,
           event,
@@ -847,7 +842,7 @@ export class RoomsDO extends RoomRuntimeBaseDO {
     includeSelf: boolean;
     meta: SignalFrameMeta;
   }): Promise<unknown | typeof SIGNAL_DENIED> {
-    const beforeSend = getRoomHooks(this.namespaceConfig ?? undefined)?.signals?.beforeSend;
+    const beforeSend = getRoomHooks(this.roomConfig ?? undefined)?.signals?.beforeSend;
     if (!beforeSend) return signal.payload;
 
     const ctx = await this.buildHandlerContext();
@@ -864,7 +859,7 @@ export class RoomsDO extends RoomRuntimeBaseDO {
     sender: RoomSender,
     roomApi: RoomServerAPI,
   ): Promise<void> {
-    const onSend = getRoomHooks(this.namespaceConfig ?? undefined)?.signals?.onSend;
+    const onSend = getRoomHooks(this.roomConfig ?? undefined)?.signals?.onSend;
     if (!onSend) return;
 
     try {
@@ -876,7 +871,7 @@ export class RoomsDO extends RoomRuntimeBaseDO {
   }
 
   private async runMemberJoinHook(member: RoomMemberSnapshot): Promise<void> {
-    const onJoin = getRoomHooks(this.namespaceConfig ?? undefined)?.members?.onJoin;
+    const onJoin = getRoomHooks(this.roomConfig ?? undefined)?.members?.onJoin;
     if (!onJoin) return;
 
     try {
@@ -892,7 +887,7 @@ export class RoomsDO extends RoomRuntimeBaseDO {
     member: RoomMemberSnapshot,
     reason: RoomMemberLeaveReason,
   ): Promise<void> {
-    const onLeave = getRoomHooks(this.namespaceConfig ?? undefined)?.members?.onLeave;
+    const onLeave = getRoomHooks(this.roomConfig ?? undefined)?.members?.onLeave;
     if (!onLeave) return;
 
     try {
@@ -908,7 +903,7 @@ export class RoomsDO extends RoomRuntimeBaseDO {
     member: RoomMemberSnapshot,
     state: Record<string, unknown>,
   ): Promise<void> {
-    const onStateChange = getRoomHooks(this.namespaceConfig ?? undefined)?.members?.onStateChange;
+    const onStateChange = getRoomHooks(this.roomConfig ?? undefined)?.members?.onStateChange;
     if (!onStateChange) return;
 
     try {
@@ -924,7 +919,7 @@ export class RoomsDO extends RoomRuntimeBaseDO {
     delta: Record<string, unknown>,
     roomApi: RoomServerAPI,
   ): Promise<void> {
-    const onStateChange = getRoomHooks(this.namespaceConfig ?? undefined)?.state?.onStateChange;
+    const onStateChange = getRoomHooks(this.roomConfig ?? undefined)?.state?.onStateChange;
     if (!onStateChange) return;
 
     try {
@@ -936,7 +931,7 @@ export class RoomsDO extends RoomRuntimeBaseDO {
   }
 
   private async runSessionReconnectHook(sender: RoomSender): Promise<void> {
-    const onReconnect = getRoomHooks(this.namespaceConfig ?? undefined)?.session?.onReconnect;
+    const onReconnect = getRoomHooks(this.roomConfig ?? undefined)?.session?.onReconnect;
     if (!onReconnect) return;
 
     try {
@@ -949,7 +944,7 @@ export class RoomsDO extends RoomRuntimeBaseDO {
   }
 
   private async runSessionDisconnectTimeoutHook(sender: RoomSender): Promise<void> {
-    const onDisconnectTimeout = getRoomHooks(this.namespaceConfig ?? undefined)?.session?.onDisconnectTimeout;
+    const onDisconnectTimeout = getRoomHooks(this.roomConfig ?? undefined)?.session?.onDisconnectTimeout;
     if (!onDisconnectTimeout) return;
 
     try {
@@ -966,7 +961,7 @@ export class RoomsDO extends RoomRuntimeBaseDO {
     operation: string,
     payload: Record<string, unknown>,
   ): Promise<boolean> {
-    const adminAccess = this.namespaceConfig?.access?.admin;
+    const adminAccess = this.roomConfig?.access?.admin;
     if (!adminAccess || !this.roomId) {
       return !this.config.release;
     }
@@ -1034,7 +1029,7 @@ export class RoomsDO extends RoomRuntimeBaseDO {
     }
 
     const json = JSON.stringify(frame);
-    for (const ws of this.ctx.getWebSockets()) {
+    for (const ws of this.actor.sockets()) {
       const meta = this.getWSMeta(ws);
       if (meta?.authenticated && member.connectionIds.has(meta.connectionId)) {
         this.safeSendRaw(ws, json);
@@ -1061,7 +1056,7 @@ export class RoomsDO extends RoomRuntimeBaseDO {
 
     const json = JSON.stringify(msg);
     const excludeSet = excludeUserIds?.length ? new Set(excludeUserIds) : null;
-    for (const ws of this.ctx.getWebSockets()) {
+    for (const ws of this.actor.sockets()) {
       const meta = this.getWSMeta(ws);
       if (!meta?.authenticated || !this.joinedConnectionIds.has(meta.connectionId)) {
         continue;
@@ -1123,7 +1118,7 @@ export class RoomsDO extends RoomRuntimeBaseDO {
   }
 
   private getEffectiveSocketStaleTimeoutMs(): number {
-    const configured = (this.namespaceConfig as { socketStaleTimeout?: unknown } | null)?.socketStaleTimeout;
+    const configured = (this.roomConfig as { socketStaleTimeout?: unknown } | null)?.socketStaleTimeout;
     if (typeof configured !== 'number' || !Number.isFinite(configured)) {
       return 20000;
     }
@@ -1217,7 +1212,7 @@ export class RoomsDO extends RoomRuntimeBaseDO {
   }
 
   private findConnectionMeta(connectionId: string): RoomWSMeta | null {
-    for (const ws of this.ctx.getWebSockets()) {
+    for (const ws of this.actor.sockets()) {
       const meta = this.getWSMeta(ws);
       if (meta?.connectionId === connectionId) {
         return meta;
@@ -1275,7 +1270,7 @@ export class RoomsDO extends RoomRuntimeBaseDO {
   private syncMemberRole(memberId: string, role: string): void {
     this.memberRoles.set(memberId, role);
 
-    for (const ws of this.ctx.getWebSockets()) {
+    for (const ws of this.actor.sockets()) {
       const meta = this.getWSMeta(ws);
       if (!meta || meta.userId !== memberId) {
         continue;
@@ -1290,12 +1285,46 @@ export class RoomsDO extends RoomRuntimeBaseDO {
   }
 
   private refreshMemberSocketAttachments(memberId: string): void {
-    for (const ws of this.ctx.getWebSockets()) {
+    for (const ws of this.actor.sockets()) {
       const meta = this.getWSMeta(ws);
       if (!meta || meta.userId !== memberId) {
         continue;
       }
       this.setWSMeta(ws, meta);
     }
+  }
+}
+
+/** Bind the room engine to the native actor and hibernation event callbacks. */
+export class RoomsDO extends DurableObject<RoomRuntimeEnv> {
+  private readonly room: RoomRuntime;
+
+  constructor(ctx: DurableObjectState, env: RoomRuntimeEnv) {
+    super(ctx, env);
+    const actor = cloudflareActorInstance(ctx, env.ROOMS, () => {
+      const [client, socket] = Object.values(new WebSocketPair());
+      return { socket, respond: () => new Response(null, { status: 101, webSocket: client }) };
+    });
+    this.room = new RoomRuntime(actor, env, env.KV ? cloudflareKv(env.KV) : undefined);
+  }
+
+  override fetch(request: Request): Promise<Response> {
+    return this.room.fetch(request);
+  }
+
+  override alarm(): Promise<void> {
+    return this.room.alarm();
+  }
+
+  override webSocketMessage(socket: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    return this.room.webSocketMessage(socket, message);
+  }
+
+  override webSocketClose(socket: WebSocket, code: number, reason: string): void {
+    this.room.webSocketClose(socket, code, reason);
+  }
+
+  override webSocketError(socket: WebSocket, error: unknown): void {
+    this.room.webSocketError(socket, error);
   }
 }

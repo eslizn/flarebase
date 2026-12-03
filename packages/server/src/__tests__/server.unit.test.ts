@@ -1,5 +1,4 @@
 /**
- * 서버 단위 테스트 — lib/op-parser.ts + lib/errors.ts + lib/validation.ts
  *
  * 실행:
  *   cd packages/server && npx vitest run src/__tests__/server.unit.test.ts
@@ -8,7 +7,6 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { parseUpdateBody, escapeIdentifier } from '../lib/op-parser.js';
 import {
   validationError,
   unauthorizedError,
@@ -23,96 +21,6 @@ import {
   isFieldOperator,
 } from '../lib/validation.js';
 import { FlareBaseError } from '@flarebase/shared';
-
-// ─── A. op-parser.ts ──────────────────────────────────────────────────────────
-
-describe('escapeIdentifier', () => {
-  it('wraps a plain identifier in double quotes', () => {
-    expect(escapeIdentifier('title')).toBe('"title"');
-  });
-
-  it('doubles embedded double-quotes to prevent identifier injection', () => {
-    // A schemaless column key like `evil" TEXT); DROP TABLE t;--` must not be
-    // able to break out of the quoted identifier.
-    expect(escapeIdentifier('a"b')).toBe('"a""b"');
-    expect(escapeIdentifier('x") TEXT); DROP TABLE t;--')).toBe('"x"") TEXT); DROP TABLE t;--"');
-  });
-});
-
-describe('parseUpdateBody', () => {
-  it('plain field → SET clause with ?', () => {
-    const { setClauses, params } = parseUpdateBody({ title: 'Hello' });
-    expect(setClauses).toContain('"title" = ?');
-    expect(params).toContain('Hello');
-  });
-
-  it('increment op → COALESCE SQL', () => {
-    const { setClauses, params } = parseUpdateBody({
-      viewCount: { $op: 'increment', value: 5 },
-    });
-    expect(setClauses[0]).toContain('COALESCE');
-    expect(setClauses[0]).toContain('+ ?');
-    expect(params).toContain(5);
-  });
-
-  it('deleteField op → NULL SQL', () => {
-    const { setClauses, params } = parseUpdateBody({
-      extra: { $op: 'deleteField' },
-    });
-    expect(setClauses[0]).toContain('= NULL');
-    expect(params).toHaveLength(0);
-  });
-
-  it('excludes id field by default', () => {
-    const { setClauses } = parseUpdateBody({ id: 'should-exclude', title: 'OK' });
-    const hasId = setClauses.some((c) => c.includes('"id"'));
-    expect(hasId).toBe(false);
-    expect(setClauses.some((c) => c.includes('"title"'))).toBe(true);
-  });
-
-  it('custom excludeFields', () => {
-    const { setClauses } = parseUpdateBody(
-      { title: 'OK', skipMe: 'X' },
-      ['skipMe'],
-    );
-    expect(setClauses.some((c) => c.includes('"skipMe"'))).toBe(false);
-    expect(setClauses.some((c) => c.includes('"title"'))).toBe(true);
-  });
-
-  it('multiple fields returns N clauses', () => {
-    const { setClauses, params } = parseUpdateBody({ a: 1, b: 2, c: 3 });
-    expect(setClauses).toHaveLength(3);
-    expect(params).toHaveLength(3);
-  });
-
-  it('empty body → empty clauses and params', () => {
-    const { setClauses, params } = parseUpdateBody({});
-    expect(setClauses).toHaveLength(0);
-    expect(params).toHaveLength(0);
-  });
-
-  it('increment value=0 → param 0', () => {
-    const { params } = parseUpdateBody({ val: { $op: 'increment', value: 0 } });
-    expect(params).toContain(0);
-  });
-
-  it('unknown op → throws', () => {
-    expect(() =>
-      parseUpdateBody({ x: { $op: 'unknownOp' as any } }),
-    ).toThrow(/Unknown field operator/);
-  });
-
-  it('mixed fields: increment + plain + deleteField', () => {
-    const { setClauses, params } = parseUpdateBody({
-      views: { $op: 'increment', value: 1 },
-      title: 'Updated',
-      legacy: { $op: 'deleteField' },
-    });
-    expect(setClauses).toHaveLength(3);
-    // increment creates 1 param, plain creates 1, deleteField creates 0
-    expect(params).toHaveLength(2);
-  });
-});
 
 // ─── B. errors.ts ─────────────────────────────────────────────────────────────
 

@@ -11,7 +11,7 @@ description: Room server configuration — action handlers, lifecycle hooks, sta
 This feature is in **beta**. Core behavior is stable and ready to try, but some APIs or configuration may still evolve before general availability.
 :::
 
-All Room settings are defined in `flarebase.config.ts` under the `rooms` key. Each key is a **namespace** (e.g. `'game'`, `'lobby'`), and clients connect with `client.room(namespace, roomId)`.
+All Room settings are defined in `flarebase.config.ts` under the `room` key. The same room configuration applies to every room ID; clients connect with `client.room(roomId)`.
 
 The `ctx.admin` examples in this guide map to the same server-side capabilities exposed by all Admin SDKs.
 
@@ -23,23 +23,21 @@ The `ctx.admin` examples in this guide map to the same server-side capabilities 
 import { defineConfig } from 'flarebase';
 
 export default defineConfig({
-  rooms: {
-    'game': {
-      maxPlayers: 10,
-      handlers: {
-        lifecycle: {
-          onCreate(room) {
-            room.setSharedState(() => ({ turn: 0, score: 0 }));
-          },
-          onJoin(sender, room) {
-            room.setPlayerState(sender.userId, () => ({ hp: 100 }));
-          },
+  room: {
+    maxPlayers: 10,
+    handlers: {
+      lifecycle: {
+        onCreate(room) {
+          room.setSharedState(() => ({ turn: 0, score: 0 }));
         },
-        actions: {
-          SET_SCORE: (payload, room) => {
-            room.setSharedState(s => ({ ...s, score: payload.score }));
-            return { score: payload.score };
-          },
+        onJoin(sender, room) {
+          room.setPlayerState(sender.userId, () => ({ hp: 100 }));
+        },
+      },
+      actions: {
+        SET_SCORE: (payload, room) => {
+          room.setSharedState(s => ({ ...s, score: payload.score }));
+          return { score: payload.score };
         },
       },
     },
@@ -72,45 +70,43 @@ export default defineConfig({
 All hooks can be `async`.
 
 ```typescript
-rooms: {
-  'game': {
-    handlers: {
-      lifecycle: {
-        onCreate(room) {
-          room.setSharedState(() => ({
-            phase: 'waiting',
-            round: 0,
-          }));
-          room.setServerState(() => ({
-            seed: Math.random(),
-          }));
-        },
+room: {
+  handlers: {
+    lifecycle: {
+      onCreate(room) {
+        room.setSharedState(() => ({
+          phase: 'waiting',
+          round: 0,
+        }));
+        room.setServerState(() => ({
+          seed: Math.random(),
+        }));
+      },
 
-        onJoin(sender, room) {
-          // Reject unauthorized players
-          if (sender.role === 'banned') {
-            throw new Error('You are banned');
-          }
-          room.setPlayerState(sender.userId, () => ({
-            hp: 100,
-            position: { x: 0, y: 0 },
-          }));
-        },
+      onJoin(sender, room) {
+        // Reject unauthorized players
+        if (sender.role === 'banned') {
+          throw new Error('You are banned');
+        }
+        room.setPlayerState(sender.userId, () => ({
+          hp: 100,
+          position: { x: 0, y: 0 },
+        }));
+      },
 
-        onLeave(sender, room, _ctx, reason) {
-          room.setSharedState(s => ({
-            ...s,
-            lastLeave: { userId: sender.userId, reason },
-          }));
-        },
+      onLeave(sender, room, _ctx, reason) {
+        room.setSharedState(s => ({
+          ...s,
+          lastLeave: { userId: sender.userId, reason },
+        }));
+      },
 
-        async onDestroy(room, ctx) {
-          const state = room.getSharedState();
-          await ctx.admin.db('app').table('game_results').insert({
-            round: state.round,
-            finalScore: state.score,
-          });
-        },
+      async onDestroy(room, ctx) {
+        const state = room.getSharedState();
+        await ctx.admin.table('game_results').insert({
+          round: state.round,
+          finalScore: state.score,
+        });
       },
     },
   },
@@ -316,22 +312,20 @@ Room does not automatically expose player information to clients. This is a secu
 ### Server
 
 ```typescript
-rooms: {
-  'game': {
-    handlers: {
-      lifecycle: {
-        onJoin(sender, room) {
-          room.setSharedState(s => ({
-            ...s,
-            players: [...(s.players || []), { id: sender.userId }],
-          }));
-        },
-        onLeave(sender, room) {
-          room.setSharedState(s => ({
-            ...s,
-            players: (s.players || []).filter(p => p.id !== sender.userId),
-          }));
-        },
+room: {
+  handlers: {
+    lifecycle: {
+      onJoin(sender, room) {
+        room.setSharedState(s => ({
+          ...s,
+          players: [...(s.players || []), { id: sender.userId }],
+        }));
+      },
+      onLeave(sender, room) {
+        room.setSharedState(s => ({
+          ...s,
+          players: (s.players || []).filter(p => p.id !== sender.userId),
+        }));
       },
     },
   },
@@ -361,13 +355,11 @@ For data that only a specific player should see, use `setPlayerState` — it is 
 When a client disconnects, the server waits for `reconnectTimeout` before firing `handlers.lifecycle.onLeave`. If the client reconnects within this window, the session resumes with state preserved.
 
 ```typescript
-rooms: {
-  'game': {
-    reconnectTimeout: 15000,  // 15 seconds grace period
-  },
-  'ephemeral-chat': {
-    reconnectTimeout: 0,      // Immediate handlers.lifecycle.onLeave on disconnect
-  },
+room: {
+  reconnectTimeout: 15000,  // 15 seconds grace period
+},
+'ephemeral-chat': {
+  reconnectTimeout: 0,      // Immediate handlers.lifecycle.onLeave on disconnect
 }
 ```
 
@@ -382,18 +374,18 @@ rooms: {
 
 ## Admin Context (`ctx`)
 
-Admin context for cross-DO operations. Bypasses all access rules.
+Trusted admin context for configured business tables and other supported resources. Verify the caller’s authorization before acting on their behalf.
 
 | Property | Description |
 |----------|-------------|
-| `ctx.admin.db(namespace, id?)` | Access a database namespace. Returns a DB proxy. |
+| `ctx.admin.table(name)` | Access a configured business table in the primary database. |
 | `ctx.admin.push.send(userId, payload)` | Send a push notification to a user. |
 | `ctx.admin.push.sendMany(userIds, payload)` | Send push notifications to multiple users. |
 | `ctx.admin.broadcast(channel, event, data?)` | Broadcast on a database subscription channel (outside Room). |
 
 ### Database Access
 
-Use `ctx.admin.db()` to read/write databases from within action handlers:
+Use `ctx.admin.table()` to read or write primary database tables from Room actions or access callbacks:
 
 ```typescript
 handlers: {
@@ -401,9 +393,8 @@ handlers: {
     SAVE_SCORE: async (_payload, room, sender, ctx) => {
       const state = room.getSharedState();
 
-      // Write to database (cross-DO, may have latency)
-      await ctx.admin.db('app').table('scores').insert({
-        usedId: sender.userId,
+      await ctx.admin.table('scores').insert({
+        userId: sender.userId,
         score: state.score,
       });
 
@@ -411,11 +402,9 @@ handlers: {
     },
 
     LOAD_INVENTORY: async (_payload, room, sender, ctx) => {
-      // Read from a per-user database
-      const items = await ctx.admin
-        .db('user', sender.userId)
-        .table('inventory')
-        .list();
+      const { items } = await ctx.admin.table('inventory')
+        .where('userId', '==', sender.userId)
+        .getList();
 
       room.setPlayerState(sender.userId, s => ({
         ...s,
@@ -428,14 +417,10 @@ handlers: {
 },
 ```
 
-The DB proxy supports: `get(id)`, `list(filter?)`, `insert(data)`, `update(id, data)`, `delete(id)`.
+Use `doc(id).get()` to fetch one record and `getList()` to query a table. Writes use `insert(data)`, `doc(id).update(data)`, or `doc(id).delete()`. Table operations use the same primary D1 binding as the regular table routes, not a separate database actor.
 
-:::warning Admin bypasses access rules
-`ctx.admin` operations bypass all access rules and use service-key-level access. Validate `payload` before using it in database operations. Never expose raw admin results to clients without filtering.
-:::
-
-:::caution Cross-DO latency
-Database operations go through Durable Object stubs (cross-DO), which can introduce latency of several seconds. Use `void ctx.admin.db(...).catch(...)` for fire-and-forget writes when the result is not needed for the action response.
+:::warning Trusted callback context
+`ctx.admin.table()` bypasses business table access rules inside server callbacks, but cannot access internal tables such as `_users`. Scope reads to the authenticated user where appropriate, validate action payloads, and return only data the client is authorized to receive.
 :::
 
 ---
@@ -447,32 +432,30 @@ Schedule named timers in action handlers. Essential for game logic — turn time
 ### Defining Timer Handlers
 
 ```typescript
-rooms: {
-  'game': {
-    handlers: {
-      timers: {
-        turnEnd: (room) => {
-          room.setSharedState(s => ({ ...s, phase: 'next_turn' }));
-          room.sendMessage('turn_ended', {});
-        },
-        countdown: (room, _ctx, data) => {
-          room.sendMessage('countdown_tick', { remaining: data.remaining });
-          if (data.remaining > 0) {
-            room.setTimer('countdown', 1000, { remaining: data.remaining - 1 });
-          }
-        },
+room: {
+  handlers: {
+    timers: {
+      turnEnd: (room) => {
+        room.setSharedState(s => ({ ...s, phase: 'next_turn' }));
+        room.sendMessage('turn_ended', {});
       },
+      countdown: (room, _ctx, data) => {
+        room.sendMessage('countdown_tick', { remaining: data.remaining });
+        if (data.remaining > 0) {
+          room.setTimer('countdown', 1000, { remaining: data.remaining - 1 });
+        }
+      },
+    },
 
-      actions: {
-        START_TURN: (_payload, room) => {
-          room.setTimer('turnEnd', 30000); // 30s turn timer
-        },
-        CANCEL_TURN: (_payload, room) => {
-          room.clearTimer('turnEnd');
-        },
-        START_COUNTDOWN: (_payload, room) => {
-          room.setTimer('countdown', 1000, { remaining: 10 });
-        },
+    actions: {
+      START_TURN: (_payload, room) => {
+        room.setTimer('turnEnd', 30000); // 30s turn timer
+      },
+      CANCEL_TURN: (_payload, room) => {
+        room.clearTimer('turnEnd');
+      },
+      START_COUNTDOWN: (_payload, room) => {
+        room.setTimer('countdown', 1000, { remaining: 10 });
       },
     },
   },
@@ -508,21 +491,19 @@ Developer-defined metadata that can be queried via HTTP without joining the room
 ### Server
 
 ```typescript
-rooms: {
-  'game': {
-    handlers: {
-      lifecycle: {
-        onCreate(room) {
-          room.setMetadata({ mode: 'classic', playerCount: 0 });
-        },
-        onJoin(_sender, room) {
-          const meta = room.getMetadata();
-          room.setMetadata({ ...meta, playerCount: (meta.playerCount as number) + 1 });
-        },
-        onLeave(_sender, room) {
-          const meta = room.getMetadata();
-          room.setMetadata({ ...meta, playerCount: Math.max(0, (meta.playerCount as number) - 1) });
-        },
+room: {
+  handlers: {
+    lifecycle: {
+      onCreate(room) {
+        room.setMetadata({ mode: 'classic', playerCount: 0 });
+      },
+      onJoin(_sender, room) {
+        const meta = room.getMetadata();
+        room.setMetadata({ ...meta, playerCount: (meta.playerCount as number) + 1 });
+      },
+      onLeave(_sender, room) {
+        const meta = room.getMetadata();
+        room.setMetadata({ ...meta, playerCount: Math.max(0, (meta.playerCount as number) - 1) });
       },
     },
   },
@@ -533,21 +514,21 @@ rooms: {
 
 ```typescript
 // Via client instance
-const meta = await client.getRoomMetadata('game', 'room-123');
+const meta = await client.getRoomMetadata('room-123');
 console.log(meta.mode, meta.playerCount);
 
 // Via static method
 const meta = await RoomClient.getMetadata(baseUrl, 'game', 'room-123');
 
 // Via room instance (before or after joining)
-const room = client.room('game', 'room-123');
+const room = client.room('room-123');
 const meta = await room.getMetadata();
 ```
 
 ### REST API
 
 ```
-GET /api/room/metadata?namespace={ns}&id={roomId}
+GET /api/room/metadata?id={roomId}
 ```
 
 Returns JSON object. No authentication required — developers control what data is exposed via `room.setMetadata()`.
@@ -564,122 +545,120 @@ Metadata is accessible without authentication. Never include tokens, emails, or 
 import { defineConfig } from 'flarebase';
 
 export default defineConfig({
-  rooms: {
-    'battle': {
-      maxPlayers: 10,
-      maxStateSize: 512 * 1024,       // 512 KB
-      reconnectTimeout: 15000,        // 15 seconds
-      rateLimit: {
-        actions: 20,
-        signals: 80,
-        admin: 10,
+  room: {
+    maxPlayers: 10,
+    maxStateSize: 512 * 1024,       // 512 KB
+    reconnectTimeout: 15000,        // 15 seconds
+    rateLimit: {
+      actions: 20,
+      signals: 80,
+      admin: 10,
+    },
+    stateSaveInterval: 30000,       // Save every 30 seconds
+    stateTTL: 7200000,              // 2 hours
+    handlers: {
+      lifecycle: {
+        onCreate(room) {
+          room.setSharedState(() => ({
+            round: 0,
+            phase: 'waiting',
+            players: [],
+          }));
+          room.setServerState(() => ({
+            seed: Math.random(),
+          }));
+          room.setMetadata({ mode: 'battle', playerCount: 0 });
+        },
+
+        onJoin(sender, room) {
+          if (sender.role === 'banned') {
+            throw new Error('You are banned');
+          }
+          room.setSharedState(s => ({
+            ...s,
+            players: [...(s.players || []), { id: sender.userId }],
+          }));
+          room.setPlayerState(sender.userId, () => ({
+            hp: 100,
+            position: { x: 0, y: 0 },
+          }));
+          const meta = room.getMetadata();
+          room.setMetadata({ ...meta, playerCount: (meta.playerCount as number) + 1 });
+        },
+
+        onLeave(sender, room, _ctx, reason) {
+          room.setSharedState(s => ({
+            ...s,
+            players: (s.players || []).filter(p => p.id !== sender.userId),
+            lastLeave: { userId: sender.userId, reason },
+          }));
+          const meta = room.getMetadata();
+          room.setMetadata({ ...meta, playerCount: Math.max(0, (meta.playerCount as number) - 1) });
+        },
+
+        async onDestroy(room, ctx) {
+          const state = room.getSharedState();
+          await ctx.admin.table('game_results').insert({
+            round: state.round,
+            finalScore: state.score,
+          });
+        },
       },
-      stateSaveInterval: 30000,       // Save every 30 seconds
-      stateTTL: 7200000,              // 2 hours
-      handlers: {
-        lifecycle: {
-          onCreate(room) {
-            room.setSharedState(() => ({
-              round: 0,
-              phase: 'waiting',
-              players: [],
-            }));
-            room.setServerState(() => ({
-              seed: Math.random(),
-            }));
-            room.setMetadata({ mode: 'battle', playerCount: 0 });
-          },
 
-          onJoin(sender, room) {
-            if (sender.role === 'banned') {
-              throw new Error('You are banned');
-            }
-            room.setSharedState(s => ({
-              ...s,
-              players: [...(s.players || []), { id: sender.userId }],
-            }));
-            room.setPlayerState(sender.userId, () => ({
-              hp: 100,
-              position: { x: 0, y: 0 },
-            }));
-            const meta = room.getMetadata();
-            room.setMetadata({ ...meta, playerCount: (meta.playerCount as number) + 1 });
-          },
+      timers: {
+        turnEnd: (room) => {
+          room.setSharedState(s => ({
+            ...s,
+            round: (s.round as number) + 1,
+            phase: 'waiting',
+          }));
+          room.sendMessage('turn_ended', { round: room.getSharedState().round });
+        },
+      },
 
-          onLeave(sender, room, _ctx, reason) {
-            room.setSharedState(s => ({
-              ...s,
-              players: (s.players || []).filter(p => p.id !== sender.userId),
-              lastLeave: { userId: sender.userId, reason },
-            }));
-            const meta = room.getMetadata();
-            room.setMetadata({ ...meta, playerCount: Math.max(0, (meta.playerCount as number) - 1) });
-          },
-
-          async onDestroy(room, ctx) {
-            const state = room.getSharedState();
-            await ctx.admin.db('app').table('game_results').insert({
-              round: state.round,
-              finalScore: state.score,
-            });
-          },
+      actions: {
+        ATTACK: (payload, room, sender) => {
+          const damage = 10;
+          room.setPlayerState(payload.targetId, s => ({
+            ...s,
+            hp: Math.max(0, (s.hp as number) - damage),
+          }));
+          // Notify everyone except the attacker
+          room.sendMessage('player_attacked', {
+            attacker: sender.userId,
+            target: payload.targetId,
+            damage,
+          }, { exclude: [sender.userId] });
+          return { damage };
         },
 
-        timers: {
-          turnEnd: (room) => {
-            room.setSharedState(s => ({
-              ...s,
-              round: (s.round as number) + 1,
-              phase: 'waiting',
-            }));
-            room.sendMessage('turn_ended', { round: room.getSharedState().round });
-          },
+        MOVE: (payload, room, sender) => {
+          room.setPlayerState(sender.userId, s => ({
+            ...s,
+            position: { x: payload.x, y: payload.y },
+          }));
+          return { moved: true };
         },
 
-        actions: {
-          ATTACK: (payload, room, sender) => {
-            const damage = 10;
-            room.setPlayerState(payload.targetId, s => ({
-              ...s,
-              hp: Math.max(0, (s.hp as number) - damage),
-            }));
-            // Notify everyone except the attacker
-            room.sendMessage('player_attacked', {
-              attacker: sender.userId,
-              target: payload.targetId,
-              damage,
-            }, { exclude: [sender.userId] });
-            return { damage };
-          },
+        NEXT_ROUND: (_payload, room) => {
+          room.setSharedState(s => ({
+            ...s,
+            round: (s.round as number) + 1,
+            phase: 'playing',
+          }));
+          // Start 30s turn timer
+          room.setTimer('turnEnd', 30000);
+        },
 
-          MOVE: (payload, room, sender) => {
-            room.setPlayerState(sender.userId, s => ({
-              ...s,
-              position: { x: payload.x, y: payload.y },
-            }));
-            return { moved: true };
-          },
+        async CRITICAL_UPDATE(payload, room) {
+          room.setSharedState(s => ({ ...s, ...payload }));
+          // Force immediate save for critical data
+          await room.saveState();
+        },
 
-          NEXT_ROUND: (_payload, room) => {
-            room.setSharedState(s => ({
-              ...s,
-              round: (s.round as number) + 1,
-              phase: 'playing',
-            }));
-            // Start 30s turn timer
-            room.setTimer('turnEnd', 30000);
-          },
-
-          async CRITICAL_UPDATE(payload, room) {
-            room.setSharedState(s => ({ ...s, ...payload }));
-            // Force immediate save for critical data
-            await room.saveState();
-          },
-
-          KICK_PLAYER: (payload, room, sender) => {
-            if (sender.role !== 'admin') throw new Error('Not authorized');
-            room.kick(payload.userId);
-          },
+        KICK_PLAYER: (payload, room, sender) => {
+          if (sender.role !== 'admin') throw new Error('Not authorized');
+          room.kick(payload.userId);
         },
       },
     },

@@ -1992,14 +1992,13 @@ describe('RN RoomClient — 구조 검증', () => {
 
   function createRoomClient(roomId = 'test-room', opts?: any) {
     const tm = new TokenManager('http://localhost:8688', createMockStorage());
-    return { room: new RoomClient('http://localhost:8688', 'default', roomId, tm, opts), tm };
+    return { room: new RoomClient('http://localhost:8688', roomId, tm, opts), tm };
   }
 
   it('생성 시 에러 없음', () => {
     const { room, tm } = createRoomClient();
     expect(room).toBeDefined();
     expect(room.roomId).toBe('test-room');
-    expect(room.namespace).toBe('default');
     tm.destroy();
   });
 
@@ -2075,7 +2074,7 @@ describe('RN RoomClient — 구조 검증', () => {
   it('refresh token만 있어도 room auth 전에 access token을 새로 받아온다', async () => {
     const tm = new TokenManager('http://localhost:8688', createMockStorage());
     await tm.ready();
-    const room = new RoomClient('http://localhost:8688', 'default', 'room-1', tm);
+    const room = new RoomClient('http://localhost:8688', 'room-1', tm);
     const nextAccessToken = makeValidJwt('rn-room-refresh-user');
     const nextRefreshToken = makeValidJwt('rn-room-refresh-user', { exp: Math.floor(Date.now() / 1000) + 7200 });
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
@@ -2119,7 +2118,7 @@ describe('RN RoomClient — 구조 검증', () => {
   it('auth send와 같은 틱에 auth_success가 와도 room join이 성공한다', async () => {
     const tm = new TokenManager('http://localhost:8688', createMockStorage());
     await tm.ready();
-    const room = new RoomClient('http://localhost:8688', 'default', 'room-1', tm);
+    const room = new RoomClient('http://localhost:8688', 'room-1', tm);
     const originalOnMessage = vi.fn();
     const ws = {
       onmessage: originalOnMessage as ((event: MessageEvent) => void) | null,
@@ -2338,7 +2337,7 @@ describe('RN RoomClient — rooms adapter APIs', () => {
       accessToken: makeValidJwt(`rn-${roomId}`),
       refreshToken: makeValidJwt(`rn-${roomId}`),
     });
-    const room = new RoomClient('http://localhost:8688', 'default', roomId, tm);
+    const room = new RoomClient('http://localhost:8688', roomId, tm);
     const send = vi.fn();
 
     (room as any).ws = { send } as WebSocket;
@@ -3308,17 +3307,9 @@ describe('RN ClientFlareBase — 구조 검증', () => {
     client.destroy();
   });
 
-  it('db() → DbRef 반환', () => {
+  it('table("posts") → TableRef 반환', () => {
     const client = createClient('http://localhost:8688', makeClientOptions());
-    const dbRef = client.db('shared');
-    expect(dbRef).toBeDefined();
-    expect(typeof dbRef.table).toBe('function');
-    client.destroy();
-  });
-
-  it('db("shared").table("posts") → TableRef 반환', () => {
-    const client = createClient('http://localhost:8688', makeClientOptions());
-    const tableRef = client.db('shared').table('posts');
+    const tableRef = client.table('posts');
     expect(tableRef).toBeDefined();
     expect(typeof tableRef.where).toBe('function');
     expect(typeof tableRef.orderBy).toBe('function');
@@ -3327,35 +3318,53 @@ describe('RN ClientFlareBase — 구조 검증', () => {
     client.destroy();
   });
 
-  it('db().table() → database-live filter matcher 연결', () => {
+  it('table() → database-live filter matcher 연결', () => {
     const client = createClient('http://localhost:8688', makeClientOptions());
-    const tableRef = client.db('shared').table('posts') as { filterMatchFn?: unknown };
+    const tableRef = client.table('posts') as { filterMatchFn?: unknown };
     expect(typeof tableRef.filterMatchFn).toBe('function');
     client.destroy();
   });
 
-  it('db().table() → DatabaseLiveClient 사용', () => {
+  it('table() → DatabaseLiveClient 사용', () => {
     const client = createClient('http://localhost:8688', makeClientOptions());
-    const tableRef = client.db('shared').table('posts') as { databaseLiveClient?: unknown };
+    const tableRef = client.table('posts') as { databaseLiveClient?: unknown };
     expect(tableRef.databaseLiveClient).toBeTruthy();
     expect((tableRef.databaseLiveClient as { constructor?: { name?: string } }).constructor?.name).toBe('DatabaseLiveClient');
     client.destroy();
   });
 
-  it('db() with instanceId', () => {
+  it('does not expose a database or instance wrapper', () => {
     const client = createClient('http://localhost:8688', makeClientOptions());
-    const dbRef = client.db('workspace', 'ws-123');
-    expect(dbRef).toBeDefined();
+    expect(client).not.toHaveProperty('db');
     client.destroy();
   });
 
   it('room() → RoomClient 반환', () => {
     const client = createClient('http://localhost:8688', makeClientOptions());
-    const room = client.room('default', 'test-room-1');
+    const room = client.room('test-room-1');
     expect(room).toBeDefined();
-    expect(room.namespace).toBe('default');
     expect(room.roomId).toBe('test-room-1');
     client.destroy();
+  });
+
+  it('uses only room IDs for the Room HTTP helpers', async () => {
+    const client = createClient('http://localhost:8688', makeClientOptions());
+    const id = 'shop/店';
+    const summary = { roomId: id, metadata: {}, occupancy: { activeMembers: 0, activeConnections: 0 }, updatedAt: '' };
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(summary)).mockResolvedValueOnce(
+      Response.json({ items: [summary], deniedIds: [], updatedAt: '' }),
+    );
+    vi.stubGlobal('fetch', fetch);
+    try {
+      await expect(client.getRoomSummary(id)).resolves.toEqual(summary);
+      await expect(client.getRoomSummaries([id])).resolves.toMatchObject({ items: [summary] });
+      expect(fetch.mock.calls[0][0]).toBe('http://localhost:8688/api/room/summary?id=' + encodeURIComponent(id));
+      expect(fetch.mock.calls[1][0]).toBe('http://localhost:8688/api/room/summaries');
+      expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ ids: [id] });
+    } finally {
+      vi.unstubAllGlobals();
+      client.destroy();
+    }
   });
 
   it('destroy() 에러 없음', () => {
@@ -3387,15 +3396,15 @@ describe('RN ClientFlareBase — 구조 검증', () => {
     const tm = new TokenManager('http://localhost:8688', createMockStorage());
     await tm.ready();
     const live = new DatabaseLiveClient('http://localhost:8688', tm) as { buildWsUrl: (channel: string) => string; disconnect: () => void };
-    expect(live.buildWsUrl('dblive:shared:posts')).toBe(
-      'ws://localhost:8688/api/db/subscribe?channel=dblive%3Ashared%3Aposts',
+    expect(live.buildWsUrl('dblive:posts')).toBe(
+      'ws://localhost:8688/api/db/subscribe?channel=dblive%3Aposts',
     );
     live.disconnect();
     tm.destroy();
   });
 
   it('DatabaseLiveClient auth failure는 세션이 없을 때만 waiting 상태로 남는다', async () => {
-    const channel = 'dblive:shared:posts';
+    const channel = 'dblive:posts';
 
     const tmNoSession = new TokenManager('http://localhost:8688', createMockStorage());
     await tmNoSession.ready();
@@ -3454,7 +3463,7 @@ describe('RN Core — TableRef immutable chaining', () => {
 
   it('where → 새 TableRef 반환', () => {
     const client = makeClient();
-    const ref1 = client.db('shared').table('posts');
+    const ref1 = client.table('posts');
     const ref2 = ref1.where('status', '==', 'published');
     expect(ref2).not.toBe(ref1);
     client.destroy();
@@ -3462,7 +3471,7 @@ describe('RN Core — TableRef immutable chaining', () => {
 
   it('orderBy → 새 TableRef 반환', () => {
     const client = makeClient();
-    const ref1 = client.db('shared').table('posts');
+    const ref1 = client.table('posts');
     const ref2 = ref1.orderBy('createdAt', 'desc');
     expect(ref2).not.toBe(ref1);
     client.destroy();
@@ -3470,7 +3479,7 @@ describe('RN Core — TableRef immutable chaining', () => {
 
   it('limit → 새 TableRef 반환', () => {
     const client = makeClient();
-    const ref1 = client.db('shared').table('posts');
+    const ref1 = client.table('posts');
     const ref2 = ref1.limit(10);
     expect(ref2).not.toBe(ref1);
     client.destroy();
@@ -3478,7 +3487,7 @@ describe('RN Core — TableRef immutable chaining', () => {
 
   it('offset → 새 TableRef 반환', () => {
     const client = makeClient();
-    const ref1 = client.db('shared').table('posts');
+    const ref1 = client.table('posts');
     const ref2 = ref1.offset(5);
     expect(ref2).not.toBe(ref1);
     client.destroy();
@@ -3486,7 +3495,7 @@ describe('RN Core — TableRef immutable chaining', () => {
 
   it('page → 새 TableRef 반환', () => {
     const client = makeClient();
-    const ref1 = client.db('shared').table('posts');
+    const ref1 = client.table('posts');
     const ref2 = ref1.page(2);
     expect(ref2).not.toBe(ref1);
     client.destroy();
@@ -3494,7 +3503,7 @@ describe('RN Core — TableRef immutable chaining', () => {
 
   it('search → 새 TableRef 반환', () => {
     const client = makeClient();
-    const ref1 = client.db('shared').table('posts');
+    const ref1 = client.table('posts');
     const ref2 = ref1.search('hello');
     expect(ref2).not.toBe(ref1);
     client.destroy();
@@ -3502,7 +3511,7 @@ describe('RN Core — TableRef immutable chaining', () => {
 
   it('after → 새 TableRef 반환', () => {
     const client = makeClient();
-    const ref1 = client.db('shared').table('posts');
+    const ref1 = client.table('posts');
     const ref2 = ref1.after('cursor-abc');
     expect(ref2).not.toBe(ref1);
     client.destroy();
@@ -3510,7 +3519,7 @@ describe('RN Core — TableRef immutable chaining', () => {
 
   it('before → 새 TableRef 반환', () => {
     const client = makeClient();
-    const ref1 = client.db('shared').table('posts');
+    const ref1 = client.table('posts');
     const ref2 = ref1.before('cursor-xyz');
     expect(ref2).not.toBe(ref1);
     client.destroy();
@@ -3518,7 +3527,7 @@ describe('RN Core — TableRef immutable chaining', () => {
 
   it('체이닝 조합 → 새 TableRef 반환', () => {
     const client = makeClient();
-    const ref = client.db('shared').table('posts')
+    const ref = client.table('posts')
       .where('status', '==', 'published')
       .orderBy('createdAt', 'desc')
       .limit(10);
@@ -3529,7 +3538,7 @@ describe('RN Core — TableRef immutable chaining', () => {
 
   it('or() → 새 TableRef 반환', () => {
     const client = makeClient();
-    const ref1 = client.db('shared').table('posts');
+    const ref1 = client.table('posts');
     const ref2 = ref1.or(q => q.where('status', '==', 'draft').where('status', '==', 'archived'));
     expect(ref2).not.toBe(ref1);
     client.destroy();
@@ -3537,7 +3546,7 @@ describe('RN Core — TableRef immutable chaining', () => {
 
   it('doc() → DocRef 반환', () => {
     const client = makeClient();
-    const docRef = client.db('shared').table('posts').doc('post-123');
+    const docRef = client.table('posts').doc('post-123');
     expect(docRef).toBeDefined();
     expect(typeof docRef.get).toBe('function');
     expect(typeof docRef.update).toBe('function');

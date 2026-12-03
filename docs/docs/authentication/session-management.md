@@ -232,7 +232,7 @@ await admin.auth.revokeAllSessions(userId);
 Expired sessions are cleaned up automatically:
 
 - **Lazy cleanup**: On `POST /auth/refresh`, expired sessions for the user are deleted
-- **Cron cleanup**: A daily Cloudflare Cron Trigger (`0 3 * * *`) runs `cleanExpiredSessions()` and `cleanStaleAnonymousAccounts()` against D1 (AUTH_DB) directly
+- **Cron cleanup**: A daily Cloudflare Cron Trigger (`0 3 * * *`) runs `cleanExpiredSessions()` and `cleanStaleAnonymousAccounts()` against D1 (DB) directly
 
 ## Multi-Tab Support
 

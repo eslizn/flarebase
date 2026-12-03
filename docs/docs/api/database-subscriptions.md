@@ -14,20 +14,18 @@ Use the optional HTTP preflight first when you want a lightweight readiness chec
 
 ### `GET /api/db/connect-check`
 
-You can pass either a full `channel` or structured database target parameters:
+You can pass either a full `channel` or a table and optional document ID:
 
 | Query Parameter | Type | Required | Description |
 |---|---|---|---|
-| `channel` | string | No | Legacy full channel name such as `dblive:shared:posts` |
-| `namespace` | string | Conditionally | Database namespace when not using `channel` |
+| `channel` | string | No | Full flat channel name such as `dblive:posts` or `dblive:$broadcast:news` |
 | `table` | string | Conditionally | Table name when not using `channel` |
-| `instanceId` | string | No | Dynamic database instance ID |
 | `docId` | string | No | Optional document-specific subscription target |
 
 Example:
 
 ```bash
-curl "https://your-project.flarebase.example/api/db/connect-check?namespace=shared&table=posts"
+curl "https://your-project.flarebase.example/api/db/connect-check?table=posts"
 ```
 
 Successful response:
@@ -38,22 +36,22 @@ Successful response:
   "type": "db_connect_ready",
   "category": "ready",
   "message": "Database live subscription preflight passed",
-  "channel": "dblive:shared:posts",
+  "channel": "dblive:posts",
   "pendingCount": 0,
   "maxPending": 5
 }
 ```
 
-Open the WebSocket by passing either the same structured parameters or a legacy `channel`:
+Open the WebSocket by passing either the same structured parameters or a complete `channel`:
 
 ```
-wss://your-project.flarebase.example/api/db/subscribe?namespace=shared&table=posts
+wss://your-project.flarebase.example/api/db/subscribe?table=posts
 ```
 
-Legacy form:
+Explicit channel form:
 
 ```
-wss://your-project.flarebase.example/api/db/subscribe?channel=dblive:shared:posts
+wss://your-project.flarebase.example/api/db/subscribe?channel=dblive:posts
 ```
 
 ---
@@ -81,7 +79,7 @@ If the token is refreshed during the connection lifetime, the server sends:
 On authentication failure:
 
 ```json
-{ "type": "auth_error", "message": "Invalid or expired token" }
+{ "type": "error", "code": "AUTH_FAILED", "message": "Invalid or expired token" }
 ```
 
 ---
@@ -93,7 +91,7 @@ On authentication failure:
 Subscribe to a channel to begin receiving database change events.
 
 ```json
-{ "type": "subscribe", "channel": "dblive:app:posts" }
+{ "type": "subscribe", "channel": "dblive:posts" }
 ```
 
 ### Unsubscribe
@@ -101,7 +99,7 @@ Subscribe to a channel to begin receiving database change events.
 Stop receiving events from a channel.
 
 ```json
-{ "type": "unsubscribe", "channel": "dblive:app:posts" }
+{ "type": "unsubscribe", "channel": "dblive:posts" }
 ```
 
 ### Subscribe with Filters
@@ -111,7 +109,7 @@ Subscribe to a channel with optional server-side filters.
 ```json
 {
   "type": "subscribe",
-  "channel": "dblive:app:posts",
+  "channel": "dblive:posts",
   "filters": [
     ["status", "==", "published"],
     ["authorId", "==", "user-123"]
@@ -138,7 +136,7 @@ Update filter conditions on an existing subscription without resubscribing.
 ```json
 {
   "type": "update_filters",
-  "channel": "dblive:app:posts",
+  "channel": "dblive:posts",
   "filters": [["status", "==", "draft"]],
   "orFilters": null
 }
@@ -149,7 +147,7 @@ Server responds with:
 ```json
 {
   "type": "filters_updated",
-  "channel": "dblive:app:posts",
+  "channel": "dblive:posts",
   "serverFilter": true
 }
 ```
@@ -220,7 +218,7 @@ Authentication failed.
 Successfully subscribed to a channel.
 
 ```json
-{ "type": "subscribed", "channel": "dblive:app:posts", "serverFilter": false }
+{ "type": "subscribed", "channel": "dblive:posts", "serverFilter": false }
 ```
 
 | Field | Type | Description |
@@ -252,7 +250,7 @@ A database change event on a subscribed table.
 | `table` | string | Table name where the change occurred |
 | `changeType` | string | One of `added`, `modified`, or `removed` |
 | `docId` | string | The document ID that changed |
-| `data` | object \| null | The full document data (for `added`/`modified`) or `null` (for `removed`) |
+| `data` | object | Committed record for `added`/`modified`; last record image for `removed` |
 | `timestamp` | string | ISO 8601 timestamp of the change |
 
 ### `batch_changes`
@@ -262,10 +260,10 @@ Multiple changes delivered as a batch.
 ```json
 {
   "type": "batch_changes",
-  "channel": "dblive:app:posts",
+  "channel": "dblive:posts",
   "changes": [
-    { "table": "posts", "changeType": "added", "docId": "01J...", "data": { "..." : "..." }, "timestamp": "..." },
-    { "table": "posts", "changeType": "modified", "docId": "01K...", "data": { "..." : "..." }, "timestamp": "..." }
+    { "event": "added", "docId": "01J...", "data": { "..." : "..." }, "timestamp": "..." },
+    { "event": "modified", "docId": "01K...", "data": { "..." : "..." }, "timestamp": "..." }
   ],
   "total": 2
 }
@@ -274,8 +272,8 @@ Multiple changes delivered as a batch.
 | Field | Type | Description |
 |---|---|---|
 | `channel` | string | The channel for these changes |
-| `changes` | array | Array of `db_change` objects |
-| `total` | number | Total number of changes in the batch |
+| `changes` | array | Array of visible changes, with `event`, `docId`, `data` and `timestamp` |
+| `total` | number | Number of changes visible to this subscriber |
 
 ### `error`
 
@@ -296,19 +294,14 @@ An error occurred.
 
 | Pattern | Description |
 |---|---|
-| `dblive:{namespace}:{tableName}` | Subscribe to all changes on a table (e.g., `dblive:app:posts`) |
-| `dblive:{namespace}:{tableName}:{docId}` | Subscribe to changes on a single document in a static namespace |
-| `dblive:{namespace}:{instanceId}:{tableName}` | Subscribe to a dynamic DB block table |
-| `dblive:{namespace}:{instanceId}:{tableName}:{docId}` | Subscribe to a single document inside a dynamic DB block |
+| `dblive:{tableName}` | Authorized changes on a configured business table |
+| `dblive:{tableName}:{docId}` | Authorized changes for one record; the ID cannot contain a colon |
+| `dblive:$broadcast:{name}` | Custom messages, independent of record channels |
+| `dblive:$presence:{name}` | Custom presence-related messages, independent of record channels |
 
-### Examples
-
-```
-dblive:app:posts                   # All changes on the "posts" table in app namespace
-dblive:app:posts:01J...            # Single document in the app namespace
-dblive:workspace:ws-123:documents        # Dynamic DB block table subscription
-dblive:workspace:ws-123:documents:doc-9  # Dynamic DB block single-document subscription
-```
+Record changes are sent only after their write commits, and row access is
+checked before delivery. Live does not retain events for replay; after a
+reconnect, query the table again to recover any missed changes.
 
 ---
 
@@ -316,7 +309,7 @@ dblive:workspace:ws-123:documents:doc-9  # Dynamic DB block single-document subs
 
 `POST /api/db/broadcast`
 
-Send a broadcast message from the server to all subscribers on a database subscription channel. This is a REST endpoint, not a WebSocket message.
+Send a message to the exact custom channel. Table channels cannot receive custom broadcasts. This is a REST endpoint that requires a valid Service Key.
 
 **Auth**: Service Key required (`X-FlareBase-Service-Key` header)
 
@@ -324,11 +317,11 @@ Send a broadcast message from the server to all subscribers on a database subscr
 |---|---|---|---|
 | `channel` | string | Yes | Target database subscription channel |
 | `event` | string | Yes | Event name |
-| `payload` | object | Yes | Data to broadcast |
+| `payload` | object | No | Data to broadcast; defaults to an empty object |
 
 ```json
 {
-  "channel": "dblive:app:posts",
+  "channel": "dblive:$broadcast:news",
   "event": "refresh",
   "payload": { "reason": "bulk-import-complete" }
 }

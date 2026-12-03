@@ -4,10 +4,9 @@ import {
   buildOverviewSQL,
   buildTimeSeriesSQL,
   buildTopEndpointsSQL,
-  chooseOverviewAutoRange,
-  parseTimeRange,
-  resolveAnalyticsGroupBy,
-} from '../lib/analytics-query.js';
+} from '@flarebase/platform-cloudflare';
+import { parseTimeRange } from '@flarebase/ports';
+import { chooseOverviewAutoRange, resolveAnalyticsGroupBy } from '../lib/analytics-query.js';
 
 describe('parseTimeRange', () => {
   it('prefers explicit custom start/end when provided', () => {

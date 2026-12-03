@@ -88,13 +88,13 @@ describe('1-11 auth-session — signup', () => {
     expect(first.status).toBe(201);
     const originalUserId = first.data.user.id as string;
 
-    await (globalThis as any).env.AUTH_DB.prepare(
+    await (globalThis as any).env.DB.prepare(
       `DELETE FROM _email_index WHERE email = ?`,
     ).bind(email).run();
 
     const retry = await api('POST', '/signup', { email, password: 'MustNotOverwrite1!' });
     expect(retry.status).toBe(409);
-    const repaired = await (globalThis as any).env.AUTH_DB.prepare(
+    const repaired = await (globalThis as any).env.DB.prepare(
       `SELECT userId, status FROM _email_index WHERE email = ?`,
     ).bind(email).first<{ userId: string; status: string }>();
     expect(repaired).toEqual({ userId: originalUserId, status: 'confirmed' });
@@ -662,7 +662,7 @@ describe('1-11 auth-session — refresh 추가', () => {
     });
     expect(refreshStatus).toBe(200);
 
-    const db = (globalThis as any).env.AUTH_DB;
+    const db = (globalThis as any).env.DB;
     const row = await db.prepare('SELECT id FROM _sessions WHERE refreshToken = ?')
       .bind(rotated.refreshToken)
       .first<{ id: string }>();

@@ -137,7 +137,6 @@ await client.auth.signIn({
 });
 
 const posts = await client
-  .db('app')
   .table('posts')
   .where('published', '==', true)
   .getList();
@@ -151,13 +150,13 @@ Once you create a client, these are the main surfaces you will use:
 
 - `client.auth`
   Mobile-friendly auth with deep-link OAuth support
-- `client.db(namespace, id?)`
+- `client.table(name)`
   Query and mutate data
 - `client.storage`
   Upload files and resolve URLs
 - `client.functions`
   Call app functions
-- `client.room(namespace, roomId, options?)`
+- `client.room(roomId, options?)`
   Join realtime rooms
 - `client.push`
   Register device tokens and listen for app messages

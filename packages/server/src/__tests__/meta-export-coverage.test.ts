@@ -13,27 +13,23 @@ import { fileURLToPath } from 'url';
 import { describe, it, expect } from 'vitest';
 
 const LIB_DIR = resolve(fileURLToPath(new URL('../lib', import.meta.url)));
-const TEST_DIR = resolve(fileURLToPath(new URL('.', import.meta.url)));
+const SQL_ADAPTER_DIR = fileURLToPath(new URL('../../../adapters/sql/src', import.meta.url));
+const SHARED_DIR = fileURLToPath(new URL('../../../shared/src', import.meta.url));
+const TEST_DIRS = [
+  fileURLToPath(new URL('.', import.meta.url)),
+  fileURLToPath(new URL('../../test/integration', import.meta.url)),
+  fileURLToPath(new URL('../../../adapters/sql/test', import.meta.url)),
+];
 
 // ─── Lib files that do NOT yet have dedicated tests ─────────────────────────
 // Remove entries as tests are added — each removal is a net win.
 const UNTESTED_LIBS = new Set([
-  'analytics-adapter.ts',
   'analytics-query.ts',
-  'auth-d1-service.ts',  // D1 auth service — used by auth-do + admin routes, tested via integration tests
-  'auth-db-adapter.ts',  // Auth DB adapter (D1/PostgreSQL) — used by routes, tested via integration
-  'control-db.ts',
   'd1-handler.ts',       // tested via integration tests only
-  'do-retry.ts',
   'email-translations.ts', // email i18n strings — used by auth email flows, tested via integration
   'functions.ts',
-  'internal-transport.ts', // internal transport adapter — tested indirectly via functions-context tests
   'hono.ts',
   'log-writer.ts',
-  'plugin-migrations.ts',
-  'postgres-handler.ts',
-  'postgres-schema-init.ts',
-  'push-provider.ts',
   'database-live-emitter.ts', // internal helpers tested via integration tests only
   'version.ts',
 ]);
@@ -54,23 +50,14 @@ const KNOWN_UNCOVERED_EXPORTS = new Set([
   'schemas.ts:providerParamSchema',
   'schemas.ts:jsonResponseSchema',
   'schemas.ts:okResponseSchema',
-  'schemas.ts:d1BodySchema',
-  'schemas.ts:sqlBodySchema',
   'schemas.ts:kvBodySchema',
   'schemas.ts:vectorizeBodySchema',
   'schemas.ts:broadcastBodySchema',
   'schemas.ts:trackEventsBodySchema',
   // Admin management — used by admin routes, not yet directly tested
-  'auth-d1.ts:listAdmins',
-  'auth-d1.ts:deleteAdmin',
   // Database-live emitter and D1 handler — moved to UNTESTED_LIBS (integration-test only)
   // Auth D1 — _users_public helpers used by auth-do, admin routes, backup (tested via integration)
-  'auth-d1.ts:deleteUserPublic',
-  'auth-d1.ts:batchDeleteUserPublic',
-  'auth-d1.ts:listUsersPublic',
   // Auth D1 — provider constants used by adapter tests, not directly referenced
-  'auth-d1.ts:AUTH_PG_SCHEMA',
-  'auth-d1.ts:AUTH_SHARD_COUNT',
 ]);
 
 // ─── Extract named exports from a file ──────────────────────────────────────
@@ -99,9 +86,10 @@ function extractExports(source: string): string[] {
 // ─── Read all test file source at once ──────────────────────────────────────
 
 function getAllTestSource(): string {
-  const testFiles = readdirSync(TEST_DIR).filter((f) => f.endsWith('.test.ts'));
-  return testFiles
-    .map((f) => readFileSync(resolve(TEST_DIR, f), 'utf-8'))
+  return TEST_DIRS
+    .flatMap((dir) => readdirSync(dir)
+      .filter((file) => file.endsWith('.test.ts'))
+      .map((file) => readFileSync(resolve(dir, file), 'utf-8')))
     .join('\n');
 }
 
@@ -165,23 +153,30 @@ describe('export coverage scan', () => {
     }
   });
 
-  for (const libFile of testedLibFiles) {
-    const source = readFileSync(resolve(LIB_DIR, libFile), 'utf-8');
+  // Keep the same export gate for the database implementation moved out of server/lib.
+  const scannedFiles = [
+    ...testedLibFiles.map(file => ({ dir: LIB_DIR, scope: 'lib', file })),
+    ...['d1-schema-init.ts', 'query-engine.ts', 'response-cursor-store.ts', 'schema.ts', 'schema-fts.ts']
+      .map(file => ({ dir: SQL_ADAPTER_DIR, scope: 'sql', file })),
+    { dir: SHARED_DIR, scope: 'shared', file: 'database-schema.ts' },
+  ];
+  for (const { dir, scope, file } of scannedFiles) {
+    const source = readFileSync(resolve(dir, file), 'utf-8');
     const exports = extractExports(source);
 
     // Compatibility-only re-export and type-only files have no declarations
     // for this scanner to verify, so do not create an empty Vitest suite.
     if (exports.length === 0) continue;
 
-    describe(`lib/${libFile}`, () => {
+    describe(`${scope}/${file}`, () => {
       for (const name of exports) {
         // Skip known uncovered exports
-        if (KNOWN_UNCOVERED_EXPORTS.has(`${libFile}:${name}`)) continue;
+        if (scope === 'lib' && KNOWN_UNCOVERED_EXPORTS.has(`${file}:${name}`)) continue;
 
         it(`export '${name}' is referenced in tests`, () => {
           expect(
             isReferenced(name, allTestSource),
-            `Export '${name}' from lib/${libFile} is not referenced in any test file. Add a test or add to KNOWN_UNCOVERED_EXPORTS.`,
+            `Export '${name}' from ${scope}/${file} is not referenced in any test file.`,
           ).toBe(true);
         });
       }

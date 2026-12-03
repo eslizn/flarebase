@@ -7,10 +7,12 @@ function normalizeBasePath(value) {
 }
 
 const adminBasePath = normalizeBasePath(process.env.FLAREBASE_ADMIN_BASE_PATH ?? '/admin');
+const buildVersion = process.env.FLAREBASE_DASHBOARD_BUILD_VERSION;
 
 /** @type {import('@sveltejs/kit').Config} */
 const config = {
     kit: {
+        ...(buildVersion ? { version: { name: buildVersion } } : {}),
         adapter: adapter({
             pages: 'build',
             assets: 'build',

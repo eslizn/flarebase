@@ -19,7 +19,7 @@ FlareBase functions can be triggered in five ways — each suited to different u
 | **Schedule** | Cron schedule fires                              | Clean up expired sessions hourly |
 | **Storage**  | File is uploaded, downloaded, deleted, or updated | Resize image after upload        |
 
-This page shows practical patterns for each trigger type. For the full context API (`admin.db()`, `admin.auth`, etc.), see [Context API](/docs/functions/context-api).
+This page shows practical patterns for each trigger type. For the full context API (`admin.table()`, `admin.auth`, etc.), see [Context API](/docs/functions/context-api).
 
 :::tip Storage Triggers
 Storage triggers let you run logic before or after file operations. See the [Storage Trigger](#storage-trigger) section below.
@@ -31,13 +31,13 @@ For an introduction to database triggers with practical examples, see [Database 
 
 ## Database Trigger — Cross-Table Access
 
-A database trigger's handler receives the triggering record via `data`. To write to a different table, use `admin.db().table()`:
+Database triggers run after a table mutation commits. Failed or rolled-back writes do not trigger functions. The handler receives the relevant snapshots in `data.before` and `data.after` and can access other configured business tables through `admin.table()`:
 
 ```typescript
 export default defineFunction({
   trigger: { type: 'db', table: 'orders', event: 'insert' },
   handler: async ({ data, admin }) => {
-    await admin.db('app').table('analytics').insert({
+    await admin.table('analytics').insert({
       type: 'new_order',
       orderId: data.after.id,
     });
@@ -45,30 +45,19 @@ export default defineFunction({
 });
 ```
 
-## Cross-DO Access
+## Business Table Access
 
-Access any table from any function; FlareBase handles Cross-DO routing automatically:
-
-```typescript
-handler: async ({ admin }) => {
-  // Same-group = local JOIN (fast)
-  const users = await admin.db('app').table('users').list();
-
-  // Different DO = Cross-DO fetch (automatic, transparent)
-  const posts = await admin.db('app').table('posts').list();
-};
-```
+A trusted function or plugin can access configured tables in the same database with `admin.table(name)`. Internal system tables are not addressable. Do not expose these trusted operations directly to a caller without checking the caller's permissions.
 
 ## Authentication Trigger Context
 
-Authentication triggers run in the auth handler context. Use `context.admin.db().table()` for database access:
+Authentication triggers run in the auth handler context. Use `context.admin.table()` for database access:
 
 ```typescript
 export default defineFunction({
   trigger: { type: 'auth', event: 'afterSignUp' },
   handler: async ({ data, admin }) => {
     await admin
-      .db('app')
       .table('profiles')
       .insert({
         userId: data?.after?.id,
@@ -82,20 +71,17 @@ export default defineFunction({
 
 ## Schedule — Without DB Scope
 
-Scheduled functions can access any DB block via `context.admin.db(namespace).table()`:
+Scheduled functions access configured tables through `context.admin.table()`:
 
 ```typescript
 export default defineFunction({
   trigger: { type: 'schedule', cron: '0 * * * *' },
   handler: async ({ admin }) => {
-    const deleted = await admin.sql(
-      'app',
-      undefined,
-      'DELETE FROM sessions WHERE expiresAt < ? RETURNING id',
-      [new Date().toISOString()],
-    );
+    const result = await admin.table('sessions')
+      .where('expiresAt', '<', new Date().toISOString())
+      .deleteMany();
 
-    console.log('Deleted stale sessions:', deleted.length);
+    console.log('Deleted stale sessions:', result.totalSucceeded);
   },
 });
 ```
@@ -119,14 +105,14 @@ import { defineFunction, FunctionError } from 'flarebase';
 
 export const GET = defineFunction(async ({ params, admin, auth }) => {
   if (!auth) throw new FunctionError('unauthenticated', 'Login required');
-  const order = await admin.db('app').table('orders').getOne(params.orderId);
+  const order = await admin.table('orders').getOne(params.orderId);
   if (!order) throw new FunctionError('not-found', 'Order not found');
   return Response.json(order);
 });
 
 export const DELETE = defineFunction(async ({ params, admin, auth }) => {
   if (!auth) throw new FunctionError('unauthenticated', 'Login required');
-  await admin.db('app').table('orders').delete(params.orderId);
+  await admin.table('orders').delete(params.orderId);
   return Response.json({ deleted: true });
 });
 ```
@@ -166,7 +152,7 @@ If you need a cleaner public route, use `trigger.path` on a default export:
 export default defineFunction({
   trigger: { type: 'http', method: 'GET', path: '/analytics/orders' },
   handler: async ({ admin }) => {
-    const { items } = await admin.db('app').table('orders').list();
+    const { items } = await admin.table('orders').getList();
     return { items };
   },
 });
@@ -192,7 +178,7 @@ export default defineFunction({
   trigger: { type: 'storage', event: 'afterUpload' },
   handler: async ({ data, admin }) => {
     // data.after contains uploaded file metadata
-    await admin.db('app').table('activity').insert({
+    await admin.table('activity').insert({
       type: 'file_uploaded',
       fileKey: data.after?.key,
     });

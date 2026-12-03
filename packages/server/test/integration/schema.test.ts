@@ -9,6 +9,8 @@
  * HTTP 통합: categories 마이그레이션(slug, sortOrder) 동작 확인
  */
 import { describe, it, expect, afterAll } from 'vitest';
+import { env } from 'cloudflare:test';
+import { _resetD1SchemaCache, ensureD1Schema } from '@flarebase/adapter-sql/d1-schema-init';
 import {
   buildEffectiveSchema,
   generateCreateTableDDL,
@@ -19,7 +21,7 @@ import {
   computeSchemaHash,
   computeSchemaHashSync,
   generateAddColumnDDL,
-} from '../../src/lib/schema.js';
+} from '@flarebase/adapter-sql/schema';
 
 const BASE = 'http://localhost';
 const SK = 'test-service-key-for-admin';
@@ -37,7 +39,7 @@ async function api(method: string, path: string, body?: unknown) {
 const createdCatIds: string[] = [];
 afterAll(async () => {
   for (const id of createdCatIds) {
-    await api('DELETE', `/api/db/shared/tables/categories/${id}`).catch(() => {});
+    await api('DELETE', `/api/db/tables/categories/${id}`).catch(() => {});
   }
 });
 
@@ -274,7 +276,7 @@ describe('1-03 schema — generateAddColumnDDL', () => {
 
 describe('1-03 schema — HTTP migration (categories slug/sortOrder)', () => {
   it('categories 생성 → slug/sortOrder 컬럼 사용 가능 (마이그레이션 적용됨)', async () => {
-    const { status, data } = await api('POST', '/api/db/shared/tables/categories', {
+    const { status, data } = await api('POST', '/api/db/tables/categories', {
       name: 'migration-test-' + crypto.randomUUID().slice(0, 8),
       slug: 'test-slug',
       sortOrder: 10,
@@ -285,15 +287,14 @@ describe('1-03 schema — HTTP migration (categories slug/sortOrder)', () => {
     createdCatIds.push(data.id);
   });
 
-  it('bad_migration 테이블 접근 → 503 또는 에러 응답', async () => {
-    // bad_migration has INVALID SQL migration — should fail gracefully
-    const { status } = await api('GET', '/api/db/shared/tables/bad_migration');
-    // Migration fails → 503 or 500
-    expect([200, 400, 500, 503].includes(status)).toBe(true);
+  it('does not expose a table outside the primary registry', async () => {
+    const { status, data } = await api('GET', '/api/db/tables/bad_migration');
+    expect(status).toBe(404);
+    expect(data).toMatchObject({ code: 404, message: "Table 'bad_migration' not found." });
   });
 
   it('미정의 테이블 접근 → 400 또는 404', async () => {
-    const { status } = await api('GET', '/api/db/shared/tables/nonexistent_table');
+    const { status } = await api('GET', '/api/db/tables/nonexistent_table');
     expect([400, 404].includes(status)).toBe(true);
   });
 });
@@ -302,24 +303,24 @@ describe('1-03 schema — HTTP migration (categories slug/sortOrder)', () => {
 // NEW TESTS — appended below (42 tests)
 // ═══════════════════════════════════════════════════════════════════════════════
 
-// ─── 8. Lazy Schema Init — hash-based init logic ─────────────────────────────
+// ─── 8. Lazy Schema Init — primary D1 ─────────────────────────────
 
 describe('1-03 schema — Lazy Schema Init flow', () => {
-  it('첫 요청 → DO 초기화 + 테이블 생성 (posts 200)', async () => {
-    const { status } = await api('GET', '/api/db/shared/tables/posts?limit=1');
+  it('primary D1 serves the configured posts table', async () => {
+    const { status } = await api('GET', '/api/db/tables/posts?limit=1');
     expect(status).toBe(200);
   });
 
   it('해시 일치 → 스키마 재생성 skip (두 번째 요청도 200)', async () => {
-    const r1 = await api('GET', '/api/db/shared/tables/posts?limit=1');
-    const r2 = await api('GET', '/api/db/shared/tables/posts?limit=1');
+    const r1 = await api('GET', '/api/db/tables/posts?limit=1');
+    const r2 = await api('GET', '/api/db/tables/posts?limit=1');
     expect(r1.status).toBe(200);
     expect(r2.status).toBe(200);
   });
 
   it('categories 마이그레이션 후 ADD COLUMN slug 사용 가능', async () => {
     const prefix = crypto.randomUUID().slice(0, 8);
-    const { status, data } = await api('POST', '/api/db/shared/tables/categories', {
+    const { status, data } = await api('POST', '/api/db/tables/categories', {
       name: `hash-slug-${prefix}`,
       slug: `slug-${prefix}`,
     });
@@ -330,7 +331,7 @@ describe('1-03 schema — Lazy Schema Init flow', () => {
 
   it('categories 마이그레이션 후 ADD COLUMN sortOrder 사용 가능', async () => {
     const prefix = crypto.randomUUID().slice(0, 8);
-    const { status, data } = await api('POST', '/api/db/shared/tables/categories', {
+    const { status, data } = await api('POST', '/api/db/tables/categories', {
       name: `hash-sort-${prefix}`,
       sortOrder: 42,
     });
@@ -605,58 +606,97 @@ describe('1-03 schema — generateCreateTableDDL advanced', () => {
 // ─── 15. HTTP 통합 — bad_migration, validation ────────────────────────────────
 
 describe('1-03 schema — HTTP validation & migration errors', () => {
-  it('bad_migration 테이블 CREATE → 초기 migration 실패 시 에러', async () => {
-    const prefix = crypto.randomUUID().slice(0, 8);
-    const { status } = await api('POST', '/api/db/shared/tables/bad_migration', {
-      name: `bad-${prefix}`,
-    });
-    // bad_migration has INVALID SQL — schema init will fail → 500 or 503
-    expect([200, 201, 400, 500, 503].includes(status)).toBe(true);
+  it('cannot write to an unregistered table', async () => {
+    const { status, data } = await api('POST', '/api/db/tables/bad_migration', { name: 'unregistered' });
+    expect(status).toBe(404);
+    expect(data).toMatchObject({ code: 404, message: "Table 'bad_migration' not found." });
+  });
+
+  it('rolls back changes and migration metadata after invalid SQL on an existing table', async () => {
+    const db = env.SCHEMA_MIGRATION_DB as D1Database;
+    const schema = { title: { type: 'string' as const } };
+    const metadata = async () => (await db.prepare(
+      "SELECT key, value FROM _meta WHERE key IN ('schemaHash:rollback_probe', 'migration_version:rollback_probe') ORDER BY key",
+    ).all()).results;
+    _resetD1SchemaCache();
+    try {
+      await ensureD1Schema(db, { rollback_probe: {
+        schema, migrations: [{ version: 1, up: 'SELECT 1' }],
+      } });
+      await db.prepare("INSERT INTO rollback_probe(id, title) VALUES ('sample', 'before')").run();
+      const before = await metadata();
+      expect(before).toEqual([
+        { key: 'migration_version:rollback_probe', value: '1' },
+        { key: 'schemaHash:rollback_probe', value: expect.any(String) },
+      ]);
+
+      _resetD1SchemaCache();
+      const upgradeSchema = { ...schema, note: { type: 'string' as const } };
+      const first = { version: 2, up: "UPDATE rollback_probe SET title = 'after'" };
+      await expect(ensureD1Schema(db, { rollback_probe: {
+        schema: upgradeSchema,
+        migrations: [first, { version: 3, up: 'INVALID SQL' }],
+      } })).rejects.toThrow(/syntax error/i);
+      expect(await db.prepare("SELECT title FROM rollback_probe WHERE id = 'sample'").first('title')).toBe('before');
+      expect((await db.prepare("PRAGMA table_info('rollback_probe')").all()).results.map(col => col.name)).not.toContain('note');
+      expect(await metadata()).toEqual(before);
+
+      await ensureD1Schema(db, { rollback_probe: { schema: upgradeSchema, migrations: [first] } });
+      expect(await db.prepare("SELECT title, note FROM rollback_probe WHERE id = 'sample'").first())
+        .toEqual({ title: 'after', note: null });
+      expect(await metadata()).toContainEqual({ key: 'migration_version:rollback_probe', value: '2' });
+    } finally {
+      _resetD1SchemaCache();
+      await db.batch([
+        db.prepare('DROP TABLE IF EXISTS rollback_probe'),
+        db.prepare("DELETE FROM _meta WHERE key IN ('schemaHash:rollback_probe', 'migration_version:rollback_probe')"),
+      ]);
+    }
   });
 
   it('required 필드 누락 → 400', async () => {
-    const { status, data } = await api('POST', '/api/db/shared/tables/posts', {
+    const { status, data } = await api('POST', '/api/db/tables/posts', {
       // title is required — omitting it
     });
     expect(status).toBe(400);
-    expect(data?.data?.title).toBeDefined();
+    expect(data).toMatchObject({ code: 400, message: /Invalid 'title'.*required/i });
   });
 
   it('unknown 필드 → 201 (silently ignored)', async () => {
-    const { status, data } = await api('POST', '/api/db/shared/tables/posts', {
+    const { status, data } = await api('POST', '/api/db/tables/posts', {
       title: 'Valid Title',
       nonExistentField: 'should be ignored',
     });
     expect(status).toBe(201);
     expect(data?.nonExistentField).toBeUndefined();
     // cleanup
-    if (data?.id) await api('DELETE', `/api/db/shared/tables/posts/${data.id}`).catch(() => {});
+    if (data?.id) await api('DELETE', `/api/db/tables/posts/${data.id}`).catch(() => {});
   });
 
   it('type 불일치 (number 필드에 string) → 400', async () => {
-    const { status, data } = await api('POST', '/api/db/shared/tables/posts', {
+    const { status, data } = await api('POST', '/api/db/tables/posts', {
       title: 'Valid Title',
       views: 'not-a-number',
     });
     expect(status).toBe(400);
-    expect(data?.data?.views).toBeDefined();
+    expect(data).toMatchObject({ code: 400, message: /Invalid 'views'.*number/i });
   });
 
   it('type 불일치 (boolean 필드에 string) → 400', async () => {
-    const { status, data } = await api('POST', '/api/db/shared/tables/posts', {
+    const { status, data } = await api('POST', '/api/db/tables/posts', {
       title: 'Valid Title',
       isPublished: 'not-a-boolean',
     });
     expect(status).toBe(400);
-    expect(data?.data?.isPublished).toBeDefined();
+    expect(data).toMatchObject({ code: 400, message: /Invalid 'isPublished'.*boolean/i });
   });
 
   it('categories required name 누락 → 400', async () => {
-    const { status, data } = await api('POST', '/api/db/shared/tables/categories', {
+    const { status, data } = await api('POST', '/api/db/tables/categories', {
       slug: 'no-name',
     });
     expect(status).toBe(400);
-    expect(data?.data?.name).toBeDefined();
+    expect(data).toMatchObject({ code: 400, message: /Invalid 'name'.*required/i });
   });
 });
 

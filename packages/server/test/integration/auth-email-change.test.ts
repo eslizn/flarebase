@@ -13,7 +13,7 @@
  *   9. OAuth user (no password) → 403
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { setConfig } from '../../src/lib/do-router.js';
+import { setConfig } from '../../src/lib/runtime-config.js';
 import testConfig from '../../flarebase.test.config.ts';
 
 const BASE = 'http://localhost';

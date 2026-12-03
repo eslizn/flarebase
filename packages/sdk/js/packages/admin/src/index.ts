@@ -15,7 +15,6 @@ export { AdminFlareBase, createAdminClient, type JuneAdminClientOptions } from '
 // Admin modules
 export { AdminAuthClient } from './admin-auth.js';
 export { KvClient } from './kv.js';
-export { D1Client } from './d1.js';
 export { VectorizeClient } from './vectorize.js';
 export { PushClient, type PushPayload, type PushResult, type PushLogEntry, type DeviceTokenInfo } from './push.js';
 export {

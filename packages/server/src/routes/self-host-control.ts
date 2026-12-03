@@ -1,3 +1,4 @@
+import { requireRequestBackground } from '../lib/request-ports.js';
 import {
   MAX_SELF_HOST_SCHEDULE_ENVELOPES_PER_REQUEST,
   MAX_SELF_HOST_SCHEDULE_REQUEST_BYTES,
@@ -250,7 +251,7 @@ selfHostControlRoute.post('/schedules', async (c) => {
     const report = await executeManagedScheduledEnvelopes(
       envelopes,
       c.env as Env,
-      c.executionCtx,
+      requireRequestBackground(c),
     );
     const outcomes = orderExactOutcomes(
       request,

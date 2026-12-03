@@ -1,3 +1,5 @@
+import { requireInternalKvPort, requireRequestBackground } from '../lib/request-ports.js';
+import type { RuntimeBackground } from '@flarebase/ports';
 /**
  * Storage Routes — R2 File Storage API (M7, M17)
  *
@@ -29,7 +31,9 @@
 import type { Context } from 'hono';
 import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
 import type { Env } from '../types.js';
-import { parseConfig } from '../lib/do-router.js';
+import { hasStorageBody, type StorageMetadata, type StorageMultipartUpload, type StorageObject, type StoragePort } from '@flarebase/ports';
+import { getStoragePort } from '../lib/storage-port.js';
+import { parseConfig } from '../lib/runtime-config.js';
 import { resolveRootServiceKey, validateKey, timingSafeEqual, type ConstraintContext } from '../lib/service-key.js';
 import { FlareBaseError } from '@flarebase/shared';
 import { hookRejectedError } from '../lib/errors.js';
@@ -38,13 +42,8 @@ import { zodDefaultHook, jsonResponseSchema, errorResponseSchema } from '../lib/
 import type { StorageBucketConfig, StorageHooks, StorageHookCtx, AuthContext, R2FileMeta, WriteFileMeta, StorageTrigger } from '@flarebase/shared';
 import {
   getFunctionsByTrigger,
-  buildFunctionKvProxy,
-  buildFunctionD1Proxy,
-  buildFunctionVectorizeProxy,
+  buildFunctionContext,
   buildFunctionPushProxy,
-  buildAdminAuthContext,
-  buildAdminDbProxy,
-  executeSqlProviderAware,
   getWorkerUrl,
 } from '../lib/functions.js';
 import {
@@ -78,7 +77,7 @@ function executeStorageHooks(
   event: StorageTrigger['event'],
   fileMeta: R2FileMeta & { bucket: string },
   auth: AuthContext | null,
-  executionCtx: ExecutionContext,
+  executionCtx: RuntimeBackground,
   env: Env,
   workerUrl?: string,
 ): void {
@@ -161,68 +160,21 @@ async function executeBlockingStorageHooks(
   return Object.keys(mergedMeta).length > 0 ? mergedMeta : undefined;
 }
 
-/** Build admin context for plugin storage hooks (DB, auth, kv, d1, etc.). */
 function buildStorageHookAdminContext(
   env: Env,
-  executionCtx?: ExecutionContext,
+  executionCtx?: RuntimeBackground,
   workerUrl?: string,
   serviceKey?: string,
 ) {
-  const config = parseConfig(env);
-  const adminDb = buildAdminDbProxy({
-    databaseNamespace: env.DATABASE,
-    config,
-    workerUrl,
-    serviceKey,
+  return buildFunctionContext({
+    request: new Request('http://internal/storage-hook'),
+    auth: null,
+    config: parseConfig(env),
     env,
     executionCtx,
-  });
-
-  return {
-    db: adminDb,
-    table: (name: string) => adminDb('shared').table(name),
-    auth: buildAdminAuthContext({ d1Database: env.AUTH_DB, serviceKey, workerUrl }),
-    sqlProviderAware: (namespace: string, id: string | undefined, query: string, params?: unknown[]) =>
-      executeSqlProviderAware(
-        { env, config, databaseNamespace: env.DATABASE, workerUrl, serviceKey },
-        namespace, id, query, params,
-      ),
-    sqlWithDirectD1Access: (namespace: string, id: string | undefined, query: string, params?: unknown[]) =>
-      executeSqlProviderAware(
-        { env, config, databaseNamespace: env.DATABASE, workerUrl, serviceKey },
-        namespace, id, query, params,
-      ),
-    async broadcast(channel: string, event: string, payload?: Record<string, unknown>) {
-      if (workerUrl && serviceKey) {
-        await fetch(`${workerUrl}/api/db/broadcast`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-FlareBase-Service-Key': serviceKey },
-          body: JSON.stringify({ channel, event, payload: payload ?? {} }),
-        });
-        return;
-      }
-      throw new Error('admin.broadcast() requires workerUrl in storage hook context.');
-    },
-    functions: {
-      async call(name: string, data?: unknown) {
-        if (workerUrl && serviceKey) {
-          const safeName = name.split('/').map(encodeURIComponent).join('/');
-          const res = await fetch(`${workerUrl}/api/functions/${safeName}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-FlareBase-Service-Key': serviceKey },
-            body: JSON.stringify(data ?? {}),
-          });
-          if (!res.ok) throw new Error(`admin.functions.call('${name}') failed: ${res.status}`);
-          return res.json();
-        }
-        throw new Error('admin.functions.call() requires workerUrl in storage hook context.');
-      },
-    },
-    kv: (namespace: string) => buildFunctionKvProxy(namespace, config, env, workerUrl, serviceKey),
-    d1: (database: string) => buildFunctionD1Proxy(database, config, env, workerUrl, serviceKey),
-    vector: (index: string) => buildFunctionVectorizeProxy(index, config, env, workerUrl, serviceKey),
-    push: buildFunctionPushProxy(workerUrl, serviceKey),
-  };
+    workerUrl,
+    serviceKey,
+  }).admin;
 }
 
 // ─── Helpers ───
@@ -443,12 +395,12 @@ function decodeBase64Url(value: string): string {
   return new TextDecoder().decode(bytes);
 }
 
-function signedFileMetadataFromObject(obj: R2Object): SignedTokenFileMetadata {
+function signedFileMetadataFromObject(obj: StorageMetadata): SignedTokenFileMetadata {
   return {
     size: obj.size,
     contentType: obj.httpMetadata?.contentType || 'application/octet-stream',
     etag: obj.etag,
-    uploadedAt: obj.uploaded?.toISOString(),
+    uploadedAt: obj.uploadedAt?.toISOString(),
   };
 }
 
@@ -639,9 +591,9 @@ async function verifySignedUploadQuery(
     throw new FlareBaseError(403, 'Signed upload token is invalid or expired.', undefined, 'access-denied');
   }
   if (multipartUploadId === undefined) {
-    await assertSignedUploadGrantActive(c.env.STORAGE, verified.claims);
+    await assertSignedUploadGrantActive(getStoragePort(c.env), verified.claims);
   } else {
-    await assertSignedMultipartUploadGrant(c.env.STORAGE, verified.claims, multipartUploadId);
+    await assertSignedMultipartUploadGrant(getStoragePort(c.env), verified.claims, multipartUploadId);
   }
   return verified.claims;
 }
@@ -682,7 +634,7 @@ async function assertSignedMultipartSizeWithinLimit(
   maxBytes: number,
 ) {
   const kvKey = partTrackingKey(bucketName, key, uploadId);
-  const existing = await c.env.KV.get(kvKey, 'json') as TrackedMultipartPart[] | null;
+  const existing = await requireInternalKvPort(c.env).getJson(kvKey) as TrackedMultipartPart[] | null;
   const tracked = new Map(
     (existing ?? []).map((part) => [`${part.partNumber}:${part.etag}`, part] as const),
   );
@@ -745,13 +697,13 @@ export function partTrackingKey(bucket: string, key: string, uploadId: string): 
 export const PART_TRACKING_TTL = 7 * 24 * 60 * 60; // 604800 seconds
 
 /** Build file metadata from R2 object. */
-function buildMetadata(obj: R2Object): R2FileMeta {
+function buildMetadata(obj: StorageMetadata): R2FileMeta {
   return {
     key: obj.key.split('/').slice(1).join('/'), // remove bucket prefix
     size: obj.size,
     contentType: obj.httpMetadata?.contentType || 'application/octet-stream',
     etag: obj.etag,
-    uploadedAt: obj.uploaded?.toISOString(),
+    uploadedAt: obj.uploadedAt?.toISOString(),
     uploadedBy: obj.customMetadata?.uploadedBy || null,
     customMetadata: obj.customMetadata || {},
   } as R2FileMeta;
@@ -768,7 +720,7 @@ function signedDownloadPreconditionError(): FlareBaseError {
 
 function assertSignedDownloadObjectMatches(
   claims: SignedTokenClaims | null,
-  object: R2Object,
+  object: StorageMetadata,
 ): void {
   if (!claims) return;
   const signed = claims.file;
@@ -783,10 +735,6 @@ function assertSignedDownloadObjectMatches(
   ) {
     throw signedDownloadPreconditionError();
   }
-}
-
-function hasR2Body(object: R2Object | R2ObjectBody): object is R2ObjectBody {
-  return 'body' in object;
 }
 
 function parseDownloadRange(header: string | undefined, size: number): ParsedDownloadRange {
@@ -862,9 +810,9 @@ function parseStorageListInteger(raw: string | undefined, name: string, fallback
 }
 
 async function listStorageObjects(
-  storage: R2Bucket,
+  storage: StoragePort,
   options: { prefix: string; limit: number; cursor?: string; offset?: number },
-): Promise<{ objects: R2Object[]; truncated: boolean; cursor: string | null }> {
+): Promise<{ objects: StorageMetadata[]; truncated: boolean; cursor: string | null }> {
   const limit = Math.min(Math.max(options.limit, 1), 1000);
   const rawCursor = options.cursor;
   const usesOffsetCursor = !!rawCursor && rawCursor.startsWith(STORAGE_OFFSET_CURSOR_PREFIX);
@@ -886,7 +834,7 @@ async function listStorageObjects(
     ? parseStorageListInteger(rawCursor!.slice(STORAGE_OFFSET_CURSOR_PREFIX.length), 'storage cursor offset', 0)
     : (options.offset ?? 0);
   let remainingOffset = baseOffset;
-  const collected: R2Object[] = [];
+  const collected: StorageMetadata[] = [];
   let cursor: string | undefined;
   const targetCount = limit + 1;
 
@@ -930,9 +878,9 @@ async function listStorageObjects(
  * exists, and delete stay consistent with download semantics.
  */
 async function getStoredObject(
-  storage: R2Bucket,
+  storage: StoragePort,
   fullKey: string,
-): Promise<R2Object | R2ObjectBody | null> {
+): Promise<StorageMetadata | StorageObject | null> {
   const headed = await storage.head(fullKey);
   if (headed) {
     return headed;
@@ -1005,7 +953,7 @@ function getStorageHooks(env: Env, bucketName: string): StorageHooks | undefined
 /** Build StorageHookCtx for Worker context. */
 function buildStorageHookCtx(
   env: Env,
-  executionCtx: ExecutionContext,
+  executionCtx: RuntimeBackground,
   workerUrl?: string,
 ): StorageHookCtx {
   const serviceKey = resolveRootServiceKey(parseConfig(env), env);
@@ -1067,7 +1015,7 @@ storage.openapi(uploadFile, async (c) => {
         // successful parse. Consume before reading attacker-controlled body
         // bytes so malformed and oversized replays cannot multiply ingress or
         // Worker memory cost with the same grant.
-        await consumeSignedUploadGrant(c.env.STORAGE, verified.claims);
+        await consumeSignedUploadGrant(getStoragePort(c.env), verified.claims);
         skipRules = true;
         signedClaims = verified.claims;
       }
@@ -1133,7 +1081,7 @@ storage.openapi(uploadFile, async (c) => {
   const hooks = getStorageHooks(c.env, bucketName);
   if (hooks?.beforeUpload) {
     const writeFileMeta: WriteFileMeta = { size: file.size, contentType, key };
-    const hookCtx = buildStorageHookCtx(c.env, c.executionCtx, getWorkerUrl(c.req.url, c.env));
+    const hookCtx = buildStorageHookCtx(c.env, requireRequestBackground(c), getWorkerUrl(c.req.url, c.env));
     let extraMeta: Record<string, string> | void;
     try {
       extraMeta = await hooks.beforeUpload(auth, writeFileMeta, hookCtx);
@@ -1149,7 +1097,7 @@ storage.openapi(uploadFile, async (c) => {
   // ReadableStream uploads can return null in wrangler local R2 emulation.
   const fullKey = r2Key(bucketName, key);
   const buf = await file.arrayBuffer();
-  const obj = await c.env.STORAGE.put(fullKey, buf, {
+  const obj = await getStoragePort(c.env).put(fullKey, buf, {
     httpMetadata: {
       contentType,
     },
@@ -1163,8 +1111,8 @@ storage.openapi(uploadFile, async (c) => {
   // afterUpload hook — fire-and-forget (config-level)
   if (hooks?.afterUpload) {
     const meta = buildMetadata(obj);
-    const hookCtx = buildStorageHookCtx(c.env, c.executionCtx, getWorkerUrl(c.req.url, c.env));
-    c.executionCtx.waitUntil(
+    const hookCtx = buildStorageHookCtx(c.env, requireRequestBackground(c), getWorkerUrl(c.req.url, c.env));
+    requireRequestBackground(c).waitUntil(
       Promise.resolve(hooks.afterUpload(auth, meta, hookCtx)).catch((err) => {
         console.error('[FlareBase] afterUpload hook error:', err);
       }),
@@ -1172,7 +1120,7 @@ storage.openapi(uploadFile, async (c) => {
   }
 
   // afterUpload — plugin-registered storage hooks (metadata only, non-blocking)
-  executeStorageHooks('afterUpload', { ...buildMetadata(obj), bucket: bucketName }, auth, c.executionCtx, c.env, getWorkerUrl(c.req.url, c.env));
+  executeStorageHooks('afterUpload', { ...buildMetadata(obj), bucket: bucketName }, auth, requireRequestBackground(c), c.env, getWorkerUrl(c.req.url, c.env));
 
   return c.json(buildMetadata(obj), 201);
 });
@@ -1202,7 +1150,7 @@ const handleGetFileMetadata = async (c: Context<HonoEnv>) => {
   const { bucketConfig, release } = getBucketConfig(c.env, bucketName);
 
   const fullKey = r2Key(bucketName, key);
-  const obj = await getStoredObject(c.env.STORAGE, fullKey);
+  const obj = await getStoredObject(getStoragePort(c.env), fullKey);
   if (!obj) {
     throw new FlareBaseError(404, 'File not found.', undefined, 'not-found');
   }
@@ -1243,8 +1191,8 @@ const handleUpdateFileMetadata = async (c: Context<HonoEnv>) => {
   const { bucketConfig, release } = getBucketConfig(c.env, bucketName);
 
   const fullKey = r2Key(bucketName, key);
-  const existing = await c.env.STORAGE.get(fullKey);
-  if (!existing) {
+  const existing = await getStoragePort(c.env).get(fullKey);
+  if (!existing || !hasStorageBody(existing)) {
     throw new FlareBaseError(404, 'File not found.', undefined, 'not-found');
   }
 
@@ -1263,7 +1211,7 @@ const handleUpdateFileMetadata = async (c: Context<HonoEnv>) => {
   );
 
   // R2 doesn't support metadata-only update — re-put with same body
-  const obj = await c.env.STORAGE.put(fullKey, existing.body, {
+  const obj = await getStoragePort(c.env).put(fullKey, existing.body, {
     httpMetadata: { contentType: newContentType },
     customMetadata: newCustomMetadata,
   });
@@ -1273,7 +1221,7 @@ const handleUpdateFileMetadata = async (c: Context<HonoEnv>) => {
   }
 
   // onMetadataUpdate — plugin-registered storage hooks (metadata only, non-blocking)
-  executeStorageHooks('onMetadataUpdate', { ...buildMetadata(obj), bucket: bucketName }, c.get('auth') as AuthContext | null, c.executionCtx, c.env, getWorkerUrl(c.req.url, c.env));
+  executeStorageHooks('onMetadataUpdate', { ...buildMetadata(obj), bucket: bucketName }, c.get('auth') as AuthContext | null, requireRequestBackground(c), c.env, getWorkerUrl(c.req.url, c.env));
 
   return c.json(buildMetadata(obj));
 };
@@ -1305,7 +1253,7 @@ const handleCheckFileExists = async (c: Context<HonoEnv>) => {
   const signedClaims = await verifySignedDownloadQuery(c, bucketName, key);
 
   const fullKey = r2Key(bucketName, key);
-  const obj = await getStoredObject(c.env.STORAGE, fullKey);
+  const obj = await getStoredObject(getStoragePort(c.env), fullKey);
   if (!obj) {
     throw new FlareBaseError(404, 'File not found.', undefined, 'not-found');
   }
@@ -1371,7 +1319,7 @@ storage.openapi(getUploadParts, async (c) => {
   }
 
   const kvKey = partTrackingKey(bucketName, key, uploadId);
-  const parts = await c.env.KV.get(kvKey, 'json') as TrackedMultipartPart[] | null;
+  const parts = await requireInternalKvPort(c.env).getJson(kvKey) as TrackedMultipartPart[] | null;
 
   return c.json({
     uploadId,
@@ -1410,10 +1358,10 @@ const handleDownloadFile = async (c: Context<HonoEnv>) => {
   const fullKey = r2Key(bucketName, key);
   const rangeHeader = c.req.header('Range') ?? c.req.header('range');
   let fileMeta: R2FileMeta | null = null;
-  let bodyObj: R2ObjectBody | null = null;
+  let bodyObj: StorageObject | null = null;
 
   if (rangeHeader) {
-    const file = await c.env.STORAGE.head(fullKey);
+    const file = await getStoragePort(c.env).head(fullKey);
     if (!file) {
       throw new FlareBaseError(404, 'File not found.', undefined, 'not-found');
     }
@@ -1421,15 +1369,15 @@ const handleDownloadFile = async (c: Context<HonoEnv>) => {
     fileMeta = buildMetadata(file);
   } else {
     const expectedEtag = signedClaims?.file?.etag;
-    const file = await c.env.STORAGE.get(
+    const file = await getStoragePort(c.env).get(
       fullKey,
-      expectedEtag ? { onlyIf: { etagMatches: expectedEtag } } : undefined,
+      expectedEtag ? { ifMatch: expectedEtag } : undefined,
     );
     if (!file) {
       throw new FlareBaseError(404, 'File not found.', undefined, 'not-found');
     }
     assertSignedDownloadObjectMatches(signedClaims, file);
-    if (!hasR2Body(file)) throw signedDownloadPreconditionError();
+    if (!hasStorageBody(file)) throw signedDownloadPreconditionError();
     fileMeta = buildMetadata(file);
     bodyObj = file;
   }
@@ -1453,7 +1401,7 @@ const handleDownloadFile = async (c: Context<HonoEnv>) => {
   const hooks = getStorageHooks(c.env, bucketName);
   if (hooks?.beforeDownload) {
     const auth = c.get('auth') as AuthContext | null;
-    const hookCtx = buildStorageHookCtx(c.env, c.executionCtx, getWorkerUrl(c.req.url, c.env));
+    const hookCtx = buildStorageHookCtx(c.env, requireRequestBackground(c), getWorkerUrl(c.req.url, c.env));
     try {
       await hooks.beforeDownload(auth, fileMeta, hookCtx);
     } catch (error) {
@@ -1472,15 +1420,15 @@ const handleDownloadFile = async (c: Context<HonoEnv>) => {
 
   if (parsedRange.kind === 'partial') {
     const expectedEtag = signedClaims?.file?.etag;
-    const rangedObj = await c.env.STORAGE.get(fullKey, {
-      ...(expectedEtag ? { onlyIf: { etagMatches: expectedEtag } } : {}),
+    const rangedObj = await getStoragePort(c.env).get(fullKey, {
+      ...(expectedEtag ? { ifMatch: expectedEtag } : {}),
       range: { offset: parsedRange.offset, length: parsedRange.length },
     });
     if (!rangedObj) {
       throw new FlareBaseError(404, 'File not found.', undefined, 'not-found');
     }
     assertSignedDownloadObjectMatches(signedClaims, rangedObj);
-    if (!hasR2Body(rangedObj)) throw signedDownloadPreconditionError();
+    if (!hasStorageBody(rangedObj)) throw signedDownloadPreconditionError();
     headers.set('Content-Length', String(parsedRange.length));
     headers.set('Content-Range', `bytes ${parsedRange.offset}-${parsedRange.end}/${fileMeta.size}`);
     return new Response(rangedObj.body, { status: 206, headers });
@@ -1488,15 +1436,15 @@ const handleDownloadFile = async (c: Context<HonoEnv>) => {
 
   if (!bodyObj) {
     const expectedEtag = signedClaims?.file?.etag;
-    const object = await c.env.STORAGE.get(
+    const object = await getStoragePort(c.env).get(
       fullKey,
-      expectedEtag ? { onlyIf: { etagMatches: expectedEtag } } : undefined,
+      expectedEtag ? { ifMatch: expectedEtag } : undefined,
     );
     if (!object) {
       throw new FlareBaseError(404, 'File not found.', undefined, 'not-found');
     }
     assertSignedDownloadObjectMatches(signedClaims, object);
-    if (!hasR2Body(object)) throw signedDownloadPreconditionError();
+    if (!hasStorageBody(object)) throw signedDownloadPreconditionError();
     bodyObj = object;
   }
   headers.set('Content-Length', String(fileMeta.size));
@@ -1538,7 +1486,7 @@ storage.openapi(listFiles, async (c) => {
   const offset = parseStorageListInteger(c.req.query('offset'), 'storage offset', 0);
 
   const fullPrefix = r2Key(bucketName, prefix);
-  const listed = await listStorageObjects(c.env.STORAGE, {
+  const listed = await listStorageObjects(getStoragePort(c.env), {
     prefix: fullPrefix,
     cursor,
     limit,
@@ -1580,7 +1528,7 @@ const handleDeleteFile = async (c: Context<HonoEnv>) => {
   const fullKey = r2Key(bucketName, key);
 
   // Get existing file for resource context
-  const existing = await getStoredObject(c.env.STORAGE, fullKey);
+  const existing = await getStoredObject(getStoragePort(c.env), fullKey);
   if (!existing) {
     throw new FlareBaseError(404, 'File not found.', undefined, 'not-found');
   }
@@ -1601,7 +1549,7 @@ const handleDeleteFile = async (c: Context<HonoEnv>) => {
   // beforeDelete hook — blocking, throw to reject
   const hooks = getStorageHooks(c.env, bucketName);
   if (hooks?.beforeDelete) {
-    const hookCtx = buildStorageHookCtx(c.env, c.executionCtx, getWorkerUrl(c.req.url, c.env));
+    const hookCtx = buildStorageHookCtx(c.env, requireRequestBackground(c), getWorkerUrl(c.req.url, c.env));
     try {
       await hooks.beforeDelete(auth, fileMeta, hookCtx);
     } catch (error) {
@@ -1609,12 +1557,12 @@ const handleDeleteFile = async (c: Context<HonoEnv>) => {
     }
   }
 
-  await c.env.STORAGE.delete(fullKey);
+  await getStoragePort(c.env).delete(fullKey);
 
   // afterDelete hook — fire-and-forget (config-level)
   if (hooks?.afterDelete) {
-    const hookCtx = buildStorageHookCtx(c.env, c.executionCtx, getWorkerUrl(c.req.url, c.env));
-    c.executionCtx.waitUntil(
+    const hookCtx = buildStorageHookCtx(c.env, requireRequestBackground(c), getWorkerUrl(c.req.url, c.env));
+    requireRequestBackground(c).waitUntil(
       Promise.resolve(hooks.afterDelete(auth, fileMeta, hookCtx)).catch((err) => {
         console.error('[FlareBase] afterDelete hook error:', err);
       }),
@@ -1622,7 +1570,7 @@ const handleDeleteFile = async (c: Context<HonoEnv>) => {
   }
 
   // afterDelete — plugin-registered storage hooks (metadata only, non-blocking)
-  executeStorageHooks('afterDelete', { ...fileMeta, bucket: bucketName }, auth, c.executionCtx, c.env, getWorkerUrl(c.req.url, c.env));
+  executeStorageHooks('afterDelete', { ...fileMeta, bucket: bucketName }, auth, requireRequestBackground(c), c.env, getWorkerUrl(c.req.url, c.env));
 
   return c.json({ ok: true });
 };
@@ -1670,7 +1618,7 @@ storage.openapi(deleteBatch, async (c) => {
     try {
       validateStorageKey(key);
       const fullKey = r2Key(bucketName, key);
-      const existing = await getStoredObject(c.env.STORAGE, fullKey);
+      const existing = await getStoredObject(getStoragePort(c.env), fullKey);
       if (!existing) {
         failed.push({ key, error: 'File not found.' });
         continue;
@@ -1687,7 +1635,7 @@ storage.openapi(deleteBatch, async (c) => {
 
       // beforeDelete hook — blocking, throw to reject
       if (hooks?.beforeDelete) {
-        const hookCtx = buildStorageHookCtx(c.env, c.executionCtx, getWorkerUrl(c.req.url, c.env));
+        const hookCtx = buildStorageHookCtx(c.env, requireRequestBackground(c), getWorkerUrl(c.req.url, c.env));
         try {
           await hooks.beforeDelete(auth, fileMeta, hookCtx);
         } catch (error) {
@@ -1695,13 +1643,13 @@ storage.openapi(deleteBatch, async (c) => {
         }
       }
 
-      await c.env.STORAGE.delete(fullKey);
+      await getStoragePort(c.env).delete(fullKey);
       deleted.push(key);
 
       // afterDelete hook — fire-and-forget (config-level)
       if (hooks?.afterDelete) {
-        const hookCtx = buildStorageHookCtx(c.env, c.executionCtx, getWorkerUrl(c.req.url, c.env));
-        c.executionCtx.waitUntil(
+        const hookCtx = buildStorageHookCtx(c.env, requireRequestBackground(c), getWorkerUrl(c.req.url, c.env));
+        requireRequestBackground(c).waitUntil(
           Promise.resolve(hooks.afterDelete(auth, fileMeta, hookCtx)).catch((err) => {
             console.error('[FlareBase] afterDelete hook error (batch):', err);
           }),
@@ -1709,7 +1657,7 @@ storage.openapi(deleteBatch, async (c) => {
       }
 
       // afterDelete — plugin-registered storage hooks (per-file, non-blocking)
-      executeStorageHooks('afterDelete', { ...fileMeta, bucket: bucketName }, auth, c.executionCtx, c.env, getWorkerUrl(c.req.url, c.env));
+      executeStorageHooks('afterDelete', { ...fileMeta, bucket: bucketName }, auth, requireRequestBackground(c), c.env, getWorkerUrl(c.req.url, c.env));
     } catch (e) {
       const msg = e instanceof FlareBaseError
         ? e.message
@@ -1753,7 +1701,7 @@ storage.openapi(createSignedDownloadUrl, async (c) => {
 
   // Check file exists
   const fullKey = r2Key(bucketName, body.key);
-  const obj = await c.env.STORAGE.head(fullKey);
+  const obj = await getStoragePort(c.env).head(fullKey);
   if (!obj) {
     throw new FlareBaseError(404, 'File not found.', undefined, 'not-found');
   }
@@ -1836,7 +1784,7 @@ storage.openapi(createSignedDownloadUrls, async (c) => {
   for (const key of body.keys) validateStorageKey(key);
   for (const key of body.keys) {
     const fullKey = r2Key(bucketName, key);
-    const obj = await c.env.STORAGE.head(fullKey);
+    const obj = await getStoragePort(c.env).head(fullKey);
     if (!obj) continue; // skip non-existent files
 
     if (!serviceKeyBypass) {
@@ -1979,11 +1927,11 @@ storage.openapi(createMultipartUpload, async (c) => {
   const fullKey = r2Key(bucketName, body.key);
   const contentType = normalizeStorageContentType(body.contentType);
   const grantClaim = signedClaims
-    ? await claimSignedMultipartUploadGrant(c.env.STORAGE, signedClaims)
+    ? await claimSignedMultipartUploadGrant(getStoragePort(c.env), signedClaims)
     : null;
-  let multipartUpload: R2MultipartUpload;
+  let multipartUpload: StorageMultipartUpload;
   try {
-    multipartUpload = await c.env.STORAGE.createMultipartUpload(fullKey, {
+    multipartUpload = await getStoragePort(c.env).createMultipartUpload(fullKey, {
       httpMetadata: { contentType },
       customMetadata,
     });
@@ -1991,7 +1939,7 @@ storage.openapi(createMultipartUpload, async (c) => {
     if (signedClaims && grantClaim) {
       // The existing creating marker already blocks replay if this best-effort
       // terminal CAS fails, so never release an ambiguous create for retry.
-      await terminateSignedMultipartUploadGrant(c.env.STORAGE, signedClaims, grantClaim).catch(() => {});
+      await terminateSignedMultipartUploadGrant(getStoragePort(c.env), signedClaims, grantClaim).catch(() => {});
     }
     throw error;
   }
@@ -1999,14 +1947,14 @@ storage.openapi(createMultipartUpload, async (c) => {
   if (signedClaims && grantClaim) {
     try {
       await bindSignedMultipartUploadGrant(
-        c.env.STORAGE,
+        getStoragePort(c.env),
         signedClaims,
         grantClaim,
         multipartUpload.uploadId,
       );
     } catch (error) {
       await multipartUpload.abort().catch(() => { /* R2 auto-aborts abandoned sessions. */ });
-      await terminateSignedMultipartUploadGrant(c.env.STORAGE, signedClaims, grantClaim).catch(() => {});
+      await terminateSignedMultipartUploadGrant(getStoragePort(c.env), signedClaims, grantClaim).catch(() => {});
       throw error;
     }
   }
@@ -2078,11 +2026,11 @@ storage.openapi(uploadPart, async (c) => {
   }
 
   const fullKey = r2Key(bucketName, key);
-  const multipartUpload = c.env.STORAGE.resumeMultipartUpload(fullKey, uploadId);
+  const multipartUpload = getStoragePort(c.env).resumeMultipartUpload(fullKey, uploadId);
 
   if (signedClaims?.maxBytes != null && partSize !== null) {
     const reserved = await reserveSignedMultipartUploadBytes(
-      c.env.STORAGE,
+      getStoragePort(c.env),
       signedClaims,
       uploadId,
       partSize,
@@ -2090,7 +2038,7 @@ storage.openapi(uploadPart, async (c) => {
     if (!reserved) {
       await multipartUpload.abort().catch(() => { /* Terminal grant state still blocks continuation. */ });
       const kvKey = partTrackingKey(bucketName, key, uploadId);
-      await c.env.KV.delete(kvKey).catch(() => { /* best effort */ });
+      await requireInternalKvPort(c.env).delete(kvKey).catch(() => { /* best effort */ });
       throw new FlareBaseError(413, `Signed upload exceeds maxFileSize of ${signedClaims.maxBytes} bytes.`, undefined, 'payload-too-large');
     }
   }
@@ -2099,7 +2047,7 @@ storage.openapi(uploadPart, async (c) => {
 
   // M17: Save part info to KV for resume tracking
   const kvKey = partTrackingKey(bucketName, key, uploadId);
-  const existing = await c.env.KV.get(kvKey, 'json') as TrackedMultipartPart[] | null;
+  const existing = await requireInternalKvPort(c.env).getJson(kvKey) as TrackedMultipartPart[] | null;
   const parts = existing || [];
   // Replace if same partNumber exists (re-upload), otherwise append
   const idx = parts.findIndex(p => p.partNumber === part.partNumber);
@@ -2110,7 +2058,7 @@ storage.openapi(uploadPart, async (c) => {
   } else {
     parts.push(trackedPart);
   }
-  await c.env.KV.put(kvKey, JSON.stringify(parts), { expirationTtl: PART_TRACKING_TTL });
+  await requireInternalKvPort(c.env).put(kvKey, JSON.stringify(parts), { ttlSeconds: PART_TRACKING_TTL });
 
   return c.json({
     partNumber: part.partNumber,
@@ -2168,16 +2116,16 @@ storage.openapi(completeMultipartUpload, async (c) => {
     await assertSignedMultipartSizeWithinLimit(c, bucketName, body.key, body.uploadId, body.parts, signedClaims.maxBytes);
   }
   const fullKey = r2Key(bucketName, body.key);
-  const multipartUpload = c.env.STORAGE.resumeMultipartUpload(fullKey, body.uploadId);
+  const multipartUpload = getStoragePort(c.env).resumeMultipartUpload(fullKey, body.uploadId);
 
   const obj = await multipartUpload.complete(body.parts);
 
   // M17: Clean up KV part tracking data after successful completion
   const kvKey = partTrackingKey(bucketName, body.key, body.uploadId);
-  await c.env.KV.delete(kvKey).catch(() => { /* best effort */ });
+  await requireInternalKvPort(c.env).delete(kvKey).catch(() => { /* best effort */ });
 
   // afterUpload — plugin-registered storage hooks (multipart complete, metadata only, non-blocking)
-  executeStorageHooks('afterUpload', { ...buildMetadata(obj), bucket: bucketName }, c.get('auth') as AuthContext | null, c.executionCtx, c.env, getWorkerUrl(c.req.url, c.env));
+  executeStorageHooks('afterUpload', { ...buildMetadata(obj), bucket: bucketName }, c.get('auth') as AuthContext | null, requireRequestBackground(c), c.env, getWorkerUrl(c.req.url, c.env));
 
   return c.json(buildMetadata(obj));
 });
@@ -2223,12 +2171,12 @@ storage.openapi(abortMultipartUpload, async (c) => {
     checkStorageRule(bucketConfig.access?.write, auth, null, 'write', bucketName, release);
   }
   const fullKey = r2Key(bucketName, body.key);
-  const multipartUpload = c.env.STORAGE.resumeMultipartUpload(fullKey, body.uploadId);
+  const multipartUpload = getStoragePort(c.env).resumeMultipartUpload(fullKey, body.uploadId);
   await multipartUpload.abort();
 
   // M17: Clean up KV part tracking data after abort
   const kvKey = partTrackingKey(bucketName, body.key, body.uploadId);
-  await c.env.KV.delete(kvKey).catch(() => { /* best effort */ });
+  await requireInternalKvPort(c.env).delete(kvKey).catch(() => { /* best effort */ });
 
   return c.json({ ok: true });
 });

@@ -3,7 +3,7 @@
  * Validates request body against schema field definitions.
  */
 import type { SchemaField } from '@flarebase/shared';
-import { buildEffectiveSchema } from './schema.js';
+import { buildEffectiveSchema } from '@flarebase/shared/database-schema';
 
 export interface ValidationResult {
   valid: boolean;

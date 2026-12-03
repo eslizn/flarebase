@@ -5,7 +5,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { parseConfig, setConfig } from '../lib/do-router.js';
+import { parseConfig, setConfig } from '../lib/runtime-config.js';
 import type { FlareBaseConfig } from '@flarebase/shared';
 import {
   parseProcessEnvConfig,
@@ -23,9 +23,9 @@ afterEach(() => {
   setConfig({} as FlareBaseConfig);
 });
 
-async function loadFreshDoRouter() {
+async function loadFreshRuntimeConfig() {
   vi.resetModules();
-  return import('../lib/do-router.js');
+  return import('../lib/runtime-config.js');
 }
 
 function getCaptchaFromRuntime(env: {
@@ -51,11 +51,9 @@ describe('parseConfig', () => {
 
   it('returns the injected bundled config', () => {
     const cfg: FlareBaseConfig = {
-      databases: {
-        shared: {
-          tables: {
-            posts: {},
-          },
+      database: {
+        tables: {
+          posts: {},
         },
       },
     };
@@ -66,10 +64,10 @@ describe('parseConfig', () => {
   });
 
   it('ignores unrelated runtime input and keeps singleton config authoritative', () => {
-    setConfig({ databases: { shared: { tables: { posts: {} } } } } as FlareBaseConfig);
+    setConfig({ database: { tables: { posts: {} } } } as FlareBaseConfig);
 
     expect(parseConfig({ arbitrary: true })).toEqual({
-      databases: { shared: { tables: { posts: {} } } },
+      database: { tables: { posts: {} } },
     });
   });
 
@@ -80,25 +78,11 @@ describe('parseConfig', () => {
   });
 
   it('request-scoped FLAREBASE_CONFIG overrides singleton config', () => {
-    setConfig({ databases: { shared: { tables: { posts: {} } } } } as FlareBaseConfig);
+    setConfig({ database: { tables: { posts: {} } } } as FlareBaseConfig);
 
     expect(parseConfig({
       FLAREBASE_CONFIG: JSON.stringify({
-        databases: {
-          shared: {
-            tables: {
-              comments: {
-                schema: {
-                  body: { type: 'string' },
-                },
-              },
-            },
-          },
-        },
-      }),
-    })).toEqual({
-      databases: {
-        shared: {
+        database: {
           tables: {
             comments: {
               schema: {
@@ -107,39 +91,45 @@ describe('parseConfig', () => {
             },
           },
         },
+      }),
+    })).toEqual({
+      database: {
+        tables: {
+          comments: {
+            schema: {
+              body: { type: 'string' },
+            },
+          },
+        },
       },
     });
   });
 
   it('fresh module without startup config returns empty object', async () => {
-    const fresh = await loadFreshDoRouter();
+    const fresh = await loadFreshRuntimeConfig();
     expect(fresh.parseConfig({ arbitrary: true })).toEqual({});
   });
 
   it('fresh module reads request-scoped FLAREBASE_CONFIG when present', async () => {
-    const fresh = await loadFreshDoRouter();
+    const fresh = await loadFreshRuntimeConfig();
     expect(fresh.parseConfig({
       FLAREBASE_CONFIG: JSON.stringify({
-        databases: {
-          shared: {
-            tables: {
-              posts: {
-                schema: {
-                  title: { type: 'string' },
-                },
+        database: {
+          tables: {
+            posts: {
+              schema: {
+                title: { type: 'string' },
               },
             },
           },
         },
       }),
     })).toEqual({
-      databases: {
-        shared: {
-          tables: {
-            posts: {
-              schema: {
-                title: { type: 'string' },
-              },
+      database: {
+        tables: {
+          posts: {
+            schema: {
+              title: { type: 'string' },
             },
           },
         },
@@ -148,30 +138,26 @@ describe('parseConfig', () => {
   });
 
   it('accepts request-scoped FLAREBASE_CONFIG when Wrangler provides it as an object binding', () => {
-    setConfig({ databases: { from: 'singleton' } } as FlareBaseConfig);
+    setConfig({ database: { tables: { singleton: {} } } } as FlareBaseConfig);
 
     expect(parseConfig({
       FLAREBASE_CONFIG: {
-        databases: {
-          shared: {
-            tables: {
-              posts: {
-                schema: {
-                  title: { type: 'string' },
-                },
+        database: {
+          tables: {
+            posts: {
+              schema: {
+                title: { type: 'string' },
               },
             },
           },
         },
       },
     })).toEqual({
-      databases: {
-        shared: {
-          tables: {
-            posts: {
-              schema: {
-                title: { type: 'string' },
-              },
+      database: {
+        tables: {
+          posts: {
+            schema: {
+              title: { type: 'string' },
             },
           },
         },
@@ -182,11 +168,11 @@ describe('parseConfig', () => {
   it('fails closed when a request binding tries to override a bundled release config', () => {
     setConfig({
       release: true,
-      databases: { shared: { tables: { generated: {} } } },
+      database: { tables: { generated: {} } },
     } as FlareBaseConfig);
 
     expect(() => parseConfig({
-      FLAREBASE_CONFIG: JSON.stringify({ release: false, databases: {} }),
+      FLAREBASE_CONFIG: JSON.stringify({ release: false, database: { tables: {} } }),
     })).toThrow(/Release config integrity violation.*FLAREBASE_CONFIG/i);
     expect(() => parseConfig({ FLAREBASE_TEST: '1' }))
       .toThrow(/Release config integrity violation.*FLAREBASE_TEST/i);
@@ -279,7 +265,7 @@ describe('startup config resolution', () => {
   it('keeps a generated release config authoritative and rejects process-env overrides', async () => {
     const generated = {
       release: true,
-      databases: { shared: { tables: { generated: {} } } },
+      database: { tables: { generated: {} } },
     };
 
     await expect(resolveStartupConfig(
@@ -324,32 +310,26 @@ describe('startup config resolution', () => {
   it('prefers process env FLAREBASE_CONFIG over generated or test config', async () => {
     const resolved = await resolveStartupConfig(
       {
-        databases: {
-          shared: {
-            tables: {
-              generated: {},
-            },
+        database: {
+          tables: {
+            generated: {},
           },
         },
       },
       async () => ({
         default: {
-          databases: {
-            shared: {
-              tables: {
-                fromTest: {},
-              },
+          database: {
+            tables: {
+              fromTest: {},
             },
           },
         },
       }),
       {
         FLAREBASE_CONFIG: JSON.stringify({
-          databases: {
-            shared: {
-              tables: {
-                fromEnv: {},
-              },
+          database: {
+            tables: {
+              fromEnv: {},
             },
           },
         }),
@@ -357,11 +337,9 @@ describe('startup config resolution', () => {
     );
 
     expect(resolved).toEqual({
-      databases: {
-        shared: {
-          tables: {
-            fromEnv: {},
-          },
+      database: {
+        tables: {
+          fromEnv: {},
         },
       },
     });
@@ -370,21 +348,17 @@ describe('startup config resolution', () => {
   it('prefers generated config over test config when no process env config exists', async () => {
     const resolved = await resolveStartupConfig(
       {
-        databases: {
-          shared: {
-            tables: {
-              generated: {},
-            },
+        database: {
+          tables: {
+            generated: {},
           },
         },
       },
       async () => ({
         default: {
-          databases: {
-            shared: {
-              tables: {
-                fromTest: {},
-              },
+          database: {
+            tables: {
+              fromTest: {},
             },
           },
         },
@@ -393,11 +367,9 @@ describe('startup config resolution', () => {
     );
 
     expect(resolved).toEqual({
-      databases: {
-        shared: {
-          tables: {
-            generated: {},
-          },
+      database: {
+        tables: {
+          generated: {},
         },
       },
     });
@@ -406,21 +378,17 @@ describe('startup config resolution', () => {
   it('prefers test config in vitest environments', async () => {
     const resolved = await resolveStartupConfig(
       {
-        databases: {
-          shared: {
-            tables: {
-              generated: {},
-            },
+        database: {
+          tables: {
+            generated: {},
           },
         },
       },
       async () => ({
         default: {
-          databases: {
-            shared: {
-              tables: {
-                fromTest: {},
-              },
+          database: {
+            tables: {
+              fromTest: {},
             },
           },
         },
@@ -429,11 +397,9 @@ describe('startup config resolution', () => {
     );
 
     expect(resolved).toEqual({
-      databases: {
-        shared: {
-          tables: {
-            fromTest: {},
-          },
+      database: {
+        tables: {
+          fromTest: {},
         },
       },
     });
@@ -442,21 +408,17 @@ describe('startup config resolution', () => {
   it('prefers test config when explicitly requested by the caller', async () => {
     const resolved = await resolveStartupConfig(
       {
-        databases: {
-          shared: {
-            tables: {
-              generated: {},
-            },
+        database: {
+          tables: {
+            generated: {},
           },
         },
       },
       async () => ({
         default: {
-          databases: {
-            shared: {
-              tables: {
-                fromTest: {},
-              },
+          database: {
+            tables: {
+              fromTest: {},
             },
           },
         },
@@ -466,11 +428,9 @@ describe('startup config resolution', () => {
     );
 
     expect(resolved).toEqual({
-      databases: {
-        shared: {
-          tables: {
-            fromTest: {},
-          },
+      database: {
+        tables: {
+          fromTest: {},
         },
       },
     });
@@ -481,11 +441,9 @@ describe('startup config resolution', () => {
       {},
       async () => ({
         default: {
-          databases: {
-            shared: {
-              tables: {
-                fromTest: {},
-              },
+          database: {
+            tables: {
+              fromTest: {},
             },
           },
         },
@@ -494,11 +452,9 @@ describe('startup config resolution', () => {
     );
 
     expect(resolved).toEqual({
-      databases: {
-        shared: {
-          tables: {
-            fromTest: {},
-          },
+      database: {
+        tables: {
+          fromTest: {},
         },
       },
     });
@@ -507,11 +463,9 @@ describe('startup config resolution', () => {
   it('returns generated config when test config is unavailable', async () => {
     const resolved = await resolveStartupConfig(
       {
-        databases: {
-          shared: {
-            tables: {
-              generated: {},
-            },
+        database: {
+          tables: {
+            generated: {},
           },
         },
       },
@@ -522,11 +476,9 @@ describe('startup config resolution', () => {
     );
 
     expect(resolved).toEqual({
-      databases: {
-        shared: {
-          tables: {
-            generated: {},
-          },
+      database: {
+        tables: {
+          generated: {},
         },
       },
     });
@@ -534,13 +486,11 @@ describe('startup config resolution', () => {
 
   it('parses process env config safely', () => {
     expect(parseProcessEnvConfig({
-      FLAREBASE_CONFIG: '{"databases":{"shared":{"tables":{"posts":{}}}}}',
+      FLAREBASE_CONFIG: '{"database":{"tables":{"posts":{}}}}',
     })).toEqual({
-      databases: {
-        shared: {
-          tables: {
-            posts: {},
-          },
+      database: {
+        tables: {
+          posts: {},
         },
       },
     });
@@ -586,11 +536,9 @@ describe('config materialization', () => {
 
   it('preserves nested config structure', () => {
     const cfg: FlareBaseConfig = {
-      databases: {
-        shared: {
-          tables: {
-            users: { schema: { name: { type: 'string' } } },
-          },
+      database: {
+        tables: {
+          users: { schema: { name: { type: 'string' } } },
         },
       },
       auth: { passwordPolicy: { minLength: 12 } },

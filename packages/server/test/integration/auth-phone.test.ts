@@ -10,12 +10,12 @@
  * 격리 원칙: 매 테스트마다 unique phone number 사용 (랜덤 생성)
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { setConfig } from '../../src/lib/do-router.js';
-import { D1AuthDb } from '../../src/lib/auth-db-adapter.js';
+import { setConfig } from '../../src/lib/runtime-config.js';
+import { createD1AuthPersistence } from '@flarebase/adapter-sql/auth-storage';
 import {
   getAuthChallenge,
   getPhoneLinkUpgradeCompletion,
-} from '../../src/lib/auth-d1-service.js';
+} from '@flarebase/adapter-sql/auth-records';
 import testConfig from '../../flarebase.test.config.ts';
 
 const BASE = 'http://localhost';
@@ -71,7 +71,7 @@ describe('auth-phone — signin/phone', () => {
     expect(typeof data.code).toBe('string');
     expect(data.code.length).toBe(6);
 
-    const authDb = new D1AuthDb((globalThis as any).env.AUTH_DB as D1Database);
+    const authDb = createD1AuthPersistence((globalThis as any).env.DB as D1Database);
     const storedOtp = await getAuthChallenge(authDb, 'phone-otp', phone);
     expect(storedOtp?.secretHash).toMatch(/^hmac-sha256:[a-f0-9]{64}$/);
   });
@@ -119,18 +119,18 @@ describe('auth-phone — signin/phone', () => {
     const phone = randomPhone();
     const first = await api('POST', '/signin/phone', { phone });
     expect(first.status).toBe(200);
-    const originalUser = await (globalThis as any).env.AUTH_DB.prepare(
+    const originalUser = await (globalThis as any).env.DB.prepare(
       `SELECT id FROM _users WHERE phone = ?`,
     ).bind(phone).first<{ id: string }>();
     expect(originalUser?.id).toBeTruthy();
-    await (globalThis as any).env.AUTH_DB.prepare(
+    await (globalThis as any).env.DB.prepare(
       `DELETE FROM _phone_index WHERE phone = ?`,
     ).bind(phone).run();
 
     const retry = await api('POST', '/signin/phone', { phone });
     expect(retry.status).toBe(200);
     expect(typeof retry.data.code).toBe('string');
-    const repaired = await (globalThis as any).env.AUTH_DB.prepare(
+    const repaired = await (globalThis as any).env.DB.prepare(
       `SELECT userId, status FROM _phone_index WHERE phone = ?`,
     ).bind(phone).first<{ userId: string; status: string }>();
     expect(repaired).toEqual({ userId: originalUser!.id, status: 'confirmed' });
@@ -252,7 +252,7 @@ describe('auth-phone — link/phone', () => {
     // Dev mode: code returned for testing
     expect(typeof data.code).toBe('string');
 
-    const authDb = new D1AuthDb((globalThis as any).env.AUTH_DB as D1Database);
+    const authDb = createD1AuthPersistence((globalThis as any).env.DB as D1Database);
     const storedOtp = await getAuthChallenge(authDb, 'phone-link-otp', phone);
     expect(storedOtp?.secretHash).toMatch(/^hmac-sha256:[a-f0-9]{64}$/);
   });
@@ -428,7 +428,7 @@ describe('auth-phone — anonymous upgrade', () => {
     const replacementSession = await api('GET', '/sessions', undefined, retry.data.accessToken);
     expect(replacementSession.status).toBe(200);
 
-    const rows = await (globalThis as any).env.AUTH_DB.prepare(
+    const rows = await (globalThis as any).env.DB.prepare(
       `SELECT id, refreshToken FROM _sessions WHERE userId = ?`,
     ).bind(anonData.user.id).all<{ id: string; refreshToken: string }>();
     expect(rows.results).toEqual([{
@@ -436,7 +436,7 @@ describe('auth-phone — anonymous upgrade', () => {
       refreshToken: first.data.refreshToken,
     }]);
 
-    const authDb = new D1AuthDb((globalThis as any).env.AUTH_DB as D1Database);
+    const authDb = createD1AuthPersistence((globalThis as any).env.DB as D1Database);
     const checkpoint = await getPhoneLinkUpgradeCompletion(authDb, phone);
     expect(checkpoint).toMatchObject({
       kind: 'phone-link-completion',
@@ -463,7 +463,7 @@ describe('auth-phone — anonymous upgrade', () => {
     expect(second.data.sessionId).toBe(first.data.sessionId);
     expect(second.data.accessToken).toBe(first.data.accessToken);
     expect(second.data.refreshToken).toBe(first.data.refreshToken);
-    const count = await (globalThis as any).env.AUTH_DB.prepare(
+    const count = await (globalThis as any).env.DB.prepare(
       `SELECT COUNT(*) AS count FROM _sessions WHERE userId = ?`,
     ).bind(anonData.user.id).first<{ count: number }>();
     expect(count?.count).toBe(1);

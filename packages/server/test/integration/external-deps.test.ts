@@ -16,8 +16,7 @@ import { fetchMock } from 'cloudflare:test';
 // ─── Email Provider Adapters ──────────────────────────────────────────────────
 
 describe('External: Email Provider Adapters', () => {
-  // We test the provider classes directly (unit-level) to verify
-  // correct request/response handling for each email service.
+  // Use the deployed preset to exercise each provider without network calls.
 
   beforeEach(() => {
     fetchMock.activate();
@@ -37,8 +36,8 @@ describe('External: Email Provider Adapters', () => {
         headers: { 'content-type': 'application/json' },
       });
 
-    const { ResendProvider } = await import('../../src/lib/email-provider.js');
-    const provider = new ResendProvider('test-api-key', 'noreply@test.com');
+    const { cloudflareEmail } = await import('@flarebase/platform-cloudflare');
+    const provider = cloudflareEmail({ provider: 'resend', apiKey: 'test-api-key', from: 'noreply@test.com' })!;
     const result = await provider.send({
       to: 'user@test.com',
       subject: 'Test',
@@ -54,8 +53,8 @@ describe('External: Email Provider Adapters', () => {
       .intercept({ path: '/emails', method: 'POST' })
       .reply(500, 'Internal Server Error');
 
-    const { ResendProvider } = await import('../../src/lib/email-provider.js');
-    const provider = new ResendProvider('test-api-key', 'noreply@test.com');
+    const { cloudflareEmail } = await import('@flarebase/platform-cloudflare');
+    const provider = cloudflareEmail({ provider: 'resend', apiKey: 'test-api-key', from: 'noreply@test.com' })!;
     const result = await provider.send({
       to: 'user@test.com',
       subject: 'Test',
@@ -73,8 +72,8 @@ describe('External: Email Provider Adapters', () => {
         headers: { 'content-type': 'application/json' },
       });
 
-    const { ResendProvider } = await import('../../src/lib/email-provider.js');
-    const provider = new ResendProvider('bad-key', 'noreply@test.com');
+    const { cloudflareEmail } = await import('@flarebase/platform-cloudflare');
+    const provider = cloudflareEmail({ provider: 'resend', apiKey: 'bad-key', from: 'noreply@test.com' })!;
     const result = await provider.send({
       to: 'user@test.com',
       subject: 'Test',
@@ -93,8 +92,8 @@ describe('External: Email Provider Adapters', () => {
         headers: { 'x-message-id': 'sg-msg-456' },
       });
 
-    const { SendGridProvider } = await import('../../src/lib/email-provider.js');
-    const provider = new SendGridProvider('test-api-key', 'noreply@test.com');
+    const { cloudflareEmail } = await import('@flarebase/platform-cloudflare');
+    const provider = cloudflareEmail({ provider: 'sendgrid', apiKey: 'test-api-key', from: 'noreply@test.com' })!;
     const result = await provider.send({
       to: 'user@test.com',
       subject: 'Test',
@@ -111,8 +110,8 @@ describe('External: Email Provider Adapters', () => {
         headers: { 'content-type': 'application/json' },
       });
 
-    const { SendGridProvider } = await import('../../src/lib/email-provider.js');
-    const provider = new SendGridProvider('test-api-key', 'noreply@test.com');
+    const { cloudflareEmail } = await import('@flarebase/platform-cloudflare');
+    const provider = cloudflareEmail({ provider: 'sendgrid', apiKey: 'test-api-key', from: 'noreply@test.com' })!;
     const result = await provider.send({
       to: 'user@test.com',
       subject: 'Test',
@@ -296,11 +295,10 @@ describe('External: Turnstile Captcha Verification', () => {
         headers: { 'content-type': 'application/json' },
       });
 
-    const { _test } = await import('../../src/middleware/captcha-verify.js');
-    const result = await _test.siteverify('test-secret', 'test-token', undefined, 3000);
+    const { cloudflareCaptcha } = await import('@flarebase/platform-cloudflare');
+    const result = await cloudflareCaptcha({ secret: 'test-secret', timeoutMs: 3000 }).verify({ token: 'test-token' });
 
-    expect(result.success).toBe(true);
-    expect(result.action).toBe('signup');
+    expect(result).toEqual({ status: 'verified', action: 'signup' });
   });
 
   it('siteverify: success=false → returns failure with error codes', async () => {
@@ -313,11 +311,10 @@ describe('External: Turnstile Captcha Verification', () => {
         headers: { 'content-type': 'application/json' },
       });
 
-    const { _test } = await import('../../src/middleware/captcha-verify.js');
-    const result = await _test.siteverify('test-secret', 'bad-token', undefined, 3000);
+    const { cloudflareCaptcha } = await import('@flarebase/platform-cloudflare');
+    const result = await cloudflareCaptcha({ secret: 'test-secret', timeoutMs: 3000 }).verify({ token: 'bad-token' });
 
-    expect(result.success).toBe(false);
-    expect(result['error-codes']).toContain('invalid-input-response');
+    expect(result).toEqual({ status: 'rejected', reasons: ['invalid-input-response'] });
   });
 
   it('siteverify: API down → returns timeout-or-network-error', async () => {
@@ -326,11 +323,10 @@ describe('External: Turnstile Captcha Verification', () => {
       .reply(200, '') // Will be aborted before response arrives
       .delay(5000); // Exceeds 3s timeout
 
-    const { _test } = await import('../../src/middleware/captcha-verify.js');
-    const result = await _test.siteverify('test-secret', 'test-token', undefined, 1000); // short timeout
+    const { cloudflareCaptcha } = await import('@flarebase/platform-cloudflare');
+    const result = await cloudflareCaptcha({ secret: 'test-secret', timeoutMs: 1000 }).verify({ token: 'test-token' }); // short timeout
 
-    expect(result.success).toBe(false);
-    expect(result['error-codes']).toContain('timeout-or-network-error');
+    expect(result).toEqual({ status: 'unavailable', transient: true });
   }, 10_000);
 });
 
@@ -629,19 +625,11 @@ describe('External: OAuth Provider Contract Tests', () => {
 // ─── Adapter Interface Compliance ────────────────────────────────────────────
 
 describe('External: Adapter Interface Compliance', () => {
-  it('EmailProvider interface has required methods', async () => {
-    const mod = await import('../../src/lib/email-provider.js');
-
-    // All providers should exist and be constructable
-    expect(typeof mod.ResendProvider).toBe('function');
-    expect(typeof mod.SendGridProvider).toBe('function');
-
-    // Check that instances implement send()
-    const resend = new mod.ResendProvider('key', 'from@test.com');
-    expect(typeof resend.send).toBe('function');
-
-    const sg = new mod.SendGridProvider('key', 'from@test.com');
-    expect(typeof sg.send).toBe('function');
+  it('preset advertises which EmailPort implementations deduplicate', async () => {
+    const { cloudflareEmail } = await import('@flarebase/platform-cloudflare');
+    const from = 'from@test.com';
+    expect(cloudflareEmail({ provider: 'resend', apiKey: 'key', from })?.supportsIdempotency).toBe(true);
+    expect(cloudflareEmail({ provider: 'sendgrid', apiKey: 'key', from })?.supportsIdempotency).toBe(false);
   });
 
   it('SmsProvider interface has required methods', async () => {
@@ -663,7 +651,6 @@ describe('External: Adapter Interface Compliance', () => {
     expect(typeof _test.resolveCaptchaConfig).toBe('function');
     expect(typeof _test.extractCaptchaToken).toBe('function');
     expect(typeof _test.hasValidServiceKey).toBe('function');
-    expect(typeof _test.siteverify).toBe('function');
   });
 
   it('Password policy exports validatePassword', async () => {

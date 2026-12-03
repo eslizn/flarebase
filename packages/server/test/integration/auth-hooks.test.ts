@@ -13,7 +13,7 @@
  * 격리: 각 테스트는 고유 email 사용
  */
 import { describe, it, expect, beforeAll, vi } from 'vitest';
-import { setConfig } from '../../src/lib/do-router.js';
+import { setConfig } from '../../src/lib/runtime-config.js';
 import testConfig, {
   getAuthSignInHookContexts,
 } from '../../flarebase.test.config.ts';

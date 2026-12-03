@@ -32,7 +32,6 @@
 			items: [
 				{ label: 'Tables', href: `${base}/database/tables`, icon: 'tables' },
 				{ label: 'ERD', href: `${base}/database/erd`, icon: 'erd' },
-				{ label: 'SQL', href: `${base}/database/sql`, icon: 'sql' },
 			],
 		},
 		{
@@ -75,7 +74,6 @@
 			title: 'System',
 			items: [
 				{ label: 'API Docs', href: `${base}/docs`, icon: 'apiDocs' },
-				{ label: 'Backup', href: `${base}/backup`, icon: 'backup' },
 				{ label: 'Project Info', href: `${base}/settings`, icon: 'configView' },
 			],
 		},
@@ -168,7 +166,6 @@
 			tables: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2" y="2" width="12" height="12" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M2 6H14M2 10H14M6 6V14" stroke="currentColor" stroke-width="1.5"/></svg>',
 			schema: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2" y="2" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.5"/><rect x="9" y="9" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.5"/><path d="M7 4.5H9.5V9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 			records: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M2 4H14M2 8H14M2 12H14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
-			sql: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 3H13M3 6H10M3 9H13M3 12H8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M12 10L14 12L12 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 			erd: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="1" y="2" width="5" height="4" rx="1" stroke="currentColor" stroke-width="1.5"/><rect x="10" y="10" width="5" height="4" rx="1" stroke="currentColor" stroke-width="1.5"/><path d="M6 4H8.5V12H10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 			rulesTest: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 2L12 4V7.5C12 10.5 10.2 12.8 8 14C5.8 12.8 4 10.5 4 7.5V4L8 2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M6 8L7.5 9.5L10 6.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 			users: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="5" r="2.5" stroke="currentColor" stroke-width="1.5"/><path d="M3 14C3 11.2386 5.23858 9 8 9C10.7614 9 13 11.2386 13 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
@@ -185,7 +182,6 @@
 			analyticsStorage: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 2L14 5V11L8 14L2 11V5L8 2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 8V14M2 5L8 8L14 5" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>',
 			analyticsFn: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M5.5 2H10C11.1 2 12 2.9 12 4V5.5M4 10.5V12C4 13.1 4.9 14 6 14H10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M3 7L6.5 7L8 5L10 9L11.5 7L13 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 			push: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M4 3C4 2.44772 4.44772 2 5 2H11C11.5523 2 12 2.44772 12 3V13C12 13.5523 11.5523 14 11 14H5C4.44772 14 4 13.5523 4 13V3Z" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="11" r="0.75" fill="currentColor"/><path d="M6.5 5H9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
-			backup: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 8V12C3 13.1046 3.89543 14 5 14H11C12.1046 14 13 13.1046 13 12V8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M8 2V10M8 10L5 7M8 10L11 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 			apiDocs: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 2H10L13 5V14H3V2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M10 2V5H13" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M6 8H10M6 10.5H9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
 			configView: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2" y="3" width="12" height="10" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M2 6H14" stroke="currentColor" stroke-width="1.5"/><path d="M5 6V13" stroke="currentColor" stroke-width="1.5"/><circle cx="4" cy="4.5" r="0.5" fill="currentColor"/><circle cx="6" cy="4.5" r="0.5" fill="currentColor"/><circle cx="8" cy="4.5" r="0.5" fill="currentColor"/></svg>',
 			email: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2" y="3" width="12" height="10" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M2 3L8 9L14 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',

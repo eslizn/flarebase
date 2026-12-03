@@ -1,22 +1,19 @@
 /**
- * RoomsDO v2 — Durable Object for ephemeral, in-memory real-time state rooms.
+ * Server-authoritative room state and lifecycle, hosted by a single actor.
  *
- * Each room is isolated to its own DO instance, identified by namespace::roomId.
- *: Complete redesign from v1.
+ * Each room has one actor instance identified by room:<id>.
  *
  * Key changes from v1:
  *   - 3 state areas: sharedState (all clients), playerState (per-player), serverState (server-only)
  *   - Client can only read + subscribe + send(). All writes are server-only.
  *   - No Direct/Authoritative mode distinction — single path: send → onAction → state change → broadcast
- *   - Config-driven namespace handlers (onCreate, onJoin, onLeave, onDestroy, onAction)
- *   - namespace::roomId identification (replaces tenant + room name)
+ *   - Config-driven room handlers (onCreate, onJoin, onLeave, onDestroy, onAction)
  *   - Updater function pattern for state mutations: setSharedState(s => { s.x = 1; return s; })
  */
-import { DurableObject } from 'cloudflare:workers';
 import {
   type AuthContext as SharedAuthContext,
   type FlareBaseConfig,
-  type RoomNamespaceConfig,
+  type RoomConfig,
   type RoomServerAPI,
   type RoomSender,
   type RoomHandlerContext,
@@ -25,8 +22,11 @@ import {
   persistRoomMonitoringSnapshot,
   type RoomMonitoringSnapshot,
 } from '../lib/room-monitoring.js';
-import { parseConfig as getGlobalConfig } from '../lib/do-router.js';
+import { parseConfig as getGlobalConfig } from '../lib/runtime-config.js';
 import { ensureServerStartup } from '../lib/runtime-startup.js';
+import type { Env } from '../types.js';
+import type { ActorInstancePort, KvPort } from '@flarebase/ports';
+import { isRoomId, roomActorName } from '../lib/room-runtime.js';
 import { getTrustedClientIp } from '../lib/client-ip.js';
 import {
   AuthSessionAuthorityUnavailableError,
@@ -35,20 +35,12 @@ import {
 
 // ─── Types ───
 
-export interface RoomDOEnv {
-  JWT_USER_SECRET?: string;
-  ROOM: DurableObjectNamespace;
-  KV: KVNamespace;
-  DATABASE?: DurableObjectNamespace;
-  AUTH?: DurableObjectNamespace;
-  AUTH_DB?: unknown;
-  SERVICE_KEY?: string;
-  FLAREBASE_RUNTIME_MODE?: string;
+export interface RoomRuntimeEnv extends Env {
   FLAREBASE_CONFIG?: unknown;
   trustSelfHostedProxy?: boolean;
 }
 
-export function resolveRoomClientIp(env: RoomDOEnv, request: Request): string | undefined {
+export function resolveRoomClientIp(env: RoomRuntimeEnv, request: Request): string | undefined {
   return getTrustedClientIp(env, request);
 }
 
@@ -111,11 +103,6 @@ interface PersistedRoomWSAttachment {
   extra?: unknown;
 }
 
-type HibernatingWebSocket = WebSocket & {
-  serializeAttachment?: (value: unknown) => void;
-  deserializeAttachment?: () => unknown;
-};
-
 interface PlayerInfo {
   userId: string;
   connectionId: string;
@@ -124,6 +111,7 @@ interface PlayerInfo {
 
 // ─── Constants ───
 
+const ROOM_SOCKET_ID_TAG = 'room-id:';
 const DEFAULT_MAX_PLAYERS = 100;
 const DEFAULT_MAX_STATE_SIZE = 1048576; // 1MB
 const DEFAULT_RATE_LIMIT_ACTIONS = 10;
@@ -171,43 +159,42 @@ interface PersistedRoomEphemeralTimers {
 }
 
 function isRoomOperationPublic(
-  namespaceConfig: RoomNamespaceConfig | null,
+  roomConfig: RoomConfig | undefined,
   operation: 'metadata' | 'join' | 'action',
 ): boolean {
-  if (!namespaceConfig?.public) return false;
-  if (namespaceConfig.public === true) return true;
-  return !!namespaceConfig.public[operation];
+  if (!roomConfig?.public) return false;
+  if (roomConfig.public === true) return true;
+  return !!roomConfig.public[operation];
 }
 
-function getRoomHooks(namespaceConfig?: RoomNamespaceConfig | null) {
-  return namespaceConfig?.hooks;
+function getRoomHooks(roomConfig?: RoomConfig | null) {
+  return roomConfig?.hooks;
 }
 
-function getRoomLifecycleHandlers(namespaceConfig?: RoomNamespaceConfig | null) {
-  return getRoomHooks(namespaceConfig)?.lifecycle ?? namespaceConfig?.handlers?.lifecycle;
+function getRoomLifecycleHandlers(roomConfig?: RoomConfig | null) {
+  return getRoomHooks(roomConfig)?.lifecycle ?? roomConfig?.handlers?.lifecycle;
 }
 
-function getRoomActionHandlers(namespaceConfig?: RoomNamespaceConfig | null) {
-  return namespaceConfig?.state?.actions ?? namespaceConfig?.handlers?.actions;
+function getRoomActionHandlers(roomConfig?: RoomConfig | null) {
+  return roomConfig?.state?.actions ?? roomConfig?.handlers?.actions;
 }
 
-function getRoomTimerHandlers(namespaceConfig?: RoomNamespaceConfig | null) {
-  return namespaceConfig?.state?.timers ?? namespaceConfig?.handlers?.timers;
+function getRoomTimerHandlers(roomConfig?: RoomConfig | null) {
+  return roomConfig?.state?.timers ?? roomConfig?.handlers?.timers;
 }
 
 function warnRoomDevelopmentFallback(
-  namespace: string,
   operation: 'join' | 'action',
 ): void {
-  const warningKey = `${namespace}:${operation}`;
+  const warningKey = operation;
   if (roomFallbackWarnings.has(warningKey)) {
     return;
   }
   roomFallbackWarnings.add(warningKey);
   console.warn(
     `[Room] ${warningKey} is allowed because release=false and no explicit room rule was found. `
-    + `This fallback is local-dev only. Add rooms.${namespace}.access.${operation} or set `
-    + `rooms.${namespace}.public.${operation}=true to make the behavior explicit.`,
+    + `This fallback is local-dev only. Add room.access.${operation} or set `
+    + `room.public.${operation}=true to make the behavior explicit.`,
   );
 }
 
@@ -283,13 +270,14 @@ function isPersistedRoomWSAttachment(value: unknown): value is PersistedRoomWSAt
 
 // ─── Shared Room Runtime Base ───
 
-export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
+export class RoomRuntimeBase {
   protected config: FlareBaseConfig;
 
   // ─── Room identification ───
-  protected namespace: string | null = null;
   protected roomId: string | null = null;
-  protected namespaceConfig: RoomNamespaceConfig | null = null;
+  protected get roomConfig(): RoomConfig | undefined {
+    return this.config.room;
+  }
 
   // ─── 3 state areas ───
   private sharedState: Record<string, unknown> = {};
@@ -349,12 +337,15 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
   // ─── Room Metadata (queryable via HTTP without joining) ───
   private _metadata: Record<string, unknown> = {};
 
-  constructor(ctx: DurableObjectState, env: RoomDOEnv) {
-    super(ctx, env);
+  constructor(
+    protected readonly actor: ActorInstancePort<WebSocket, Response>,
+    protected readonly env: RoomRuntimeEnv,
+    private readonly monitoringKv?: KvPort,
+  ) {
     this.config = this.parseConfig(env);
 
     // Detect hibernation wake-up
-    if (ctx.getWebSockets().length > 0) {
+    if (this.actor.sockets().length > 0) {
       this.stateRecoveryNeeded = true;
     }
   }
@@ -365,10 +356,12 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
     await this.ensureRuntimeReady();
     const url = new URL(request.url);
     if (url.pathname === '/websocket') {
+      if (!this.hydrateRoomIdentityFromUrl(url)) return new Response('Invalid room identity', { status: 400 });
       return this.handleWebSocketUpgrade(request);
     }
     if (url.pathname === '/metadata' && request.method === 'GET') {
-      return this.handleGetMetadata(url);
+      if (!this.hydrateRoomIdentityFromUrl(url)) return new Response('Invalid room identity', { status: 400 });
+      return this.handleGetMetadata();
     }
     if (url.pathname === '/internal/stats' && request.method === 'GET') {
       return this.handleGetStats();
@@ -386,20 +379,20 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
       authenticatedConnections: snapshot?.authenticatedConnections ?? 0,
       channels: snapshot ? 1 : 0,
       channelDetails: snapshot
-        ? [{ channel: snapshot.room, subscribers: snapshot.activeConnections }]
+        ? [{ channel: roomActorName(snapshot.roomId), subscribers: snapshot.activeConnections }]
         : [],
     }), { headers: { 'Content-Type': 'application/json' } });
   }
 
-  private resolveRoomMonitoringRoom(): string | null {
-    if (this.namespace && this.roomId) {
-      return `${this.namespace}::${this.roomId}`;
+  private resolveRoomMonitoringId(): string | null {
+    if (this.roomId) {
+      return this.roomId;
     }
 
-    for (const ws of this.ctx.getWebSockets()) {
+    for (const ws of this.actor.sockets()) {
       this.getWSMeta(ws);
-      if (this.namespace && this.roomId) {
-        return `${this.namespace}::${this.roomId}`;
+      if (this.roomId) {
+        return this.roomId;
       }
     }
 
@@ -407,13 +400,13 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
   }
 
   private collectRoomMonitoringSnapshot(excludeWs?: WebSocket): RoomMonitoringSnapshot | null {
-    const room = this.resolveRoomMonitoringRoom();
-    if (!room) return null;
+    const roomId = this.resolveRoomMonitoringId();
+    if (!roomId) return null;
 
     let activeConnections = 0;
     let authenticatedConnections = 0;
 
-    for (const ws of this.ctx.getWebSockets()) {
+    for (const ws of this.actor.sockets()) {
       if (excludeWs && ws === excludeWs) continue;
       activeConnections++;
       const meta = this.getWSMeta(ws);
@@ -421,7 +414,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
     }
 
     return {
-      room,
+      roomId,
       activeConnections,
       authenticatedConnections,
       updatedAt: new Date().toISOString(),
@@ -429,14 +422,14 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
   }
 
   private syncRoomMonitoringSnapshot(excludeWs?: WebSocket): void {
-    if (!this.env.KV) return;
+    if (!this.monitoringKv) return;
 
     const snapshot = this.collectRoomMonitoringSnapshot(excludeWs);
-    const fallbackRoom = this.resolveRoomMonitoringRoom();
+    const fallbackRoom = this.resolveRoomMonitoringId();
     const snapshotToPersist = snapshot ?? (
       fallbackRoom
         ? {
-            room: fallbackRoom,
+            roomId: fallbackRoom,
             activeConnections: 0,
             authenticatedConnections: 0,
             updatedAt: new Date().toISOString(),
@@ -445,29 +438,21 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
     );
 
     if (!snapshotToPersist) return;
-    this.ctx.waitUntil(persistRoomMonitoringSnapshot(this.env.KV, snapshotToPersist));
+    this.actor.waitUntil(persistRoomMonitoringSnapshot(this.monitoringKv, snapshotToPersist));
   }
 
-  protected hydrateRoomIdentityFromUrl(url: URL): void {
-    const roomFullName = url.searchParams.get('room');
-    if (!roomFullName || this.namespace) {
-      return;
-    }
-
-    const separatorIdx = roomFullName.indexOf('::');
-    if (separatorIdx >= 0) {
-      this.namespace = roomFullName.substring(0, separatorIdx);
-      this.roomId = roomFullName.substring(separatorIdx + 2);
-    } else {
-      this.namespace = roomFullName;
-      this.roomId = roomFullName;
-    }
-    this.namespaceConfig = this.config.rooms?.[this.namespace] ?? null;
+  protected hydrateRoomIdentityFromUrl(url: URL): boolean {
+    const id = url.searchParams.get('id');
+    if (!isRoomId(id)) return false;
+    if (this.roomId !== null) return this.roomId === id;
+    if (!this.actor.owns(roomActorName(id))) return false;
+    this.roomId = id;
+    return true;
   }
 
   protected async getRoomMetadataSnapshot(): Promise<Record<string, unknown>> {
     if (Object.keys(this._metadata).length === 0) {
-      const saved = await this.ctx.storage.get('roomMetadata') as Record<string, unknown> | undefined;
+      const saved = await this.actor.storage.get('roomMetadata') as Record<string, unknown> | undefined;
       if (saved) this._metadata = saved;
     }
 
@@ -476,8 +461,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
 
   // ─── Metadata HTTP Handler ───
 
-  private async handleGetMetadata(url: URL): Promise<Response> {
-    this.hydrateRoomIdentityFromUrl(url);
+  private async handleGetMetadata(): Promise<Response> {
     const metadata = await this.getRoomMetadataSnapshot();
 
     return new Response(JSON.stringify(metadata), {
@@ -488,11 +472,9 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
   // ─── WebSocket Upgrade (Hibernation API) ───
 
   private handleWebSocketUpgrade(request: Request): Response {
-    const url = new URL(request.url);
-    this.hydrateRoomIdentityFromUrl(url);
 
     // Check max players
-    const maxPlayers = this.namespaceConfig?.maxPlayers ?? DEFAULT_MAX_PLAYERS;
+    const maxPlayers = this.roomConfig?.maxPlayers ?? DEFAULT_MAX_PLAYERS;
     if (this.players.size >= maxPlayers) {
       return new Response(JSON.stringify({
         type: 'error',
@@ -500,9 +482,6 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
         message: `Room is full (${maxPlayers} max)`,
       }), { status: 403, headers: { 'Content-Type': 'application/json' } });
     }
-
-    const pair = new WebSocketPair();
-    const [client, server] = Object.values(pair);
 
     const connectionId = crypto.randomUUID();
     const meta: RoomWSMeta = {
@@ -515,19 +494,13 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
     };
 
     // Accept with Hibernation API
-    const roomFullName =
-      this.namespace && this.roomId
-        ? `${this.namespace}::${this.roomId}`
-        : url.searchParams.get('room') ?? '';
-    const tags = [
-      `conn:${connectionId}`,
-      `room:${roomFullName}`,
-    ];
+    const tags = [`conn:${connectionId}`];
+    if (this.roomId) tags.push(ROOM_SOCKET_ID_TAG + this.roomId);
     if (meta.ip) {
       tags.push(`ip:${encodeURIComponent(meta.ip)}`);
     }
-    this.ctx.acceptWebSocket(server, tags);
-    this.setWSMeta(server, meta);
+    const { socket, response } = this.actor.upgrade(tags);
+    this.setWSMeta(socket, meta);
     this.syncRoomMonitoringSnapshot();
     this.ensureSocketHeartbeatCheckScheduled();
 
@@ -537,7 +510,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
     this.syncEphemeralTimersToStorage();
     this._scheduleNextAlarm();
 
-    return new Response(null, { status: 101, webSocket: client });
+    return response;
   }
 
   // ─── Hibernation API Callbacks ───
@@ -719,7 +692,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
       // A due timer (fireAt <= now, e.g. restored from storage after
       // hibernation) is still handled on the very next tick, just with a gap
       // that lets pending requests interleave.
-      this.ctx.storage.setAlarm(Math.max(earliest, Date.now() + 1));
+      this.actor.storage.setAlarm(Math.max(earliest, Date.now() + 1));
     }
   }
 
@@ -770,7 +743,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
     }
 
     for (const { name, data } of expiredTimers) {
-      const handler = getRoomTimerHandlers(this.namespaceConfig ?? undefined)?.[name];
+      const handler = getRoomTimerHandlers(this.roomConfig ?? undefined)?.[name];
       if (handler) {
         try {
           const roomApi = this.buildRoomServerAPI();
@@ -822,10 +795,10 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
           this.dirty = false;
           this._stateSaveAt = null;
           // Clean up persisted state
-          await this.ctx.storage.delete('roomState');
-          await this.ctx.storage.delete('roomTimers');
-          await this.ctx.storage.delete('roomMetadata');
-          await this.ctx.storage.delete(ROOM_EPHEMERAL_TIMERS_STORAGE_KEY);
+          await this.actor.storage.delete('roomState');
+          await this.actor.storage.delete('roomTimers');
+          await this.actor.storage.delete('roomMetadata');
+          await this.actor.storage.delete(ROOM_EPHEMERAL_TIMERS_STORAGE_KEY);
           // Phase 2: Schedule idleTimeout alarm
           this._stateTTLAlarmAt = Date.now() + DEFAULT_IDLE_TIMEOUT_SEC * 1000;
           this.syncEphemeralTimersToStorage();
@@ -833,10 +806,10 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
           // TTL safety net alarm: room is empty and state already cleared
           this.dirty = false;
           this._stateSaveAt = null;
-          await this.ctx.storage.delete('roomState');
-          await this.ctx.storage.delete('roomTimers');
-          await this.ctx.storage.delete('roomMetadata');
-          await this.ctx.storage.delete(ROOM_EPHEMERAL_TIMERS_STORAGE_KEY);
+          await this.actor.storage.delete('roomState');
+          await this.actor.storage.delete('roomTimers');
+          await this.actor.storage.delete('roomMetadata');
+          await this.actor.storage.delete(ROOM_EPHEMERAL_TIMERS_STORAGE_KEY);
           this._stateTTLAlarmAt = null;
         }
       }
@@ -860,10 +833,10 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
     if (this._stateTTLAlarmAt !== null && this._stateTTLAlarmAt <= now) {
       this._stateTTLAlarmAt = null;
       if (this.players.size === 0) {
-        await this.ctx.storage.delete('roomState');
-        await this.ctx.storage.delete('roomTimers');
-        await this.ctx.storage.delete('roomMetadata');
-        await this.ctx.storage.delete(ROOM_EPHEMERAL_TIMERS_STORAGE_KEY);
+        await this.actor.storage.delete('roomState');
+        await this.actor.storage.delete('roomTimers');
+        await this.actor.storage.delete('roomMetadata');
+        await this.actor.storage.delete(ROOM_EPHEMERAL_TIMERS_STORAGE_KEY);
       }
       this.syncEphemeralTimersToStorage();
     }
@@ -872,7 +845,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
     if (this._socketHeartbeatCheckAt !== null && this._socketHeartbeatCheckAt <= now) {
       this._socketHeartbeatCheckAt = null;
       const staleBefore = now - this.getSocketStaleTimeoutMs();
-      for (const ws of this.ctx.getWebSockets()) {
+      for (const ws of this.actor.sockets()) {
         const meta = this.getWSMeta(ws);
         if (!meta?.authenticated) {
           continue;
@@ -1053,7 +1026,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
       }
       const detail = error instanceof Error ? error.message : String(error);
       console.error('[Room] handleAuth failed', {
-        room: this.namespace && this.roomId ? `${this.namespace}::${this.roomId}` : null,
+        room: this.roomId ? roomActorName(this.roomId) : null,
         connectionId: meta.connectionId,
         isReAuth,
         userId: meta.userId ?? null,
@@ -1089,9 +1062,9 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
       return;
     }
 
-    const joinAccess = this.namespaceConfig?.access?.join;
-    if (this.roomId && this.namespaceConfig && !joinAccess) {
-      if (this.config.release && !isRoomOperationPublic(this.namespaceConfig, 'join')) {
+    const joinAccess = this.roomConfig?.access?.join;
+    if (this.roomId && !joinAccess) {
+      if (this.config.release && !isRoomOperationPublic(this.roomConfig, 'join')) {
         this.safeSend(ws, {
           type: 'error',
           code: 'JOIN_DENIED',
@@ -1100,8 +1073,8 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
         ws.close(4003, 'Join denied');
         return;
       }
-      if (!this.config.release && this.namespace) {
-        warnRoomDevelopmentFallback(this.namespace, 'join');
+      if (!this.config.release) {
+        warnRoomDevelopmentFallback('join');
       }
     }
     if (joinAccess && this.roomId) {
@@ -1120,7 +1093,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
         console.error('[Room] join access rule failed', {
-          room: this.namespace && this.roomId ? `${this.namespace}::${this.roomId}` : null,
+          room: this.roomId ? roomActorName(this.roomId) : null,
           connectionId: meta.connectionId,
           userId: meta.userId ?? null,
           message: detail,
@@ -1139,7 +1112,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
     // Lifecycle: onCreate (first time only)
     if (!this.roomCreated) {
       this.roomCreated = true;
-      const onCreate = getRoomLifecycleHandlers(this.namespaceConfig ?? undefined)?.onCreate;
+      const onCreate = getRoomLifecycleHandlers(this.roomConfig ?? undefined)?.onCreate;
       if (onCreate) {
         try {
           const roomApi = this.buildRoomServerAPI();
@@ -1152,7 +1125,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
     }
 
     // Lifecycle: onJoin (throw to reject)
-    const onJoin = getRoomLifecycleHandlers(this.namespaceConfig ?? undefined)?.onJoin;
+    const onJoin = getRoomLifecycleHandlers(this.roomConfig ?? undefined)?.onJoin;
     if (onJoin) {
       try {
         const sender = this.buildSender(meta);
@@ -1247,9 +1220,9 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
       return;
     }
 
-    const actionAccess = this.namespaceConfig?.access?.action;
-    if (this.roomId && this.namespaceConfig && !actionAccess) {
-      if (this.config.release && !isRoomOperationPublic(this.namespaceConfig, 'action')) {
+    const actionAccess = this.roomConfig?.access?.action;
+    if (this.roomId && !actionAccess) {
+      if (this.config.release && !isRoomOperationPublic(this.roomConfig, 'action')) {
         this.safeSend(ws, {
           type: 'action_error',
           actionType,
@@ -1258,8 +1231,8 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
         });
         return;
       }
-      if (!this.config.release && this.namespace) {
-        warnRoomDevelopmentFallback(this.namespace, 'action');
+      if (!this.config.release) {
+        warnRoomDevelopmentFallback('action');
       }
     }
     if (actionAccess && this.roomId) {
@@ -1293,7 +1266,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
     }
 
     // Resolve handler from config
-    const handler = getRoomActionHandlers(this.namespaceConfig ?? undefined)?.[actionType];
+    const handler = getRoomActionHandlers(this.roomConfig ?? undefined)?.[actionType];
     if (!handler) {
       this.safeSend(ws, {
         type: 'action_error',
@@ -1383,7 +1356,6 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
 
   protected buildRoomServerAPI(): RoomServerAPI {
     return {
-      namespace: this.namespace ?? '',
       roomId: this.roomId ?? '',
       getSharedState: (): Record<string, unknown> => {
         return cloneState(this.sharedState);
@@ -1512,7 +1484,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
 
       setTimer: (name: string, ms: number, data?: unknown): void => {
         if (ms < 0) throw new Error('Timer delay must be non-negative');
-        if (!getRoomTimerHandlers(this.namespaceConfig ?? undefined)?.[name]) {
+        if (!getRoomTimerHandlers(this.roomConfig ?? undefined)?.[name]) {
           throw new Error(`No onTimer handler for '${name}'`);
         }
         this._timers.set(name, { fireAt: Date.now() + ms, data });
@@ -1527,7 +1499,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
 
       setMetadata: (data: Record<string, unknown>): void => {
         this._metadata = data;
-        void this.ctx.storage.put('roomMetadata', data);
+        void this.actor.storage.put('roomMetadata', data);
       },
 
       getMetadata: (): Record<string, unknown> => {
@@ -1539,29 +1511,15 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
   // ─── Handler Context Builder ───
 
   protected async buildHandlerContext(): Promise<RoomHandlerContext> {
-    const [{ buildFunctionContext }, { resolveRootServiceKey }] = await Promise.all([
+    const [{ buildRoomHandlerContext }, { resolveRootServiceKey }] = await Promise.all([
       import('../lib/functions.js'),
       import('../lib/service-key.js'),
     ]);
-    const ctx = buildFunctionContext({
-      request: new Request('http://internal/room/action'),
-      auth: null,
-      /* eslint-disable @typescript-eslint/no-explicit-any */
-      databaseNamespace: this.env.DATABASE as any,
-      authNamespace: this.env.AUTH as any,
-      d1Database: this.env.AUTH_DB as any,
-      /* eslint-enable @typescript-eslint/no-explicit-any */
-      config: this.config,
-      env: this.env as never,
-      executionCtx: this.ctx as never,
-      serviceKey: resolveRootServiceKey(this.config, this.env as never),
-      // Keep room handler DB access provider-aware. Static D1/Postgres apps must
-      // read the same store as function routes, while DO-backed DBs still use DOs.
+    return buildRoomHandlerContext({
+      env: this.env,
+      executionCtx: this.actor,
+      serviceKey: resolveRootServiceKey(this.config, this.env),
     });
-    return {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      admin: ctx.admin as any,
-    };
   }
 
   // ─── Sender Builder ───
@@ -1588,7 +1546,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
     this.dirty = true;
     let scheduledNewStateSave = false;
     if (this._stateSaveAt === null) {
-      const interval = this.namespaceConfig?.stateSaveInterval ?? DEFAULT_STATE_SAVE_INTERVAL_MS;
+      const interval = this.roomConfig?.stateSaveInterval ?? DEFAULT_STATE_SAVE_INTERVAL_MS;
       this._stateSaveAt = Date.now() + interval;
       scheduledNewStateSave = true;
     }
@@ -1599,7 +1557,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
   }
 
   private async persistState(): Promise<void> {
-    await this.ctx.storage.put('roomState', {
+    await this.actor.storage.put('roomState', {
       sharedState: this.sharedState,
       playerStates: Object.fromEntries(this.playerStates),
       serverState: this.serverState,
@@ -1609,22 +1567,22 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
     });
     // Persist named timers
     if (this._timers.size > 0) {
-      await this.ctx.storage.put('roomTimers', Object.fromEntries(this._timers));
+      await this.actor.storage.put('roomTimers', Object.fromEntries(this._timers));
     } else {
-      await this.ctx.storage.delete('roomTimers');
+      await this.actor.storage.delete('roomTimers');
     }
     this.dirty = false;
     this._stateSaveAt = null;
     // Set TTL alarm as safety net for orphaned storage cleanup
-    const ttl = this.namespaceConfig?.stateTTL ?? DEFAULT_STATE_TTL_MS;
+    const ttl = this.roomConfig?.stateTTL ?? DEFAULT_STATE_TTL_MS;
     this._stateTTLAlarmAt = Date.now() + ttl;
     this.syncEphemeralTimersToStorage();
     this._scheduleNextAlarm();
   }
 
   private async recoverFromStorage(): Promise<void> {
-    const saved = await this.ctx.storage.get('roomState') as Record<string, unknown> | undefined;
-    const ttl = this.namespaceConfig?.stateTTL ?? DEFAULT_STATE_TTL_MS;
+    const saved = await this.actor.storage.get('roomState') as Record<string, unknown> | undefined;
+    const ttl = this.roomConfig?.stateTTL ?? DEFAULT_STATE_TTL_MS;
 
     if (saved && typeof saved.savedAt === 'number' && (Date.now() - saved.savedAt) < ttl) {
       // TTL valid — recover all 3 state areas
@@ -1639,23 +1597,23 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
       this.playerVersions = new Map(Object.entries(playerVersionsObj));
     } else {
       // TTL expired — discard and start fresh
-      await this.ctx.storage.delete('roomState');
-      await this.ctx.storage.delete('roomTimers');
+      await this.actor.storage.delete('roomState');
+      await this.actor.storage.delete('roomTimers');
     }
 
     // Recover named timers
-    const savedTimers = await this.ctx.storage.get('roomTimers') as Record<string, { fireAt: number; data?: unknown }> | undefined;
+    const savedTimers = await this.actor.storage.get('roomTimers') as Record<string, { fireAt: number; data?: unknown }> | undefined;
     if (savedTimers) {
       this._timers = new Map(Object.entries(savedTimers));
     }
 
     // Recover metadata
-    const savedMeta = await this.ctx.storage.get('roomMetadata') as Record<string, unknown> | undefined;
+    const savedMeta = await this.actor.storage.get('roomMetadata') as Record<string, unknown> | undefined;
     if (savedMeta) {
       this._metadata = savedMeta;
     }
 
-    const savedEphemeral = await this.ctx.storage.get(ROOM_EPHEMERAL_TIMERS_STORAGE_KEY) as PersistedRoomEphemeralTimers | undefined;
+    const savedEphemeral = await this.actor.storage.get(ROOM_EPHEMERAL_TIMERS_STORAGE_KEY) as PersistedRoomEphemeralTimers | undefined;
     if (savedEphemeral?.pendingAuth) {
       this.pendingAuth = new Map(
         Object.entries(savedEphemeral.pendingAuth)
@@ -1738,7 +1696,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
     });
 
     // Find WebSocket(s) for this userId
-    for (const ws of this.ctx.getWebSockets()) {
+    for (const ws of this.actor.sockets()) {
       const meta = this.getWSMeta(ws);
       if (meta?.authenticated && meta.userId === userId) {
         this.safeSendRaw(ws, msg);
@@ -1750,7 +1708,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
 
   protected sendMessageToUser(userId: string, msg: Record<string, unknown>): void {
     const json = JSON.stringify(msg);
-    for (const ws of this.ctx.getWebSockets()) {
+    for (const ws of this.actor.sockets()) {
       const meta = this.getWSMeta(ws);
       if (meta?.authenticated && meta.userId === userId) {
         this.safeSendRaw(ws, json);
@@ -1763,7 +1721,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
   protected async kickPlayer(userId: string): Promise<void> {
     // Collect all connection IDs for this user before closing
     const connectionsToClose: Array<{ ws: WebSocket; connectionId: string }> = [];
-    for (const ws of this.ctx.getWebSockets()) {
+    for (const ws of this.actor.sockets()) {
       const meta = this.getWSMeta(ws);
       if (meta?.userId === userId) {
         connectionsToClose.push({ ws, connectionId: meta.connectionId });
@@ -1858,7 +1816,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
         await this.finalizePlayerLeave(player.userId, meta.connectionId, 'leave');
       } else {
         // Normal disconnect — start reconnect timer
-        const reconnectTimeout = this.namespaceConfig?.reconnectTimeout ?? DEFAULT_RECONNECT_TIMEOUT_MS;
+        const reconnectTimeout = this.roomConfig?.reconnectTimeout ?? DEFAULT_RECONNECT_TIMEOUT_MS;
 
         if (reconnectTimeout > 0) {
           this.disconnectTimers.set(player.userId, {
@@ -1883,7 +1841,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
   /** Finalize player removal: onLeave callback + cleanup */
   protected async finalizePlayerLeave(userId: string, connectionId: string, reason: 'leave' | 'disconnect' | 'kicked'): Promise<void> {
     // Call onLeave
-    const onLeave = getRoomLifecycleHandlers(this.namespaceConfig ?? undefined)?.onLeave;
+    const onLeave = getRoomLifecycleHandlers(this.roomConfig ?? undefined)?.onLeave;
     if (onLeave) {
       try {
         const sender: RoomSender = { userId, connectionId };
@@ -1908,7 +1866,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
   /** Handle room becoming completely empty */
   private async handleRoomEmpty(): Promise<void> {
     // Call onDestroy
-    const onDestroy = getRoomLifecycleHandlers(this.namespaceConfig ?? undefined)?.onDestroy;
+    const onDestroy = getRoomLifecycleHandlers(this.roomConfig ?? undefined)?.onDestroy;
     if (onDestroy) {
       try {
         const roomApi = this.buildRoomServerAPI();
@@ -1926,10 +1884,10 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
     this.pendingAuth.clear();
     this.disconnectTimers.clear();
     this._metadata = {};
-    await this.ctx.storage.delete('roomState');
-    await this.ctx.storage.delete('roomTimers');
-    await this.ctx.storage.delete('roomMetadata');
-    await this.ctx.storage.delete(ROOM_EPHEMERAL_TIMERS_STORAGE_KEY);
+    await this.actor.storage.delete('roomState');
+    await this.actor.storage.delete('roomTimers');
+    await this.actor.storage.delete('roomMetadata');
+    await this.actor.storage.delete(ROOM_EPHEMERAL_TIMERS_STORAGE_KEY);
 
     this.scheduleEmptyRoomCleanup();
   }
@@ -1961,14 +1919,14 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
       return;
     }
     this._lastPersistedEphemeralBlob = serialized;
-    this.ctx.waitUntil((async () => {
+    this.actor.waitUntil((async () => {
       try {
         if (serialized === null) {
-          await this.ctx.storage.delete(ROOM_EPHEMERAL_TIMERS_STORAGE_KEY);
+          await this.actor.storage.delete(ROOM_EPHEMERAL_TIMERS_STORAGE_KEY);
           return;
         }
 
-        await this.ctx.storage.put(ROOM_EPHEMERAL_TIMERS_STORAGE_KEY, {
+        await this.actor.storage.put(ROOM_EPHEMERAL_TIMERS_STORAGE_KEY, {
           pendingAuth,
           disconnects,
           stateSaveAt,
@@ -1980,7 +1938,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
         // of silently skipping it as "already persisted".
         this._lastPersistedEphemeralBlob = undefined;
         console.warn('[Room] Ephemeral timer persistence skipped', {
-          room: this.namespace && this.roomId ? `${this.namespace}::${this.roomId}` : null,
+          room: this.roomId ? roomActorName(this.roomId) : null,
           pendingAuthCount: this.pendingAuth.size,
           disconnectCount: this.disconnectTimers.size,
           message: error instanceof Error ? error.message : String(error),
@@ -1990,7 +1948,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
   }
 
   private findWebSocketByConnectionId(connectionId: string): WebSocket | null {
-    for (const ws of this.ctx.getWebSockets()) {
+    for (const ws of this.actor.sockets()) {
       const meta = this.getWSMeta(ws);
       if (meta?.connectionId === connectionId) {
         return ws;
@@ -2069,7 +2027,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
         this.startOutboundSessionDrain(ws, queue);
       }
     });
-    this.ctx.waitUntil(settled);
+    this.actor.waitUntil(settled);
   }
 
   private sendRawUnchecked(ws: WebSocket, msg: string): void {
@@ -2149,7 +2107,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
 
   private broadcastToAll(msg: Record<string, unknown>): void {
     const json = JSON.stringify(msg);
-    for (const ws of this.ctx.getWebSockets()) {
+    for (const ws of this.actor.sockets()) {
       this.safeSendRaw(ws, json);
     }
   }
@@ -2161,7 +2119,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
   ): void {
     const json = JSON.stringify(msg);
     const excludeSet = excludeUserIds?.length ? new Set(excludeUserIds) : null;
-    for (const ws of this.ctx.getWebSockets()) {
+    for (const ws of this.actor.sockets()) {
       const meta = this.getWSMeta(ws);
       if (
         meta?.authenticated &&
@@ -2185,7 +2143,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
   }
 
   private checkStateSizeLimit(): void {
-    const limit = this.namespaceConfig?.maxStateSize ?? DEFAULT_MAX_STATE_SIZE;
+    const limit = this.roomConfig?.maxStateSize ?? DEFAULT_MAX_STATE_SIZE;
     const size = this.getTotalStateSize();
     if (size > limit) {
       throw new Error(
@@ -2201,7 +2159,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
     scope: RoomRateLimitScope = 'actions',
   ): boolean {
     const now = Date.now();
-    const rateLimit = this.namespaceConfig?.rateLimit as
+    const rateLimit = this.roomConfig?.rateLimit as
       | { actions: number; signals?: number; admin?: number }
       | undefined;
     const maxActions = (
@@ -2261,40 +2219,21 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
     if (cached) return cached;
 
     try {
+      const tags = this.actor.tags(ws);
+      if (!this.hydrateRoomIdentityFromWebSocketTags(tags)) return null;
       const attachment = this.readWSAttachment(ws);
       if (attachment) {
         const meta = cloneRoomWSMeta(attachment.meta);
         this._metaCache.set(ws, meta);
         this._attachmentExtraCache.set(ws, attachment.extra);
-        this.hydrateRoomIdentityFromWebSocketTags(ws);
         return meta;
       }
 
       // After hibernation wake-up: rebuild from tags
-      const tags = this.ctx.getTags(ws);
-      if (tags.length === 0) return null;
-
       const connTag = tags.find(t => t.startsWith('conn:'));
       const connectionId = connTag ? connTag.substring(5) : tags[0];
       const ipTag = tags.find(t => t.startsWith('ip:'));
       const ip = ipTag ? decodeURIComponent(ipTag.substring(3)) : undefined;
-
-      // Recover room name if lost due to hibernation
-      if (!this.namespace) {
-        const roomTag = tags.find(t => t.startsWith('room:'));
-        if (roomTag) {
-          const roomFullName = roomTag.substring(5);
-          const separatorIdx = roomFullName.indexOf('::');
-          if (separatorIdx >= 0) {
-            this.namespace = roomFullName.substring(0, separatorIdx);
-            this.roomId = roomFullName.substring(separatorIdx + 2);
-          } else {
-            this.namespace = roomFullName;
-            this.roomId = roomFullName;
-          }
-          this.namespaceConfig = this.config.rooms?.[this.namespace] ?? null;
-        }
-      }
 
       const meta: RoomWSMeta = {
         authenticated: false, // Must re-auth after hibernation
@@ -2332,7 +2271,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
   }
 
   private getSocketStaleTimeoutMs(): number {
-    const configured = (this.namespaceConfig as { socketStaleTimeout?: unknown } | null)?.socketStaleTimeout;
+    const configured = (this.roomConfig as { socketStaleTimeout?: unknown } | null)?.socketStaleTimeout;
     if (typeof configured !== 'number' || !Number.isFinite(configured)) {
       return DEFAULT_SOCKET_STALE_TIMEOUT_MS;
     }
@@ -2348,7 +2287,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
   }
 
   private ensureSocketHeartbeatCheckScheduled(): void {
-    if (this.ctx.getWebSockets().length === 0) {
+    if (this.actor.sockets().length === 0) {
       this._socketHeartbeatCheckAt = null;
       return;
     }
@@ -2365,7 +2304,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
     this.userToConnections.clear();
 
     let clearedPendingAuth = false;
-    for (const ws of this.ctx.getWebSockets()) {
+    for (const ws of this.actor.sockets()) {
       const meta = this.getWSMeta(ws);
       if (!meta?.authenticated || !meta.userId) {
         continue;
@@ -2405,7 +2344,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
 
   // ─── Config ───
 
-  private parseConfig(env: RoomDOEnv): FlareBaseConfig {
+  private parseConfig(env: RoomRuntimeEnv): FlareBaseConfig {
     return getGlobalConfig(env);
   }
 
@@ -2414,9 +2353,6 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
       this.runtimeReadyPromise = (async () => {
         await ensureServerStartup();
         this.config = this.parseConfig(this.env);
-        if (this.namespace) {
-          this.namespaceConfig = this.config.rooms?.[this.namespace] ?? null;
-        }
       })();
     }
 
@@ -2428,7 +2364,7 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
       return true;
     }
 
-    if (this.ctx.getWebSockets().length > 0) {
+    if (this.actor.sockets().length > 0) {
       return false;
     }
 
@@ -2450,13 +2386,8 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
   }
 
   private readWSAttachment(ws: WebSocket): PersistedRoomWSAttachment | null {
-    const hibernatingSocket = ws as HibernatingWebSocket;
-    if (typeof hibernatingSocket.deserializeAttachment !== 'function') {
-      return null;
-    }
-
     try {
-      const attachment = hibernatingSocket.deserializeAttachment();
+      const attachment = this.actor.readAttachment(ws);
       return isPersistedRoomWSAttachment(attachment) ? attachment : null;
     } catch {
       return null;
@@ -2464,42 +2395,22 @@ export class RoomRuntimeBaseDO extends DurableObject<RoomDOEnv> {
   }
 
   private writeWSAttachment(ws: WebSocket, attachment: PersistedRoomWSAttachment): void {
-    const hibernatingSocket = ws as HibernatingWebSocket;
-    if (typeof hibernatingSocket.serializeAttachment !== 'function') {
-      return;
-    }
-
     try {
-      hibernatingSocket.serializeAttachment(attachment);
+      this.actor.writeAttachment(ws, attachment);
     } catch (error) {
       console.warn('[Room] Failed to serialize websocket attachment', {
-        room: this.namespace && this.roomId ? `${this.namespace}::${this.roomId}` : null,
+        room: this.roomId ? roomActorName(this.roomId) : null,
         connectionId: attachment.meta.connectionId,
         message: error instanceof Error ? error.message : String(error),
       });
     }
   }
 
-  private hydrateRoomIdentityFromWebSocketTags(ws: WebSocket): void {
-    if (this.namespace) {
-      return;
-    }
-
-    const tags = this.ctx.getTags(ws);
-    const roomTag = tags.find(t => t.startsWith('room:'));
-    if (!roomTag) {
-      return;
-    }
-
-    const roomFullName = roomTag.substring(5);
-    const separatorIdx = roomFullName.indexOf('::');
-    if (separatorIdx >= 0) {
-      this.namespace = roomFullName.substring(0, separatorIdx);
-      this.roomId = roomFullName.substring(separatorIdx + 2);
-    } else {
-      this.namespace = roomFullName;
-      this.roomId = roomFullName;
-    }
-    this.namespaceConfig = this.config.rooms?.[this.namespace] ?? null;
+  private hydrateRoomIdentityFromWebSocketTags(tags: string[]): boolean {
+    const tag = tags.find(value => value.startsWith(ROOM_SOCKET_ID_TAG));
+    const id = tag?.slice(ROOM_SOCKET_ID_TAG.length);
+    if (!isRoomId(id) || (this.roomId !== null && this.roomId !== id)) return false;
+    this.roomId = id;
+    return true;
   }
 }

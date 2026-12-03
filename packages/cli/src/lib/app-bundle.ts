@@ -18,6 +18,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSync } from 'esbuild';
+import { materializeConfig, type FlareBaseConfig, type PluginInstance } from '@flarebase/shared';
 import { buildBundleWithEsbuild } from './node-tools.js';
 import { readWranglerMain, setWranglerMain } from './cloudflare-wrangler-resources.js';
 import { loadConfigSafe } from './load-config.js';
@@ -466,8 +467,8 @@ function replaceBundledConfigModules(
 
 function bundleFunctionModules(
   projectDir: string,
-  outputDir: string,
-  bundledFunctionsDir = getBundledFunctionsDir(outputDir),
+  bundledFunctionsDir: string,
+  plugins?: readonly PluginInstance[],
 ): ScannedFunction[] {
   const projectFunctionsDir = join(projectDir, 'functions');
   if (!existsSync(projectFunctionsDir)) {
@@ -475,7 +476,7 @@ function bundleFunctionModules(
   }
 
   const functions = scanFunctions(projectFunctionsDir);
-  validateRouteNames(functions);
+  validateRouteNames(functions, plugins);
 
   mkdirSync(bundledFunctionsDir, { recursive: true });
 
@@ -494,14 +495,16 @@ function bundleFunctionModules(
   return functions;
 }
 
-function replaceBundledFunctionModules(projectDir: string, outputDir: string): ScannedFunction[] {
+function replaceBundledFunctionModules(
+  projectDir: string, outputDir: string, plugins?: readonly PluginInstance[],
+): ScannedFunction[] {
   const bundledFunctionsDir = getBundledFunctionsDir(outputDir);
   const stagingDir = `${bundledFunctionsDir}.sync-${process.pid}-${randomBytes(6).toString('hex')}`;
 
   try {
     // Build the complete replacement away from Wrangler's live import paths.
     // A failed compile must leave every currently-served function in place.
-    const functions = bundleFunctionModules(projectDir, outputDir, stagingDir);
+    const functions = bundleFunctionModules(projectDir, stagingDir, plugins);
     mkdirSync(bundledFunctionsDir, { recursive: true });
 
     // Each completed module replaces its live twin in one filesystem rename.
@@ -568,9 +571,10 @@ function pruneBundledFunctionModules(outputDir: string, functions: ScannedFuncti
 export function syncAppBundleFunctions(
   projectDir: string,
   outputDir: string,
+  plugins?: readonly PluginInstance[],
 ): ScannedFunction[] {
   ensureExistingOutputDir(outputDir);
-  const functions = replaceBundledFunctionModules(projectDir, outputDir);
+  const functions = replaceBundledFunctionModules(projectDir, outputDir, plugins);
   writeBundledFunctionRegistry(outputDir, functions);
   pruneBundledFunctionModules(outputDir, functions);
   return functions;
@@ -749,11 +753,11 @@ function buildAppBundleGeneration(
 
   ensureExistingOutputDir(outputDir);
 
-  const config = loadConfigSafe(configFile, projectDir, {
-    allowRegexFallback: false,
+  const config = materializeConfig(loadConfigSafe(configFile, projectDir, {
     ...(options.configEvaluationEnv ? { env: options.configEvaluationEnv } : {}),
-  }) as Record<string, unknown> & {
+  }) as FlareBaseConfig) as Record<string, unknown> & {
     frontend?: FrontendConfigLike;
+    plugins?: PluginInstance[];
     release?: boolean;
     captcha?: unknown;
   };
@@ -798,7 +802,7 @@ function buildAppBundleGeneration(
     configFile,
     testConfigFile,
   );
-  const functions = syncAppBundleFunctions(projectDir, outputDir);
+  const functions = syncAppBundleFunctions(projectDir, outputDir, config.plugins);
   const serverEntry = stageProjectWranglerToml(projectDir, outputDir);
 
   const selfHost = replaceSelfHostRuntimeAssets(outputDir);

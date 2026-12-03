@@ -24,7 +24,7 @@ export default defineConfig({
 ```
 
 Then deploy with `npm run flarebase -- deploy`. Managed CAPTCHA deploys take an atomic,
-expiring lease in the project's remote `CONTROL_DB`, so two terminals or CI
+expiring lease in the project's remote `DB`, so two terminals or CI
 runs cannot mutate the same widget concurrently. On a hostname change, the CLI
 keeps the live widget's existing site key and secret, stages the exact
 `old∪new` hostname set, publishes the Worker with the desired exact hostname

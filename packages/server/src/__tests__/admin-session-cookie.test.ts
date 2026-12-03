@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { Hono } from 'hono';
 import { FlareBaseError } from '@flarebase/shared';
-import { setConfig } from '../lib/do-router.js';
+import { setConfig } from '../lib/runtime-config.js';
 import {
   adminSessionResponse,
   applyAdminAuthNoStore,

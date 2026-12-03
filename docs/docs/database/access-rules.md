@@ -10,36 +10,39 @@ This feature is in **beta**. Core behavior is stable and ready to try, but some 
 
 Define who can read, create, update, and delete your data. Rules are TypeScript functions that return `true` (allow) or `false` (deny).
 
-Rules are evaluated on every Client SDK request — Admin SDK and App Functions bypass rules entirely.
-
-Admin rule bypass applies to all Admin SDKs.
+The client table API evaluates rules for the requested operation. Trusted
+server code and requests authenticated with a Service Key can bypass row
+rules, but scoped keys are still limited to their granted tables and
+operations. No credentials make internal tables available through the table API.
 
 ## Quick Start
 
 ```typescript
 // flarebase.config.ts
 export default defineConfig({
-  databases: {
-    app: {
-      tables: {
-        posts: {
-          schema: {
-            title: { type: 'text' },
-            body: { type: 'text' },
-            authorId: { type: 'text' },
-          },
-          access: {
-            read(auth, row) {
-              return true
+  release: true,
+  database: {
+    tables: {
+      posts: {
+        schema: {
+          title: { type: 'text' },
+          body: { type: 'text' },
+          authorId: { type: 'string' },
+        },
+        access: {
+          read: true,
+          insert: (auth) => auth !== null,
+          update: (auth, row) => auth !== null && auth.id === row.authorId,
+          delete: (auth, row) => auth !== null && auth.id === row.authorId,
+        },
+        handlers: {
+          hooks: {
+            beforeInsert(auth) {
+              if (!auth) throw new Error('Sign in to create a post.');
+              return { authorId: auth.id };
             },
-            insert(auth) {
-              return auth !== null
-            },
-            update(auth, row) {
-              return auth !== null && auth.id === row.authorId
-            },
-            delete(auth, row) {
-              return auth !== null && auth.id === row.authorId
+            beforeUpdate(_auth, previous) {
+              return { authorId: previous.authorId };
             },
           },
         },
@@ -65,7 +68,7 @@ When `release: false` (the default), operations on **configured** tables are all
 ```typescript
 export default defineConfig({
   release: true,   // Enforce deny-by-default
-  databases: { app: { tables: { /* ... */ } } },
+  database: { tables: { /* ... */ } },
 });
 ```
 :::
@@ -73,6 +76,11 @@ export default defineConfig({
 ---
 
 ## Examples
+
+The snippets below focus on rules. For any owner-based rule, set the owner
+from the authenticated user and preserve it on ordinary updates, as in the
+complete example above. Checking only that a caller is signed in does not
+prevent them from supplying someone else's owner ID.
 
 ### Blog — public read, only the author can edit/delete
 
@@ -132,29 +140,8 @@ comments: {
 
 ### Private notes — owner only
 
-```typescript
-// Only the owner can see, create, edit, and delete their own notes.
-notes: {
-  schema: {
-    content: { type: 'text' },
-    ownerId: { type: 'text' },
-  },
-  access: {
-    read(auth, row) {
-      return auth !== null && auth.id === row.ownerId
-    },
-    insert(auth) {
-      return auth !== null
-    },
-    update(auth, row) {
-      return auth !== null && auth.id === row.ownerId
-    },
-    delete(auth, row) {
-      return auth !== null && auth.id === row.ownerId
-    },
-  },
-},
-```
+See [Data Isolation & Multi-tenancy](/docs/why-flarebase/data-isolation) for
+private per-user notes and guidance on workspace membership.
 
 ### Role-based — admin and editor
 
@@ -225,9 +212,14 @@ premium_content: {
 | `update` | Update an existing record | Yes (current record) |
 | `delete` | Delete a record | Yes (current record) |
 
-**Write operations** (`insert`, `update`, `delete`) are evaluated **before** the operation. If the rule returns `false`, the request is rejected with 403.
+Single writes are authorized before committing. A rejected operation returns
+`403`. Updates and deletes also ensure the stored record still matches the
+row used to authorize the write. In a mixed batch, a denied operation rejects
+the batch; in a batch by filter, denied rows are skipped without reporting
+their identities or count.
 
-**Read operations** (`read`) with `row`-based rules are evaluated **after** retrieval — every returned row is checked. If **any** row fails the rule, the entire request is rejected with 403 Forbidden.
+Read rules apply to each candidate row. See [Read Rule Enforcement](#read-rule-enforcement)
+for how this affects single reads and collections.
 
 ### Function Arguments
 
@@ -256,33 +248,25 @@ read(auth, row) {
 },
 ```
 
-### DB Block Access Rules
+### Read Rule Enforcement
 
-Beyond per-table rules, you can control access at the **DB block level** — who can create or access a Durable Object instance:
+A table-wide deny rejects the request. For a permitted list, search, or count,
+row rules exclude denied records before pagination and totals, without
+disclosing which matched records were excluded. A direct read checks the
+requested record. A related record in an expansion is checked against the
+target table's read permission; an unreadable reference is returned as
+`null`.
 
-- **Single-instance blocks** such as `app`, `catalog`, or `public` — the block name is arbitrary; use table rules to control access
-- **`user:{id}`** block — `id` is extracted from the JWT `sub` claim only (cannot be injected by the client)
-- **`workspace:{id}`** / `tenant:{id}` — the client specifies the ID explicitly via `client.db('workspace', 'ws-456')`
-
-Use `canCreate` and `access` rules in the DB block config to control who can create new DO instances and who can access existing ones.
-
-### Read Rule Enforcement (All-or-Nothing)
-
-For `read` operations with `row`-based rules, the server evaluates the rule against **every** returned row. If **any** row fails the rule, the entire request is rejected with **403 Forbidden** — the response includes the ID of the first failing row.
-
-This is an all-or-nothing approach, not a filtering approach:
-
-- The server does **not** silently filter out unauthorized rows
-- Either all rows pass the read rule and are returned, or the request fails entirely
-- Design your queries so that the requesting user has access to all matching rows
-
-:::tip
-If you need to scope queries to only accessible rows, add explicit filters in the client query (e.g., `.where('ownerId', '==', userId)`) rather than relying on the read rule to filter results.
-:::
+Narrow queries with filters and indexes for performance, not for protection.
+If the server cannot compute an exact authorized result within the rule
+evaluation budget, it returns `503` and asks the caller to narrow the query
+instead of returning a partial count.
 
 ### Service Key Bypass
 
-Requests authenticated with a Service Key bypass all access rules. This is designed for server-to-server communication:
+A Service Key can bypass row rules for server-to-server table operations
+within its scopes. For example, `db:table:posts:read` allows reads on posts, not
+writes or reads from another table:
 
 ```typescript
 import { createAdminClient } from 'flarebase/admin';
@@ -290,7 +274,7 @@ import { createAdminClient } from 'flarebase/admin';
 const admin = createAdminClient('https://api.example.com', {
   serviceKey: process.env.FLAREBASE_SERVICE_KEY,  // Server-side only!
 });
-// All operations bypass rules
+// Only the table operations granted by this key are allowed.
 ```
 
 See [Service Keys](/docs/server/service-keys) for configuration and scoped keys.

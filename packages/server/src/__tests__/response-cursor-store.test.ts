@@ -1,14 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { PostgresExecutor } from '../lib/postgres-executor.js';
 import {
-  POSTGRES_RESPONSE_CURSOR_EXPIRY_INDEX_DDL,
-  POSTGRES_RESPONSE_CURSOR_TABLE_DDL,
   SQLITE_RESPONSE_CURSOR_EXPIRY_INDEX_DDL,
   SQLITE_RESPONSE_CURSOR_TABLE_DDL,
   createD1ResponseCursorStore,
-  createPostgresResponseCursorStore,
   createSqliteResponseCursorStore,
-} from '../lib/response-cursor-store.js';
+} from '@flarebase/adapter-sql/response-cursor-store';
 
 describe('response cursor provider stores', () => {
   it('initializes the SQLite schema once', async () => {
@@ -20,34 +16,16 @@ describe('response cursor provider stores', () => {
     expect(SQLITE_RESPONSE_CURSOR_EXPIRY_INDEX_DDL).toContain('"expires_at"');
   });
 
-  it('initializes the PostgreSQL table and expiry index once', async () => {
-    const sqlCalls: string[] = [];
-    const query: PostgresExecutor = vi.fn(async (sql) => {
-      sqlCalls.push(sql);
-      return { columns: [], rows: [], rowCount: 0 };
-    });
-    const store = createPostgresResponseCursorStore(query);
-    await Promise.all([store.ensureReady(), store.ensureReady()]);
-    expect(sqlCalls).toEqual([
-      POSTGRES_RESPONSE_CURSOR_TABLE_DDL,
-      POSTGRES_RESPONSE_CURSOR_EXPIRY_INDEX_DDL,
-    ]);
-  });
+  it('initializes the table and expiry index through the D1 binding', async () => {
+    const all = vi.fn(async () => ({ results: [] }));
+    const statement = { all, bind: vi.fn(), first: vi.fn(), run: vi.fn() };
+    statement.bind.mockReturnValue(statement);
+    const prepare = vi.fn(() => statement);
+    const store = createD1ResponseCursorStore({ prepare, batch: vi.fn() });
 
-  it('adapts a D1 binding to the shared cursor store contract', () => {
-    const bind = vi.fn();
-    const statement = {
-      bind,
-      all: vi.fn(async () => ({ results: [] })),
-      run: vi.fn(async () => ({})),
-    };
-    bind.mockReturnValue(statement);
-    const db = { prepare: vi.fn(() => statement) };
-    const store = createD1ResponseCursorStore(db as unknown as D1Database);
-    expect(store).toMatchObject({
-      ensureReady: expect.any(Function),
-      findByToken: expect.any(Function),
-      create: expect.any(Function),
-    });
+    await Promise.all([store.ensureReady(), store.ensureReady()]);
+    expect(prepare.mock.calls).toEqual([[SQLITE_RESPONSE_CURSOR_TABLE_DDL], [SQLITE_RESPONSE_CURSOR_EXPIRY_INDEX_DDL]]);
+    expect(statement.bind.mock.calls).toEqual([[], []]);
+    expect(all).toHaveBeenCalledTimes(2);
   });
 });

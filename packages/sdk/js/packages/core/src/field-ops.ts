@@ -17,7 +17,7 @@ export interface FieldOp {
  * Server converts to: `field = field + n`
  *
  * @example
- * await client.db('shared').table('posts').doc('post-1').update({
+ * await client.table('posts').doc('post-1').update({
  *   viewCount: increment(1),   // viewCount = viewCount + 1
  *   likes: increment(-1),      // likes = likes - 1
  * });
@@ -31,7 +31,7 @@ export function increment(n: number): FieldOp {
  * Server converts to: `field = NULL`
  *
  * @example
- * await client.db('shared').table('posts').doc('post-1').update({
+ * await client.table('posts').doc('post-1').update({
  *   temporaryFlag: deleteField(),
  * });
  */

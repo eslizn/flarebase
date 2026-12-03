@@ -16,7 +16,6 @@ import {
   serializeFieldOps,
 } from '../../src/field-ops.js';
 import { FlareBaseError, networkError, parseErrorResponse } from '../../src/errors.js';
-import { ContextManager } from '../../src/context.js';
 
 // ─── A. increment / deleteField 생성 ─────────────────────────────────────────
 
@@ -184,34 +183,11 @@ describe('parseErrorResponse', () => {
   });
 });
 
-// ─── F. ContextManager ────────────────────────────────────────────────────────
-
-describe('ContextManager', () => {
-  it('기본 상태 — getContext는 빈 객체', () => {
-    const cm = new ContextManager();
-    expect(cm.getContext()).toEqual({});
-  });
-
-  it('setContext 후 getContext에 반영', () => {
-    const cm = new ContextManager();
-    cm.setContext({ workspaceId: 'ws-123' });
-    expect(cm.getContext().workspaceId).toBe('ws-123');
-  });
-
-  it('여러 항목 setContext', () => {
-    const cm = new ContextManager();
-    cm.setContext({ workspaceId: 'ws-1', userId: 'u-2' });
-    const ctx = cm.getContext();
-    expect(ctx.workspaceId).toBe('ws-1');
-    expect(ctx.userId).toBe('u-2');
-  });
-});
-
 describe('TableRef', () => {
   it('getList() returns list result', async () => {
     const table = new TableRef<{ id: string }>(
       {
-        dbSingleListRecords: async () => ({
+        dbListRecords: async () => ({
           items: [{ id: 'post-1' }],
           total: 1,
           page: 1,
@@ -227,14 +203,14 @@ describe('TableRef', () => {
   });
 
   it('select() forwards a compact fields projection and preserves query chaining', async () => {
-    const dbSingleListRecords = vi.fn().mockResolvedValue({
+    const dbListRecords = vi.fn().mockResolvedValue({
       items: [{ id: 'post-1', title: 'Hello' }],
       total: 1,
       page: 1,
       perPage: 10,
     });
     const table = new TableRef<{ id: string; title: string; metadata: Record<string, unknown> }>(
-      { dbSingleListRecords } as any,
+      { dbListRecords } as any,
       'posts',
     );
 
@@ -245,7 +221,7 @@ describe('TableRef', () => {
       .getList();
 
     expect(result.items).toEqual([{ id: 'post-1', title: 'Hello' }]);
-    expect(dbSingleListRecords).toHaveBeenCalledWith('shared', 'posts', {
+    expect(dbListRecords).toHaveBeenCalledWith('posts', {
       fields: 'id,title',
       filter: JSON.stringify([['id', '==', 'post-1']]),
       limit: '10',
@@ -253,14 +229,14 @@ describe('TableRef', () => {
   });
 
   it('includeTotal() composes immutably and emits exact opt-in/opt-out wire flags', async () => {
-    const dbSingleListRecords = vi.fn().mockResolvedValue({
+    const dbListRecords = vi.fn().mockResolvedValue({
       items: [{ id: 'post-1' }],
       total: null,
       page: 1,
       perPage: 10,
     });
     const table = new TableRef<{ id: string; status: string }>(
-      { dbSingleListRecords } as any,
+      { dbListRecords } as any,
       'posts',
     );
     const bounded = table
@@ -272,7 +248,7 @@ describe('TableRef', () => {
 
     expect(bounded).not.toBe(table);
     await bounded.getList();
-    expect(dbSingleListRecords).toHaveBeenLastCalledWith('shared', 'posts', {
+    expect(dbListRecords).toHaveBeenLastCalledWith('posts', {
       fields: 'id',
       filter: JSON.stringify([['status', '==', 'pending']]),
       sort: 'id:asc',
@@ -283,20 +259,20 @@ describe('TableRef', () => {
     const counted = table.limit(10).includeTotal(true);
     expect(counted).not.toBe(table);
     await counted.getList();
-    expect(dbSingleListRecords).toHaveBeenLastCalledWith('shared', 'posts', {
+    expect(dbListRecords).toHaveBeenLastCalledWith('posts', {
       limit: '10',
       includeTotal: 'true',
     });
 
     await table.limit(10).getList();
-    expect(dbSingleListRecords).toHaveBeenLastCalledWith('shared', 'posts', {
+    expect(dbListRecords).toHaveBeenLastCalledWith('posts', {
       limit: '10',
     });
   });
 
   it('maxResponseBytes composes immutably and forwards bounded list/search cursors', async () => {
     const cursor = '~flarebase-response-cursor-v1.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
-    const dbSingleSearchRecords = vi.fn().mockResolvedValue({
+    const dbSearchRecords = vi.fn().mockResolvedValue({
       items: [{ id: 'post-2', title: '한글🙂' }],
       total: 2,
       hasMore: false,
@@ -307,7 +283,7 @@ describe('TableRef', () => {
       cursorExpiresAt: '2026-07-23T00:00:00.000Z',
     });
     const table = new TableRef<{ id: string; title: string }>(
-      { dbSingleSearchRecords } as any,
+      { dbSearchRecords } as any,
       'posts',
     );
     const bounded = table
@@ -323,7 +299,7 @@ describe('TableRef', () => {
       returnedBytes: 244,
       cursorExpiresAt: '2026-07-23T00:00:00.000Z',
     });
-    expect(dbSingleSearchRecords).toHaveBeenCalledWith('shared', 'posts', {
+    expect(dbSearchRecords).toHaveBeenCalledWith('posts', {
       fields: 'id,title',
       sort: 'id:asc',
       limit: '10',
@@ -333,85 +309,35 @@ describe('TableRef', () => {
       search: 'hello',
     });
 
-    const dbSingleListRecords = vi.fn().mockResolvedValue({ items: [], total: 0 });
-    await new TableRef({ dbSingleListRecords } as any, 'posts').limit(10).getList();
-    expect(dbSingleListRecords).toHaveBeenCalledWith('shared', 'posts', { limit: '10' });
+    const dbListRecords = vi.fn().mockResolvedValue({ items: [], total: 0 });
+    await new TableRef({ dbListRecords } as any, 'posts').limit(10).getList();
+    expect(dbListRecords).toHaveBeenCalledWith('posts', { limit: '10' });
   });
 
   it('rejects bounded offset, unstable ordering, missing id projection, and unsafe limits', async () => {
-    const dbSingleListRecords = vi.fn();
-    const table = new TableRef<{ id: string; title: string }>({ dbSingleListRecords } as any, 'posts');
+    const dbListRecords = vi.fn();
+    const table = new TableRef<{ id: string; title: string }>({ dbListRecords } as any, 'posts');
 
     expect(() => table.maxResponseBytes(511)).toThrow(/at least 512/);
     await expect(table.offset(1).maxResponseBytes(512).getList()).rejects.toThrow(/keyset pagination/);
     await expect(table.select('title').maxResponseBytes(512).getList()).rejects.toThrow(/include id/);
     await expect(table.orderBy('title').maxResponseBytes(512).getList()).rejects.toThrow(/orderBy\('id'/);
-    expect(dbSingleListRecords).not.toHaveBeenCalled();
+    expect(dbListRecords).not.toHaveBeenCalled();
   });
 
   it('select() rejects an empty projection before network I/O', () => {
-    const dbSingleListRecords = vi.fn();
+    const dbListRecords = vi.fn();
     const table = new TableRef<{ id: string }>(
-      { dbSingleListRecords } as any,
+      { dbListRecords } as any,
       'posts',
     );
 
     expect(() => table.select()).toThrow(/one or more valid field names/);
-    expect(dbSingleListRecords).not.toHaveBeenCalled();
+    expect(dbListRecords).not.toHaveBeenCalled();
   });
 
-  it('sql tagged template prefers the direct SQL executor when provided', async () => {
-    const sqlExecutor = vi.fn().mockResolvedValue([{ total: 3 }]);
-    const httpClient = { post: vi.fn() } as any;
-    const table = new TableRef(
-      {} as any,
-      'posts',
-      undefined,
-      undefined,
-      'shared',
-      undefined,
-      httpClient,
-      sqlExecutor,
-    );
-
-    const rows = await table.sql`SELECT COUNT(*) AS total FROM posts WHERE status = ${'published'}`;
-
-    expect(rows).toEqual([{ total: 3 }]);
-    expect(sqlExecutor).toHaveBeenCalledWith(
-      'shared',
-      undefined,
-      `SELECT COUNT(*) AS total FROM posts WHERE status = ${TABLE_SQL_PARAM_MARKER_PREFIX}1${TABLE_SQL_PARAM_MARKER_SUFFIX}`,
-      ['published'],
-    );
-    expect(httpClient.post).not.toHaveBeenCalled();
-  });
-
-  it('sql tagged template falls back to HttpClient when no direct SQL executor is provided', async () => {
-    const httpClient = {
-      post: vi.fn().mockResolvedValue([{ total: 1 }]),
-    } as any;
-    const table = new TableRef(
-      {} as any,
-      'posts',
-      undefined,
-      undefined,
-      'shared',
-      undefined,
-      httpClient,
-    );
-
-    const rows = await table.sql`SELECT COUNT(*) AS total FROM posts WHERE id = ${'post-1'}`;
-
-    expect(rows).toEqual([{ total: 1 }]);
-    expect(httpClient.post).toHaveBeenCalledWith(
-      expect.any(String),
-      {
-        namespace: 'shared',
-        id: undefined,
-        sql: 'SELECT COUNT(*) AS total FROM posts WHERE id = ?',
-        params: ['post-1'],
-      },
-    );
+  it('does not expose raw SQL on table references', () => {
+    expect(new TableRef({} as never, 'posts')).not.toHaveProperty('sql');
   });
 });
 
@@ -423,10 +349,7 @@ import { HttpClient } from '../../src/http.js';
 import {
   TableRef,
   DocRef,
-  DbRef,
   OrBuilder,
-  TABLE_SQL_PARAM_MARKER_PREFIX,
-  TABLE_SQL_PARAM_MARKER_SUFFIX,
   type ListResult,
   type BatchByFilterResult,
 } from '../../src/table.js';
@@ -439,28 +362,24 @@ import type { ITokenManager, ITokenPair } from '../../src/types.js';
 
 describe('HttpClient — constructor', () => {
   it('trailing slash stripped from baseUrl', () => {
-    const cm = new ContextManager();
-    const client = new HttpClient({ baseUrl: 'http://localhost:8688/', contextManager: cm });
+    const client = new HttpClient({ baseUrl: 'http://localhost:8688/', });
     expect(client.getBaseUrl()).toBe('http://localhost:8688');
   });
 
   it('baseUrl without trailing slash unchanged', () => {
-    const cm = new ContextManager();
-    const client = new HttpClient({ baseUrl: 'https://example.com', contextManager: cm });
+    const client = new HttpClient({ baseUrl: 'https://example.com', });
     expect(client.getBaseUrl()).toBe('https://example.com');
   });
 
   it('getBaseUrl returns resolved URL', () => {
-    const cm = new ContextManager();
-    const client = new HttpClient({ baseUrl: 'http://localhost:3000', contextManager: cm });
+    const client = new HttpClient({ baseUrl: 'http://localhost:3000', });
     expect(client.getBaseUrl()).toBe('http://localhost:3000');
   });
 
   it('serviceKey stored (no browser warning in Node)', () => {
-    const cm = new ContextManager();
     // In Node.js (vitest), window is undefined — no warning expected
     expect(() =>
-      new HttpClient({ baseUrl: 'http://localhost', serviceKey: 'sk-test', contextManager: cm })
+      new HttpClient({ baseUrl: 'http://localhost', serviceKey: 'sk-test', })
     ).not.toThrow();
   });
 });
@@ -496,8 +415,7 @@ describe('HttpClient — bounded non-JSON error responses', () => {
     ] as const;
 
     for (const testCase of cases) {
-      const cm = new ContextManager();
-      const client = new HttpClient({ baseUrl: 'https://api.example.test', contextManager: cm });
+      const client = new HttpClient({ baseUrl: 'https://api.example.test', });
       vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
         new Response(testCase.body, {
           status: 503,
@@ -517,8 +435,7 @@ describe('HttpClient — bounded non-JSON error responses', () => {
 
 describe('HttpClient — bodyless JSON requests', () => {
   it('puts function CAPTCHA tokens in the dedicated header and never in the URL/body', async () => {
-    const cm = new ContextManager();
-    const client = new HttpClient({ baseUrl: 'https://api.example.test', contextManager: cm });
+    const client = new HttpClient({ baseUrl: 'https://api.example.test', });
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response('{"ok":true}', {
         status: 200,
@@ -543,8 +460,7 @@ describe('HttpClient — bodyless JSON requests', () => {
   });
 
   it('rejects invalid function CAPTCHA tokens before network I/O', async () => {
-    const cm = new ContextManager();
-    const client = new HttpClient({ baseUrl: 'https://api.example.test', contextManager: cm });
+    const client = new HttpClient({ baseUrl: 'https://api.example.test', });
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
 
     await expect(client.requestFunction(
@@ -558,8 +474,7 @@ describe('HttpClient — bodyless JSON requests', () => {
   });
 
   it('never replays a single-use function CAPTCHA token after transport failure', async () => {
-    const cm = new ContextManager();
-    const client = new HttpClient({ baseUrl: 'https://api.example.test', contextManager: cm });
+    const client = new HttpClient({ baseUrl: 'https://api.example.test', });
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(
       new TypeError('synthetic connection reset'),
     );
@@ -578,8 +493,7 @@ describe('HttpClient — bodyless JSON requests', () => {
   it.each([401, 429])(
     'never replays a single-use function CAPTCHA token after HTTP %s',
     async (status) => {
-      const cm = new ContextManager();
-      const client = new HttpClient({ baseUrl: 'https://api.example.test', contextManager: cm });
+      const client = new HttpClient({ baseUrl: 'https://api.example.test', });
       const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
         new Response('{"message":"retry explicitly"}', {
           status,
@@ -600,8 +514,7 @@ describe('HttpClient — bodyless JSON requests', () => {
   );
 
   it('postPublic() without body omits Content-Type and request body', async () => {
-    const cm = new ContextManager();
-    const client = new HttpClient({ baseUrl: 'http://localhost:8688', contextManager: cm });
+    const client = new HttpClient({ baseUrl: 'http://localhost:8688', });
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response('{}', {
         status: 200,
@@ -619,8 +532,7 @@ describe('HttpClient — bodyless JSON requests', () => {
   });
 
   it('postPublic() with body still sends JSON payload and Content-Type', async () => {
-    const cm = new ContextManager();
-    const client = new HttpClient({ baseUrl: 'http://localhost:8688', contextManager: cm });
+    const client = new HttpClient({ baseUrl: 'http://localhost:8688', });
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response('{}', {
         status: 200,
@@ -638,9 +550,7 @@ describe('HttpClient — bodyless JSON requests', () => {
   });
 
   it('does not send legacy context headers even when context is set', async () => {
-    const cm = new ContextManager();
-    cm.setContext({ workspaceId: 'ws-123' });
-    const client = new HttpClient({ baseUrl: 'http://localhost:8688', contextManager: cm });
+    const client = new HttpClient({ baseUrl: 'http://localhost:8688', });
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response('{}', {
         status: 200,
@@ -648,7 +558,7 @@ describe('HttpClient — bodyless JSON requests', () => {
       }),
     );
 
-    await client.get('/api/db/shared/tables/posts');
+    await client.get('/api/db/tables/posts');
 
     const [, options] = fetchSpy.mock.calls[0] ?? [];
     const headers = (options?.headers ?? {}) as Record<string, string>;
@@ -714,7 +624,6 @@ describe('Generated OAuth request contracts', () => {
 
 describe('HttpClient — 401 retry', () => {
   it('invalidates the cached access token before retrying with refreshed credentials', async () => {
-    const cm = new ContextManager();
     let accessToken = 'stale-access-token';
     let refreshToken = 'refresh-token';
 
@@ -742,7 +651,6 @@ describe('HttpClient — 401 retry', () => {
 
     const client = new HttpClient({
       baseUrl: 'http://localhost:8688',
-      contextManager: cm,
       tokenManager,
     });
 
@@ -786,7 +694,6 @@ describe('HttpClient — 401 retry', () => {
   });
 
   it('includes refresh failure details when retrying a 401 response cannot refresh the session', async () => {
-    const cm = new ContextManager();
     let accessToken = 'stale-access-token';
     let refreshToken = 'refresh-token';
 
@@ -816,7 +723,6 @@ describe('HttpClient — 401 retry', () => {
 
     const client = new HttpClient({
       baseUrl: 'http://localhost:8688',
-      contextManager: cm,
       tokenManager,
     });
 
@@ -850,8 +756,7 @@ describe('HttpClient — 401 retry', () => {
 
 describe('HttpClient — network failures', () => {
   it('surfaces actionable request context when fetch cannot reach the server', async () => {
-    const cm = new ContextManager();
-    const client = new HttpClient({ baseUrl: 'http://localhost:8688', contextManager: cm });
+    const client = new HttpClient({ baseUrl: 'http://localhost:8688', });
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('connect ECONNREFUSED 127.0.0.1:8688'));
 
     await expect(client.get('/api/posts')).rejects.toMatchObject({
@@ -861,8 +766,7 @@ describe('HttpClient — network failures', () => {
   });
 
   it('does not automatically replay a mutation after an ambiguous transport failure', async () => {
-    const cm = new ContextManager();
-    const client = new HttpClient({ baseUrl: 'http://localhost:8688', contextManager: cm });
+    const client = new HttpClient({ baseUrl: 'http://localhost:8688', });
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(
       new TypeError('synthetic connection reset'),
     );
@@ -882,10 +786,8 @@ describe('HttpClient — network failures', () => {
         headers: { 'Content-Type': 'application/json' },
       }),
     );
-    const cm = new ContextManager();
     const client = new HttpClient({
       baseUrl: 'http://localhost:8688',
-      contextManager: cm,
       requestTimeoutMs: 1_000,
     });
 
@@ -909,10 +811,8 @@ describe('HttpClient — network failures', () => {
   });
 
   it('rejects invalid default request deadlines before network I/O', async () => {
-    const cm = new ContextManager();
     expect(() => new HttpClient({
       baseUrl: 'http://localhost:8688',
-      contextManager: cm,
       requestTimeoutMs: 0,
     })).toThrow(/requestTimeoutMs/);
   });
@@ -921,18 +821,17 @@ describe('HttpClient — network failures', () => {
 // ─── H. TableRef — immutable chaining ───────────────────────────────────────
 
 describe('TableRef — immutable chaining', () => {
-  const cm = new ContextManager();
-  const client = new HttpClient({ baseUrl: 'http://localhost:8688', contextManager: cm });
+  const client = new HttpClient({ baseUrl: 'http://localhost:8688', });
   const core = new DefaultDbApi(new HttpClientAdapter(client));
 
   it('where() returns new instance', () => {
-    const t1 = new TableRef(core, 'posts', undefined, undefined, 'shared');
+    const t1 = new TableRef(core, 'posts');
     const t2 = t1.where('status', '==', 'published');
     expect(t1).not.toBe(t2);
   });
 
   it('chained where preserves previous filters', () => {
-    const t1 = new TableRef(core, 'posts', undefined, undefined, 'shared');
+    const t1 = new TableRef(core, 'posts');
     const t2 = t1.where('a', '==', 1).where('b', '>', 2);
     expect(t2).toBeTruthy();
     // t1 should not be affected
@@ -940,70 +839,70 @@ describe('TableRef — immutable chaining', () => {
   });
 
   it('orderBy returns new instance', () => {
-    const t = new TableRef(core, 'posts', undefined, undefined, 'shared');
+    const t = new TableRef(core, 'posts');
     const t2 = t.orderBy('createdAt', 'desc');
     expect(t).not.toBe(t2);
   });
 
   it('orderBy default direction is asc', () => {
-    const t = new TableRef(core, 'posts', undefined, undefined, 'shared');
+    const t = new TableRef(core, 'posts');
     const t2 = t.orderBy('title');
     expect(t2).toBeTruthy(); // no error
   });
 
   it('limit returns new instance', () => {
-    const t = new TableRef(core, 'posts', undefined, undefined, 'shared');
+    const t = new TableRef(core, 'posts');
     expect(t.limit(10)).not.toBe(t);
   });
 
   it('offset returns new instance', () => {
-    const t = new TableRef(core, 'posts', undefined, undefined, 'shared');
+    const t = new TableRef(core, 'posts');
     expect(t.offset(20)).not.toBe(t);
   });
 
   it('page returns new instance', () => {
-    const t = new TableRef(core, 'posts', undefined, undefined, 'shared');
+    const t = new TableRef(core, 'posts');
     expect(t.page(3)).not.toBe(t);
   });
 
   it('includeTotal returns a new instance', () => {
-    const t = new TableRef(core, 'posts', undefined, undefined, 'shared');
+    const t = new TableRef(core, 'posts');
     expect(t.includeTotal(false)).not.toBe(t);
   });
 
   it('maxResponseBytes returns a new instance', () => {
-    const t = new TableRef(core, 'posts', undefined, undefined, 'shared');
+    const t = new TableRef(core, 'posts');
     expect(t.maxResponseBytes(512)).not.toBe(t);
   });
 
   it('search returns new instance', () => {
-    const t = new TableRef(core, 'posts', undefined, undefined, 'shared');
+    const t = new TableRef(core, 'posts');
     expect(t.search('hello')).not.toBe(t);
   });
 
   it('select returns a new instance', () => {
-    const t = new TableRef<{ id: string; title: string }>(core, 'posts', undefined, undefined, 'shared');
+    const t = new TableRef<{ id: string; title: string }>(core, 'posts');
     expect(t.select('id', 'title')).not.toBe(t);
   });
 
   it('after returns new instance', () => {
-    const t = new TableRef(core, 'posts', undefined, undefined, 'shared');
+    const t = new TableRef(core, 'posts');
     expect(t.after('cursor-abc')).not.toBe(t);
   });
 
   it('before returns new instance', () => {
-    const t = new TableRef(core, 'posts', undefined, undefined, 'shared');
+    const t = new TableRef(core, 'posts');
     expect(t.before('cursor-xyz')).not.toBe(t);
   });
 
   it('or returns new instance', () => {
-    const t = new TableRef(core, 'posts', undefined, undefined, 'shared');
+    const t = new TableRef(core, 'posts');
     const t2 = t.or(q => q.where('a', '==', 1));
     expect(t).not.toBe(t2);
   });
 
   it('full chain builds without error', () => {
-    const t = new TableRef(core, 'posts', undefined, undefined, 'shared');
+    const t = new TableRef(core, 'posts');
     const query = t
       .where('status', '==', 'published')
       .where('views', '>', 100)
@@ -1014,7 +913,7 @@ describe('TableRef — immutable chaining', () => {
   });
 
   it('doc() returns DocRef', () => {
-    const t = new TableRef(core, 'posts', undefined, undefined, 'shared');
+    const t = new TableRef(core, 'posts');
     const doc = t.doc('id-123');
     expect(doc).toBeInstanceOf(DocRef);
   });
@@ -1045,12 +944,12 @@ describe('TableRef.onSnapshot', () => {
   it('uses server-side filtering by default for filtered subscriptions', () => {
     const live = createDatabaseLiveHarness();
 
-    new TableRef<Record<string, unknown>>({} as never, 'posts', live.subscriber as never, undefined, 'shared')
+    new TableRef<Record<string, unknown>>({} as never, 'posts', live.subscriber as never)
       .where('status', '==', 'published')
       .onSnapshot(() => {});
 
     expect(live.subscriber.onSnapshot).toHaveBeenCalledWith(
-      'dblive:shared:posts',
+      'dblive:posts',
       expect.any(Function),
       undefined,
       [['status', '==', 'published']],
@@ -1070,7 +969,7 @@ describe('TableRef.onSnapshot', () => {
       };
     }> = [];
 
-    new TableRef<Record<string, unknown>>({} as never, 'posts', live.subscriber as never, undefined, 'shared')
+    new TableRef<Record<string, unknown>>({} as never, 'posts', live.subscriber as never)
       .where('score', '>', 10)
       .or((query) =>
         query
@@ -1110,8 +1009,6 @@ describe('TableRef.onSnapshot', () => {
       {} as never,
       'schedules',
       equalLive.subscriber as never,
-      undefined,
-      'shared',
     )
       .where('nextRunAt', '==', null)
       .onSnapshot((snapshot) => {
@@ -1122,8 +1019,6 @@ describe('TableRef.onSnapshot', () => {
       {} as never,
       'schedules',
       notEqualLive.subscriber as never,
-      undefined,
-      'shared',
     )
       .where('nextRunAt', '!=', null)
       .onSnapshot((snapshot) => {
@@ -1155,7 +1050,7 @@ describe('TableRef.onSnapshot', () => {
       };
     }> = [];
 
-    new TableRef<Record<string, unknown>>({} as never, 'posts', live.subscriber as never, undefined, 'shared')
+    new TableRef<Record<string, unknown>>({} as never, 'posts', live.subscriber as never)
       .where('score', '>', 10)
       .onSnapshot((snapshot) => {
         snapshots.push(snapshot);
@@ -1194,17 +1089,17 @@ describe('TableRef.onSnapshot', () => {
     const live = createDatabaseLiveHarness();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-    new TableRef<Record<string, unknown>>({} as never, 'warnings', live.subscriber as never, undefined, 'shared')
+    new TableRef<Record<string, unknown>>({} as never, 'warnings', live.subscriber as never)
       .where('status', '==', 'published')
       .onSnapshot(() => {}, { serverFilter: false });
 
-    new TableRef<Record<string, unknown>>({} as never, 'warnings', live.subscriber as never, undefined, 'shared')
+    new TableRef<Record<string, unknown>>({} as never, 'warnings', live.subscriber as never)
       .where('status', '==', 'published')
       .onSnapshot(() => {}, { serverFilter: false });
 
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith(
-      '[FlareBase] shared:single:warnings onSnapshot() is using client-side filtering. ' +
+      '[FlareBase] warnings onSnapshot() is using client-side filtering. ' +
       'Remove { serverFilter: false } to use server-side filtering by default.',
     );
   });
@@ -1326,8 +1221,7 @@ describe('OrBuilder — filter construction', () => {
 // ─── L. StorageBucket — URL construction ────────────────────────────────────
 
 describe('StorageBucket — URL & method signatures', () => {
-  const cm = new ContextManager();
-  const httpClient = new HttpClient({ baseUrl: 'http://localhost:8688', contextManager: cm });
+  const httpClient = new HttpClient({ baseUrl: 'http://localhost:8688', });
 
   it('getUrl builds correct URL', () => {
     const bucket = new StorageBucket(httpClient, 'avatars');
@@ -1354,8 +1248,7 @@ describe('StorageBucket — URL & method signatures', () => {
 // ─── M. StorageClient — convenience methods ────────────────────────────────
 
 describe('StorageClient — getUrl convenience', () => {
-  const cm = new ContextManager();
-  const httpClient = new HttpClient({ baseUrl: 'http://localhost:8688', contextManager: cm });
+  const httpClient = new HttpClient({ baseUrl: 'http://localhost:8688', });
 
   it('getUrl shorthand works', () => {
     const storage = new StorageClient(httpClient);
@@ -1374,214 +1267,33 @@ describe('StorageClient — getUrl convenience', () => {
 // ─── N. DocRef — type checks ────────────────────────────────────────────────
 
 describe('DocRef — construction', () => {
-  const cm = new ContextManager();
-  const httpClient = new HttpClient({ baseUrl: 'http://localhost:8688', contextManager: cm });
+  const httpClient = new HttpClient({ baseUrl: 'http://localhost:8688', });
   const docCore = new DefaultDbApi(new HttpClientAdapter(httpClient));
 
   it('DocRef instance created via TableRef.doc()', () => {
-    const table = new TableRef(docCore, 'posts', undefined, undefined, 'shared');
+    const table = new TableRef(docCore, 'posts');
     const doc = table.doc('doc-1');
     expect(doc).toBeInstanceOf(DocRef);
   });
 
   it('DocRef.get is a function', () => {
-    const table = new TableRef(docCore, 'posts', undefined, undefined, 'shared');
+    const table = new TableRef(docCore, 'posts');
     const doc = table.doc('doc-1');
     expect(typeof doc.get).toBe('function');
   });
 
   it('DocRef.update is a function', () => {
-    const table = new TableRef(docCore, 'posts', undefined, undefined, 'shared');
+    const table = new TableRef(docCore, 'posts');
     const doc = table.doc('doc-1');
     expect(typeof doc.update).toBe('function');
   });
 
   it('DocRef.delete is a function', () => {
-    const table = new TableRef(docCore, 'posts', undefined, undefined, 'shared');
+    const table = new TableRef(docCore, 'posts');
     const doc = table.doc('doc-1');
     expect(typeof doc.delete).toBe('function');
   });
 });
-
-// ─── O. ContextManager — extended ──────────────────────────────────────────
-
-describe('ContextManager — extended', () => {
-  it('auth.id key is silently filtered out', () => {
-    const cm = new ContextManager();
-    cm.setContext({ 'auth.id': 'user-1', workspaceId: 'ws-1' });
-    const ctx = cm.getContext();
-    expect(ctx['auth.id']).toBeUndefined();
-    expect(ctx.workspaceId).toBe('ws-1');
-  });
-
-  it('getContext returns copy (not reference)', () => {
-    const cm = new ContextManager();
-    cm.setContext({ workspaceId: 'ws-1' });
-    const ctx1 = cm.getContext();
-    const ctx2 = cm.getContext();
-    expect(ctx1).not.toBe(ctx2);
-    expect(ctx1).toEqual(ctx2);
-  });
-
-  it('requireContextKey passes for existing key', () => {
-    const cm = new ContextManager();
-    cm.setContext({ workspaceId: 'ws-1' });
-    expect(() => cm.requireContextKey('workspaceId')).not.toThrow();
-  });
-
-  it('requireContextKey throws for missing key', () => {
-    const cm = new ContextManager();
-    expect(() => cm.requireContextKey('missing')).toThrow();
-  });
-
-  it('requireContextKey passes for auth.id (handled via JWT)', () => {
-    const cm = new ContextManager();
-    expect(() => cm.requireContextKey('auth.id')).not.toThrow();
-  });
-
-  it('onContextChange fires on setContext', () => {
-    const cm = new ContextManager();
-    const calls: unknown[] = [];
-    cm.onContextChange((ctx) => calls.push(ctx));
-    cm.setContext({ workspaceId: 'ws-1' });
-    expect(calls).toHaveLength(1);
-  });
-
-  it('onContextChange fires on setContext with empty object', () => {
-    const cm = new ContextManager();
-    const calls: unknown[] = [];
-    cm.setContext({ workspaceId: 'ws-1' });
-    cm.onContextChange((ctx) => calls.push(ctx));
-    cm.setContext({});
-    expect(calls).toHaveLength(1);
-  });
-
-  it('onContextChange unsubscribe works', () => {
-    const cm = new ContextManager();
-    let count = 0;
-    const unsub = cm.onContextChange(() => count++);
-    cm.setContext({ a: '1' });
-    expect(count).toBe(1);
-    unsub();
-    cm.setContext({ b: '2' });
-    expect(count).toBe(1); // no more calls
-  });
-});
-
-// ─── P. DbRef ───────────────────────────────────────────────────────────────
-
-describe('DbRef — table reference creation', () => {
-  const cm = new ContextManager();
-  const httpClient = new HttpClient({ baseUrl: 'http://localhost:8688', contextManager: cm });
-
-  it('db("shared").table("posts") returns TableRef', () => {
-    const db = new DbRef(httpClient, 'shared');
-    const table = db.table('posts');
-    expect(table).toBeInstanceOf(TableRef);
-  });
-
-  it('db("workspace", "ws-1").table("docs") returns TableRef', () => {
-    const db = new DbRef(httpClient, 'workspace', 'ws-1');
-    const table = db.table('docs');
-    expect(table).toBeInstanceOf(TableRef);
-  });
-
-  it('different table names return different instances', () => {
-    const db = new DbRef(httpClient, 'shared');
-    const t1 = db.table('posts');
-    const t2 = db.table('comments');
-    expect(t1).not.toBe(t2);
-  });
-
-  it('transact delegates single-instance DBs to dbSingleTransact', async () => {
-    const result = { results: [{ id: 'post-1' }] };
-    const core = {
-      dbSingleTransact: vi.fn().mockResolvedValue(result),
-      dbTransact: vi.fn(),
-    } as unknown as GeneratedDbApi;
-    const operations = [{ table: 'posts', op: 'delete' as const, id: 'post-1' }];
-
-    await expect(new DbRef(core, 'shared').transact(operations)).resolves.toEqual(result);
-    expect(core.dbSingleTransact).toHaveBeenCalledWith('shared', { operations });
-    expect(core.dbTransact).not.toHaveBeenCalled();
-  });
-
-  it('transact delegates dynamic DBs to dbTransact with the instance ID', async () => {
-    const result = { results: [{ id: 'doc-1' }] };
-    const core = {
-      dbSingleTransact: vi.fn(),
-      dbTransact: vi.fn().mockResolvedValue(result),
-    } as unknown as GeneratedDbApi;
-    const operations = [{ table: 'docs', op: 'delete' as const, id: 'doc-1' }];
-
-    await expect(new DbRef(core, 'workspace', 'ws-1').transact(operations)).resolves.toEqual(result);
-    expect(core.dbTransact).toHaveBeenCalledWith('workspace', 'ws-1', { operations });
-    expect(core.dbSingleTransact).not.toHaveBeenCalled();
-  });
-
-  it('transact forwards compact mode and returns the bounded acknowledgment for single-instance DBs', async () => {
-    const result = { committed: true as const, operationCount: 1 };
-    const core = {
-      dbSingleTransact: vi.fn().mockResolvedValue(result),
-      dbTransact: vi.fn(),
-    } as unknown as GeneratedDbApi;
-    const operations = [{ table: 'posts', op: 'delete' as const, id: 'post-1' }];
-
-    await expect(
-      new DbRef(core, 'shared').transact(operations, { resultMode: 'compact' }),
-    ).resolves.toEqual(result);
-    expect(core.dbSingleTransact).toHaveBeenCalledWith('shared', {
-      operations,
-      resultMode: 'compact',
-    });
-    expect(core.dbTransact).not.toHaveBeenCalled();
-  });
-
-  it('transact forwards explicit full mode through dynamic DBs without changing the result shape', async () => {
-    const result = { results: [{ deleted: true, id: 'doc-1' }] };
-    const core = {
-      dbSingleTransact: vi.fn(),
-      dbTransact: vi.fn().mockResolvedValue(result),
-    } as unknown as GeneratedDbApi;
-    const operations = [{ table: 'docs', op: 'delete' as const, id: 'doc-1' }];
-
-    await expect(
-      new DbRef(core, 'workspace', 'ws-1').transact(operations, { resultMode: 'full' }),
-    ).resolves.toEqual(result);
-    expect(core.dbTransact).toHaveBeenCalledWith('workspace', 'ws-1', {
-      operations,
-      resultMode: 'full',
-    });
-    expect(core.dbSingleTransact).not.toHaveBeenCalled();
-  });
-
-  it('transact consumers adopt the committed insert row instead of the input object', async () => {
-    const input = { title: 'Synthetic post' };
-    const committed = {
-      id: 'post-1',
-      title: input.title,
-      createdAt: '2026-07-21T00:00:00.100Z',
-      updatedAt: '2026-07-21T00:00:00.100Z',
-    };
-    const core = {
-      dbSingleTransact: vi.fn().mockResolvedValue({ results: [{ inserted: committed }] }),
-      dbTransact: vi.fn(),
-    } as unknown as GeneratedDbApi;
-
-    const transaction = await new DbRef<{
-      posts: typeof committed;
-    }>(core, 'shared').transact([
-      { table: 'posts', op: 'insert', data: input },
-    ]);
-    const canonical = transaction.results[0]?.inserted;
-
-    expect(input).toEqual({ title: 'Synthetic post' });
-    expect(canonical).toEqual(committed);
-    expect(canonical).not.toBe(input);
-  });
-});
-
-// ─── Q. networkError ────────────────────────────────────────────────────────
 
 describe('networkError', () => {
   it('creates FlareBaseError with status 0', () => {

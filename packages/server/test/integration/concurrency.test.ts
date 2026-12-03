@@ -10,7 +10,7 @@ import { describe, it, expect, afterAll } from 'vitest';
 const BASE = 'http://localhost';
 const SK = 'test-service-key-for-admin';
 // Use /api/db/shared/ endpoint (matches crud.test.ts pattern)
-const TABLE_URL = '/api/db/shared/tables/posts';
+const TABLE_URL = '/api/db/tables/posts';
 
 async function api(method: string, path: string, body?: unknown) {
   const headers: Record<string, string> = {

@@ -115,7 +115,7 @@ migrationCommand
     }
 
     console.log(`\n✅ Migration snippet (version ${nextVersion}):\n`);
-    console.log('Add this to your flarebase.config.ts → databases.shared.tables.' +
+    console.log('Add this to your flarebase.config.ts → database.tables.' +
       `${tableName ?? '<tableName>'} → migrations:\n`);
     console.log('```typescript');
     console.log(snippet);

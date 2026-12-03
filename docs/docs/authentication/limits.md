@@ -52,9 +52,9 @@ See [Password Policy](/docs/authentication/password-policy) for full configurati
 
 | Limit | Value | Notes |
 |-------|-------|-------|
-| D1 read limit | **25B rows / month** | AUTH_DB (all auth data) (Workers Paid) |
-| D1 write limit | **50M rows / month** | AUTH_DB (all auth data) (Workers Paid) |
-| D1 storage | **10 GB / database** | AUTH_DB (all auth data) (Workers Paid) |
+| D1 read limit | **25B rows / month** | Primary DB (auth and business data share the binding) (Workers Paid) |
+| D1 write limit | **50M rows / month** | Primary DB (auth and business data share the binding) (Workers Paid) |
+| D1 storage | **10 GB / database** | Primary DB (auth and business data share the binding) (Workers Paid) |
 | Anonymous account retention | **30 days** | Configurable via `auth.anonymousRetentionDays` |
 | Session cleanup interval | **Daily at 03:00 UTC** | Cron Trigger-based |
 
@@ -90,5 +90,5 @@ D1 limits apply only to Cloudflare edge deployments. Docker and Node.js modes us
 :::
 
 :::tip Scaling beyond D1
-If your platform approaches D1 limits, the auth provider can be migrated to **PostgreSQL** with a single config change (`provider: 'postgres'`) plus a connection-string env key. This removes D1 storage and throughput limits for auth and keeps the SDK surface unchanged. If you use Neon, the CLI helper can provision that env value for you.
+Authentication uses the primary D1 binding `DB`. There is no secondary authentication provider or migration fallback.
 :::

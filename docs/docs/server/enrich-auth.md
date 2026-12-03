@@ -24,9 +24,10 @@ export default defineConfig({
     handlers: {
       hooks: {
         enrich: async (auth, request) => {
-          const workspaceRole = await lookupWorkspaceRole(auth.id);
+          const membership = await lookupMembership(auth.id, request);
           return {
-            workspaceRole,
+            workspaceId: membership?.workspaceId,
+            workspaceRole: membership?.role,
             requestPath: new URL(request.url).pathname,
           };
         },
@@ -34,23 +35,14 @@ export default defineConfig({
     },
   },
 
-  databases: {
-    workspace: {
-      access: {
-        access(auth) {
-          return auth?.meta?.workspaceRole === 'member'
-            || auth?.meta?.workspaceRole === 'admin';
-        },
-      },
-      tables: {
-        docs: {
-          access: {
-            read(auth) {
-              return auth?.meta?.workspaceRole !== undefined;
-            },
-            insert(auth) {
-              return auth?.meta?.workspaceRole === 'admin';
-            },
+  database: {
+    tables: {
+      docs: {
+        schema: { workspaceId: { type: 'string' }, title: { type: 'string' } },
+        access: {
+          read(auth, row) {
+            return auth?.meta?.workspaceId === row.workspaceId
+              && (auth?.meta?.workspaceRole === 'member' || auth?.meta?.workspaceRole === 'admin');
           },
         },
       },
@@ -83,9 +75,9 @@ type AuthEnrichHook = (
 
 ## Where `auth.meta` is available
 
-- database/table `access`
+- business table `access`
 - storage bucket `access`
-- database subscription namespace `access`
+- database Live table reads
 - room `access`
 
 ## Example: Rooms
@@ -101,12 +93,10 @@ export default defineConfig({
       },
     },
   },
-  rooms: {
-    board: {
-      access: {
-        join(auth) {
-          return Boolean(auth?.meta?.workspaceId);
-        },
+  room: {
+    access: {
+      join(auth) {
+        return Boolean(auth?.meta?.workspaceId);
       },
     },
   },

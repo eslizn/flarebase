@@ -856,7 +856,7 @@ import { RoomClient, type RoomOptions } from '../../src/room.js';
 import { matchesFilter } from '../../src/match-filter.js';
 import { ClientAnalytics } from '../../src/analytics.js';
 import { refreshAccessToken } from '../../src/auth-refresh.js';
-import { ApiPaths, HttpClient, ContextManager, FlareBaseError } from '@flarebase/core';
+import { ApiPaths, HttpClient, FlareBaseError } from '@flarebase/core';
 
 type RefreshLeaderElectionHarness = TokenManager & {
   refreshWithLeaderElection: (
@@ -1158,8 +1158,7 @@ describe('TokenManager — multiple listeners', () => {
 describe('AuthClient — method signatures', () => {
   it('signUp is a function', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const auth = new AuthClient(http, tm);
     expect(typeof auth.signUp).toBe('function');
     tm.destroy();
@@ -1167,8 +1166,7 @@ describe('AuthClient — method signatures', () => {
 
   it('signIn is a function', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const auth = new AuthClient(http, tm);
     expect(typeof auth.signIn).toBe('function');
     tm.destroy();
@@ -1176,8 +1174,7 @@ describe('AuthClient — method signatures', () => {
 
   it('signOut is a function', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const auth = new AuthClient(http, tm);
     expect(typeof auth.signOut).toBe('function');
     tm.destroy();
@@ -1185,8 +1182,7 @@ describe('AuthClient — method signatures', () => {
 
   it('signInAnonymously is a function', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const auth = new AuthClient(http, tm);
     expect(typeof auth.signInAnonymously).toBe('function');
     tm.destroy();
@@ -1194,8 +1190,7 @@ describe('AuthClient — method signatures', () => {
 
   it('listSessions is a function', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const auth = new AuthClient(http, tm);
     expect(typeof auth.listSessions).toBe('function');
     tm.destroy();
@@ -1203,8 +1198,7 @@ describe('AuthClient — method signatures', () => {
 
   it('revokeSession is a function', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const auth = new AuthClient(http, tm);
     expect(typeof auth.revokeSession).toBe('function');
     tm.destroy();
@@ -1212,8 +1206,7 @@ describe('AuthClient — method signatures', () => {
 
   it('regenerateRecoveryCodes is a function', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const auth = new AuthClient(http, tm);
     expect(typeof auth.mfa.regenerateRecoveryCodes).toBe('function');
     tm.destroy();
@@ -1231,8 +1224,7 @@ describe('AuthClient — method signatures', () => {
 
   it('updateProfile is a function', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const auth = new AuthClient(http, tm);
     expect(typeof auth.updateProfile).toBe('function');
     tm.destroy();
@@ -1240,8 +1232,7 @@ describe('AuthClient — method signatures', () => {
 
   it('verifyEmail is a function', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const auth = new AuthClient(http, tm);
     expect(typeof auth.verifyEmail).toBe('function');
     tm.destroy();
@@ -1249,8 +1240,7 @@ describe('AuthClient — method signatures', () => {
 
   it('changePassword is a function', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const auth = new AuthClient(http, tm);
     expect(typeof auth.changePassword).toBe('function');
     tm.destroy();
@@ -1258,8 +1248,7 @@ describe('AuthClient — method signatures', () => {
 
   it('onAuthStateChange is a function', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const auth = new AuthClient(http, tm);
     expect(typeof auth.onAuthStateChange).toBe('function');
     tm.destroy();
@@ -1267,8 +1256,7 @@ describe('AuthClient — method signatures', () => {
 
   it('currentUser is null initially', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const auth = new AuthClient(http, tm);
     expect(auth.currentUser).toBeNull();
     tm.destroy();
@@ -1276,8 +1264,7 @@ describe('AuthClient — method signatures', () => {
 
   it('signInWithOAuth is a function', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const auth = new AuthClient(http, tm);
     expect(typeof auth.signInWithOAuth).toBe('function');
     tm.destroy();
@@ -1285,8 +1272,7 @@ describe('AuthClient — method signatures', () => {
 
   it('linkWithEmail is a function', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const auth = new AuthClient(http, tm);
     expect(typeof auth.linkWithEmail).toBe('function');
     tm.destroy();
@@ -1294,8 +1280,7 @@ describe('AuthClient — method signatures', () => {
 
   it('requestPasswordReset is a function', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const auth = new AuthClient(http, tm);
     expect(typeof auth.requestPasswordReset).toBe('function');
     tm.destroy();
@@ -1303,8 +1288,7 @@ describe('AuthClient — method signatures', () => {
 
   it('resetPassword is a function', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const auth = new AuthClient(http, tm);
     expect(typeof auth.resetPassword).toBe('function');
     tm.destroy();
@@ -1351,8 +1335,7 @@ describe('AuthClient — OAuth flow helpers', () => {
     });
 
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const auth = new AuthClient(http, tm, {} as any, {} as any);
 
     const result = await auth.signInWithOAuth('google');
@@ -1374,8 +1357,7 @@ describe('AuthClient — OAuth flow helpers', () => {
   it('signInWithOAuth supports redirectUrl and captchaToken together', async () => {
     installBrowserMocks();
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const auth = new AuthClient(http, tm, {} as any, {} as any);
 
     const result = await auth.signInWithOAuth('google', {
@@ -1410,8 +1392,7 @@ describe('AuthClient — OAuth flow helpers', () => {
     });
     vi.stubGlobal('crypto', undefined);
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const auth = new AuthClient(http, tm, {} as any, {} as any);
 
     await expect(auth.signInWithOAuth('google')).rejects.toThrow(
@@ -1440,8 +1421,7 @@ describe('AuthClient — OAuth flow helpers', () => {
       refreshToken: makeValidJwt('memory-user'),
     });
     expect(tm.getCurrentUser()?.id).toBe('memory-user');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const auth = new AuthClient(http, tm, {} as any, {} as any);
 
     await expect(auth.signInWithOAuth('google')).rejects.toThrow(
@@ -1469,8 +1449,7 @@ describe('AuthClient — OAuth flow helpers', () => {
     });
 
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const auth = new AuthClient(http, tm, {} as any, {} as any);
 
     const result = await auth.signInWithOAuth('github', {
@@ -1510,8 +1489,7 @@ describe('AuthClient — OAuth flow helpers', () => {
       accessToken: makeValidJwt('link-user'),
       refreshToken: makeValidJwt('link-user'),
     });
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const auth = new AuthClient(http, tm, { oauthLinkStart } as any, {} as any);
 
     await expect(auth.linkWithOAuth('google', {
@@ -1561,8 +1539,7 @@ describe('AuthClient — OAuth flow helpers', () => {
       }),
     };
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const auth = new AuthClient(http, tm, {} as any, corePublic as any);
 
     const start = await auth.signInWithOAuth('google', { navigate: false });
@@ -1606,8 +1583,7 @@ describe('AuthClient — OAuth flow helpers', () => {
       throw new Error('unexpected refresh token');
     });
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const auth = new AuthClient(http, tm, {} as any, { authRefresh } as any);
 
     const startA = await auth.signInWithOAuth('google', { navigate: false });
@@ -1752,7 +1728,7 @@ describe('AuthClient — OAuth flow helpers', () => {
     const authRefresh = vi.fn();
     const tm = new TokenManager('http://localhost:8688');
     const auth = new AuthClient(
-      new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: new ContextManager() }),
+      new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, }),
       tm,
       {} as any,
       { authRefresh } as any,
@@ -1795,7 +1771,7 @@ describe('AuthClient — OAuth flow helpers', () => {
     const authRefresh = vi.fn();
     const tm = new TokenManager('http://localhost:8688');
     const auth = new AuthClient(
-      new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: new ContextManager() }),
+      new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, }),
       tm,
       {} as any,
       { authRefresh } as any,
@@ -1829,7 +1805,7 @@ describe('AuthClient — OAuth flow helpers', () => {
     vi.stubGlobal('localStorage', createEnumerableStorageMock(store));
     const tm = new TokenManager('http://localhost:8688');
     const auth = new AuthClient(
-      new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: new ContextManager() }),
+      new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, }),
       tm,
       {} as any,
       {} as any,
@@ -1868,7 +1844,7 @@ describe('AuthClient — OAuth flow helpers', () => {
     const authRefresh = vi.fn();
     const tm = new TokenManager('http://localhost:8688');
     const auth = new AuthClient(
-      new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: new ContextManager() }),
+      new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, }),
       tm,
       {} as any,
       { authRefresh } as any,
@@ -1930,7 +1906,7 @@ describe('AuthClient — OAuth flow helpers', () => {
     });
     const tm = new TokenManager('http://localhost:8688');
     const auth = new AuthClient(
-      new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: new ContextManager() }),
+      new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, }),
       tm,
       {} as any,
       { authRefresh } as any,
@@ -1979,7 +1955,6 @@ describe('AuthClient — OAuth flow helpers', () => {
     const http = new HttpClient({
       baseUrl: 'http://localhost:8688',
       tokenManager: tm,
-      contextManager: new ContextManager(),
     });
     const result = {
       user: { id: 'ticket-retry-user' },
@@ -2032,7 +2007,6 @@ describe('AuthClient — OAuth flow helpers', () => {
     const http = new HttpClient({
       baseUrl: 'http://localhost:8688',
       tokenManager: tm,
-      contextManager: new ContextManager(),
     });
     const result = {
       user: { id: 'cached-completion-user' },
@@ -2077,7 +2051,6 @@ describe('AuthClient — OAuth flow helpers', () => {
     const http = new HttpClient({
       baseUrl: 'http://localhost:8688',
       tokenManager: tm,
-      contextManager: new ContextManager(),
     });
     const ticketA = 'c3'.repeat(32);
     const ticketB = 'd4'.repeat(32);
@@ -2126,7 +2099,6 @@ describe('AuthClient — OAuth flow helpers', () => {
     const reloadedHttp = new HttpClient({
       baseUrl: 'http://localhost:8688',
       tokenManager: reloaded,
-      contextManager: new ContextManager(),
     });
     const lateExchange = vi.spyOn(reloadedHttp, 'postPublic');
     const reloadedAuth = new AuthClient(reloadedHttp, reloaded, {} as any, {} as any);
@@ -2153,7 +2125,7 @@ describe('AuthClient — OAuth flow helpers', () => {
     const tm = new TokenManager('http://localhost:8688');
     const oauthLinkStart = vi.fn().mockResolvedValue({ redirectUrl: 'https://provider.example/authorize' });
     const auth = new AuthClient(
-      new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: new ContextManager() }),
+      new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, }),
       tm,
       { oauthLinkStart } as any,
       {} as any,
@@ -2192,8 +2164,7 @@ describe('AuthClient — OAuth flow helpers', () => {
       accessToken: makeValidJwt('existing-session'),
       refreshToken: existingRefresh,
     });
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const auth = new AuthClient(http, tm, { authSignout } as any, { authRefresh } as any);
     const start = await auth.signInWithOAuth('google', { navigate: false });
     const nonce = new URL(start.url).searchParams.get('oauth_recovery_nonce')!;
@@ -2241,8 +2212,7 @@ describe('AuthClient — OAuth flow helpers', () => {
       accessToken: makeValidJwt('shared-session'),
       refreshToken: makeValidJwt('shared-session'),
     });
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: follower, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: follower, });
     const auth = new AuthClient(http, follower, {} as any, { authRefresh } as any);
     const start = await auth.signInWithOAuth('google', { navigate: false });
     const nonce = new URL(start.url).searchParams.get('oauth_recovery_nonce')!;
@@ -2270,8 +2240,7 @@ describe('AuthClient — OAuth flow helpers', () => {
       authSigninPhone: vi.fn().mockResolvedValue({}),
     };
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const auth = new AuthClient(http, tm, {} as any, corePublic as any);
 
     await auth.signInWithPhone({
@@ -2327,7 +2296,6 @@ describe('AuthClient — OAuth flow helpers', () => {
     const http = new HttpClient({
       baseUrl: origin,
       tokenManager: tm,
-      contextManager: new ContextManager(),
     });
     const auth = new AuthClient(http, tm, {} as never, corePublic as never);
 
@@ -2359,7 +2327,6 @@ describe('AuthClient — OAuth flow helpers', () => {
     const http = new HttpClient({
       baseUrl: 'http://localhost:8688',
       tokenManager: tm,
-      contextManager: new ContextManager(),
     });
     const auth = new AuthClient(http, tm, {} as never, corePublic as never);
 
@@ -2377,7 +2344,6 @@ describe('AuthClient — OAuth flow helpers', () => {
     const http = new HttpClient({
       baseUrl: 'http://localhost:8688',
       tokenManager: tm,
-      contextManager: new ContextManager(),
     });
     const upgraded = {
       user: { id: 'web-phone-upgraded', isAnonymous: false },
@@ -2415,7 +2381,6 @@ describe('AuthClient — OAuth flow helpers', () => {
     const http = new HttpClient({
       baseUrl: 'http://localhost:8688',
       tokenManager: tm,
-      contextManager: new ContextManager(),
     });
     const recovered = {
       user: { id: 'web-email-recovered', email: 'recovered@example.com', isAnonymous: false },
@@ -2457,7 +2422,6 @@ describe('AuthClient — OAuth flow helpers', () => {
     const http = new HttpClient({
       baseUrl: 'http://localhost:8688',
       tokenManager: tm,
-      contextManager: new ContextManager(),
       refreshTokenTransport: 'httpOnlyCookie',
     });
     const recovered = {
@@ -2492,7 +2456,6 @@ describe('AuthClient — OAuth flow helpers', () => {
     const http = new HttpClient({
       baseUrl: 'http://localhost:8688',
       tokenManager: tm,
-      contextManager: new ContextManager(),
     });
     const recovered = {
       user: { id: 'web-phone-recovered', isAnonymous: false },
@@ -2525,7 +2488,6 @@ describe('AuthClient — OAuth flow helpers', () => {
     const http = new HttpClient({
       baseUrl: 'http://localhost:8688',
       tokenManager: tm,
-      contextManager: new ContextManager(),
       refreshTokenTransport: 'httpOnlyCookie',
     });
     const cookieResult = {
@@ -2581,8 +2543,7 @@ describe('AuthClient — OAuth flow helpers', () => {
     vi.stubGlobal('document', { title: 'OAuth Callback Test' });
 
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const corePublic = {
       authRefresh: vi.fn().mockResolvedValue({
         user: { id: 'oauth-user', displayName: 'OAuth User' },
@@ -2667,8 +2628,7 @@ describe('AuthClient — OAuth flow helpers', () => {
       }),
     };
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const auth = new AuthClient(http, tm, {} as any, corePublic as any);
 
     await expect(auth.handleOAuthCallback()).resolves.toBeNull();
@@ -2734,8 +2694,7 @@ describe('AuthClient — OAuth flow helpers', () => {
     });
     const corePublic = { authRefresh: vi.fn() };
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const auth = new AuthClient(http, tm, {} as any, corePublic as any);
 
     const firstStart = await auth.signInWithOAuth('google', { navigate: false });
@@ -2770,8 +2729,7 @@ describe('AuthClient — OAuth flow helpers', () => {
 describe('AuthClient — profile state sync', () => {
   it('updateProfile applies accessToken-only responses and keeps UTF-8 display names', async () => {
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const initialToken = makeValidJwt('u-profile', { email: 'profile@test.com' });
     tm.setTokens({ accessToken: initialToken, refreshToken: initialToken });
 
@@ -2807,8 +2765,7 @@ describe('AuthClient — profile state sync', () => {
 
   it('updateProfile applies user-only responses for non-token fields', async () => {
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const initialToken = makeValidJwt('u-avatar', { email: 'avatar@test.com', displayName: 'Avatar User' });
     tm.setTokens({ accessToken: initialToken, refreshToken: initialToken });
 
@@ -2840,7 +2797,7 @@ function createConnectedRoom(roomId = 'room-1') {
     accessToken: makeValidJwt(`room-${roomId}`),
     refreshToken: makeValidJwt(`room-${roomId}`),
   });
-  const room = new RoomClient('http://localhost:8688', 'default', roomId, tm);
+  const room = new RoomClient('http://localhost:8688', roomId, tm);
   const send = vi.fn();
   const close = vi.fn();
 
@@ -2854,35 +2811,35 @@ function createConnectedRoom(roomId = 'room-1') {
 describe('RoomClient — construction', () => {
   it('creation with roomId', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'test-room', tm);
+    const room = new RoomClient('http://localhost:8688', 'test-room', tm);
     expect(room.roomId).toBe('test-room');
     tm.destroy();
   });
 
   it('initial shared state is empty object (v2: getSharedState)', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'room-1', tm);
+    const room = new RoomClient('http://localhost:8688', 'room-1', tm);
     expect(room.getSharedState()).toEqual({});
     tm.destroy();
   });
 
   it('initial player state is empty object (v2: getPlayerState)', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'room-1', tm);
+    const room = new RoomClient('http://localhost:8688', 'room-1', tm);
     expect(room.getPlayerState()).toEqual({});
     tm.destroy();
   });
 
-  it('namespace is stored (v2: namespace + roomId identification)', () => {
+  it('does not expose a namespace', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'game', 'room-1', tm);
-    expect(room.namespace).toBe('game');
+    const room = new RoomClient('http://localhost:8688', 'room-1', tm);
     tm.destroy();
+    expect(room).not.toHaveProperty('namespace');
   });
 
   it('getSharedState returns a snapshot (not a reference)', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'room-1', tm);
+    const room = new RoomClient('http://localhost:8688', 'room-1', tm);
     const s1 = room.getSharedState();
     const s2 = room.getSharedState();
     expect(s1).toEqual(s2);
@@ -2892,7 +2849,7 @@ describe('RoomClient — construction', () => {
 
   it('getPlayerState returns a snapshot (not a reference)', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'room-1', tm);
+    const room = new RoomClient('http://localhost:8688', 'room-1', tm);
     const p1 = room.getPlayerState();
     const p2 = room.getPlayerState();
     expect(p1).toEqual(p2);
@@ -2902,7 +2859,7 @@ describe('RoomClient — construction', () => {
 
   it('reconnects a pending join after auth arrives later', async () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'room-1', tm);
+    const room = new RoomClient('http://localhost:8688', 'room-1', tm);
     const establishConnection = vi.fn().mockResolvedValue(undefined);
 
     (room as any).joinRequested = true;
@@ -2925,7 +2882,7 @@ describe('RoomClient — construction', () => {
       accessToken: makeValidJwt('room-flight'),
       refreshToken: makeValidJwt('room-flight'),
     });
-    const room = new RoomClient('http://localhost:8688', 'default', 'room-1', tm);
+    const room = new RoomClient('http://localhost:8688', 'room-1', tm);
     let resolveConnection: (() => void) | undefined;
     const establishConnection = vi.fn().mockImplementation(
       () =>
@@ -2972,7 +2929,7 @@ describe('RoomClient — construction', () => {
       accessToken: makeValidJwt('room-backoff'),
       refreshToken: makeValidJwt('room-backoff'),
     });
-    const room = new RoomClient('http://localhost:8688', 'default', 'room-backoff', tm);
+    const room = new RoomClient('http://localhost:8688', 'room-backoff', tm);
     (room as any).reconnectAttempts = 3;
     (room as any).reconnectInfo = { attempt: 3 };
 
@@ -3012,7 +2969,7 @@ describe('RoomClient — construction', () => {
 
   it('does not start a second room connection while a socket is already connecting', async () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'room-1', tm);
+    const room = new RoomClient('http://localhost:8688', 'room-1', tm);
     const establishConnection = vi.fn().mockResolvedValue(undefined);
 
     (room as any).joinRequested = true;
@@ -3032,7 +2989,7 @@ describe('RoomClient — construction', () => {
 
   it('refreshes the access token before room auth when only a refresh token is cached', async () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'room-1', tm);
+    const room = new RoomClient('http://localhost:8688', 'room-1', tm);
     const nextAccessToken = makeValidJwt('room-refresh-user');
     const nextRefreshToken = makeValidJwt('room-refresh-user', { exp: Math.floor(Date.now() / 1000) + 7200 });
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
@@ -3079,7 +3036,7 @@ describe('RoomClient — construction', () => {
 
   it('supports anonymous room auth payloads when no access token exists', async () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'room-share', tm, {
+    const room = new RoomClient('http://localhost:8688', 'room-share', tm, {
       authPayload: {
         type: 'anonymous',
         subject: 'share:session-1',
@@ -3132,7 +3089,7 @@ describe('RoomClient — construction', () => {
 
   it('keeps idle state when anonymous room auth payload is configured without a signed-in user', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'room-share', tm, {
+    const room = new RoomClient('http://localhost:8688', 'room-share', tm, {
       authPayload: {
         type: 'anonymous',
         subject: 'share:session-2',
@@ -3144,7 +3101,7 @@ describe('RoomClient — construction', () => {
 
   it('handles auth success that arrives in the same tick as the auth send', async () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'room-1', tm);
+    const room = new RoomClient('http://localhost:8688', 'room-1', tm);
     const originalOnMessage = vi.fn();
     const ws = {
       onmessage: originalOnMessage as ((event: MessageEvent) => void) | null,
@@ -3175,7 +3132,7 @@ describe('RoomClient — construction', () => {
 
   it('onSharedState emits fresh snapshots after shared deltas', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'room-1', tm);
+    const room = new RoomClient('http://localhost:8688', 'room-1', tm);
     const handler = vi.fn();
 
     room.onSharedState(handler);
@@ -3208,7 +3165,7 @@ describe('RoomClient — construction', () => {
 
   it('onPlayerState emits fresh snapshots after player deltas', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'room-1', tm);
+    const room = new RoomClient('http://localhost:8688', 'room-1', tm);
     const handler = vi.fn();
 
     room.onPlayerState(handler);
@@ -3243,14 +3200,14 @@ describe('RoomClient — construction', () => {
 describe('RoomClient — method signatures', () => {
   it('join is a function', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'r1', tm);
+    const room = new RoomClient('http://localhost:8688', 'r1', tm);
     expect(typeof room.join).toBe('function');
     tm.destroy();
   });
 
   it('leave is a function', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'r1', tm);
+    const room = new RoomClient('http://localhost:8688', 'r1', tm);
     expect(typeof room.leave).toBe('function');
     tm.destroy();
   });
@@ -3258,7 +3215,7 @@ describe('RoomClient — method signatures', () => {
   it('leave closes the socket with the explicit room leave code', () => {
     vi.useFakeTimers();
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'r1', tm);
+    const room = new RoomClient('http://localhost:8688', 'r1', tm);
     const send = vi.fn();
     const close = vi.fn();
 
@@ -3274,7 +3231,7 @@ describe('RoomClient — method signatures', () => {
 
   it('leave does not send after the socket has started closing', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'r1', tm);
+    const room = new RoomClient('http://localhost:8688', 'r1', tm);
     const send = vi.fn();
     const close = vi.fn();
 
@@ -3310,7 +3267,7 @@ describe('RoomClient — method signatures', () => {
     },
   ])('$name rejects immediately when the socket is closing', async ({ invoke, pendingMap }) => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'r1', tm, {
+    const room = new RoomClient('http://localhost:8688', 'r1', tm, {
       sendTimeout: 60_000,
     });
     const send = vi.fn();
@@ -3348,7 +3305,7 @@ describe('RoomClient — method signatures', () => {
     },
   ])('$name clears its pending request when the socket closes during send', async ({ invoke, pendingMap }) => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'r1', tm, {
+    const room = new RoomClient('http://localhost:8688', 'r1', tm, {
       sendTimeout: 60_000,
     });
     const send = vi.fn();
@@ -3374,70 +3331,70 @@ describe('RoomClient — method signatures', () => {
 
   it('send is a function (v2: replaces setState/patchState/sendAction)', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'r1', tm);
+    const room = new RoomClient('http://localhost:8688', 'r1', tm);
     expect(typeof room.send).toBe('function');
     tm.destroy();
   });
 
   it('getSharedState is a function (v2: read-only state accessor)', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'r1', tm);
+    const room = new RoomClient('http://localhost:8688', 'r1', tm);
     expect(typeof room.getSharedState).toBe('function');
     tm.destroy();
   });
 
   it('getPlayerState is a function (v2: per-player state accessor)', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'r1', tm);
+    const room = new RoomClient('http://localhost:8688', 'r1', tm);
     expect(typeof room.getPlayerState).toBe('function');
     tm.destroy();
   });
 
   it('onSharedState is a function (v2: replaces onSync)', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'r1', tm);
+    const room = new RoomClient('http://localhost:8688', 'r1', tm);
     expect(typeof room.onSharedState).toBe('function');
     tm.destroy();
   });
 
   it('onPlayerState is a function (v2: replaces onDelta)', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'r1', tm);
+    const room = new RoomClient('http://localhost:8688', 'r1', tm);
     expect(typeof room.onPlayerState).toBe('function');
     tm.destroy();
   });
 
   it('onMessage is a function (v2: replaces onEvent, type-specific)', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'r1', tm);
+    const room = new RoomClient('http://localhost:8688', 'r1', tm);
     expect(typeof room.onMessage).toBe('function');
     tm.destroy();
   });
 
   it('onAnyMessage is a function (v2: all messages regardless of type)', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'r1', tm);
+    const room = new RoomClient('http://localhost:8688', 'r1', tm);
     expect(typeof room.onAnyMessage).toBe('function');
     tm.destroy();
   });
 
   it('onError is a function', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'r1', tm);
+    const room = new RoomClient('http://localhost:8688', 'r1', tm);
     expect(typeof room.onError).toBe('function');
     tm.destroy();
   });
 
   it('onKicked is a function (v2: replaces onWarning)', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'r1', tm);
+    const room = new RoomClient('http://localhost:8688', 'r1', tm);
     expect(typeof room.onKicked).toBe('function');
     tm.destroy();
   });
 
   it('getMetadata is a function (v2: HTTP metadata without joining)', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'r1', tm);
+    const room = new RoomClient('http://localhost:8688', 'r1', tm);
     expect(typeof room.getMetadata).toBe('function');
     expect(typeof room.getSummary).toBe('function');
     expect(typeof room.checkConnection).toBe('function');
@@ -3448,11 +3405,10 @@ describe('RoomClient — method signatures', () => {
 describe('RoomClient — rooms adapter APIs', () => {
   it('state/meta wrappers delegate to the underlying room methods', async () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'adapter-room', tm);
+    const room = new RoomClient('http://localhost:8688', 'adapter-room', tm);
     const sendSpy = vi.spyOn(room, 'send').mockResolvedValue({ ok: true });
     const metadataSpy = vi.spyOn(room, 'getMetadata').mockResolvedValue({ stage: 'lobby' });
     const summarySpy = vi.spyOn(room, 'getSummary').mockResolvedValue({
-      namespace: 'default',
       roomId: 'adapter-room',
       metadata: { stage: 'lobby' },
       occupancy: { activeMembers: 2, activeConnections: 3 },
@@ -3467,7 +3423,6 @@ describe('RoomClient — rooms adapter APIs', () => {
     await expect(room.state.send('SET_READY', { ready: true })).resolves.toEqual({ ok: true });
     await expect(room.meta.get()).resolves.toEqual({ stage: 'lobby' });
     await expect(room.meta.summary()).resolves.toEqual({
-      namespace: 'default',
       roomId: 'adapter-room',
       metadata: { stage: 'lobby' },
       occupancy: { activeMembers: 2, activeConnections: 3 },
@@ -3482,11 +3437,10 @@ describe('RoomClient — rooms adapter APIs', () => {
 
   it('room summary and connect-check helpers call the expected public endpoints', async () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'adapter-room', tm);
+    const room = new RoomClient('http://localhost:8688', 'adapter-room', tm);
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(
         new Response(JSON.stringify({
-          namespace: 'default',
           roomId: 'adapter-room',
           metadata: { stage: 'lobby' },
           occupancy: { activeMembers: 2, activeConnections: 3 },
@@ -3502,7 +3456,6 @@ describe('RoomClient — rooms adapter APIs', () => {
           type: 'room_connect_ready',
           category: 'ready',
           message: 'Room WebSocket preflight passed',
-          namespace: 'default',
           roomId: 'adapter-room',
           runtime: 'rooms',
         }), {
@@ -3512,7 +3465,6 @@ describe('RoomClient — rooms adapter APIs', () => {
       );
 
     await expect(room.getSummary()).resolves.toEqual({
-      namespace: 'default',
       roomId: 'adapter-room',
       metadata: { stage: 'lobby' },
       occupancy: { activeMembers: 2, activeConnections: 3 },
@@ -3523,25 +3475,24 @@ describe('RoomClient — rooms adapter APIs', () => {
       type: 'room_connect_ready',
       category: 'ready',
       message: 'Room WebSocket preflight passed',
-      namespace: 'default',
       roomId: 'adapter-room',
       runtime: 'rooms',
     });
 
     expect(fetchSpy).toHaveBeenNthCalledWith(
       1,
-      'http://localhost:8688/api/room/summary?namespace=default&id=adapter-room',
+      'http://localhost:8688/api/room/summary?id=adapter-room',
     );
     expect(fetchSpy).toHaveBeenNthCalledWith(
       2,
-      'http://localhost:8688/api/room/connect-check?namespace=default&id=adapter-room',
+      'http://localhost:8688/api/room/connect-check?id=adapter-room',
     );
     tm.destroy();
   });
 
   it('room summary network failures explain which server was unreachable', async () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'adapter-room', tm);
+    const room = new RoomClient('http://localhost:8688', 'adapter-room', tm);
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('connect ECONNREFUSED 127.0.0.1:8688'));
 
     await expect(room.getSummary()).rejects.toMatchObject({
@@ -3556,10 +3507,8 @@ describe('RoomClient — rooms adapter APIs', () => {
     const client = createClient('http://localhost:8688');
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({
-        namespace: 'default',
         items: [
           {
-            namespace: 'default',
             roomId: 'room-1',
             metadata: { stage: 'lobby' },
             occupancy: { activeMembers: 2, activeConnections: 3 },
@@ -3574,11 +3523,9 @@ describe('RoomClient — rooms adapter APIs', () => {
       }),
     );
 
-    await expect(client.getRoomSummaries('default', ['room-1', 'room-2'])).resolves.toEqual({
-      namespace: 'default',
+    await expect(client.getRoomSummaries(['room-1', 'room-2'])).resolves.toEqual({
       items: [
         {
-          namespace: 'default',
           roomId: 'room-1',
           metadata: { stage: 'lobby' },
           occupancy: { activeMembers: 2, activeConnections: 3 },
@@ -3594,7 +3541,7 @@ describe('RoomClient — rooms adapter APIs', () => {
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ namespace: 'default', ids: ['room-1', 'room-2'] }),
+        body: JSON.stringify({ ids: ['room-1', 'room-2'] }),
       },
     );
     client.destroy();
@@ -3602,7 +3549,7 @@ describe('RoomClient — rooms adapter APIs', () => {
 
   it('connect-check reports incompatible payloads clearly', async () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'adapter-room', tm);
+    const room = new RoomClient('http://localhost:8688', 'adapter-room', tm);
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ ok: true }), {
         status: 200,
@@ -4034,7 +3981,7 @@ describe('RoomClient — rooms adapter APIs', () => {
       accessToken: makeValidJwt('room-collab-recovery'),
       refreshToken: makeValidJwt('room-collab-recovery'),
     });
-    const room = new RoomClient('http://localhost:8688', 'default', 'collab-recovery', tm, {
+    const room = new RoomClient('http://localhost:8688', 'collab-recovery', tm, {
       disconnectResetTimeoutMs: 25,
     });
     (room as any).ws = { send: vi.fn(), close: vi.fn(), readyState: 1 } as WebSocket;
@@ -4365,7 +4312,7 @@ describe('refreshAccessToken', () => {
 describe('RoomClient — options defaults', () => {
   it('custom options accepted', () => {
     const tm = new TokenManager('http://localhost:8688');
-    const room = new RoomClient('http://localhost:8688', 'default', 'r-opts', tm, {
+    const room = new RoomClient('http://localhost:8688', 'r-opts', tm, {
       autoReconnect: false,
       maxReconnectAttempts: 5,
       reconnectBaseDelay: 2000,
@@ -4488,26 +4435,25 @@ describe('ClientFlareBase (createClient) — construction', () => {
     client.destroy();
   });
 
-  it('db() returns DbRef', async () => {
+  it('does not expose a database wrapper', async () => {
     const { createClient } = await import('../../src/client.js');
     const client = createClient('http://localhost:8688');
-    const db = client.db('shared');
-    expect(db).toBeTruthy();
+    expect(client).not.toHaveProperty('db');
     client.destroy();
   });
 
-  it('db().table() wires matchesFilter for database-live query subscriptions', async () => {
+  it('table() wires matchesFilter for database-live query subscriptions', async () => {
     const { createClient } = await import('../../src/client.js');
     const client = createClient('http://localhost:8688');
-    const table = client.db('shared').table('posts') as { filterMatchFn?: unknown };
+    const table = client.table('posts') as { filterMatchFn?: unknown };
     expect(typeof table.filterMatchFn).toBe('function');
     client.destroy();
   });
 
-  it('db().table() uses DatabaseLiveClient for database-live subscriptions', async () => {
+  it('table() uses DatabaseLiveClient for database-live subscriptions', async () => {
     const { createClient } = await import('../../src/client.js');
     const client = createClient('http://localhost:8688');
-    const table = client.db('shared').table('posts') as { databaseLiveClient?: unknown };
+    const table = client.table('posts') as { databaseLiveClient?: unknown };
     expect(table.databaseLiveClient).toBeTruthy();
     expect((table.databaseLiveClient as { constructor?: { name?: string } }).constructor?.name).toBe('DatabaseLiveClient');
     client.destroy();
@@ -4516,10 +4462,9 @@ describe('ClientFlareBase (createClient) — construction', () => {
   it('DatabaseLiveClient builds /api/db/subscribe WebSocket URLs', async () => {
     const { DatabaseLiveClient } = await import('../../src/database-live.js');
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const live = new DatabaseLiveClient('http://localhost:8688', tm, undefined, cm) as { buildWsUrl: (channel: string) => string; disconnect: () => void };
-    expect(live.buildWsUrl('dblive:shared:posts')).toBe(
-      'ws://localhost:8688/api/db/subscribe?channel=dblive%3Ashared%3Aposts',
+    const live = new DatabaseLiveClient('http://localhost:8688', tm) as { buildWsUrl: (channel: string) => string; disconnect: () => void };
+    expect(live.buildWsUrl('dblive:posts')).toBe(
+      'ws://localhost:8688/api/db/subscribe?channel=dblive%3Aposts',
     );
     live.disconnect();
     tm.destroy();
@@ -4529,7 +4474,7 @@ describe('ClientFlareBase (createClient) — construction', () => {
     installBrowserMocks();
     const { DatabaseLiveClient } = await import('../../src/database-live.js');
     const { FlareBaseError } = await import('@flarebase/core');
-    const channel = 'dblive:shared:posts';
+    const channel = 'dblive:posts';
 
     const tmNoSession = new TokenManager('http://localhost:8688');
     const liveNoSession = new DatabaseLiveClient('http://localhost:8688', tmNoSession) as {
@@ -4570,12 +4515,11 @@ describe('ClientFlareBase (createClient) — construction', () => {
     tmWithSession.destroy();
   });
 
-  it('room() returns RoomClient (v2: namespace + roomId)', async () => {
+  it('room() returns RoomClient for the supplied ID', async () => {
     const { createClient } = await import('../../src/client.js');
     const client = createClient('http://localhost:8688');
-    const room = client.room('default', 'test-room');
+    const room = client.room('test-room');
     expect(room).toBeInstanceOf(RoomClient);
-    expect(room.namespace).toBe('default');
     expect(room.roomId).toBe('test-room');
     client.destroy();
   });
@@ -4817,8 +4761,7 @@ describe('ClientFlareBase (createClient) — construction', () => {
 describe('ClientAnalytics — method signatures', () => {
   function makeAnalytics() {
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
-    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, contextManager: cm });
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm, });
     const analytics = new ClientAnalytics(http, 'http://localhost:8688');
     return { analytics, tm };
   }
@@ -4894,11 +4837,9 @@ describe('ClientAnalytics — method signatures', () => {
 describe('ClientAnalytics — lifecycle behavior', () => {
   function makeAnalyticsHarness() {
     const tm = new TokenManager('http://localhost:8688');
-    const cm = new ContextManager();
     const http = new HttpClient({
       baseUrl: 'http://localhost:8688',
       tokenManager: tm,
-      contextManager: cm,
     });
     const analytics = new ClientAnalytics(http, 'http://localhost:8688');
     return { analytics, http, tm };

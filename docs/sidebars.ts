@@ -339,15 +339,6 @@ const sidebars = {
             },
             {
               type: 'category',
-              label: 'D1',
-              link: {type: 'doc', id: 'server/native-d1-overview'},
-              items: [
-                'server/native-d1-admin-sdk',
-                'server/native-d1-limits-pricing',
-              ],
-            },
-            {
-              type: 'category',
               label: 'Vectorize',
               link: {type: 'doc', id: 'server/native-vectorize-overview'},
               items: [
@@ -441,7 +432,6 @@ const sidebars = {
               label: 'Extension Points',
               items: [
                 'server/enrich-auth',
-                'server/raw-sql',
               ],
             },
           ],

@@ -20,11 +20,6 @@ export interface WranglerVectorize {
   indexName: string;
 }
 
-export interface WranglerHyperdrive {
-  binding: string;
-  id: string;
-}
-
 export interface WranglerResourceConfig {
   workerName: string;
   accountId?: string;
@@ -32,7 +27,6 @@ export interface WranglerResourceConfig {
   d1Databases: WranglerD1Database[];
   kvNamespaces: WranglerKvNamespace[];
   vectorizeIndexes: WranglerVectorize[];
-  hyperdriveConfigs: WranglerHyperdrive[];
 }
 
 function getTomlBlockValues(content: string, blockName: string): string[] {
@@ -129,14 +123,6 @@ export function parseWranglerResourceConfig(content: string): WranglerResourceCo
     vectorizeIndexes.push({ binding, indexName });
   }
 
-  const hyperdriveConfigs: WranglerHyperdrive[] = [];
-  for (const block of getTomlBlockValues(content, 'hyperdrive')) {
-    const binding = readTomlString(block, 'binding');
-    const id = readTomlString(block, 'id');
-    if (!binding || !id) continue;
-    hyperdriveConfigs.push({ binding, id });
-  }
-
   return {
     workerName,
     accountId,
@@ -144,6 +130,5 @@ export function parseWranglerResourceConfig(content: string): WranglerResourceCo
     d1Databases,
     kvNamespaces,
     vectorizeIndexes,
-    hyperdriveConfigs,
   };
 }

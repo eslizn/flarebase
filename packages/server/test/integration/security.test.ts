@@ -57,7 +57,7 @@ describe('Security Tests', () => {
       const filter = JSON.stringify([['title', '==', injection]]);
       const { status } = await api(
         'GET',
-        `/api/db/shared/tables/posts?filter=${encodeURIComponent(filter)}`,
+        `/api/db/tables/posts?filter=${encodeURIComponent(filter)}`,
         { headers: { 'X-FlareBase-Service-Key': SK } },
       );
       expect(status).toBeLessThan(500); // Never internal error
@@ -68,7 +68,7 @@ describe('Security Tests', () => {
       const sort = JSON.stringify([[injection, 'asc']]);
       const { status } = await api(
         'GET',
-        `/api/db/shared/tables/posts?sort=${encodeURIComponent(sort)}`,
+        `/api/db/tables/posts?sort=${encodeURIComponent(sort)}`,
         { headers: { 'X-FlareBase-Service-Key': SK } },
       );
       expect(status).toBeLessThan(500);
@@ -78,7 +78,7 @@ describe('Security Tests', () => {
       const injection = "'; DROP TABLE posts; --";
       const { status } = await api(
         'GET',
-        `/api/db/shared/tables/posts?search=${encodeURIComponent(injection)}`,
+        `/api/db/tables/posts?search=${encodeURIComponent(injection)}`,
         { headers: { 'X-FlareBase-Service-Key': SK } },
       );
       expect(status).toBeLessThan(500);
@@ -89,7 +89,7 @@ describe('Security Tests', () => {
       const filter = JSON.stringify([['title', '==', injection]]);
       const { status } = await api(
         'GET',
-        `/api/db/shared/tables/posts?filter=${encodeURIComponent(filter)}`,
+        `/api/db/tables/posts?filter=${encodeURIComponent(filter)}`,
         { headers: { 'X-FlareBase-Service-Key': SK } },
       );
       expect(status).toBeLessThan(500);
@@ -100,7 +100,7 @@ describe('Security Tests', () => {
       const filter = JSON.stringify([['title', '==', injection]]);
       const { status } = await api(
         'GET',
-        `/api/db/shared/tables/posts?filter=${encodeURIComponent(filter)}`,
+        `/api/db/tables/posts?filter=${encodeURIComponent(filter)}`,
         { headers: { 'X-FlareBase-Service-Key': SK } },
       );
       expect(status).toBeLessThan(500);
@@ -110,7 +110,7 @@ describe('Security Tests', () => {
       const injection = "'; DROP TABLE posts; --";
       const { status, data } = await api(
         'POST',
-        '/api/db/shared/tables/posts',
+        '/api/db/tables/posts',
         {
           headers: { 'X-FlareBase-Service-Key': SK },
           body: { title: injection, views: 0 },
@@ -120,13 +120,13 @@ describe('Security Tests', () => {
         // Verify it was stored as-is
         const { data: retrieved } = await api(
           'GET',
-          `/api/db/shared/tables/posts/${data.id}`,
+          `/api/db/tables/posts/${data.id}`,
           { headers: { 'X-FlareBase-Service-Key': SK } },
         );
         expect(retrieved.title).toBe(injection);
 
         // Cleanup
-        await api('DELETE', `/api/db/shared/tables/posts/${data.id}`, {
+        await api('DELETE', `/api/db/tables/posts/${data.id}`, {
           headers: { 'X-FlareBase-Service-Key': SK },
         });
       }
@@ -145,7 +145,7 @@ describe('Security Tests', () => {
     });
 
     it('malformed JWT → 401', async () => {
-      const { status } = await api('GET', '/api/db/shared/tables/posts', {
+      const { status } = await api('GET', '/api/db/tables/posts', {
         headers: { Authorization: 'Bearer not-a-valid-jwt-token' },
       });
       expect(status).toBe(401);
@@ -172,7 +172,7 @@ describe('Security Tests', () => {
         }),
       ).replace(/=/g, '');
       const fakeToken = `${header}.${payload}.fake-signature`;
-      const { status } = await api('GET', '/api/db/shared/tables/posts', {
+      const { status } = await api('GET', '/api/db/tables/posts', {
         headers: { Authorization: `Bearer ${fakeToken}` },
       });
       expect(status).toBe(401);
@@ -191,7 +191,7 @@ describe('Security Tests', () => {
         }),
       ).replace(/=/g, '');
       const fakeToken = `${header}.${payload}.`;
-      const { status } = await api('GET', '/api/db/shared/tables/posts', {
+      const { status } = await api('GET', '/api/db/tables/posts', {
         headers: { Authorization: `Bearer ${fakeToken}` },
       });
       expect(status).toBe(401);
@@ -205,7 +205,7 @@ describe('Security Tests', () => {
     });
 
     it('Bearer token with extra spaces → 401', async () => {
-      const { status } = await api('GET', '/api/db/shared/tables/posts', {
+      const { status } = await api('GET', '/api/db/tables/posts', {
         headers: { Authorization: 'Bearer   some-spaces-token  ' },
       });
       expect(status).toBe(401);
@@ -216,14 +216,14 @@ describe('Security Tests', () => {
 
   describe('Service Key Validation', () => {
     it('invalid service key → 401', async () => {
-      const { status } = await api('GET', '/api/db/shared/tables/posts', {
+      const { status } = await api('GET', '/api/db/tables/posts', {
         headers: { 'X-FlareBase-Service-Key': 'wrong-key-value' },
       });
       expect(status).toBe(401);
     });
 
     it('empty service key → denied', async () => {
-      const { status } = await api('GET', '/api/db/shared/tables/posts', {
+      const { status } = await api('GET', '/api/db/tables/posts', {
         headers: { 'X-FlareBase-Service-Key': '' },
       });
       expect([401, 403]).toContain(status);
@@ -232,7 +232,7 @@ describe('Security Tests', () => {
     it('partial service key → 401 (timing-safe)', async () => {
       // Send first half of known key — should fail even if timing attack attempted
       const partial = SK.substring(0, SK.length / 2);
-      const { status } = await api('GET', '/api/db/shared/tables/posts', {
+      const { status } = await api('GET', '/api/db/tables/posts', {
         headers: { 'X-FlareBase-Service-Key': partial },
       });
       expect(status).toBe(401);
@@ -247,14 +247,14 @@ describe('Security Tests', () => {
     });
 
     it('service key with prefix → 401', async () => {
-      const { status } = await api('GET', '/api/db/shared/tables/posts', {
+      const { status } = await api('GET', '/api/db/tables/posts', {
         headers: { 'X-FlareBase-Service-Key': 'Bearer ' + SK },
       });
       expect(status).toBe(401);
     });
 
     it('valid service key → 200 (baseline)', async () => {
-      const { status } = await api('GET', '/api/db/shared/tables/posts', {
+      const { status } = await api('GET', '/api/db/tables/posts', {
         headers: { 'X-FlareBase-Service-Key': SK },
       });
       expect(status).toBe(200);
@@ -324,7 +324,7 @@ describe('Security Tests', () => {
 
     it('rate limit middleware does not block valid requests', async () => {
       // A single request with service key should never be rate limited
-      const { status } = await api('GET', '/api/db/shared/tables/posts', {
+      const { status } = await api('GET', '/api/db/tables/posts', {
         headers: { 'X-FlareBase-Service-Key': SK },
       });
       expect(status).toBe(200);
@@ -393,7 +393,7 @@ describe('Security Tests', () => {
       // Create record with XSS payload
       const { status: createStatus, data: created } = await api(
         'POST',
-        '/api/db/shared/tables/posts',
+        '/api/db/tables/posts',
         {
           headers: { 'X-FlareBase-Service-Key': SK },
           body: { title: xssPayload, views: 0 },
@@ -404,7 +404,7 @@ describe('Security Tests', () => {
         // Retrieve it
         const { data: retrieved, headers: resHeaders } = await api(
           'GET',
-          `/api/db/shared/tables/posts/${created.id}`,
+          `/api/db/tables/posts/${created.id}`,
           { headers: { 'X-FlareBase-Service-Key': SK } },
         );
         // Should be returned as raw text in JSON, not stripped or transformed
@@ -416,7 +416,7 @@ describe('Security Tests', () => {
         // Cleanup
         await api(
           'DELETE',
-          `/api/db/shared/tables/posts/${created.id}`,
+          `/api/db/tables/posts/${created.id}`,
           { headers: { 'X-FlareBase-Service-Key': SK } },
         );
       }
@@ -428,7 +428,7 @@ describe('Security Tests', () => {
       const xssPayload = '<img src=x onerror=alert(1)>';
       const { status, data } = await api(
         'POST',
-        '/api/db/shared/tables/posts',
+        '/api/db/tables/posts',
         {
           headers: { 'X-FlareBase-Service-Key': SK },
           body: { title: xssPayload, views: 0 },
@@ -438,14 +438,14 @@ describe('Security Tests', () => {
       if (status < 300 && data?.id) {
         const { data: retrieved } = await api(
           'GET',
-          `/api/db/shared/tables/posts/${data.id}`,
+          `/api/db/tables/posts/${data.id}`,
           { headers: { 'X-FlareBase-Service-Key': SK } },
         );
         // Must be returned verbatim, not sanitized
         expect(retrieved.title).toBe(xssPayload);
 
         // Cleanup
-        await api('DELETE', `/api/db/shared/tables/posts/${data.id}`, {
+        await api('DELETE', `/api/db/tables/posts/${data.id}`, {
           headers: { 'X-FlareBase-Service-Key': SK },
         });
       }
@@ -456,7 +456,7 @@ describe('Security Tests', () => {
     it('JSON API responses always have Content-Type: application/json', async () => {
       const { headers: resHeaders } = await api(
         'GET',
-        '/api/db/shared/tables/posts',
+        '/api/db/tables/posts',
         { headers: { 'X-FlareBase-Service-Key': SK } },
       );
       expect(resHeaders['content-type']).toContain('application/json');
@@ -477,7 +477,7 @@ describe('Security Tests', () => {
       ]);
       const { status } = await api(
         'GET',
-        `/api/db/shared/tables/posts?orFilter=${encodeURIComponent(orFilter)}`,
+        `/api/db/tables/posts?orFilter=${encodeURIComponent(orFilter)}`,
         { headers: { 'X-FlareBase-Service-Key': SK } },
       );
       expect(status).toBe(400);
@@ -487,7 +487,7 @@ describe('Security Tests', () => {
       const filter = JSON.stringify([['title', 'LIKE', '%test%']]);
       const { status } = await api(
         'GET',
-        `/api/db/shared/tables/posts?filter=${encodeURIComponent(filter)}`,
+        `/api/db/tables/posts?filter=${encodeURIComponent(filter)}`,
         { headers: { 'X-FlareBase-Service-Key': SK } },
       );
       expect(status).toBe(400);
@@ -499,7 +499,7 @@ describe('Security Tests', () => {
         '[["title","==",{}]]', '[["title","in",null]]',
       ]) {
         const query = `${param}=${encodeURIComponent(malformed)}`;
-        for (const path of ['/api/db/shared/tables/posts', '/admin/api/data/tables/posts/records']) {
+        for (const path of ['/api/db/tables/posts', '/admin/api/data/tables/posts/records']) {
           const { status } = await api('GET', `${path}?${query}`, {
             headers: { 'X-FlareBase-Service-Key': SK },
           });
@@ -512,7 +512,7 @@ describe('Security Tests', () => {
       const filter = JSON.stringify([['title', '==', 'no-security-fixture-matches-this-title']]);
       const { status, data } = await api(
         'GET',
-        `/api/db/shared/tables/posts?filter=${encodeURIComponent(filter)}`,
+        `/api/db/tables/posts?filter=${encodeURIComponent(filter)}`,
         { headers: { 'X-FlareBase-Service-Key': SK } },
       );
       expect(status).toBe(200);
@@ -524,7 +524,7 @@ describe('Security Tests', () => {
       const filter = JSON.stringify([['title', '==', longValue]]);
       const { status } = await api(
         'GET',
-        `/api/db/shared/tables/posts?filter=${encodeURIComponent(filter)}`,
+        `/api/db/tables/posts?filter=${encodeURIComponent(filter)}`,
         { headers: { 'X-FlareBase-Service-Key': SK } },
       );
       expect(status).toBeLessThan(500);
@@ -533,7 +533,7 @@ describe('Security Tests', () => {
     it('negative limit → 400 or safe fallback (never 500)', async () => {
       const { status } = await api(
         'GET',
-        `/api/db/shared/tables/posts?limit=-1`,
+        `/api/db/tables/posts?limit=-1`,
         { headers: { 'X-FlareBase-Service-Key': SK } },
       );
       expect(status).toBeLessThan(500);
@@ -542,7 +542,7 @@ describe('Security Tests', () => {
     it('non-numeric limit → 400', async () => {
       const { status } = await api(
         'GET',
-        `/api/db/shared/tables/posts?limit=abc`,
+        `/api/db/tables/posts?limit=abc`,
         { headers: { 'X-FlareBase-Service-Key': SK } },
       );
       expect(status).toBe(400);
@@ -551,7 +551,7 @@ describe('Security Tests', () => {
     it('negative offset → 400', async () => {
       const { status } = await api(
         'GET',
-        `/api/db/shared/tables/posts?offset=-5`,
+        `/api/db/tables/posts?offset=-5`,
         { headers: { 'X-FlareBase-Service-Key': SK } },
       );
       expect(status).toBe(400);
@@ -560,7 +560,7 @@ describe('Security Tests', () => {
     it('non-numeric page → 400', async () => {
       const { status } = await api(
         'GET',
-        `/api/db/shared/tables/posts?page=xyz`,
+        `/api/db/tables/posts?page=xyz`,
         { headers: { 'X-FlareBase-Service-Key': SK } },
       );
       expect(status).toBe(400);
@@ -595,7 +595,7 @@ describe('Security Tests', () => {
       // User A creates a secure_posts record with themselves as author
       const { data: created } = await api(
         'POST',
-        '/api/db/shared/tables/secure_posts',
+        '/api/db/tables/secure_posts',
         {
           headers: { Authorization: `Bearer ${userA.token}` },
           body: { title: 'Private post A', authorId: userA.userId },
@@ -607,14 +607,14 @@ describe('Security Tests', () => {
       // User B tries to read User A's record → should be denied
       const { status } = await api(
         'GET',
-        `/api/db/shared/tables/secure_posts/${created.id}`,
+        `/api/db/tables/secure_posts/${created.id}`,
         { headers: { Authorization: `Bearer ${userB.token}` } },
       );
       // Row-level rule: auth.id === resource.authorId → deny
       expect([403, 404]).toContain(status);
 
       // Cleanup via service key
-      await api('DELETE', `/api/db/shared/tables/secure_posts/${created.id}`, {
+      await api('DELETE', `/api/db/tables/secure_posts/${created.id}`, {
         headers: { 'X-FlareBase-Service-Key': SK },
       });
     });
@@ -625,7 +625,7 @@ describe('Security Tests', () => {
 
       const { data: created } = await api(
         'POST',
-        '/api/db/shared/tables/secure_posts',
+        '/api/db/tables/secure_posts',
         {
           headers: { Authorization: `Bearer ${userA.token}` },
           body: { title: 'Private post A', authorId: userA.userId },
@@ -637,7 +637,7 @@ describe('Security Tests', () => {
       // User B tries to update User A's record
       const { status } = await api(
         'PATCH',
-        `/api/db/shared/tables/secure_posts/${created.id}`,
+        `/api/db/tables/secure_posts/${created.id}`,
         {
           headers: { Authorization: `Bearer ${userB.token}` },
           body: { title: 'Hijacked!' },
@@ -648,13 +648,13 @@ describe('Security Tests', () => {
       // Verify data wasn't modified
       const { data: check } = await api(
         'GET',
-        `/api/db/shared/tables/secure_posts/${created.id}`,
+        `/api/db/tables/secure_posts/${created.id}`,
         { headers: { 'X-FlareBase-Service-Key': SK } },
       );
       expect(check?.title).toBe('Private post A');
 
       // Cleanup
-      await api('DELETE', `/api/db/shared/tables/secure_posts/${created.id}`, {
+      await api('DELETE', `/api/db/tables/secure_posts/${created.id}`, {
         headers: { 'X-FlareBase-Service-Key': SK },
       });
     });
@@ -665,7 +665,7 @@ describe('Security Tests', () => {
 
       const { data: created } = await api(
         'POST',
-        '/api/db/shared/tables/secure_posts',
+        '/api/db/tables/secure_posts',
         {
           headers: { Authorization: `Bearer ${userA.token}` },
           body: { title: 'Private post A', authorId: userA.userId },
@@ -677,7 +677,7 @@ describe('Security Tests', () => {
       // User B tries to delete User A's record
       const { status } = await api(
         'DELETE',
-        `/api/db/shared/tables/secure_posts/${created.id}`,
+        `/api/db/tables/secure_posts/${created.id}`,
         { headers: { Authorization: `Bearer ${userB.token}` } },
       );
       expect([403, 404]).toContain(status);
@@ -685,13 +685,13 @@ describe('Security Tests', () => {
       // Verify record still exists
       const { status: checkStatus } = await api(
         'GET',
-        `/api/db/shared/tables/secure_posts/${created.id}`,
+        `/api/db/tables/secure_posts/${created.id}`,
         { headers: { 'X-FlareBase-Service-Key': SK } },
       );
       expect(checkStatus).toBe(200);
 
       // Cleanup
-      await api('DELETE', `/api/db/shared/tables/secure_posts/${created.id}`, {
+      await api('DELETE', `/api/db/tables/secure_posts/${created.id}`, {
         headers: { 'X-FlareBase-Service-Key': SK },
       });
     });
@@ -700,7 +700,7 @@ describe('Security Tests', () => {
       // No token → denied for write (create rule: "auth != null")
       const { status } = await api(
         'POST',
-        '/api/db/shared/tables/auth_required_notes',
+        '/api/db/tables/auth_required_notes',
         {
           headers: { 'Content-Type': 'application/json' },
           body: { content: 'should fail' },
@@ -718,7 +718,7 @@ describe('Security Tests', () => {
       // First create a record via service key (bypasses rules)
       const { data: created } = await api(
         'POST',
-        '/api/db/shared/tables/denied_notes',
+        '/api/db/tables/denied_notes',
         {
           headers: { 'X-FlareBase-Service-Key': SK },
           body: { content: 'secret note' },
@@ -730,14 +730,14 @@ describe('Security Tests', () => {
       // Read the specific record with user token → should be denied
       const { status } = await api(
         'GET',
-        `/api/db/shared/tables/denied_notes/${created.id}`,
+        `/api/db/tables/denied_notes/${created.id}`,
         { headers: { Authorization: `Bearer ${user.token}` } },
       );
       // rule: read: "false" → always denied at row level
       expect([403, 404]).toContain(status);
 
       // Cleanup
-      await api('DELETE', `/api/db/shared/tables/denied_notes/${created.id}`, {
+      await api('DELETE', `/api/db/tables/denied_notes/${created.id}`, {
         headers: { 'X-FlareBase-Service-Key': SK },
       });
     });

@@ -70,85 +70,41 @@ describe('resolveManagedD1DatabaseName', () => {
 name = "flarebase"
 
 [[d1_databases]]
-binding = "AUTH_DB"
+binding = "DB"
 database_name = "flarebase-auth"
 database_id = "local"
 `,
     );
 
-    expect(resolveManagedD1DatabaseName(tmpDir, 'AUTH_DB')).toBe('flarebase-auth');
+    expect(resolveManagedD1DatabaseName(tmpDir, 'DB')).toBe('flarebase-auth');
   });
 
-  it('derives missing single-instance D1 names from worker identity + config', () => {
-    writeFileSync(
-      join(tmpDir, 'wrangler.toml'),
-      `
+  it('only resolves the primary DB, even when Wrangler declares a legacy binding alongside it', () => {
+    writeFileSync(join(tmpDir, 'wrangler.toml'), `
 name = "flarebase"
 
 [[d1_databases]]
-binding = "AUTH_DB"
-database_name = "flarebase-auth"
+binding = "DB_D1_QA"
+database_name = "legacy-qa"
 database_id = "local"
-`,
-    );
-
-    expect(
-      resolveManagedD1DatabaseName(
-        tmpDir,
-        'DB_D1_QA',
-        {
-          databases: {
-            qa: {
-              tables: {
-                customers: {
-                  schema: {
-                    name: { type: 'string' },
-                  },
-                },
-              },
-            },
-          },
-        },
-      ),
-    ).toBe(buildManagedD1DatabaseName('flarebase', 'db-qa'));
+`);
+    expect(resolveManagedD1DatabaseName(tmpDir, 'DB_D1_QA')).toBeNull();
+    expect(resolveManagedD1DatabaseName(tmpDir, 'DB')).toBe(buildManagedD1DatabaseName('flarebase', 'primary'));
   });
 });
 
 describe('resolveLocalDevBindings', () => {
-  it('includes internal D1 bindings and single-instance namespaces only', () => {
-    const bindings = resolveLocalDevBindings({
-      databases: {
-        shared: {
-          tables: {
-            posts: { schema: { title: { type: 'string' } } },
-          },
-        },
-        cache: {
-          provider: 'd1',
-          tables: {
-            entries: { schema: { key: { type: 'string' } } },
-          },
-        },
-        workspace: {
-          instance: true,
-          tables: {
-            posts: { schema: { title: { type: 'string' } } },
-          },
-        },
-        logs: {
-          provider: 'do',
-          tables: {
-            events: { schema: { name: { type: 'string' } } },
-          },
-        },
-      },
-    });
+  it('produces exactly one local primary DB when the table catalog is empty or omitted', () => {
+    const expected = [{ type: 'd1_database', name: 'primary', binding: 'DB', id: 'local' }];
+    expect(resolveLocalDevBindings()).toEqual(expected);
+    expect(resolveLocalDevBindings({ database: { tables: {} } })).toEqual(expected);
+  });
 
-    expect(bindings).toEqual([
-      { type: 'd1_database', name: 'auth', binding: 'AUTH_DB', id: 'local' },
-      { type: 'd1_database', name: 'control', binding: 'CONTROL_DB', id: 'local' },
-      { type: 'd1_database', name: 'db-shared', binding: 'DB_D1_SHARED', id: 'local' },
-      { type: 'd1_database', name: 'db-cache', binding: 'DB_D1_CACHE', id: 'local' },
-    ]);
+  it.each([
+    [{ databases: { shared: { provider: 'd1' } } }, 'databases'],
+    [{ databases: { old: { provider: 'postgres' } }, database: {} }, 'databases'],
+    [{ d1: { extra: { binding: 'EXTERNAL' } } }, 'd1'],
+  ] as const)('rejects removed database layout %j rather than allocating a binding', (config, key) => {
+    expect(() => resolveLocalDevBindings(config)).toThrow(`config.${key} has been removed`);
   });
 });

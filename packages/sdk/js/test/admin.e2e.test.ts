@@ -2,9 +2,8 @@
  * admin.e2e.test.ts — JS SDK @flarebase/admin E2E 테스트
  *
  * AdminFlareBase 기능:
- *   - db(ns).table(name).CRUD — Service Key 자동 주입
+ *   - table(name) CRUD — Service Key 자동 주입
  *   - adminAuth: createUser, getUser, listUsers, updateUser, deleteUser, revokeAllSessions
- *   - sql: raw SQL via /api/sql
  *   - broadcast: database-live broadcast via /api/db/broadcast
  *   - kv: KV get/set/delete/list via /api/kv/:namespace
  *   - storage: SK로 파일 업로드/다운로드
@@ -34,57 +33,57 @@ async function raw(method: string, path: string, body?: unknown) {
   return { status: res.status, data };
 }
 
-// ─── 1. AdminFlareBase db() — CRUD ────────────────────────────────────────────
+// ─── 1. AdminFlareBase table() — CRUD ────────────────────────────────────────────
 
 describe('js-admin:db — CRUD', () => {
   const ids: string[] = [];
 
   afterAll(async () => {
     for (const id of ids) {
-      await raw('DELETE', `/api/db/shared/tables/posts/${id}`);
+      await raw('DELETE', `/api/db/tables/posts/${id}`);
     }
   });
 
-  it('admin.db().table().insert() → id 반환', async () => {
-    const post = await admin.db('shared').table<{ id: string; title: string }>('posts').insert({
+  it('admin.table().insert() → id 반환', async () => {
+    const post = await admin.table<{ id: string; title: string }>('posts').insert({
       title: 'Admin SDK Create',
     });
     expect(typeof post.id).toBe('string');
     ids.push(post.id);
   });
 
-  it('admin.db().table().getOne() → title 일치', async () => {
+  it('admin.table().getOne() → title 일치', async () => {
     if (ids.length === 0) return;
-    const post = await admin.db('shared').table<{ id: string; title: string }>('posts').getOne(ids[0]);
+    const post = await admin.table<{ id: string; title: string }>('posts').getOne(ids[0]);
     expect(post.title).toBe('Admin SDK Create');
   });
 
-  it('admin.db().table().update() → 변경됨', async () => {
+  it('admin.table().update() → 변경됨', async () => {
     if (ids.length === 0) return;
-    const post = await admin.db('shared').table<{ id: string; title: string }>('posts').update(ids[0], {
+    const post = await admin.table<{ id: string; title: string }>('posts').update(ids[0], {
       title: 'Admin SDK Updated',
     });
     expect(post.title).toBe('Admin SDK Updated');
   });
 
-  it('admin.db().table().getList() → items 배열', async () => {
-    const result = await admin.db('shared').table('posts').limit(5).getList();
+  it('admin.table().getList() → items 배열', async () => {
+    const result = await admin.table('posts').limit(5).getList();
     expect(Array.isArray(result.items)).toBe(true);
   });
 
-  it('admin.db().table().count() → number', async () => {
-    const total = await admin.db('shared').table('posts').count();
+  it('admin.table().count() → number', async () => {
+    const total = await admin.table('posts').count();
     expect(typeof total).toBe('number');
   });
 
-  it('admin.db().table().delete() → 성공', async () => {
+  it('admin.table().delete() → 성공', async () => {
     if (ids.length === 0) return;
-    await admin.db('shared').table('posts').delete(ids[0]);
+    await admin.table('posts').delete(ids[0]);
     ids.shift();
   });
 
-  it('admin.db().table().insertMany() → 배열 반환', async () => {
-    const items = await admin.db('shared').table<{ id: string; title: string }>('posts').insertMany([
+  it('admin.table().insertMany() → 배열 반환', async () => {
+    const items = await admin.table<{ id: string; title: string }>('posts').insertMany([
       { title: 'Admin Batch 1' },
       { title: 'Admin Batch 2' },
     ]);
@@ -153,66 +152,15 @@ describe('js-admin:adminAuth — 사용자 관리', () => {
   });
 });
 
-// ─── 3. sql() — 원시 SQL ─────────────────────────────────────────────────────
-
-describe('js-admin:sql — raw SQL', () => {
-  it('SELECT → 배열 반환', async () => {
-    try {
-      const rows = await admin.sql('shared', undefined, 'SELECT 1 as num');
-      expect(Array.isArray(rows)).toBe(true);
-      expect((rows as any)[0]?.num).toBe(1);
-    } catch (err: any) {
-      // sql may not be exposed
-      expect([200, 403, 404, 405].includes(err.status ?? 200)).toBe(true);
-    }
-  });
-
-  it('SELECT posts 테이블', async () => {
-    try {
-      const rows = await admin.sql('shared', undefined, 'SELECT * FROM posts LIMIT 5');
-      expect(Array.isArray(rows)).toBe(true);
-    } catch (err: any) {
-      expect([200, 403, 404, 405].includes(err.status ?? 200)).toBe(true);
-    }
-  });
-
-  it('parameterized query', async () => {
-    try {
-      const rows = await admin.sql('shared', undefined, 'SELECT ? as val', [42]);
-      expect(Array.isArray(rows)).toBe(true);
-      expect((rows as any)[0]?.val).toBe(42);
-    } catch (err: any) {
-      expect([200, 403, 404, 405].includes(err.status ?? 200)).toBe(true);
-    }
-  });
-
-  it('잘못된 SQL → error', async () => {
-    try {
-      await admin.sql('shared', undefined, 'NOT VALID SQL;');
-      expect(false).toBe(true);
-    } catch (err: any) {
-      expect([400, 403, 404, 500].includes(err.status ?? 400)).toBe(true);
-    }
-  });
-});
-
 // ─── 4. broadcast ─────────────────────────────────────────────────────────────
 
 describe('js-admin:broadcast', () => {
-  it('broadcast → 200', async () => {
-    try {
-      await admin.broadcast('test-channel', 'test-event', { msg: 'hello' });
-    } catch (err: any) {
-      expect([200, 404, 405].includes(err.status ?? 200)).toBe(true);
-    }
+  it('broadcasts on a flat custom channel', async () => {
+    await expect(admin.broadcast('dblive:$broadcast:test-channel', 'test-event', { msg: 'hello' })).resolves.toBeUndefined();
   });
 
-  it('channel 없이 broadcast → error', async () => {
-    try {
-      await admin.broadcast('', 'event', {});
-    } catch (err: any) {
-      expect([400, 404, 405].includes(err.status ?? 400)).toBe(true);
-    }
+  it('rejects a missing channel', async () => {
+    await expect(admin.broadcast('', 'event', {})).rejects.toMatchObject({ status: 400 });
   });
 });
 

@@ -12,22 +12,20 @@ FlareBase now prefers a shared `access + handlers` config grammar for product su
 
 - Use `access` for allow/deny decisions.
 - Use `handlers.hooks` for interception points such as `before*`, `after*`, `enrich`, or delivery hooks.
-- Plugin-defined tables are merged into their target DB block before materialization, so they inherit the same grammar as first-party tables.
+- Plugin-defined tables are merged into the primary table catalog before materialization, so they inherit the same grammar as first-party tables.
 
 ```typescript
 export default defineConfig({
-  databases: {
-    app: {
-      tables: {
-        posts: {
-          access: {
-            read: () => true,
-            insert: (auth) => auth !== null,
-          },
-          handlers: {
-            hooks: {
-              beforeInsert: async (_auth, data) => ({ ...data, status: 'draft' }),
-            },
+  database: {
+    tables: {
+      posts: {
+        access: {
+          read: () => true,
+          insert: (auth) => auth !== null,
+        },
+        handlers: {
+          hooks: {
+            beforeInsert: async (_auth, data) => ({ ...data, status: 'draft' }),
           },
         },
       },
@@ -62,23 +60,21 @@ export default defineConfig({
       },
     },
   },
-  rooms: {
-    game: {
-      access: {
-        metadata: (auth) => !!auth,
-        join: (auth) => !!auth,
-        action: (auth) => !!auth,
-      },
-      handlers: {
-        lifecycle: {
-          onJoin: (sender, room) => {
-            room.setPlayerState(sender.userId, () => ({ hp: 100 }));
-          },
+  room: {
+    access: {
+      metadata: (auth) => !!auth,
+      join: (auth) => !!auth,
+      action: (auth) => !!auth,
+    },
+    handlers: {
+      lifecycle: {
+        onJoin: (sender, room) => {
+          room.setPlayerState(sender.userId, () => ({ hp: 100 }));
         },
-        actions: {
-          MOVE: (payload, room) => {
-            room.setSharedState((state) => ({ ...state, position: payload }));
-          },
+      },
+      actions: {
+        MOVE: (payload, room) => {
+          room.setSharedState((state) => ({ ...state, position: payload }));
         },
       },
     },
@@ -97,33 +93,31 @@ export default defineConfig({
   baseUrl: 'https://api.example.com',
   trustSelfHostedProxy: true, // Legacy manual runtime: trust proxy-overwritten X-Forwarded-For
 
-  // ─── Databases ──────────────────────────────────────────
-  databases: {
-    app: {
-      tables: {
-        posts: {
-          schema: {
-            title:     { type: 'string', required: true, min: 1, max: 200 },
-            content:   { type: 'text' },
-            status:    { type: 'string', enum: ['draft', 'published'], default: 'draft' },
-            views:     { type: 'number', default: 0 },
-            authorId:  { type: 'string', references: 'users' }, // logical auth-user reference
-            tags:      { type: 'json' },
-            published: { type: 'datetime' },
-            featured:  { type: 'boolean', default: false },
-          },
-          indexes: [
-            { fields: ['status'] },
-            { fields: ['authorId', 'createdAt'] },
-            { fields: ['status', 'views'], unique: false },
-          ],
-          fts: ['title', 'content'],
-          access: {
-            read(auth, row) { return true },
-            insert(auth) { return auth !== null },
-            update(auth, row) { return auth !== null && auth.id === row.authorId },
-            delete(auth, row) { return auth !== null && auth.id === row.authorId },
-          },
+  // ─── Database  ──────────────────────────────────────────
+  database: {
+    tables: {
+      posts: {
+        schema: {
+          title:     { type: 'string', required: true, min: 1, max: 200 },
+          content:   { type: 'text' },
+          status:    { type: 'string', enum: ['draft', 'published'], default: 'draft' },
+          views:     { type: 'number', default: 0 },
+          authorId:  { type: 'string', references: 'users' }, // logical auth-user reference
+          tags:      { type: 'json' },
+          published: { type: 'datetime' },
+          featured:  { type: 'boolean', default: false },
+        },
+        indexes: [
+          { fields: ['status'] },
+          { fields: ['authorId', 'createdAt'] },
+          { fields: ['status', 'views'], unique: false },
+        ],
+        fts: ['title', 'content'],
+        access: {
+          read(auth, row) { return true },
+          insert(auth) { return auth !== null },
+          update(auth, row) { return auth !== null && auth.id === row.authorId },
+          delete(auth, row) { return auth !== null && auth.id === row.authorId },
         },
       },
     },
@@ -253,11 +247,6 @@ export default defineConfig({
     },
   },
 
-  // ─── D1 (User-defined databases) ──────────────────── 
-  d1: {
-    analytics: { binding: 'ANALYTICS_DB' },
-  },
-
   // ─── Vectorize (Vector search indexes) ─────────────── 
   vectorize: {
     embeddings: { binding: 'EMBEDDINGS_INDEX', dimensions: 1536, metric: 'cosine' },
@@ -343,7 +332,7 @@ Notes:
 | `baseUrl` | Canonical public server origin used for OAuth callbacks and auth/email redirects |
 | `trustSelfHostedProxy` | Legacy manual-runtime opt-in to trust proxy-overwritten `X-Forwarded-For` |
 | `release` | Release mode — `true` enables deny-by-default, `false` (default) bypasses access checks |
-| `databases` | DB blocks (app, namespace:\{id\}...) with tables, schemas, and access policies |
+| `database.tables` | The primary D1 table catalog, including schemas and table access policies |
 | `auth` | OAuth providers, anonymous auth settings |
 | `sms` | SMS provider settings for phone authentication and OTP delivery |
 | `frontend` | Prebuilt static frontend directory, mount path, SPA fallback, and response headers |
@@ -353,13 +342,12 @@ Notes:
 | `rateLimiting` | Request limits per time window |
 | `cors` | Cross-origin request settings |
 | `databaseLive` | Database subscription transport tuning such as `authTimeoutMs` and `batchThreshold` |
-| `rooms` | Room namespaces with `access`, lifecycle/action/timer handlers, and `public.*` release opt-ins |
+| `room` | One room type with `access`, lifecycle/action/timer handlers, and `public.*` release opt-ins |
 | `push` | FCM config plus server-side delivery access and hooks |
 | `functions` | Function settings (`scheduleFunctionTimeout`; blocking auth/storage hook timeout stays fixed at 5 seconds) |
 | `cloudflare` | Deploy-time Cloudflare escape hatches such as additional managed cron triggers |
 | `api` | API endpoint configuration |
 | `email` | [Email provider settings](/docs/server/email) |
-| `plugins` | Build-time plugin instances; plugin tables inherit DB config grammar after merge |
+| `plugins` | Build-time plugin instances; plugin tables inherit table config grammar after merge |
 | `kv` | User-defined KV namespace bindings (server-only, #121) |
-| `d1` | User-defined D1 database bindings (server-only, #121) |
 | `vectorize` | Vectorize index settings — binding (optional), dimensions, metric (server-only, #121) |

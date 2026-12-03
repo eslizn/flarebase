@@ -3,7 +3,7 @@
  *
  * Tests: src/routes/room.ts, src/durable-objects/rooms-do.ts
  *
- * URL: GET /api/room?namespace={ns}&id={roomId}
+ * URL: GET /api/room?id={roomId}
  *
  * WebSocket testing: Uses SELF.fetch() with Upgrade: websocket header
  * to get a WebSocket in the Workers test environment.
@@ -15,6 +15,7 @@
  *   - 'test-lifecycle': onJoin rejection, onLeave tracking, kick, messages
  */
 import { describe, it, expect, beforeAll } from 'vitest';
+import { useRoomProfile } from './room-test-profile.js';
 
 const BASE = 'http://localhost';
 
@@ -42,12 +43,13 @@ async function createSession(email?: string): Promise<{
 
 /** Create a WebSocket connection via SELF.fetch() (Workers test env) */
 let _wsCounter = 0;
-async function createWS(namespace: string, roomId: string): Promise<WebSocket> {
+async function createWS(profile: string, roomId: string): Promise<WebSocket> {
+  await useRoomProfile(profile);
   // Use unique X-Forwarded-For per connection to bypass IP-based rate limiting
   const fakeIp = `10.0.${Math.floor(_wsCounter / 256) % 256}.${_wsCounter % 256}`;
   _wsCounter++;
   const res = await (globalThis as any).SELF.fetch(
-    `${BASE}/api/room?namespace=${namespace}&id=${roomId}`,
+    `${BASE}/api/room?id=${encodeURIComponent(roomId)}`,
     { headers: { Upgrade: 'websocket', 'X-Forwarded-For': fakeIp } },
   );
   const ws = (res as any).webSocket;
@@ -96,7 +98,7 @@ function collectMessages(ws: WebSocket, type: string, durationMs = 500): Promise
 }
 
 /** Connect, auth, join a room — returns { ws, token, sync, userId } */
-async function connectToRoom(namespace: string, roomId?: string, email?: string): Promise<{
+async function connectToRoom(profile: string, roomId?: string, email?: string): Promise<{
   ws: WebSocket;
   token: string;
   sync: any;
@@ -104,7 +106,7 @@ async function connectToRoom(namespace: string, roomId?: string, email?: string)
 }> {
   const token = await getToken(email);
   const id = roomId ?? crypto.randomUUID().slice(0, 8);
-  const ws = await createWS(namespace, id);
+  const ws = await createWS(profile, id);
 
   // Auth
   ws.send(JSON.stringify({ type: 'auth', token }));
@@ -140,7 +142,7 @@ describe('Room v2 — HTTP level', () => {
   });
 
   it('WS upgrade 없이 → 400', async () => {
-    const res = await (globalThis as any).SELF.fetch(`${BASE}/api/room?namespace=test-game&id=room1`);
+    const res = await (globalThis as any).SELF.fetch(`${BASE}/api/room?id=room1`);
     expect(res.status).toBe(400);
   });
 });
@@ -682,7 +684,7 @@ describe('Room v2 — Metadata', () => {
 
     // Metadata was set by onCreate
     const res = await (globalThis as any).SELF.fetch(
-      `${BASE}/api/room/metadata?namespace=test-metadata&id=${roomId}`,
+      `${BASE}/api/room/metadata?id=${roomId}`,
     );
     expect(res.status).toBe(200);
     const meta = await res.json();
@@ -709,7 +711,7 @@ describe('Room v2 — Metadata', () => {
     await new Promise(r => setTimeout(r, 100));
 
     const res = await (globalThis as any).SELF.fetch(
-      `${BASE}/api/room/metadata?namespace=test-metadata&id=${roomId}`,
+      `${BASE}/api/room/metadata?id=${roomId}`,
     );
     const meta = await res.json();
     expect(meta.mode).toBe('ranked');
@@ -719,7 +721,7 @@ describe('Room v2 — Metadata', () => {
 
   it('GET metadata for non-existent room returns empty object', async () => {
     const res = await (globalThis as any).SELF.fetch(
-      `${BASE}/api/room/metadata?namespace=test-metadata&id=nonexistent-${uid()}`,
+      `${BASE}/api/room/metadata?id=nonexistent-${uid()}`,
     );
     expect(res.status).toBe(200);
     const meta = await res.json();

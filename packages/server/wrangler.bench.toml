@@ -6,7 +6,6 @@ compatibility_flags = ["nodejs_compat"]
 
 [durable_objects]
 bindings = [
-  { name = "DATABASE", class_name = "DatabaseDO" },
   { name = "AUTH", class_name = "AuthDO" },
   { name = "DATABASE_LIVE", class_name = "DatabaseLiveDO" },
   { name = "ROOMS", class_name = "RoomsDO" },
@@ -14,7 +13,7 @@ bindings = [
 
 [[migrations]]
 tag = "v1"
-new_sqlite_classes = ["DatabaseDO", "AuthDO", "DatabaseLiveDO", "RoomsDO"]
+new_sqlite_classes = ["AuthDO", "DatabaseLiveDO", "RoomsDO"]
 
 [[r2_buckets]]
 binding = "STORAGE"
@@ -23,3 +22,8 @@ bucket_name = "flarebase-bench-storage"
 [[kv_namespaces]]
 binding = "KV"
 id = "bench-kv-id"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "flarebase-bench-primary"
+database_id = "bench-primary-d1-id"

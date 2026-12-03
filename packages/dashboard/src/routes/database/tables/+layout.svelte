@@ -3,7 +3,7 @@
 	import { page } from '$app/stores';
 	import { base } from '$app/paths';
 	import { onMount } from 'svelte';
-	import { schemaStore, tablesByNamespace, namespaceNames } from '$lib/stores/schema';
+	import { schemaStore, tableNames } from '$lib/stores/schema';
 	import { devInfoStore } from '$lib/stores/devInfo';
 	import Button from '$lib/components/ui/Button.svelte';
 
@@ -21,37 +21,6 @@
 	let resizerEl = $state<HTMLButtonElement | null>(null);
 	let resizeStartX = 0;
 	let resizeStartWidth = SIDEBAR_DEFAULT_WIDTH;
-
-	// Namespace filter
-	let namespaceFilter = $state('all');
-	let namespaces = $derived($namespaceNames);
-	let allTables = $derived.by(() => {
-		const items: Array<{ name: string; namespace: string; provider?: string; dynamic?: boolean }> = [];
-		for (const [ns, tables] of Object.entries($tablesByNamespace)) {
-			for (const t of tables) {
-				items.push({
-					name: t.name,
-					namespace: ns,
-					provider: t.def.provider,
-					dynamic: t.def.dynamic,
-				});
-			}
-		}
-		items.sort((a, b) => a.name.localeCompare(b.name));
-		return items;
-	});
-
-	let filteredTables = $derived(
-		namespaceFilter === 'all'
-			? allTables
-			: allTables.filter((t) => t.namespace === namespaceFilter)
-	);
-
-	const devModeNotice = 'Schema changes require dev mode. Start `pnpm dev` to create DB blocks, add tables, edit schema, or run upgrades.';
-
-	function topologyLabel(dynamic?: boolean): string {
-		return dynamic ? 'Multi' : 'Single';
-	}
 
 	onMount(() => {
 		void schemaStore.loadSchema();
@@ -124,40 +93,29 @@
 	<!-- Inner Sidebar -->
 	<aside class="tables-sidebar" style={`width:${sidebarWidth}px; min-width:${sidebarWidth}px;`}>
 		<div class="tables-sidebar__header">
-			<select class="tables-ns-filter" bind:value={namespaceFilter} aria-label="Database filter">
-				<option value="all">All databases</option>
-				{#each namespaces as ns}
-					<option value={ns}>{ns}</option>
-				{/each}
-			</select>
 			{#if isDevMode}
 				<div class="tables-create-actions">
-					<a href="{base}/database/new" class="tables-create-link">
-						<Button variant="secondary" size="sm">+ DB</Button>
-					</a>
 					<a href="{base}/database/tables/new" class="tables-create-link">
 						<Button variant="primary" size="sm">+ Table</Button>
 					</a>
 				</div>
 			{:else}
 				<div class="tables-create-actions" aria-label="Schema editing unavailable outside dev mode">
-					<Button variant="secondary" size="sm" disabled>+ DB</Button>
 					<Button variant="primary" size="sm" disabled>+ Table</Button>
 				</div>
 				<p class="tables-dev-note">
-					Schema changes require dev mode. Start <code>pnpm dev</code> to create DB blocks, add tables,
-					edit schema, or run upgrades.
+					Schema changes require dev mode. Start <code>pnpm dev</code> to add tables, edit schema, or run upgrades.
 				</p>
 			{/if}
 		</div>
 
 		<nav class="tables-sidebar__list">
-			{#each filteredTables as table}
+			{#each $tableNames as name (name)}
 				<a
-					href="{base}/database/tables/{encodeURIComponent(table.name)}"
+					href="{base}/database/tables/{encodeURIComponent(name)}"
 					class="tables-sidebar__item"
-					class:tables-sidebar__item--active={selectedTable === table.name}
-					title="{table.name} ({table.namespace}{table.provider ? ` · ${table.provider}` : ''} · {topologyLabel(table.dynamic)})"
+					class:tables-sidebar__item--active={selectedTable === name}
+					title={name}
 				>
 					<span class="tables-sidebar__icon">
 						<svg width="14" height="14" viewBox="0 0 16 16" fill="none">
@@ -165,24 +123,11 @@
 							<path d="M2 6H14M2 10H14M6 6V14" stroke="currentColor" stroke-width="1.5"/>
 						</svg>
 					</span>
-					<span class="tables-sidebar__name">{table.name}</span>
-					{#if table.provider}
-						<span class="tables-sidebar__provider-badge">
-							{table.provider === 'postgres'
-								? 'PG'
-								: table.provider.toUpperCase()}
-						</span>
-					{/if}
-					<span
-						class="tables-sidebar__topology-badge"
-						class:tables-sidebar__topology-badge--tenant={table.dynamic}
-					>
-						{topologyLabel(table.dynamic)}
-					</span>
+					<span class="tables-sidebar__name">{name}</span>
 				</a>
 			{/each}
 
-			{#if filteredTables.length === 0}
+			{#if $tableNames.length === 0}
 				<div class="tables-sidebar__empty">No tables</div>
 			{/if}
 		</nav>
@@ -229,22 +174,6 @@
 		gap: var(--space-2);
 		padding: var(--space-3);
 		border-bottom: 1px solid var(--color-border);
-	}
-
-	.tables-ns-filter {
-		width: 100%;
-		padding: var(--space-1) var(--space-2);
-		font-size: 12px;
-		font-family: inherit;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-sm);
-		background: var(--color-bg);
-		color: var(--color-text);
-		outline: none;
-	}
-
-	.tables-ns-filter:focus {
-		border-color: var(--color-primary);
 	}
 
 	.tables-create-link {
@@ -321,37 +250,6 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-	}
-
-	.tables-sidebar__provider-badge {
-		flex-shrink: 0;
-		font-size: 9px;
-		font-weight: 600;
-		letter-spacing: 0.5px;
-		padding: 1px 4px;
-		border-radius: 3px;
-		background: var(--color-primary-subtle, rgba(99, 102, 241, 0.12));
-		color: var(--color-primary);
-		text-transform: uppercase;
-		line-height: 1.4;
-	}
-
-	.tables-sidebar__topology-badge {
-		flex-shrink: 0;
-		font-size: 9px;
-		font-weight: 600;
-		letter-spacing: 0.5px;
-		padding: 1px 4px;
-		border-radius: 3px;
-		background: color-mix(in srgb, var(--color-text-secondary) 12%, transparent);
-		color: var(--color-text-secondary);
-		text-transform: uppercase;
-		line-height: 1.4;
-	}
-
-	.tables-sidebar__topology-badge--tenant {
-		background: color-mix(in srgb, var(--color-primary) 12%, transparent);
-		color: var(--color-primary);
 	}
 
 	.tables-sidebar__empty {

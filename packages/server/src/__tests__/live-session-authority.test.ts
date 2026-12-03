@@ -49,13 +49,29 @@ function databaseLiveMeta(userId: string, sessionId: string) {
     authenticated: true,
     userId,
     sessionId,
-    role: 'user',
+    authContext: { id: userId, role: 'user', sessionId, meta: {} },
     connectionId: `connection-${sessionId}`,
-    subscribedChannels: ['dblive:shared:posts'],
+    subscribedChannels: ['dblive:posts'],
     channelFilters: new Map(),
     channelOrFilters: new Map(),
     supportsBatch: true,
   };
+}
+
+const liveConfig = { database: { tables: { posts: { access: { read: true } } } } };
+const broadcastTopic = 'dblive:$broadcast:news';
+
+function publication(topic: string, message: Record<string, unknown>, deliveryId = crypto.randomUUID()) {
+  return new Request('http://internal/internal/primary-publish', {
+    method: 'POST', body: JSON.stringify({ topic, message, deliveryId }),
+  });
+}
+
+function changes(id: string, batch = false) {
+  return publication('dblive:posts', {
+    type: 'changes', batch,
+    changes: [{ type: 'added', docId: id, data: { id }, timestamp: '2026-07-14T00:00:00.000Z' }],
+  });
 }
 
 describe('live websocket session authority', () => {
@@ -68,50 +84,18 @@ describe('live websocket session authority', () => {
       getTags: vi.fn(() => []),
       acceptWebSocket: vi.fn(),
     } as any;
-    const live = new DatabaseLiveDO(ctx, { AUTH_DB: authDb } as any) as any;
+    const live = new DatabaseLiveDO(ctx, { DB: authDb, FLAREBASE_CONFIG: liveConfig } as any) as any;
     live.setWSMeta(ws, {
       ...databaseLiveMeta('user-1', 'session-current'),
-      subscribedChannels: ['dblive:shared:comments'],
+      subscribedChannels: ['dblive:comments'],
     });
 
-    await Promise.all([
-      live.handleInternalEvent(new Request('http://internal/internal/event', {
-        method: 'POST',
-        body: JSON.stringify({
-          deliveryId: 'unmatched-event',
-          type: 'added',
-          channel: 'dblive:shared:posts',
-          table: 'posts',
-          docId: 'post-1',
-          data: { id: 'post-1' },
-          timestamp: '2026-07-14T00:00:00.000Z',
-        }),
-      })),
-      live.handleInternalBatchEvent(new Request('http://internal/internal/batch-event', {
-        method: 'POST',
-        body: JSON.stringify({
-          deliveryId: 'unmatched-batch',
-          type: 'batch_changes',
-          channel: 'dblive:shared:posts',
-          table: 'posts',
-          changes: [{
-            type: 'added',
-            docId: 'post-2',
-            data: { id: 'post-2' },
-            timestamp: '2026-07-14T00:00:00.000Z',
-          }],
-          total: 1,
-        }),
-      })),
-      live.handleInternalBroadcast(new Request('http://internal/internal/broadcast', {
-        method: 'POST',
-        body: JSON.stringify({
-          deliveryId: 'unmatched-broadcast',
-          channel: 'dblive:shared:posts',
-          event: 'refresh',
-        }),
-      })),
+    const results: Response[] = await Promise.all([
+      live.handlePrimaryPublication(changes('post-1')),
+      live.handlePrimaryPublication(changes('post-2', true)),
+      live.handlePrimaryPublication(publication(broadcastTopic, { type: 'broadcast', event: 'refresh' })),
     ]);
+    expect(results.map(result => result.status)).toEqual([200, 200, 200]);
 
     expect(authDb.prepare).not.toHaveBeenCalled();
     expect(ws.send).not.toHaveBeenCalled();
@@ -138,24 +122,10 @@ describe('live websocket session authority', () => {
       getTags: vi.fn(() => []),
       acceptWebSocket: vi.fn(),
     } as any;
-    const live = new DatabaseLiveDO(ctx, { AUTH_DB: authDb } as any) as any;
+    const live = new DatabaseLiveDO(ctx, { DB: authDb, FLAREBASE_CONFIG: liveConfig } as any) as any;
     live.setWSMeta(ws, databaseLiveMeta('user-1', 'session-current'));
 
-    const deliveries = [1, 2].map((index) => live.handleInternalEvent(new Request(
-      'http://internal/internal/event',
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          deliveryId: `concurrent-event-${index}`,
-          type: 'added',
-          channel: 'dblive:shared:posts',
-          table: 'posts',
-          docId: `post-${index}`,
-          data: { id: `post-${index}` },
-          timestamp: '2026-07-14T00:00:00.000Z',
-        }),
-      },
-    )));
+    const deliveries = [1, 2].map(index => live.handlePrimaryPublication(changes(`post-${index}`)));
 
     await vi.waitFor(() => expect(first).toHaveBeenCalledTimes(1));
     releaseAuthority();
@@ -194,18 +164,12 @@ describe('live websocket session authority', () => {
       getTags: vi.fn(() => []),
       acceptWebSocket: vi.fn(),
     } as any;
-    const live = new DatabaseLiveDO(ctx, { AUTH_DB: authDb } as any) as any;
+    const live = new DatabaseLiveDO(ctx, { DB: authDb, FLAREBASE_CONFIG: liveConfig } as any) as any;
     sockets.forEach((ws, index) => {
-      live.setWSMeta(ws, databaseLiveMeta(`user-${index}`, `session-${index}`));
+      live.setWSMeta(ws, { ...databaseLiveMeta(`user-${index}`, `session-${index}`), subscribedChannels: [broadcastTopic] });
     });
 
-    const delivery = live.handleInternalBroadcast(new Request('http://internal/internal/broadcast', {
-      method: 'POST',
-      body: JSON.stringify({
-        channel: 'dblive:shared:posts',
-        event: 'refresh',
-      }),
-    }));
+    const delivery = live.handlePrimaryPublication(publication(broadcastTopic, { type: 'broadcast', event: 'refresh' }));
 
     await vi.waitFor(() => expect(startedChecks).toBe(16));
     expect(maxActiveChecks).toBe(16);
@@ -262,18 +226,13 @@ describe('live websocket session authority', () => {
       acceptWebSocket: vi.fn(),
     } as any;
     const live = new DatabaseLiveDO(ctx, {
-      AUTH_DB: createAuthDb(new Set(['user-1:session-new'])),
+      DB: createAuthDb(new Set(['user-1:session-new'])),
     } as any) as any;
-    live.setWSMeta(revoked, databaseLiveMeta('user-1', 'session-old'));
-    live.setWSMeta(replacement, databaseLiveMeta('user-1', 'session-new'));
+    live.setWSMeta(revoked, { ...databaseLiveMeta('user-1', 'session-old'), subscribedChannels: [broadcastTopic] });
+    live.setWSMeta(replacement, { ...databaseLiveMeta('user-1', 'session-new'), subscribedChannels: [broadcastTopic] });
 
-    const response = await live.handleInternalBroadcast(new Request('http://internal/internal/broadcast', {
-      method: 'POST',
-      body: JSON.stringify({
-        channel: 'dblive:shared:posts',
-        event: 'refresh',
-        payload: { source: 'anonymous-upgrade' },
-      }),
+    const response = await live.handlePrimaryPublication(publication(broadcastTopic, {
+      type: 'broadcast', event: 'refresh', payload: { source: 'anonymous-upgrade' },
     }));
 
     expect(response.status).toBe(200);
@@ -284,7 +243,7 @@ describe('live websocket session authority', () => {
     expect(revoked.close).toHaveBeenCalledWith(4002, 'Authentication session revoked');
     expect(parseFrames(replacement)).toEqual([{
       type: 'broadcast_event',
-      channel: 'dblive:shared:posts',
+      channel: broadcastTopic,
       event: 'refresh',
       payload: { source: 'anonymous-upgrade' },
     }]);
@@ -292,13 +251,13 @@ describe('live websocket session authority', () => {
   });
 
   it('disconnects the revoked Room client while continuing delivery to the replacement client', async () => {
-    const { RoomRuntimeBaseDO } = await import('../durable-objects/room-runtime-base.js');
+    const { RoomRuntimeBase } = await import('../durable-objects/room-runtime-base.js');
     const revoked = createWebSocket();
     const replacement = createWebSocket();
     const pending: Promise<unknown>[] = [];
-    const room: any = Object.create(RoomRuntimeBaseDO.prototype);
-    room.env = { AUTH_DB: createAuthDb(new Set(['user-1:session-new'])) };
-    room.ctx = {
+    const room: any = Object.create(RoomRuntimeBase.prototype);
+    room.env = { DB: createAuthDb(new Set(['user-1:session-new'])) };
+    room.actor = {
       waitUntil: vi.fn((promise: Promise<unknown>) => pending.push(promise)),
     };
     room._metaCache = new Map([
@@ -331,11 +290,11 @@ describe('live websocket session authority', () => {
   });
 
   it('applies the session guard to RoomsDO-specific signal messages before their handler runs', async () => {
-    const { RoomsDO } = await import('../durable-objects/rooms-do.js');
+    const { RoomRuntime } = await import('../durable-objects/rooms-do.js');
     const revoked = createWebSocket();
-    const room: any = Object.create(RoomsDO.prototype);
-    room.env = { AUTH_DB: createAuthDb(new Set()) };
-    room.ctx = { waitUntil: vi.fn() };
+    const room: any = Object.create(RoomRuntime.prototype);
+    room.env = { DB: createAuthDb(new Set()) };
+    room.actor = { waitUntil: vi.fn() };
     room._metaCache = new Map([[revoked, {
       authenticated: true,
       userId: 'user-1',
@@ -363,10 +322,10 @@ describe('live websocket session authority', () => {
   });
 
   it('checks RoomsDO base messages exactly once before delegating', async () => {
-    const { RoomsDO } = await import('../durable-objects/rooms-do.js');
+    const { RoomRuntime } = await import('../durable-objects/rooms-do.js');
     const ws = createWebSocket();
-    const room: any = Object.create(RoomsDO.prototype);
-    room.ctx = { waitUntil: vi.fn() };
+    const room: any = Object.create(RoomRuntime.prototype);
+    room.actor = { waitUntil: vi.fn() };
     room._metaCache = new Map([[ws, {
       authenticated: true,
       userId: 'user-1',
@@ -389,7 +348,7 @@ describe('live websocket session authority', () => {
   });
 
   it('coalesces concurrent Room sockets and same-socket bursts without caching settlement', async () => {
-    const { RoomRuntimeBaseDO } = await import('../durable-objects/room-runtime-base.js');
+    const { RoomRuntimeBase } = await import('../durable-objects/room-runtime-base.js');
     const firstSocket = createWebSocket();
     const secondSocket = createWebSocket();
     let active = true;
@@ -407,9 +366,9 @@ describe('live websocket session authority', () => {
       })),
     } as unknown as D1Database;
     const pending: Promise<unknown>[] = [];
-    const room: any = Object.create(RoomRuntimeBaseDO.prototype);
-    room.env = { AUTH_DB: authDb };
-    room.ctx = { waitUntil: vi.fn((promise: Promise<unknown>) => pending.push(promise)) };
+    const room: any = Object.create(RoomRuntimeBase.prototype);
+    room.env = { DB: authDb };
+    room.actor = { waitUntil: vi.fn((promise: Promise<unknown>) => pending.push(promise)) };
     const meta = (connectionId: string) => ({
       authenticated: true,
       userId: 'user-1',
@@ -458,7 +417,7 @@ describe('live websocket session authority', () => {
       acceptWebSocket: vi.fn(),
     } as any;
     const live = new DatabaseLiveDO(ctx, {
-      AUTH_DB: createAuthDb('unavailable'),
+      DB: createAuthDb('unavailable'),
     } as any) as any;
     live.ensureRuntimeReady = vi.fn(async () => {});
     live.setWSMeta(ws, databaseLiveMeta('user-1', 'session-current'));
@@ -481,7 +440,7 @@ describe('live websocket session authority', () => {
       acceptWebSocket: vi.fn(),
     } as any;
     const live = new DatabaseLiveDO(ctx, {
-      AUTH_DB: createAuthDb(new Set()),
+      DB: createAuthDb(new Set()),
     } as any) as any;
     live.ensureRuntimeReady = vi.fn(async () => {});
     live.setWSMeta(ws, {
@@ -500,11 +459,11 @@ describe('live websocket session authority', () => {
   });
 
   it('keeps explicitly marked tokenless anonymous Room actors independent of session rows', async () => {
-    const { RoomRuntimeBaseDO } = await import('../durable-objects/room-runtime-base.js');
+    const { RoomRuntimeBase } = await import('../durable-objects/room-runtime-base.js');
     const ws = createWebSocket();
-    const room: any = Object.create(RoomRuntimeBaseDO.prototype);
+    const room: any = Object.create(RoomRuntimeBase.prototype);
     room.env = {};
-    room.ctx = { waitUntil: vi.fn() };
+    room.actor = { waitUntil: vi.fn() };
     room._metaCache = new Map([[ws, {
       authenticated: true,
       userId: 'share-viewer-1',
@@ -517,6 +476,6 @@ describe('live websocket session authority', () => {
 
     expect(parseFrames(ws)).toEqual([{ type: 'room_event', value: 1 }]);
     expect(ws.close).not.toHaveBeenCalled();
-    expect(room.ctx.waitUntil).not.toHaveBeenCalled();
+    expect(room.actor.waitUntil).not.toHaveBeenCalled();
   });
 });

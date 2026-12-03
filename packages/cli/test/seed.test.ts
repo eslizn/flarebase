@@ -1,14 +1,19 @@
 /**
  * Tests for CLI seed command — seed file validation, format checks, URL handling.
  */
+import { execFile } from 'node:child_process';
+import { createServer } from 'node:http';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
 import { join, parse, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { _internals } from '../src/commands/seed.js';
+import { resolveTsxCommand } from '../src/lib/node-tools.js';
 
-const { buildSeedTableBasePath, inferDefaultSeedNamespace, listSeedNamespaces, resolveSeedTarget } =
-  _internals;
+const exec = promisify(execFile);
+const entry = fileURLToPath(new URL('../src/index.ts', import.meta.url));
+const tsx = resolveTsxCommand();
 
 let tmpDir: string;
 
@@ -148,20 +153,11 @@ describe('URL handling', () => {
     expect(url.replace(/\/$/, '')).toBe('http://localhost:8787');
   });
 
-  it('constructs table API URL correctly', () => {
-    const baseUrl = 'http://localhost:8787';
-    const tablePath = buildSeedTableBasePath('shared');
-    expect(`${baseUrl}${tablePath}/posts`).toBe('http://localhost:8787/api/db/shared/tables/posts');
-  });
-
   it('constructs health check URL correctly', () => {
     const baseUrl = 'http://localhost:8787';
     expect(`${baseUrl}/api/health`).toBe('http://localhost:8787/api/health');
   });
 
-  it('constructs dynamic namespace API paths with an instance id', () => {
-    expect(buildSeedTableBasePath('workspace', 'ws-123')).toBe('/api/db/workspace/ws-123/tables');
-  });
 });
 
 // ======================================================================
@@ -213,52 +209,95 @@ describe('Custom seed file path', () => {
   });
 });
 
-describe('Seed namespace resolution', () => {
-  it('infers the only single-instance namespace from config', () => {
-    const config = {
-      databases: {
-        app: { tables: { posts: {} } },
-        workspace: { instance: true, tables: { docs: {} } },
-      },
-    };
+describe('seed command against a loopback primary-table server', () => {
+  const serviceKey = 'test-service-key';
+  type Call = { method?: string; path: string; serviceKey: string | string[] | undefined; body: unknown };
 
-    expect(inferDefaultSeedNamespace(config)).toBe('app');
-    expect(listSeedNamespaces(config)).toEqual(['app', 'workspace']);
-  });
+  async function run(args: string[], listing = { items: [{ id: 'old' }], total: 1 }, deleteStatus = 200) {
+    writeFileSync(join(tmpDir, 'flarebase.seed.json'), JSON.stringify({ posts: [{ title: 'fixture' }] }));
+    const calls: Call[] = [];
+    const server = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.from(chunk));
+      const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown : null;
+      const url = new URL(req.url ?? '/', 'http://localhost');
+      calls.push({ method: req.method, path: url.pathname + url.search, body, serviceKey: req.headers['x-flarebase-service-key'] });
 
-  it('requires an explicit namespace when multiple single-instance blocks exist', () => {
-    const config = {
-      databases: {
-        app: { tables: { posts: {} } },
-        catalog: { tables: { products: {} } },
-      },
-    };
-
-    expect(() => resolveSeedTarget({}, config)).toThrow(/Use `--namespace <name>`/);
-  });
-
-  it('requires an instance id for dynamic blocks', () => {
-    const config = {
-      databases: {
-        workspace: { instance: true, tables: { docs: {} } },
-      },
-    };
-
-    expect(() => resolveSeedTarget({ namespace: 'workspace' }, config)).toThrow(
-      /requires an instance id/,
-    );
-  });
-
-  it('accepts dynamic targets when namespace and instance id are both provided', () => {
-    const config = {
-      databases: {
-        workspace: { instance: true, tables: { docs: {} } },
-      },
-    };
-
-    expect(resolveSeedTarget({ namespace: 'workspace', id: 'ws-123' }, config)).toEqual({
-      namespace: 'workspace',
-      instanceId: 'ws-123',
+      res.setHeader('Content-Type', 'application/json');
+      if (url.pathname === '/api/health') return res.end('{}');
+      if (url.pathname === '/api/db/tables/posts' && req.method === 'GET') return res.end(JSON.stringify(listing));
+      if (url.pathname === '/api/db/tables/posts/batch') {
+        res.statusCode = deleteStatus;
+        return res.end(JSON.stringify(deleteStatus === 200 ? { deleted: 1 } : { code: deleteStatus }));
+      }
+      if (url.pathname === '/api/db/tables/posts' && req.method === 'POST') {
+        res.statusCode = 201;
+        return res.end('{}');
+      }
+      res.statusCode = 404;
+      res.end('{"code":404}');
     });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    try {
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('A loopback port is required for this fixture.');
+      const options = ['--json', 'seed', '--url', `http://127.0.0.1:${address.port}`, '--service-key', serviceKey, ...args];
+      const result = await exec(tsx.command, [...tsx.argsPrefix, entry, ...options], {
+        cwd: tmpDir, timeout: 15_000, ...(tsx.command.endsWith('.cmd') ? { shell: true } : {}),
+      }).then(result => ({ ...result, code: 0 }), (error: { stdout: string; stderr: string; code: number }) => error);
+      return { ...result, calls };
+    } finally {
+      await new Promise<void>((done, reject) => server.close(error => error ? reject(error) : done()));
+    }
+  }
+
+  it('posts to the flat table path and omits legacy selectors from JSON', async () => {
+    const result = await run([]);
+    expect(result.code, result.stdout + result.stderr).toBe(0);
+    expect(result.calls).toEqual([
+      { method: 'GET', path: '/api/health', body: null, serviceKey: undefined },
+      { method: 'POST', path: '/api/db/tables/posts', body: { title: 'fixture' }, serviceKey },
+    ]);
+    const summary = JSON.parse(result.stdout);
+    expect(summary).toMatchObject({ status: 'success', created: 1, failed: 0 });
+    expect(summary).not.toHaveProperty('namespace');
+    expect(summary).not.toHaveProperty('instanceId');
+  });
+
+  it('uses one atomic delete batch with the visible IDs before inserting', async () => {
+    const result = await run(['--reset']);
+    expect(result.code, result.stdout + result.stderr).toBe(0);
+    expect(result.calls.slice(1)).toEqual([
+      { method: 'GET', path: '/api/db/tables/posts?limit=100&fields=id&includeTotal=true', body: null, serviceKey },
+      { method: 'POST', path: '/api/db/tables/posts/batch', body: { deletes: ['old'] }, serviceKey },
+      { method: 'POST', path: '/api/db/tables/posts', body: { title: 'fixture' }, serviceKey },
+    ]);
+  });
+
+  it('does not delete or insert when the table exceeds the atomic reset bound', async () => {
+    const result = await run(['--reset'], { items: [{ id: 'old' }], total: 101 });
+    expect(result.code).toBe(1);
+    expect(result.stdout + result.stderr).toContain('up to 100');
+    expect(result.calls.map(call => call.method)).toEqual(['GET', 'GET']);
+  });
+
+  it('does not insert after a rejected delete batch', async () => {
+    const result = await run(['--reset'], undefined, 403);
+    expect(result.code).toBe(1);
+    expect(result.stdout + result.stderr).toContain('atomic reset was rejected');
+    expect(result.calls.map(call => call.path.split('?')[0])).toEqual([
+      '/api/health', '/api/db/tables/posts', '/api/db/tables/posts/batch',
+    ]);
+  });
+
+  it('rejects a retired namespace flag and local config before making requests', async () => {
+    const flag = await run(['--namespace', 'shared']);
+    expect(flag.code).toBe(1);
+    expect(flag.calls).toEqual([]);
+    writeFileSync(join(tmpDir, 'flarebase.config.ts'), 'export default { databases: { shared: {} } };');
+    const config = await run([]);
+    expect(config.code).toBe(1);
+    expect(config.stdout + config.stderr).toContain('config.databases has been removed');
+    expect(config.calls).toEqual([]);
   });
 });

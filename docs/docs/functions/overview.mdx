@@ -19,7 +19,7 @@ This feature is in **beta**. Core behavior is stable and ready to try, but some 
 ---
 
 :::info Admin Surface Parity
-The `context.admin` surface maps to the same server-side capabilities exposed by all Admin SDKs.
+`context.admin.table()` uses the same business table catalog as the Admin SDK and dispatches directly to the primary database.
 :::
 
 :::info Control Surface
@@ -51,12 +51,12 @@ Export named constants (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`) to handle speci
 import { defineFunction } from 'flarebase';
 
 export const GET = defineFunction(async ({ params, admin }) => {
-  const user = await admin.db('app').table('users').getOne(params.userId);
+  const user = await admin.table('users').getOne(params.userId);
   return Response.json(user);
 });
 
 export const DELETE = defineFunction(async ({ params, admin }) => {
-  await admin.db('app').table('users').delete(params.userId);
+  await admin.table('users').delete(params.userId);
   return Response.json({ deleted: true });
 });
 ```
@@ -69,10 +69,18 @@ Use `[param]` in file or directory names to capture URL segments. The captured v
 // functions/workspaces/[wsId]/docs/[docId].ts
 // URL: /api/functions/workspaces/ws-123/docs/doc-456
 
-export const GET = defineFunction(async ({ params, admin }) => {
-  // params.wsId = 'ws-123'
-  // params.docId = 'doc-456'
-  return admin.db('workspace', params.wsId).table('documents').getOne(params.docId);
+export const GET = defineFunction(async ({ params, auth, admin }) => {
+  if (!auth) return Response.json({ message: 'Authentication required' }, { status: 401 });
+
+  const { items: memberships } = await admin.table('workspace_members')
+    .where('workspaceId', '==', params.wsId).where('userId', '==', auth.id).limit(1).getList();
+  if (!memberships.length) return Response.json({ message: 'Forbidden' }, { status: 403 });
+
+  const { items: documents } = await admin.table('documents')
+    .where('workspaceId', '==', params.wsId).where('id', '==', params.docId).limit(1).getList();
+  return documents.length
+    ? Response.json(documents[0])
+    : Response.json({ message: 'Document not found' }, { status: 404 });
 });
 ```
 
@@ -81,16 +89,16 @@ export const GET = defineFunction(async ({ params, admin }) => {
 If you need a cleaner public route than the file path provides, use a default export with `trigger.path`:
 
 ```typescript
-// functions/reports/top-authors.ts
+// functions/reports/published-posts.ts
 export default defineFunction({
-  trigger: { type: 'http', method: 'GET', path: '/analytics/top-authors' },
+  trigger: { type: 'http', method: 'GET', path: '/analytics/published-posts' },
   handler: async ({ admin }) => {
-    return admin.sql('app', undefined, 'SELECT 1');
+    return admin.table('posts').where('status', '==', 'published').limit(10).getList();
   },
 });
 ```
 
-That function is served at `GET /api/functions/analytics/top-authors`.
+That function is served at `GET /api/functions/analytics/published-posts`.
 
 ---
 
@@ -145,7 +153,7 @@ export const POST = defineFunction(async ({ auth, admin, request }) => {
   if (!auth) throw new FunctionError('unauthenticated', 'Login required');
 
   const body = await request.json();
-  await admin.db('app').table('emails').insert({
+  await admin.table('emails').insert({
     to: body.to,
     subject: body.subject,
     userId: auth.id,
@@ -170,7 +178,7 @@ export default defineFunction({
     // auth -> current user info
     // admin -> server SDK instance (full access)
 
-    await admin.db('app').table('activity').insert({
+    await admin.table('activity').insert({
       type: 'new_post',
       postId: data.after.id,
       userId: auth?.id,
@@ -186,14 +194,14 @@ Every function receives these context objects:
 | Context        | Description                                                                                                                   |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | `data`         | Trigger-specific data (DB event, HTTP request, etc.)                                                                          |
-| `admin`        | Admin SDK instance — `admin.db('app').table()`, `admin.sql()`, `admin.auth`, `admin.broadcast()`, `admin.functions.call()` |
+| `admin`        | Admin SDK instance — `admin.table()`, `admin.auth`, `admin.broadcast()`, `admin.functions.call()` |
 | `auth`         | Current user (if authenticated)                                                                                               |
 | `params`       | Dynamic route parameters from `[param]` segments (HTTP functions only)                                                        |
 | `request`      | The incoming HTTP Request object                                                                                              |
 | `storage`      | File storage API (optional, only if R2 binding exists)                                                                        |
 | `analytics`    | Analytics Engine adapter (optional, only if ANALYTICS binding exists)                                                         |
 | `push`         | Push notification API — `push.send()`, `push.sendMany()`, `push.broadcast()`, `push.getTokens()`, `push.getLogs()`, `push.sendToToken()`, `push.sendToTopic()`  |
-| `trigger`      | Trigger metadata — includes `namespace`, `id`, `table`, and `event` (DB triggers)                                             |
+| `trigger`      | Trigger metadata — includes `table` and `event` (DB triggers)                                             |
 | `pluginConfig` | Plugin-specific configuration (optional, from `config.plugins` section)                                                       |
 
 ## Database Trigger
@@ -220,7 +228,7 @@ Expose custom HTTP endpoints via file-system routing. The file path determines t
 // functions/stripe-webhook.ts -> POST /api/functions/stripe-webhook
 export const POST = defineFunction(async ({ request, admin }) => {
   const body = await request.json();
-  await admin.db('app').table('payments').insert({ stripeId: body.id });
+  await admin.table('payments').insert({ stripeId: body.id });
   return Response.json({ received: true });
 });
 ```
@@ -230,13 +238,13 @@ Multiple methods can be defined in the same file:
 ```typescript
 // functions/users.ts
 export const GET = defineFunction(async ({ admin }) => {
-  const { items } = await admin.db('app').table('users').list();
+  const { items } = await admin.table('users').getList();
   return Response.json({ items });
 });
 
 export const POST = defineFunction(async ({ request, admin }) => {
   const body = await request.json();
-  const user = await admin.db('app').table('users').insert(body);
+  const user = await admin.table('users').insert(body);
   return Response.json(user);
 });
 ```
@@ -248,7 +256,7 @@ export default defineFunction({
   trigger: { type: 'http', method: 'POST', path: '/webhooks/stripe' },
   handler: async ({ request, admin }) => {
     const body = await request.json();
-    await admin.db('app').table('payments').insert({ stripeId: body.id });
+    await admin.table('payments').insert({ stripeId: body.id });
     return Response.json({ received: true });
   },
 });
@@ -266,7 +274,7 @@ export default defineFunction({
 // functions/contact.ts
 export const POST = defineFunction(async ({ request, admin }) => {
   const body = await request.json();
-  await admin.db('app').table('inquiries').insert({ email: body.email, message: body.message });
+  await admin.table('inquiries').insert({ email: body.email, message: body.message });
   return Response.json({ ok: true });
 });
 POST.captcha = true; // Requires a valid captcha token
@@ -282,12 +290,9 @@ Run on a schedule:
 export default defineFunction({
   trigger: { type: 'schedule', cron: '0 9 * * MON' },
   handler: async ({ admin }) => {
-    const count = await admin.sql(
-      'reports',
-      undefined,
-      "SELECT COUNT(*) as total FROM reports WHERE createdAt > date('now', '-7 days')",
-    );
-    console.log(`Weekly report count: ${count[0].total}`);
+    const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+    const count = await admin.table('reports').where('createdAt', '>=', since).count();
+    console.log(`Weekly report count: ${count}`);
   },
 });
 ```

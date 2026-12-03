@@ -2,7 +2,6 @@
  * HTTP client with automatic auth token injection and error handling
  */
 
-import type { ContextManager } from './context.js';
 import { parseErrorResponse, networkError, requestTimeoutError } from './errors.js';
 import type { ITokenManager, ITokenPair } from './types.js';
 
@@ -173,7 +172,6 @@ export interface HttpClientOptions {
   baseUrl: string;
   serviceKey?: string;
   tokenManager?: ITokenManager;  // Optional: AdminFlareBase doesn't use ITokenManager
-  contextManager: ContextManager;
   /**
    * Transport used for browser refresh sessions. The default `body` mode keeps
    * the existing SDK contract. `httpOnlyCookie` opts auth endpoints into the

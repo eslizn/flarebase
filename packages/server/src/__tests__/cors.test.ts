@@ -6,7 +6,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { Hono } from 'hono';
-import { setConfig } from '../lib/do-router.js';
+import { setConfig } from '../lib/runtime-config.js';
 import { corsMiddleware, decorateResponseHeaders, isOriginAllowed, matchOrigin, wildcardToRegex } from '../middleware/cors.js';
 
 // ─── wildcardToRegex ───

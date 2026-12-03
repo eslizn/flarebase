@@ -8,7 +8,7 @@ sidebar_position: 4
 This feature is in **beta**. Core behavior is stable and ready to try, but some APIs or configuration may still evolve before general availability.
 :::
 
-Rooms use explicit room-level access checks under `rooms[namespace].access`.
+Rooms use explicit room-level access checks under `room.access`.
 
 ## Configuration
 
@@ -16,30 +16,28 @@ Rooms use explicit room-level access checks under `rooms[namespace].access`.
 import { defineConfig } from 'flarebase';
 
 export default defineConfig({
-  rooms: {
-    game: {
-      access: {
-        metadata: (auth, roomId) => auth !== null,
-        join: (auth, roomId) => auth?.custom?.plan === 'pro',
-        action: (auth, roomId, actionType) => {
-          if (!auth) return false;
-          if (actionType === 'BAN_PLAYER') return auth.role === 'admin';
-          return true;
+  room: {
+    access: {
+      metadata: (auth, roomId) => auth !== null,
+      join: (auth, roomId) => auth?.custom?.plan === 'pro',
+      action: (auth, roomId, actionType) => {
+        if (!auth) return false;
+        if (actionType === 'BAN_PLAYER') return auth.role === 'admin';
+        return true;
+      },
+    },
+    handlers: {
+      lifecycle: {
+        onJoin(sender, room) {
+          room.sendMessage('joined', { userId: sender.userId });
         },
       },
-      handlers: {
-        lifecycle: {
-          onJoin(sender, room) {
-            room.sendMessage('joined', { userId: sender.userId });
-          },
-        },
-        actions: {
-          MOVE(payload, room, sender) {
-            room.setPlayerState(sender.userId, (state) => ({
-              ...state,
-              position: payload,
-            }));
-          },
+      actions: {
+        MOVE(payload, room, sender) {
+          room.setPlayerState(sender.userId, (state) => ({
+            ...state,
+            position: payload,
+          }));
         },
       },
     },
@@ -58,12 +56,10 @@ Rooms are fail-closed in release mode.
 Use `public` only as an explicit opt-in:
 
 ```typescript
-rooms: {
-  lobby: {
-    public: {
-      metadata: true,
-      join: true,
-    },
+room: {
+  public: {
+    metadata: true,
+    join: true,
   },
 }
 ```
@@ -90,14 +86,12 @@ rooms: {
 Control which signals can be sent inside a room:
 
 ```typescript
-rooms: {
-  game: {
-    access: {
-      signal: (auth, roomId, event, payload) => {
-        if (!auth) return false;
-        // Only allow known signal types
-        return ['cursor-move', 'typing', 'reaction'].includes(event);
-      },
+room: {
+  access: {
+    signal: (auth, roomId, event, payload) => {
+      if (!auth) return false;
+      // Only allow known signal types
+      return ['cursor-move', 'typing', 'reaction'].includes(event);
     },
   },
 }
@@ -127,11 +121,9 @@ export default defineConfig({
       },
     },
   },
-  rooms: {
-    board: {
-      access: {
-        join: (auth) => Boolean(auth?.meta?.workspaceId),
-      },
+  room: {
+    access: {
+      join: (auth) => Boolean(auth?.meta?.workspaceId),
     },
   },
 });

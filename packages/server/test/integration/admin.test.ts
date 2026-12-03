@@ -24,10 +24,45 @@
  * 인증: SK for admin data routes OR Admin JWT
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { env } from 'cloudflare:test';
+import { SignJWT } from 'jose';
 import worker from '../../src/index.js';
+import { parseConfig, setConfig } from '../../src/lib/runtime-config.js';
+import { _resetD1SchemaCache, renamePrimaryD1Table } from '@flarebase/adapter-sql/d1-schema-init';
+import type { FlareBaseConfig } from '@flarebase/shared';
 
 const BASE = 'http://localhost';
 const SK = 'test-service-key-for-admin';
+
+let originalConfig: FlareBaseConfig;
+const applicationOnlyTable = 'admin_scope_probe';
+
+beforeAll(async () => {
+  await (globalThis as any).SELF.fetch(BASE + '/api/health');
+  originalConfig = parseConfig();
+  const tables = originalConfig.database?.tables ?? {};
+  _resetD1SchemaCache();
+  setConfig({
+    ...originalConfig,
+    database: { tables: {
+      ...tables,
+      [applicationOnlyTable]: {
+        schema: { owner: { type: 'string' }, text: { type: 'string' } },
+        access: { read: (auth, record) => auth?.id === record.owner, insert: false, update: false, delete: false },
+      },
+    } },
+    serviceKeys: { keys: [
+      ...(originalConfig.serviceKeys?.keys ?? []),
+      { kid: 'admin-scope-probe', tier: 'scoped' as const, scopes: ['auth:admin:*:*'], secretSource: 'inline', inlineSecret: 'jb_admin-scope-probe_adminonly' },
+      { kid: 'table-scope-probe', tier: 'scoped' as const, scopes: ['db:table:admin_scope_probe:read'], secretSource: 'inline', inlineSecret: 'jb_table-scope-probe_tableonly' },
+    ] },
+  });
+});
+
+afterAll(() => {
+  setConfig(originalConfig);
+  _resetD1SchemaCache();
+});
 
 async function api(method: string, path: string, body?: unknown, token?: string) {
   const headers: Record<string, string> = {};
@@ -141,12 +176,12 @@ function createJsonKv(entries: Record<string, Record<string, unknown>>): KVNames
 }
 
 async function adminCount() {
-  const result = await (globalThis as any).env.AUTH_DB.prepare('SELECT COUNT(*) as count FROM _admins').first<{ count: number }>();
+  const result = await (globalThis as any).env.DB.prepare('SELECT COUNT(*) as count FROM _admins').first<{ count: number }>();
   return result?.count ?? 0;
 }
 
 async function authUserCount() {
-  const result = await (globalThis as any).env.AUTH_DB.prepare(`
+  const result = await (globalThis as any).env.DB.prepare(`
     SELECT COUNT(DISTINCT userId) as count FROM (
       SELECT userId FROM _email_index WHERE status = 'confirmed'
       UNION ALL
@@ -161,7 +196,7 @@ async function authUserCount() {
 }
 
 async function resetAdminState() {
-  await (globalThis as any).env.AUTH_DB.exec('DELETE FROM _admin_sessions; DELETE FROM _admins;');
+  await (globalThis as any).env.DB.exec('DELETE FROM _admin_sessions; DELETE FROM _admins;');
 }
 
 describe('1-21 admin — root metadata', () => {
@@ -468,7 +503,7 @@ describe('1-21 admin — login / refresh', () => {
     expect(loginSetCookie).toContain('Path=/admin/api/auth');
     const loginCookie = loginSetCookie.split(';', 1)[0];
 
-    const stored = await (globalThis as any).env.AUTH_DB
+    const stored = await (globalThis as any).env.DB
       .prepare('SELECT refreshToken FROM _admin_sessions ORDER BY createdAt DESC LIMIT 1')
       .first<{ refreshToken: string }>();
     expect(stored?.refreshToken).toMatch(/^sha256:[A-Za-z0-9_-]{43}$/);
@@ -630,21 +665,6 @@ describe('1-21 admin — tables API', () => {
     });
     expect(res.status).toBe(401);
   });
-
-  it('GET /admin/api/data/tables/:nonexistent/export → 404', async () => {
-    const { status } = await api('GET', '/admin/api/data/tables/nonexistent_table/export?format=json');
-    expect(status).toBe(404);
-  });
-
-  it('GET /admin/api/data/tables/posts/export?format=json → JSON download', async () => {
-    const { status } = await api('GET', '/admin/api/data/tables/posts/export?format=json');
-    expect([200, 404].includes(status)).toBe(true);
-  });
-
-  it('GET ...export?format=csv → 400 (미지원)', async () => {
-    const { status } = await api('GET', '/admin/api/data/tables/posts/export?format=csv');
-    expect(status).toBe(400);
-  });
 });
 
 // ─── 4. Users API ─────────────────────────────────────────────────────────────
@@ -749,11 +769,12 @@ describe('1-21 admin — schema API', () => {
     expect('posts' in data.schema || 'categories' in data.schema).toBe(true);
   });
 
-  it('각 테이블 schema 구조: { namespace, fields, indexes, fts }', async () => {
+  it('uses a flat table schema without namespace metadata', async () => {
     const { data } = await api('GET', '/admin/api/data/schema');
     const table = data.schema['posts'];
     if (table) {
-      expect(table.namespace).toBeDefined();
+      expect(table).not.toHaveProperty('namespace');
+      expect(data).not.toHaveProperty('namespaces');
       expect(table.fields).toBeDefined();
       expect(Array.isArray(table.indexes)).toBe(true);
     }
@@ -813,7 +834,7 @@ describe('1-21 admin — logs/monitoring/auth-settings', () => {
     const kv = createJsonKv({
       'log:1': { status: 503, path: '/api/auth/signin', category: 'auth' },
       'log:2': { status: 404, path: '/api/auth/signin', category: 'auth' },
-      'log:3': { status: 503, path: '/api/db/shared/tables/posts', category: 'db' },
+      'log:3': { status: 503, path: '/api/db/tables/posts', category: 'db' },
     });
 
     const { status, data } = await apiWithEnv('GET', '/admin/api/data/logs?limit=50&level=error&path=/api/auth&category=auth', {
@@ -1205,165 +1226,181 @@ describe('admin auth — service key 필수', () => {
   });
 });
 
-// ─── 17. SQL exec ───────────────────────────────────────────────────────────
+describe('local schema sidecar rename', () => {
+  it('renames and rolls back a configured backing table, without a raw SQL route', async () => {
+    const oldName = 'dev_rename_source';
+    const newName = 'dev_rename_target';
+    const db = env.SCHEMA_PROBE_DB as D1Database;
+    const localEnv = {
+      ...env,
+      DB: db,
+      FLAREBASE_RUNTIME_MODE: 'local-development',
+      FLAREBASE_DEV_SIDECAR_PORT: '8788',
+      FLAREBASE_CONFIG: JSON.stringify({
+        database: { tables: {
+          [oldName]: {}, dev_config_only_table: {},
+          dev_searchable_table: { schema: { value: { type: 'text' } }, fts: ['value'], indexes: [{ fields: ['value'], unique: true }],
+            migrations: [{ version: 1, description: 'base', up: 'SELECT 1' }] },
+          dev_referenced_table: {},
+          dev_referencing_table: { schema: { parent: { type: 'string', references: 'dev_referenced_table' } } },
+        } },
+        serviceKeys: { keys: [{ kid: 'root', tier: 'root', scopes: ['*'], secretSource: 'inline', inlineSecret: SK }] },
+      }),
+    } as typeof env;
+    function request(path: string, body?: unknown, envOverride = localEnv, bearer: string | null = null) {
+      return worker.fetch(new Request(`${BASE}${path}`, {
+        method: body ? 'POST' : 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(bearer ? { Authorization: `Bearer ${bearer}` } : { 'X-FlareBase-Service-Key': SK }),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      }), envOverride, { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext);
+    }
+    const email = `rename-admin-${crypto.randomUUID()}@example.test`;
+    const password = 'LocalSchemaRename123!';
+    expect((await request('/admin/api/data/admins', { email, password })).status).toBe(200);
+    const login = await request('/admin/api/auth/login', { email, password });
+    expect(login.status).toBe(200);
+    const { accessToken } = await login.json<{ accessToken: string }>();
+    function send(body: unknown, envOverride = localEnv, bearer: string | null = accessToken) {
+      return request('/admin/api/data/dev/rename-table', body, envOverride, bearer);
+    }
+    function sign(claims: { oldName?: string; newName?: string; rollback?: boolean; namespace?: string } = {}, expiry = '30s') {
+      return new SignJWT({ oldName, newName, rollback: false, ...claims })
+        .setProtectedHeader({ alg: 'HS256' })
+        .setIssuer('flarebase:dev-schema')
+        .setAudience('flarebase:rename-table')
+        .setIssuedAt()
+        .setExpirationTime(expiry)
+        .sign(new TextEncoder().encode(env.JWT_ADMIN_SECRET));
+    }
+    expect((await request('/admin/api/data/sql', { namespace: 'shared', sql: 'SELECT 1' }, localEnv, accessToken)).status).toBe(404);
+    const specResponse = await request('/openapi.json');
+    expect(specResponse.status).toBe(200);
+    const spec = await specResponse.json<{ paths: Record<string, unknown> }>();
+    expect(spec.paths).not.toHaveProperty('/admin/api/data/dev/rename-table');
+    expect(spec.paths).not.toHaveProperty('/admin/api/data/sql');
 
-describe('admin — SQL exec', () => {
-  it('POST /api/sql — SELECT → 200 + results', async () => {
-    const { status, data } = await api('POST', '/api/sql', {
-      namespace: 'shared',
-      sql: 'SELECT 1 as val',
-      params: [],
-    });
-    expect(status).toBe(200);
-    expect(data.results || data.rows).toBeDefined();
-  });
+    const proof = await sign();
+    expect((await send({ proof }, { ...localEnv, FLAREBASE_RUNTIME_MODE: 'cloudflare' })).status).toBe(404);
+    expect((await send({ proof }, { ...localEnv, FLAREBASE_DEV_SIDECAR_PORT: undefined })).status).toBe(404);
+    expect((await send({ proof }, localEnv, null)).status).toBe(401);
+    expect((await send({ proof: 'bad-signature' })).status).toBe(401);
+    expect((await send({ proof: await sign({}, '-60s') })).status).toBe(401);
+    expect((await send({ proof, sql: 'SELECT 1' })).status).toBe(400);
+    expect((await send({ proof: await sign({ oldName: '_users' }) })).status).toBe(400);
+    expect((await send({ proof: await sign({ newName: 'dev_config_only_table' }) })).status).toBe(409);
+    expect((await send({ proof: await sign({ oldName: 'nonconfigured_table' }) })).status).toBe(404);
+    expect((await send({ proof: await sign({ namespace: 'shared' }) })).status).toBe(400);
+    expect((await send({ proof: await sign({ oldName: 'dev_referenced_table' }) })).status).toBe(409);
 
-  it('SQL INSERT + SELECT 확인', async () => {
-    const id = crypto.randomUUID();
-    const insert = await api('POST', '/api/sql', {
-      namespace: 'shared',
-      sql: "INSERT INTO posts (id, title, createdAt, updatedAt) VALUES (?, 'sql-test', datetime('now'), datetime('now'))",
-      params: [id],
-    });
-    expect([200, 201].includes(insert.status)).toBe(true);
+    const notMaterialized = await send({ proof: await sign({ oldName: 'dev_config_only_table' }) });
+    expect(notMaterialized.status).toBe(200);
+    await expect(notMaterialized.json()).resolves.toEqual({ renamed: false });
 
-    const select = await api('POST', '/api/sql', {
-      namespace: 'shared',
-      sql: 'SELECT * FROM posts WHERE id = ?',
-      params: [id],
-    });
-    expect(select.status).toBe(200);
-  });
+    await db.prepare('CREATE TABLE dev_rename_source (id TEXT PRIMARY KEY, value TEXT)').run();
+    await db.prepare('INSERT INTO dev_rename_source (id, value) VALUES (?, ?)').bind('row', 'retained').run();
+    const renamed = await send({ proof });
+    expect(renamed.status).toBe(200);
+    await expect(renamed.json()).resolves.toEqual({ renamed: true });
+    await expect(db.prepare('SELECT value FROM dev_rename_target WHERE id = ?').bind('row').first('value')).resolves.toBe('retained');
+    await expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'dev_rename_source'").first()).resolves.toBeNull();
 
-  it('CRUD로 생성한 row를 /api/sql에서 조회할 수 있다', async () => {
-    const title = `sql-cross-route-${crypto.randomUUID().slice(0, 8)}`;
-    const created = await api('POST', '/api/db/shared/tables/posts', {
-      title,
-    });
-    expect(created.status).toBe(201);
+    const rolledBack = await send({ proof: await sign({ rollback: true }) });
+    expect(rolledBack.status).toBe(200);
+    await expect(rolledBack.json()).resolves.toEqual({ renamed: true });
+    await expect(db.prepare('SELECT value FROM dev_rename_source WHERE id = ?').bind('row').first('value')).resolves.toBe('retained');
 
-    const select = await api('POST', '/api/sql', {
-      namespace: 'shared',
-      sql: 'SELECT title FROM posts WHERE title = ?',
-      params: [title],
-    });
-    expect(select.status).toBe(200);
-    expect(Array.isArray(select.data?.rows)).toBe(true);
-    expect(select.data?.rows?.some?.((row: { title?: string }) => row.title === title)).toBe(true);
-  });
-
-  it('SQL UPDATE', async () => {
-    const { status } = await api('POST', '/api/sql', {
-      namespace: 'shared',
-      sql: "UPDATE posts SET title = 'updated-sql' WHERE title = 'sql-test'",
-      params: [],
-    });
-    expect([200, 201].includes(status)).toBe(true);
-  });
-
-  it('SQL DELETE', async () => {
-    const { status } = await api('POST', '/api/sql', {
-      namespace: 'shared',
-      sql: "DELETE FROM posts WHERE title = 'updated-sql'",
-      params: [],
-    });
-    expect([200, 201].includes(status)).toBe(true);
-  });
-
-  it('SQL — namespace 누락 → 400', async () => {
-    const { status } = await api('POST', '/api/sql', {
-      sql: 'SELECT 1',
-    });
-    expect(status).toBe(400);
-  });
-
-  it('SQL — sql 누락 → 400', async () => {
-    const { status } = await api('POST', '/api/sql', {
-      namespace: 'shared',
-    });
-    expect(status).toBe(400);
-  });
-
-  it('SQL — 미존재 namespace → 404', async () => {
-    const { status } = await api('POST', '/api/sql', {
-      namespace: 'nonexistent',
-      sql: 'SELECT 1',
-    });
-    expect(status).toBe(404);
-  });
-
-  it('SQL — SK 없이 → 403', async () => {
-    const res = await (globalThis as any).SELF.fetch(`${BASE}/api/sql`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ namespace: 'shared', sql: 'SELECT 1' }),
-    });
-    expect(res.status).toBe(403);
+    _resetD1SchemaCache();
+    expect((await request('/admin/api/data/tables/dev_searchable_table/records', {
+      id: 'test-fts', value: 'indexed note',
+    }, localEnv, accessToken)).status).toBe(201);
+    const searchRename = await sign({ oldName: 'dev_searchable_table', newName: 'dev_searchable_renamed' });
+    expect((await send({ proof: searchRename })).status).toBe(200);
+    await expect(db.prepare('SELECT value FROM dev_searchable_renamed_fts WHERE dev_searchable_renamed_fts MATCH ?')
+      .bind('indexed').first('value')).resolves.toBe('indexed note');
+    await expect(db.prepare("SELECT name FROM sqlite_schema WHERE name = 'dev_searchable_table_fts'").first()).resolves.toBeNull();
+    await expect(db.prepare("SELECT name FROM sqlite_schema WHERE name = 'idx_dev_searchable_table_value'").first()).resolves.toBeNull();
+    await expect(db.prepare("SELECT tbl_name FROM sqlite_schema WHERE name = 'idx_dev_searchable_renamed_value'").first('tbl_name'))
+      .resolves.toBe('dev_searchable_renamed');
+    await expect(db.prepare('INSERT INTO dev_searchable_renamed (id, value) VALUES (?, ?)')
+      .bind('duplicate-indexed', 'indexed note').run()).rejects.toThrow(/UNIQUE/i);
+    await expect(db.prepare('SELECT value FROM _meta WHERE key = ?').bind('migration_version:dev_searchable_renamed').first('value'))
+      .resolves.toBe('1');
+    const searchRollback = await sign({ oldName: 'dev_searchable_table', newName: 'dev_searchable_renamed', rollback: true });
+    expect((await send({ proof: searchRollback })).status).toBe(200);
+    await expect(db.prepare('SELECT value FROM dev_searchable_table_fts WHERE dev_searchable_table_fts MATCH ?')
+      .bind('indexed').first('value')).resolves.toBe('indexed note');
   });
 });
 
-// ─── 18. D1 exec / batch ────────────────────────────────────────────────────
+it('refuses a case-insensitive FTS artifact collision without touching the source table or unrelated data', async () => {
+  const db = env.DB as D1Database;
+  await db.batch([
+    db.prepare('CREATE TABLE dev_artifact_source (id TEXT PRIMARY KEY)'),
+    db.prepare("INSERT INTO dev_artifact_source VALUES ('source')"),
+    db.prepare('CREATE TABLE DEV_ARTIFACT_SOURCE_FTS (id TEXT PRIMARY KEY)'),
+    db.prepare("INSERT INTO DEV_ARTIFACT_SOURCE_FTS VALUES ('unrelated')"),
+  ]);
+  await expect(renamePrimaryD1Table(db, 'dev_artifact_source', 'dev_artifact_target', {})).rejects.toThrow(/case-insensitive conflict/);
+  await expect(db.prepare('SELECT id FROM dev_artifact_source').first('id')).resolves.toBe('source');
+  await expect(db.prepare('SELECT id FROM DEV_ARTIFACT_SOURCE_FTS').first('id')).resolves.toBe('unrelated');
+  await expect(db.prepare("SELECT name FROM sqlite_schema WHERE name = 'dev_artifact_target'").first()).resolves.toBeNull();
+});
 
-describe('admin — D1 API', () => {
-  it('POST /api/d1/analytics → 200 + results', async () => {
-    const { status, data } = await api('POST', '/api/d1/analytics', {
-      query: 'SELECT 1 as val',
-      params: [],
-    });
-    expect(status).toBe(200);
-    expect(data.results).toBeDefined();
+describe('retired backup and export surface', () => {
+  it('rejects the old endpoints even when accessed with a valid admin service key', async () => {
+    for (const [method, path] of [
+      ['GET', '/admin/api/backup/config'],
+      ['POST', '/admin/api/backup/dump-data'],
+      ['POST', '/admin/api/backup/restore-d1'],
+      ['POST', '/admin/api/data/backup/restore-do'],
+      ['GET', '/admin/api/data/tables/posts/export?format=json'],
+      ['GET', '/admin/api/data/tables/posts/export?format=csv'],
+      ['GET', '/admin/api/data/tables/nonexistent_table/export'],
+    ]) {
+      const response = await api(method, path, method === 'POST' ? {} : undefined);
+      expect(response.status, path).toBe(404);
+    }
+    const { data } = await api('GET', '/openapi.json');
+    expect(Object.keys(data.paths).filter((path) => /\/backup\/|\/tables\/.*\/export$/.test(path))).toEqual([]);
   });
+});
 
-  it('D1 — CREATE TABLE + INSERT + SELECT', async () => {
-    const create = await api('POST', '/api/d1/analytics', {
-      query: 'CREATE TABLE IF NOT EXISTS test_table (id TEXT PRIMARY KEY, name TEXT)',
-    });
-    expect([200, 201].includes(create.status)).toBe(true);
-
-    const insert = await api('POST', '/api/d1/analytics', {
-      query: 'INSERT INTO test_table (id, name) VALUES (?, ?)',
-      params: ['d1-1', 'hello'],
-    });
-    expect([200, 201].includes(insert.status)).toBe(true);
-
-    const select = await api('POST', '/api/d1/analytics', {
-      query: 'SELECT * FROM test_table WHERE id = ?',
-      params: ['d1-1'],
-    });
-    expect(select.status).toBe(200);
-    expect(Array.isArray(select.data.results)).toBe(true);
-  });
-
-  it('D1 — query 누락 → 400', async () => {
-    const { status } = await api('POST', '/api/d1/analytics', {});
-    expect(status).toBe(400);
-  });
-
-  it('D1 — 미존재 database → 404', async () => {
-    const { status } = await api('POST', '/api/d1/nonexistent', {
-      query: 'SELECT 1',
+describe('removed application SQL route', () => {
+  it('rejects a Service Key request without executing its query on the primary database', async () => {
+    const { status } = await api('POST', '/api/sql', {
+      namespace: 'shared',
+      sql: 'CREATE TABLE IF NOT EXISTS removed_application_sql_probe (id INTEGER PRIMARY KEY)',
     });
     expect(status).toBe(404);
+    const table = "SELECT name FROM sqlite_master WHERE name = 'removed_application_sql_probe'";
+    await expect(env.DB.prepare(table).first()).resolves.toBeNull();
   });
 
-  it('D1 — SK 없이 → 403', async () => {
-    const res = await (globalThis as any).SELF.fetch(`${BASE}/api/d1/analytics`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: 'SELECT 1' }),
-    });
-    expect(res.status).toBe(403);
+  it('does not advertise the removed application SQL route', async () => {
+    const { status, data } = await api('GET', '/openapi.json');
+    expect(status).toBe(200);
+    expect(data.paths).not.toHaveProperty('/api/sql');
   });
+});
 
-  it('D1 — prepare + bind (parameterized query)', async () => {
-    await api('POST', '/api/d1/analytics', {
-      query: 'CREATE TABLE IF NOT EXISTS test_bind (id TEXT, value REAL)',
-    });
+describe('removed D1 proxy', () => {
+  it('is not routable with a Service Key and does not modify the legacy binding', async () => {
     const { status } = await api('POST', '/api/d1/analytics', {
-      query: 'INSERT INTO test_bind (id, value) VALUES (?, ?)',
-      params: ['bind-1', 42.5],
+      query: 'CREATE TABLE removed_d1_proxy_probe (id INTEGER PRIMARY KEY)',
     });
-    expect([200, 201].includes(status)).toBe(true);
+    expect(status).toBe(404);
+    const legacy = (env as unknown as { TEST_D1: D1Database }).TEST_D1;
+    await expect(legacy.prepare("SELECT name FROM sqlite_master WHERE name = 'removed_d1_proxy_probe'")
+      .first()).resolves.toBeNull();
+  });
+
+  it('is absent from the live OpenAPI document', async () => {
+    const { status, data } = await api('GET', '/openapi.json');
+    expect(status).toBe(200);
+    expect(Object.keys(data.paths).some((path) => path.startsWith('/api/d1/'))).toBe(false);
   });
 });
 
@@ -1780,7 +1817,7 @@ describe('admin — Vectorize API (stub)', () => {
 describe('admin — broadcast.send', () => {
   it('POST /api/db/broadcast → 200', async () => {
     const { status, data } = await api('POST', '/api/db/broadcast', {
-      channel: 'test-channel',
+      channel: 'dblive:$broadcast:test-channel',
       event: 'test-event',
       payload: { hello: 'world' },
     });
@@ -1797,7 +1834,7 @@ describe('admin — broadcast.send', () => {
 
   it('broadcast — event 누락 → 400', async () => {
     const { status } = await api('POST', '/api/db/broadcast', {
-      channel: 'test-channel',
+      channel: 'dblive:$broadcast:test-channel',
     });
     expect(status).toBe(400);
   });
@@ -1806,7 +1843,7 @@ describe('admin — broadcast.send', () => {
     const res = await (globalThis as any).SELF.fetch(`${BASE}/api/db/broadcast`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ channel: 'ch', event: 'ev' }),
+      body: JSON.stringify({ channel: 'dblive:$broadcast:ch', event: 'ev' }),
     });
     expect(res.status).toBe(403);
   });
@@ -1955,9 +1992,9 @@ describe('admin — push API', () => {
   });
 });
 
-// ─── 23. Admin Query Contract — proxy must match DO direct path ──────────────
+// ─── 23. Admin Query Contract — admin and public reads agree ──────────────
 
-describe('admin — query contract (proxy must match DO direct path)', () => {
+describe('admin — flat query contract (admin and public reads agree)', () => {
   const seedIds: string[] = [];
   const PREFIX = `QC-${Date.now()}-`;
 
@@ -2120,14 +2157,14 @@ describe('admin — query contract (proxy must match DO direct path)', () => {
     expect(ids2.every((id2: string) => ids1.every((id1: string) => id2 > id1))).toBe(true);
   });
 
-  // ── Proxy Transparency: admin result === DO direct result ──
+  // ── Proxy Transparency: admin result === public D1 result ──
 
-  it('admin proxy result === DO direct path result (sort)', async () => {
+  it('admin proxy result === public D1 path result (sort)', async () => {
     const filter = JSON.stringify([['title', 'contains', PREFIX]]);
     const qs = `filter=${encodeURIComponent(filter)}&sort=views:desc&limit=5`;
 
     const admin = await api('GET', `/admin/api/data/tables/posts/records?${qs}`);
-    const direct = await api('GET', `/api/db/shared/tables/posts?${qs}`);
+    const direct = await api('GET', `/api/db/tables/posts?${qs}`);
 
     expect(admin.status).toBe(200);
     expect(direct.status).toBe(200);
@@ -2137,12 +2174,12 @@ describe('admin — query contract (proxy must match DO direct path)', () => {
     expect(adminIds).toEqual(directIds);
   });
 
-  it('admin proxy result === DO direct path result (filter + offset)', async () => {
+  it('admin proxy result === public D1 path result (filter + offset)', async () => {
     const filter = JSON.stringify([['views', '>=', 10], ['title', 'contains', PREFIX]]);
     const qs = `filter=${encodeURIComponent(filter)}&sort=views:asc&limit=2&offset=1`;
 
     const admin = await api('GET', `/admin/api/data/tables/posts/records?${qs}`);
-    const direct = await api('GET', `/api/db/shared/tables/posts?${qs}`);
+    const direct = await api('GET', `/api/db/tables/posts?${qs}`);
 
     expect(admin.status).toBe(200);
     expect(direct.status).toBe(200);
@@ -2178,13 +2215,13 @@ describe('admin — query contract (proxy must match DO direct path)', () => {
     }
   });
 
-  it('admin proxy === DO direct (orFilter)', async () => {
+  it('admin proxy === public D1 (orFilter)', async () => {
     const filter = JSON.stringify([['title', 'contains', PREFIX]]);
     const orFilter = JSON.stringify([['views', '==', 10], ['views', '==', 40]]);
     const qs = `filter=${encodeURIComponent(filter)}&orFilter=${encodeURIComponent(orFilter)}&limit=10`;
 
     const admin = await api('GET', `/admin/api/data/tables/posts/records?${qs}`);
-    const direct = await api('GET', `/api/db/shared/tables/posts?${qs}`);
+    const direct = await api('GET', `/api/db/tables/posts?${qs}`);
 
     expect(admin.status).toBe(200);
     expect(direct.status).toBe(200);
@@ -2210,12 +2247,12 @@ describe('admin — query contract (proxy must match DO direct path)', () => {
     }
   });
 
-  it('admin proxy === DO direct (fields)', async () => {
+  it('admin proxy === public D1 (fields)', async () => {
     const filter = JSON.stringify([['title', 'contains', PREFIX]]);
     const qs = `filter=${encodeURIComponent(filter)}&fields=id,title,views&sort=views:asc&limit=5`;
 
     const admin = await api('GET', `/admin/api/data/tables/posts/records?${qs}`);
-    const direct = await api('GET', `/api/db/shared/tables/posts?${qs}`);
+    const direct = await api('GET', `/api/db/tables/posts?${qs}`);
 
     expect(admin.status).toBe(200);
     expect(direct.status).toBe(200);
@@ -2283,7 +2320,7 @@ describe('admin — write contract (create/update/delete)', () => {
     writeIds.push(data.id);
   });
 
-  // ── Update (PUT admin → PATCH DO) ──
+  // ── Update (PUT admin → PATCH primary D1) ──
 
   it('PUT update → modified fields returned', async () => {
     // Create first
@@ -2314,7 +2351,7 @@ describe('admin — write contract (create/update/delete)', () => {
     expect(data.deleted).toBe(true);
     // Verify gone — GET should 404
     const { status: getStatus } = await api('GET',
-      `/api/db/shared/tables/posts/${created.id}`);
+      `/api/db/tables/posts/${created.id}`);
     expect(getStatus).toBe(404);
   });
 
@@ -2327,9 +2364,9 @@ describe('admin — write contract (create/update/delete)', () => {
     });
     expect(created.id).toBeDefined();
 
-    // 2. Read via DO direct GET (by ID) — verifies record was actually created
+    // 2. Read via public D1 GET (by ID) — verifies record was actually created
     const { status: readStatus, data: readData } = await api('GET',
-      `/api/db/shared/tables/posts/${created.id}`);
+      `/api/db/tables/posts/${created.id}`);
     expect(readStatus).toBe(200);
     expect(readData.id).toBe(created.id);
     expect(readData.title).toBe(`${WC_PREFIX}CRUD`);
@@ -2347,21 +2384,21 @@ describe('admin — write contract (create/update/delete)', () => {
 
     // 5. Verify gone
     const { status: goneStatus } = await api('GET',
-      `/api/db/shared/tables/posts/${created.id}`);
+      `/api/db/tables/posts/${created.id}`);
     expect(goneStatus).toBe(404);
   });
 
-  // ── Create response shape matches DO direct path ──
+  // ── Create response shape matches public D1 path ──
 
-  it('admin create response === DO direct create response (shape)', async () => {
+  it('admin create response === public D1 create response (shape)', async () => {
     // Admin create
     const { data: adminRec } = await api('POST', '/admin/api/data/tables/posts/records', {
       title: `${WC_PREFIX}ShapeAdmin`, views: 11,
     });
     writeIds.push(adminRec.id);
 
-    // DO direct create
-    const { data: directRec } = await api('POST', '/api/db/shared/tables/posts', {
+    // public D1 create
+    const { data: directRec } = await api('POST', '/api/db/tables/posts', {
       title: `${WC_PREFIX}ShapeDirect`, views: 22,
     });
     writeIds.push(directRec.id);
@@ -2370,5 +2407,106 @@ describe('admin — write contract (create/update/delete)', () => {
     const adminKeys = Object.keys(adminRec).sort();
     const directKeys = Object.keys(directRec).sort();
     expect(adminKeys).toEqual(directKeys);
+  });
+});
+
+describe('admin — single primary table boundaries', () => {
+  const target = `/admin/api/data/tables/${applicationOnlyTable}`;
+  const records = target + '/records';
+  const adminOnly = 'jb_admin-scope-probe_adminonly';
+  const tableOnly = 'jb_table-scope-probe_tableonly';
+  async function send(method: string, path: string, sk?: string, body?: unknown) {
+    const response = await (globalThis as any).SELF.fetch(BASE + path, {
+      method,
+      headers: {
+        ...(sk ? { 'X-FlareBase-Service-Key': sk } : {}),
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        'X-FlareBase-Internal': 'true',
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: response.status, data: await response.json() };
+  }
+
+  it('requires admin authority and does not treat a client header or table key as trusted', async () => {
+    expect((await send('POST', records, undefined, { id: 'denied' })).status).toBe(401);
+    expect((await send('GET', records, tableOnly)).status).toBe(401);
+    expect((await send('GET', `/api/db/tables/${applicationOnlyTable}`, adminOnly)).status).toBe(401);
+    const created = await send('POST', records, adminOnly, { id: 'admin-created', owner: 'alice', text: 'from the dashboard' });
+    expect(created.status).toBe(201);
+    expect(created.data).toMatchObject({ id: 'admin-created', owner: 'alice' });
+    const publicList = await send('GET', `/api/db/tables/${applicationOnlyTable}`, tableOnly);
+    expect(publicList.status).toBe(200);
+    expect(publicList.data.items).toContainEqual(expect.objectContaining({ id: 'admin-created' }));
+    const matched = await send('GET', records + '?search=dashboard', adminOnly);
+    expect(matched.status).toBe(200);
+    expect(matched.data.items).toEqual([expect.objectContaining({ id: 'admin-created' })]);
+    expect((await send('PUT', records + '/admin-created', adminOnly, { text: 'changed' })).status).toBe(200);
+    expect((await send('DELETE', records + '/admin-created', adminOnly)).status).toBe(200);
+  });
+
+  it('does not list, read, import, or simulate rules against off-catalog tables', async () => {
+    const physical = 'admin_physical_only';
+    await (env.DB as D1Database).prepare('CREATE TABLE IF NOT EXISTS admin_physical_only (id TEXT PRIMARY KEY)').run();
+    for (const name of [physical, '_users', 'unknown', 'constructor']) {
+      const path = '/admin/api/data/tables/' + name;
+      expect((await send('GET', path + '/records', adminOnly)).status).toBe(404);
+      expect((await send('POST', path + '/records', adminOnly, { id: 'forbidden' })).status).toBe(404);
+      expect((await send('POST', path + '/import', adminOnly, { records: [{ id: 'forbidden' }] })).status).toBe(404);
+      expect((await send('POST', '/admin/api/data/rules-test', adminOnly, { table: name, auth: null, operations: ['read'] })).status).toBe(404);
+    }
+    const count = await (env.DB as D1Database).prepare('SELECT count(*) AS n FROM admin_physical_only').first('n');
+    expect(count).toBe(0);
+    const schema = await send('GET', '/admin/api/data/schema', adminOnly);
+    expect(schema.status).toBe(200);
+    expect(schema.data).not.toHaveProperty('namespaces');
+    expect(schema.data.schema).not.toHaveProperty(physical);
+    expect(schema.data.schema).not.toHaveProperty('_users');
+    const config = await send('GET', '/admin/api/data/config-info', adminOnly);
+    expect(config.data).toMatchObject({ database: { tableCount: Object.keys(schema.data.schema).length } });
+    expect(config.data).not.toHaveProperty('databases');
+    expect(config.data.bindings).not.toHaveProperty('d1');
+    expect(config.data.serviceKeys).toContain('admin-scope-probe');
+    expect(JSON.stringify(config.data)).not.toContain(adminOnly);
+  });
+
+  it('rejects retired selectors and preserves admin import create/upsert against the single DB', async () => {
+    for (const selector of ['instance', 'dbKey', 'instanceId', 'namespace']) {
+      expect((await send('GET', records + '?' + selector + '=old', adminOnly)).status).toBe(400);
+    }
+    expect((await send('GET', '/admin/api/data/namespaces/shared/instances', adminOnly)).status).toBe(404);
+    const path = target + '/import';
+    expect((await send('POST', path + '?dbKey=shared', adminOnly, { records: [{ id: 'unexpected' }] })).status).toBe(400);
+    expect((await send('POST', path, adminOnly, { namespace: 'shared', records: [{ id: 'unexpected' }] })).status).toBe(400);
+    const inserted = await send('POST', path, adminOnly, {
+      records: [{ id: 'from-import', owner: 'alice', text: 'before' }, { id: 'search', owner: 'alice' }],
+    });
+    expect(inserted.status).toBe(200);
+    expect(inserted.data).toEqual({ imported: 1, total: 2, errors: [{ row: 1, message: expect.stringContaining('reserved') }] });
+    const before = (await send('GET', records + '?filter=' + encodeURIComponent('[["id","==","from-import"]]'), adminOnly)).data.items[0];
+    expect(before).toMatchObject({ id: 'from-import', text: 'before' });
+    const merged = await send('POST', path, adminOnly, {
+      mode: 'upsert', records: [{ id: 'from-import', text: 'after' }],
+    });
+    expect(merged.data).toEqual({ imported: 1, total: 1, errors: [] });
+    const row = (await send('GET', records + '?filter=' + encodeURIComponent('[["id","==","from-import"]]'), adminOnly)).data.items[0];
+    expect(row).toMatchObject({ id: 'from-import', owner: 'alice', text: 'after', createdAt: before.createdAt });
+    const conflict = await send('POST', path, adminOnly, { records: [{ id: 'rollback-import' }, { id: 'from-import' }] });
+    expect(conflict.data).toMatchObject({ imported: 0, errors: [{ row: -1 }] });
+    const afterConflict = await (env.DB as D1Database).prepare('SELECT id FROM admin_scope_probe WHERE id = ?').bind('rollback-import').first();
+    expect(afterConflict).toBeNull();
+    expect((await send('POST', path, adminOnly, { records: [{ text: 'x'.repeat(1_048_576) }] })).status).toBe(413);
+  });
+
+  it('simulates only table-level rules using the same access predicates as data requests', async () => {
+    const path = '/admin/api/data/rules-test';
+    const input = { table: applicationOnlyTable, auth: { id: 'alice' }, record: { owner: 'alice' }, operations: ['read', 'insert', 'update', 'delete'] };
+    const allowed = await send('POST', path, adminOnly, input);
+    expect(allowed.status).toBe(200);
+    expect(allowed.data.results.map((entry: { allowed: boolean }) => entry.allowed)).toEqual([true, false, false, false]);
+    const denied = await send('POST', path, adminOnly, { ...input, auth: { id: 'bob' } });
+    expect(denied.data.results.map((entry: { allowed: boolean }) => entry.allowed)).toEqual([false, false, false, false]);
+    expect((await send('POST', path, adminOnly, { ...input, namespace: 'shared' })).status).toBe(400);
+    expect((await send('POST', path, adminOnly, { ...input, operations: ['access'] })).status).toBe(400);
   });
 });

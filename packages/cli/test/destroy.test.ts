@@ -1,8 +1,10 @@
+import { bindCloudflareDeploy } from '../src/lib/cloudflare-deploy-port.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   normalizeCloudflareDeployManifest,
 } from '../src/lib/cloudflare-deploy-manifest.js';
 import { parseWranglerResourceConfig } from '../src/lib/cloudflare-wrangler-resources.js';
+import { buildManagedD1DatabaseName } from '../src/lib/managed-resource-names.js';
 import { _internals as destroyInternals } from '../src/commands/destroy.js';
 
 afterEach(() => {
@@ -61,24 +63,7 @@ index_name = "flarebase-search"
     ]);
   });
 
-  it('extracts hyperdrive configs from wrangler.toml', () => {
-    const config = parseWranglerResourceConfig(`
-name = "my-worker"
 
-[[hyperdrive]]
-binding = "DB_POSTGRES"
-id = "hd-abc123"
-
-[[hyperdrive]]
-binding = "AUTH_POSTGRES"
-id = "hd-def456"
-`);
-
-    expect(config.hyperdriveConfigs).toEqual([
-      { binding: 'DB_POSTGRES', id: 'hd-abc123' },
-      { binding: 'AUTH_POSTGRES', id: 'hd-def456' },
-    ]);
-  });
 });
 
 describe('normalizeCloudflareDeployManifest', () => {
@@ -153,375 +138,102 @@ describe('destroy account continuity', () => {
     expect(() => destroyInternals.assertCloudflareAccountContinuity(
       manifest,
       'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
-      false,
       'destroy',
     )).toThrow(/target unrelated resources.*Authenticate to the recorded account/is);
   });
 
-  it('requires an exact, matching account proof for untracked cleanup', () => {
-    const accountId = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
-    expect(destroyInternals.resolveUntrackedDestroyAccountId(undefined, accountId)).toBe(accountId);
-    expect(destroyInternals.resolveUntrackedDestroyAccountId(accountId.toUpperCase(), accountId))
-      .toBe(accountId.toUpperCase());
-    expect(destroyInternals.resolveUntrackedDestroyAccountId(undefined, 'local')).toBeUndefined();
-    expect(() => destroyInternals.resolveUntrackedDestroyAccountId('abc123', accountId))
-      .toThrow(/exact 32-hex/i);
-    expect(() => destroyInternals.resolveUntrackedDestroyAccountId(
-      'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
-      accountId,
-    )).toThrow(/does not match.*wrangler\.toml/i);
-  });
-
-  it('never turns a missing manifest into a destroy no-op without acknowledgement', () => {
+  it('requires a completed manifest even for a dry-run', () => {
     expect(() => destroyInternals.assertDestroyManifestAuthority(
       null,
-      false,
       '/synthetic/.flarebase/cloudflare-deploy-manifest.json',
     )).toThrow(/requires a trusted Cloudflare deploy manifest/i);
-    expect(() => destroyInternals.assertDestroyManifestAuthority(
-      null,
-      true,
-      '/synthetic/.flarebase/cloudflare-deploy-manifest.json',
-    )).not.toThrow();
   });
 
-  it('percent-encodes Cloudflare resource ids in deletion API paths', async () => {
+  describe('primary D1 destroy preflight', () => {
+    const accountId = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const databaseId = 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
+    const databaseName = 'example-worker-primary';
+
+    it('verifies the account-bound exact ID and name using a read-only request', async () => {
+      const fetchMock = vi.fn().mockResolvedValue(Response.json({
+        success: true, result: { uuid: databaseId, name: databaseName },
+      }));
+      vi.stubGlobal('fetch', fetchMock);
+      await bindCloudflareDeploy({ accountId, apiToken: 'synthetic-token' }).database.verifyOwned({ id: databaseId, name: databaseName });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0][0]).toBe(
+        `https://api.cloudflare.com/client/v4/accounts/${accountId}/d1/database/${databaseId}?fields=uuid,name`,
+      );
+      expect(fetchMock.mock.calls[0][1].method ?? 'GET').toBe('GET');
+    });
+
+    it.each([
+      { success: true, result: { uuid: 'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb', name: databaseName } },
+      { success: true, result: { uuid: databaseId, name: 'unrelated-db' } },
+      { success: false, result: { uuid: databaseId, name: databaseName } },
+      null,
+    ])('fails closed on unverified response %j', async (body) => {
+      const fetchMock = vi.fn().mockResolvedValue(Response.json(body));
+      vi.stubGlobal('fetch', fetchMock);
+      await expect(bindCloudflareDeploy({ accountId, apiToken: 'synthetic-token' }).database.verifyOwned({ id: databaseId, name: databaseName }))
+        .rejects.toThrow(/cannot verify the owned primary DB/i);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses deletion when the account cannot see the recorded ID', async () => {
+      const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 404 }));
+      vi.stubGlobal('fetch', fetchMock);
+      await expect(bindCloudflareDeploy({ accountId, apiToken: 'synthetic-token' }).database.verifyOwned({ id: databaseId, name: databaseName }))
+        .rejects.toThrow(/HTTP 404/);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('percent-encodes D1 IDs in deletion API paths', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
     const accountId = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
-    await destroyInternals.deleteD1Database(
-      accountId,
-      'synthetic-token',
-      'db/../escape?#',
-    );
+    await bindCloudflareDeploy({ accountId, apiToken: 'synthetic-token' }).database.deleteVerified('db/../escape?#');
     expect(fetchMock.mock.calls[0]?.[0]).toBe(
       `https://api.cloudflare.com/client/v4/accounts/${accountId}/d1/database/db%2F..%2Fescape%3F%23`,
     );
 
-    await destroyInternals.deleteTurnstileWidget(
-      accountId,
-      'synthetic-token',
-      {
-        type: 'turnstile_widget',
-        name: 'synthetic-widget',
-        id: 'synthetic-widget',
-        managed: true,
-        source: 'created',
-        metadata: { siteKey: 'site/key?#' },
-      },
-    );
-    expect(fetchMock.mock.calls[1]?.[0]).toBe(
-      `https://api.cloudflare.com/client/v4/accounts/${accountId}/challenges/widgets/site%2Fkey%3F%23`,
-    );
   });
 });
 
-describe('destroy Worker URL authority', () => {
-  const manifest = {
-    version: 2 as const,
-    deployedAt: '2026-03-10T00:00:00.000Z',
-    accountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-    worker: {
-      name: 'example-worker',
-      url: 'https://example-worker.owner.workers.dev',
-    },
-    resources: [],
-  };
-
-  it('uses the manifest URL and rejects a mismatched explicit target by default', () => {
-    expect(destroyInternals.resolveDestroyWorkerUrl(manifest, {})).toBe(
-      'https://example-worker.owner.workers.dev',
-    );
-    expect(() => destroyInternals.resolveDestroyWorkerUrl(manifest, {
-      url: 'https://unrelated-worker.owner.workers.dev',
-    })).toThrow(/does not match the deploy manifest/);
+describe('listOwnedDestroyResources', () => {
+  it('treats Cloudflare "could not be found" responses as already deleted for the older resource API', () => {
+    expect(destroyInternals.isAlreadyDeletedError('A request to the Cloudflare API failed: could not be found')).toBe(true);
   });
 
-  it('requires a separate acknowledgement when the manifest has no proven URL', () => {
-    const withoutUrl = { ...manifest, worker: { ...manifest.worker, url: '' } };
-    expect(() => destroyInternals.resolveDestroyWorkerUrl(withoutUrl, {
-      url: 'https://example-worker.custom.example',
-    })).toThrow(/no proven Worker URL/);
-    expect(destroyInternals.resolveDestroyWorkerUrl(withoutUrl, {
-      url: 'https://example-worker.custom.example/',
-      allowWorkerUrlOverride: true,
-    })).toBe('https://example-worker.custom.example');
-  });
-});
-
-describe('mergeDestroyResources', () => {
-  it('treats Cloudflare "could not be found" responses as already deleted', () => {
-    expect(
-      destroyInternals.isAlreadyDeletedError('A request to the Cloudflare API failed: could not be found'),
-    ).toBe(true);
-  });
-
-  it('detects non-empty R2 bucket deletion conflicts', () => {
-    expect(
-      destroyInternals.isR2BucketNotEmptyError('The bucket you tried to delete (storage) is not empty [code: 10008]'),
-    ).toBe(true);
-  });
-
-  it('preserves unmanaged R2 buckets recorded in the manifest', () => {
-    const resources = destroyInternals.mergeDestroyResources(
-      {
-        version: 2,
-        deployedAt: '2026-03-10T00:00:00.000Z',
-        accountId: 'abc123',
-        worker: { name: 'example-worker', url: 'https://example-worker.workers.dev' },
-        resources: [
-          {
-            type: 'r2_bucket',
-            name: 'example-worker-storage',
-            binding: 'STORAGE',
-            id: 'example-worker-storage',
-            managed: false,
-            source: 'existing',
-          },
-        ],
-      },
-      `
-name = "example-worker"
-
-[[r2_buckets]]
-binding = "STORAGE"
-bucket_name = "example-worker-storage"
-`,
-    );
-
-    expect(resources).toContainEqual({
-      type: 'r2_bucket',
-      name: 'example-worker-storage',
-      binding: 'STORAGE',
-      id: 'example-worker-storage',
-      managed: false,
-      source: 'existing',
-      metadata: {},
+  it('never turns unmarked storage records, external resources or retired databases into deletion targets', () => {
+    const resources = destroyInternals.listOwnedDestroyResources({
+      version: 2,
+      deployedAt: '2026-03-10T00:00:00.000Z',
+      accountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      worker: { name: 'example-worker', url: 'https://example-worker.workers.dev' },
+      resources: [
+        { type: 'r2_bucket', name: 'old-storage', id: 'old-storage', binding: 'STORAGE', managed: false, source: 'existing' },
+        { type: 'hyperdrive', name: 'legacy', binding: 'POSTGRES', id: 'legacy-id', managed: true, source: 'created' },
+        { type: 'd1_database', name: 'auth', binding: 'AUTH_DB', id: '11111111-2222-4333-8444-555555555555', managed: true, source: 'created' },
+        { type: 'd1_database', name: 'primary', binding: 'DB', id: '22222222-2222-4333-8444-555555555555', managed: true, source: 'created' },
+        { type: 'kv_namespace', name: 'external', binding: 'EXTERNAL', managed: false, source: 'manual' },
+        { type: 'vectorize', name: 'search', binding: 'SEARCH', id: 'search-index', managed: false, source: 'manual' },
+      ],
     });
-  });
-
-  it('merges vectorize indexes from wrangler.toml only with explicit untracked-resource acknowledgement', () => {
-    const resources = destroyInternals.mergeDestroyResources(
-      {
-        version: 2,
-        deployedAt: '2026-03-10T00:00:00.000Z',
-        accountId: 'abc123',
-        worker: { name: 'example-worker', url: 'https://example-worker.workers.dev' },
-        resources: [],
-      },
-      `
-name = "example-worker"
-
-[[vectorize]]
-binding = "VECTORIZE_EMBEDDINGS"
-index_name = "flarebase-embeddings"
-      `,
-      true,
-    );
-
-    expect(resources).toContainEqual({
-      type: 'vectorize',
-      name: 'flarebase-embeddings',
-      binding: 'VECTORIZE_EMBEDDINGS',
-      id: 'flarebase-embeddings',
-      managed: true,
-      source: 'wrangler',
-    });
-  });
-
-  it('merges hyperdrive configs from wrangler.toml only with explicit untracked-resource acknowledgement', () => {
-    const resources = destroyInternals.mergeDestroyResources(
-      {
-        version: 2,
-        deployedAt: '2026-03-10T00:00:00.000Z',
-        accountId: 'abc123',
-        worker: { name: 'example-worker', url: 'https://example-worker.workers.dev' },
-        resources: [],
-      },
-      `
-name = "example-worker"
-
-[[hyperdrive]]
-binding = "DB_POSTGRES"
-id = "hd-abc123"
-      `,
-      true,
-    );
-
-    expect(resources).toContainEqual({
-      type: 'hyperdrive',
-      name: 'DB_POSTGRES',
-      binding: 'DB_POSTGRES',
-      id: 'hd-abc123',
-      managed: true,
-      source: 'wrangler',
-    });
-  });
-
-  it('skips vectorize/hyperdrive from wrangler when manifest already tracks them', () => {
-    const resources = destroyInternals.mergeDestroyResources(
-      {
-        version: 2,
-        deployedAt: '2026-03-10T00:00:00.000Z',
-        accountId: 'abc123',
-        worker: { name: 'example-worker', url: 'https://example-worker.workers.dev' },
-        resources: [
-          { type: 'vectorize', name: 'flarebase-embeddings', binding: 'VECTORIZE_EMBEDDINGS', id: 'flarebase-embeddings', managed: true, source: 'created' },
-          { type: 'hyperdrive', name: 'DB_POSTGRES', binding: 'DB_POSTGRES', id: 'hd-abc123', managed: true, source: 'created' },
-        ],
-      },
-      `
-name = "example-worker"
-
-[[vectorize]]
-binding = "VECTORIZE_EMBEDDINGS"
-index_name = "flarebase-embeddings"
-
-[[hyperdrive]]
-binding = "DB_POSTGRES"
-id = "hd-abc123"
-`,
-    );
-
-    const vecResources = resources.filter((r) => r.type === 'vectorize');
-    const hdResources = resources.filter((r) => r.type === 'hyperdrive');
-    expect(vecResources).toHaveLength(1);
-    expect(hdResources).toHaveLength(1);
-    expect(vecResources[0]?.source).toBe('created');
-    expect(hdResources[0]?.source).toBe('created');
-  });
-
-  it('normalizes wrangler placeholder D1 and KV identifiers', () => {
-    const resources = destroyInternals.mergeDestroyResources(
-      {
-        version: 2,
-        deployedAt: '2026-03-10T00:00:00.000Z',
-        accountId: 'abc123',
-        worker: { name: 'example-worker', url: 'https://example-worker.workers.dev' },
-        resources: [],
-      },
-      `
-name = "example-worker"
-
-[[kv_namespaces]]
-binding = "KV"
-id = "local"
-
-[[d1_databases]]
-binding = "AUTH_DB"
-database_name = "flarebase-auth"
-database_id = "local"
-      `,
-      true,
-    );
-
-    expect(resources).toContainEqual({
-      type: 'kv_namespace',
-      name: 'internal',
-      binding: 'KV',
-      id: undefined,
-      managed: true,
-      source: 'wrangler',
-    });
-    expect(resources).toContainEqual({
-      type: 'd1_database',
-      name: 'auth',
-      binding: 'AUTH_DB',
-      id: undefined,
-      managed: true,
-      source: 'wrangler',
-    });
-  });
-
-  it('never grants delete authority to wrangler-only resources by default', () => {
-    const resources = destroyInternals.mergeDestroyResources(
-      {
-        version: 2,
-        deployedAt: '2026-03-10T00:00:00.000Z',
-        accountId: 'abc123',
-        worker: { name: 'example-worker', url: 'https://example-worker.workers.dev' },
-        resources: [],
-      },
-      `
-name = "example-worker"
-[[r2_buckets]]
-binding = "STORAGE"
-bucket_name = "manual-storage"
-[[kv_namespaces]]
-binding = "KV"
-id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-`,
-    );
-
     expect(resources).toEqual([]);
   });
 
-  it('rejects option-like and path-like wrangler identifiers during untracked recovery', () => {
-    const baseManifest = {
-      version: 2 as const,
-      deployedAt: '2026-03-10T00:00:00.000Z',
-      accountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-      worker: { name: 'example-worker', url: 'https://example-worker.owner.workers.dev' },
-      resources: [],
+  it('keeps a marked primary D1 without using any names from Wrangler', () => {
+    const primary = {
+      type: 'd1_database' as const, name: 'primary', binding: 'DB', id: 'a'.repeat(32),
+      managed: true, source: 'created' as const,
+      metadata: { primaryD1Ownership: 'lean-core-v1', resourceName: buildManagedD1DatabaseName('example-worker', 'primary') },
     };
-    for (const config of [
-      `[[r2_buckets]]\nbinding = "STORAGE"\nbucket_name = "--force"`,
-      `[[d1_databases]]\nbinding = "AUTH_DB"\ndatabase_name = "../other"\ndatabase_id = "local"`,
-      `[[kv_namespaces]]\nbinding = "KV"\nid = "namespace/other"`,
-      `[[vectorize]]\nbinding = "VECTOR"\nindex_name = "--all"`,
-      `[[hyperdrive]]\nbinding = "DB"\nid = "config/other"`,
-    ]) {
-      expect(() => destroyInternals.mergeDestroyResources(baseManifest, config, true))
-        .toThrow(/unsafe/i);
-    }
-  });
-
-  it('does not duplicate or promote an unmanaged R2 record that omitted a legacy id', () => {
-    const resources = destroyInternals.mergeDestroyResources(
-      {
-        version: 2,
-        deployedAt: '2026-03-10T00:00:00.000Z',
-        accountId: 'abc123',
-        worker: { name: 'example-worker', url: 'https://example-worker.workers.dev' },
-        resources: [{
-          type: 'r2_bucket',
-          name: 'example-worker-storage',
-          binding: 'STORAGE',
-          managed: false,
-          source: 'existing',
-        }],
-      },
-      `
-name = "example-worker"
-[[r2_buckets]]
-binding = "STORAGE"
-bucket_name = "example-worker-storage"
-`,
-    );
-
-    expect(resources).toHaveLength(1);
-    expect(resources[0]).toMatchObject({
-      name: 'example-worker-storage',
-      managed: false,
-      source: 'existing',
-    });
-  });
-
-  it('keeps v1 ownership untrusted unless legacy cleanup is explicitly acknowledged', () => {
-    const legacy = normalizeCloudflareDeployManifest({
-      version: 1,
-      accountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-      worker: { name: 'example-worker', url: 'https://example-worker.workers.dev' },
-      resources: [{
-        type: 'r2_bucket',
-        name: 'legacy-storage',
-        binding: 'STORAGE',
-        id: 'legacy-storage',
-      }],
-    });
-    expect(legacy).not.toBeNull();
-    expect(destroyInternals.mergeDestroyResources(legacy, null)[0]?.managed).toBe(false);
-    expect(destroyInternals.mergeDestroyResources(legacy, null, true)[0]?.managed).toBe(true);
+    expect(destroyInternals.listOwnedDestroyResources({
+      version: 2, deployedAt: '2026-03-10T00:00:00.000Z', accountId: 'a'.repeat(32),
+      worker: { name: 'example-worker', url: '' }, resources: [primary],
+    })).toEqual([primary]);
   });
 });

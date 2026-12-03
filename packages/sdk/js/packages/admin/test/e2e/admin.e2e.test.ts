@@ -30,7 +30,7 @@ beforeAll(() => {
 
 afterAll(async () => {
   for (const id of createdIds) {
-    try { await admin.db('shared').table('posts').delete(id); } catch {}
+    try { await admin.table('posts').delete(id); } catch {}
   }
   admin.destroy();
 });
@@ -85,36 +85,36 @@ describe('Admin E2E — AdminAuth', () => {
 
 describe('Admin E2E — DB CRUD', () => {
   it('insert → id', async () => {
-    const r = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-create` });
+    const r = await admin.table('posts').insert({ title: `${PREFIX}-create` });
     expect((r as any).id).toBeTruthy();
     createdIds.push((r as any).id);
   });
 
   it('getOne → 레코드', async () => {
-    const r = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-getOne` });
+    const r = await admin.table('posts').insert({ title: `${PREFIX}-getOne` });
     const id = (r as any).id;
     createdIds.push(id);
-    const fetched = await admin.db('shared').table('posts').getOne(id);
+    const fetched = await admin.table('posts').getOne(id);
     expect((fetched as any).id).toBe(id);
   });
 
   it('update → 변경', async () => {
-    const r = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-orig` });
+    const r = await admin.table('posts').insert({ title: `${PREFIX}-orig` });
     const id = (r as any).id;
     createdIds.push(id);
-    const upd = await admin.db('shared').table('posts').update(id, { title: `${PREFIX}-upd` });
+    const upd = await admin.table('posts').update(id, { title: `${PREFIX}-upd` });
     expect((upd as any).title).toBe(`${PREFIX}-upd`);
   });
 
   it('delete → getOne 에러', async () => {
-    const r = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-del` });
+    const r = await admin.table('posts').insert({ title: `${PREFIX}-del` });
     const id = (r as any).id;
-    await admin.db('shared').table('posts').delete(id);
-    await expect(admin.db('shared').table('posts').getOne(id)).rejects.toThrow();
+    await admin.table('posts').delete(id);
+    await expect(admin.table('posts').getOne(id)).rejects.toThrow();
   });
 
   it('count() → 숫자', async () => {
-    expect(typeof await admin.db('shared').table('posts').count()).toBe('number');
+    expect(typeof await admin.table('posts').count()).toBe('number');
   });
 });
 
@@ -158,21 +158,12 @@ describe('Admin E2E — KV', () => {
   });
 });
 
-// ─── 4. SQL ──────────────────────────────────────────────────────────────────
-
-describe('Admin E2E — SQL', () => {
-  it('raw SQL select → rows 배열', async () => {
-    const result = await admin.sql('SELECT 1 AS val');
-    expect(Array.isArray(result)).toBe(true);
-  });
-});
-
 // ─── 5. Broadcast ────────────────────────────────────────────────────────────
 
 describe('Admin E2E — Broadcast', () => {
   it('broadcast → 에러 없이 성공', async () => {
     await expect(admin.broadcast(
-      'general',
+      'dblive:$broadcast:general',
       'server-event',
       { msg: 'hello from admin E2E' },
     )).resolves.not.toThrow();
@@ -191,25 +182,16 @@ describe('Admin E2E — Storage', () => {
   });
 });
 
-// ─── 7. D1 SQL ───────────────────────────────────────────────────────────────
-
-describe('Admin E2E — D1', () => {
-  it('d1 query → rows 반환', async () => {
-    const result = await admin.d1('analytics').query('SELECT 1 AS n', []);
-    expect(Array.isArray(result.rows ?? result)).toBe(true);
-  });
-});
-
 // ─── 8. Error Handling ───────────────────────────────────────────────────────
 
 describe('Admin E2E — Error', () => {
   it('없는 id getOne → 에러', async () => {
-    await expect(admin.db('shared').table('posts').getOne('nonexistent-admin-99999')).rejects.toThrow();
+    await expect(admin.table('posts').getOne('nonexistent-admin-99999')).rejects.toThrow();
   });
 
   it('잘못된 serviceKey → 에러', async () => {
     const badAdmin = createAdminClient(BASE_URL, { serviceKey: 'invalid-sk' });
-    await expect(badAdmin.db('shared').table('posts').insert({ title: 'X' })).rejects.toThrow();
+    await expect(badAdmin.table('posts').insert({ title: 'X' })).rejects.toThrow();
     badAdmin.destroy();
   });
 });
@@ -272,21 +254,6 @@ describe('Admin E2E — AdminAuth extended', () => {
   });
 });
 
-// ─── 10. SQL extended ───────────────────────────────────────────────────────
-
-describe('Admin E2E — SQL extended', () => {
-  it('sql simple query → result', async () => {
-    const result = await admin.sql('SELECT 1 + 1 AS sum');
-    expect(Array.isArray(result)).toBe(true);
-  });
-
-  it('sql with namespace and table', async () => {
-    // Query the posts table through the SQL interface
-    const result = await admin.sql('shared', undefined, 'SELECT count(*) as cnt FROM posts', []);
-    expect(Array.isArray(result)).toBe(true);
-  });
-});
-
 // ─── 11. KV CRUD chain ─────────────────────────────────────────────────────
 
 describe('Admin E2E — KV CRUD chain', () => {
@@ -336,29 +303,12 @@ describe('Admin E2E — KV CRUD chain', () => {
   });
 });
 
-// ─── 12. D1 extended ────────────────────────────────────────────────────────
-
-describe('Admin E2E — D1 extended', () => {
-  it('d1 exec with params', async () => {
-    const result = await admin.d1('analytics').exec('SELECT ? AS val', ['hello']);
-    expect(Array.isArray(result)).toBe(true);
-    if (result.length > 0) {
-      expect((result[0] as any).val).toBe('hello');
-    }
-  });
-
-  it('d1 query alias works same as exec', async () => {
-    const result = await admin.d1('analytics').query('SELECT 42 AS num', []);
-    expect(Array.isArray(result)).toBe(true);
-  });
-});
-
 // ─── 13. Broadcast extended ─────────────────────────────────────────────────
 
 describe('Admin E2E — Broadcast extended', () => {
   it('broadcast with payload data', async () => {
     await expect(admin.broadcast(
-      'notifications',
+      'dblive:$broadcast:notifications',
       'alert',
       { type: 'info', message: 'Test broadcast from admin E2E' },
     )).resolves.not.toThrow();
@@ -366,7 +316,7 @@ describe('Admin E2E — Broadcast extended', () => {
 
   it('broadcast to different channel', async () => {
     await expect(admin.broadcast(
-      `test-channel-${Date.now()}`,
+      `dblive:$broadcast:test-channel-${Date.now()}`,
       'test-event',
       { data: 'unique' },
     )).resolves.not.toThrow();
@@ -418,7 +368,7 @@ describe('Admin E2E — Storage extended', () => {
 describe('Admin E2E — Error types', () => {
   it('error has status property', async () => {
     try {
-      await admin.db('shared').table('posts').getOne('nonexistent-admin-err');
+      await admin.table('posts').getOne('nonexistent-admin-err');
       expect(false).toBe(true); // should not reach
     } catch (e: any) {
       expect(typeof e.status).toBe('number');
@@ -428,7 +378,7 @@ describe('Admin E2E — Error types', () => {
 
   it('error has message property', async () => {
     try {
-      await admin.db('shared').table('posts').getOne('nonexistent-admin-msg');
+      await admin.table('posts').getOne('nonexistent-admin-msg');
       expect(false).toBe(true);
     } catch (e: any) {
       expect(typeof e.message).toBe('string');
@@ -438,7 +388,7 @@ describe('Admin E2E — Error types', () => {
 
   it('error instanceof Error', async () => {
     try {
-      await admin.db('shared').table('posts').getOne('nonexistent-admin-instanceof');
+      await admin.table('posts').getOne('nonexistent-admin-instanceof');
       expect(false).toBe(true);
     } catch (e: any) {
       expect(e instanceof Error).toBe(true);
@@ -451,9 +401,9 @@ describe('Admin E2E — Error types', () => {
 describe('Admin E2E — async patterns', () => {
   it('Promise.all: insert + count + list', async () => {
     const [created, count, list] = await Promise.all([
-      admin.db('shared').table('posts').insert({ title: `${PREFIX}-async-1` }),
-      admin.db('shared').table('posts').count(),
-      admin.db('shared').table('posts').limit(3).getList(),
+      admin.table('posts').insert({ title: `${PREFIX}-async-1` }),
+      admin.table('posts').count(),
+      admin.table('posts').limit(3).getList(),
     ]);
     expect((created as any).id).toBeTruthy();
     createdIds.push((created as any).id);
@@ -462,21 +412,21 @@ describe('Admin E2E — async patterns', () => {
   });
 
   it('sequential operations maintain order', async () => {
-    const r = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-seq`, status: 'v1' });
+    const r = await admin.table('posts').insert({ title: `${PREFIX}-seq`, status: 'v1' });
     const id = (r as any).id;
     createdIds.push(id);
 
-    await admin.db('shared').table('posts').update(id, { status: 'v2' });
-    await admin.db('shared').table('posts').update(id, { status: 'v3' });
+    await admin.table('posts').update(id, { status: 'v2' });
+    await admin.table('posts').update(id, { status: 'v3' });
 
-    const final = await admin.db('shared').table('posts').getOne(id);
+    const final = await admin.table('posts').getOne(id);
     expect((final as any).status).toBe('v3');
   });
 
   it('try/catch error handling pattern', async () => {
     let caught = false;
     try {
-      await admin.db('shared').table('posts').getOne('admin-try-catch-nonexistent');
+      await admin.table('posts').getOne('admin-try-catch-nonexistent');
     } catch {
       caught = true;
     }
@@ -531,20 +481,20 @@ describe('Admin E2E — Push', () => {
 
 describe('Admin E2E — DB namespace variants', () => {
   it('db("shared").table("posts") works', async () => {
-    const list = await admin.db('shared').table('posts').limit(1).getList();
+    const list = await admin.table('posts').limit(1).getList();
     expect(Array.isArray(list.items)).toBe(true);
   });
 
   it('filter + orderBy + limit combined', async () => {
     const base = `${PREFIX}-combo-${Date.now()}`;
     for (let i = 0; i < 5; i++) {
-      const r = await admin.db('shared').table('posts').insert({
+      const r = await admin.table('posts').insert({
         title: `${base}-${String(i).padStart(2, '0')}`,
         viewCount: i * 10,
       });
       createdIds.push((r as any).id);
     }
-    const list = await admin.db('shared').table('posts')
+    const list = await admin.table('posts')
       .where('title', 'contains', base)
       .where('viewCount', '>=', 20)
       .orderBy('viewCount', 'desc')
@@ -572,14 +522,14 @@ describe('Admin E2E — Golden Query', () => {
       { title: `${gqPrefix}-E`, views: 5 },
     ];
     for (const rec of records) {
-      const r = await admin.db('shared').table('posts').insert(rec);
+      const r = await admin.table('posts').insert(rec);
       gqIds.push((r as any).id);
       createdIds.push((r as any).id);
     }
   });
 
   it('filter>=10 + sort:desc + limit=3 → [40,30,20]', async () => {
-    const list = await admin.db('shared').table('posts')
+    const list = await admin.table('posts')
       .where('title', 'contains', gqPrefix)
       .where('views', '>=', 10)
       .orderBy('views', 'desc')
@@ -590,14 +540,14 @@ describe('Admin E2E — Golden Query', () => {
   });
 
   it('cursor pagination with filter → no overlap', async () => {
-    const p1 = await admin.db('shared').table('posts')
+    const p1 = await admin.table('posts')
       .where('title', 'contains', gqPrefix)
       .limit(2)
       .getList();
     expect(p1.items.length).toBe(2);
     expect(p1.cursor).toBeTruthy();
 
-    const p2 = await admin.db('shared').table('posts')
+    const p2 = await admin.table('posts')
       .where('title', 'contains', gqPrefix)
       .limit(2)
       .after(p1.cursor!)
@@ -609,7 +559,7 @@ describe('Admin E2E — Golden Query', () => {
   });
 
   it('orFilter golden: or(views==10 | views==40) → [10, 40]', async () => {
-    const list = await admin.db('shared').table('posts')
+    const list = await admin.table('posts')
       .where('title', 'contains', gqPrefix)
       .or((q) => q.where('views', '==', 10).where('views', '==', 40))
       .orderBy('views', 'asc')
@@ -622,23 +572,23 @@ describe('Admin E2E — Golden Query', () => {
   it('CRUD round-trip: create → read → update → delete', async () => {
     const crudTitle = `${gqPrefix}CRUD-${Date.now()}`;
     // Create
-    const created = await admin.db('shared').table('posts').insert({
+    const created = await admin.table('posts').insert({
       title: crudTitle, views: 111, isPublished: true,
     });
     expect(created.id).toBeDefined();
 
     // Read
-    const read = await admin.db('shared').table('posts').doc(created.id).get();
+    const read = await admin.table('posts').doc(created.id).get();
     expect(read.title).toBe(crudTitle);
 
     // Update
-    const updated = await admin.db('shared').table('posts').update(created.id, { views: 222 });
+    const updated = await admin.table('posts').update(created.id, { views: 222 });
     expect(updated.views).toBe(222);
 
     // Delete
-    await admin.db('shared').table('posts').delete(created.id);
+    await admin.table('posts').delete(created.id);
     try {
-      await admin.db('shared').table('posts').doc(created.id).get();
+      await admin.table('posts').doc(created.id).get();
       expect.unreachable('should have thrown');
     } catch (e: any) {
       expect(e.status || e.code).toBeDefined(); // 404

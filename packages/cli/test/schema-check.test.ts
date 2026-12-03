@@ -5,7 +5,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdirSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, existsSync, symlinkSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -15,13 +15,9 @@ import {
   getSnapshotPath,
   detectDestructiveChanges,
   filterAutoPassChanges,
-  detectProviderChanges,
-  detectAuthProviderChange,
   handleDestructiveChanges,
   type SchemaSnapshot,
-  type DbBlockLike,
 } from '../src/lib/schema-check.js';
-import { setContext } from '../src/lib/cli-context.js';
 
 let tmpDir: string;
 
@@ -32,679 +28,194 @@ beforeEach(() => {
 
 afterEach(() => {
   rmSync(tmpDir, { recursive: true, force: true });
-  setContext({ verbose: false, quiet: false, json: false, nonInteractive: false });
 });
 
-// ======================================================================
-// 1. buildSnapshot — DB Block Hierarchy (§1)
-// ======================================================================
+const title = { type: 'string' } as const;
+const views = { type: 'number' } as const;
+const version = (n: number) => [{ version: n }];
 
-describe('buildSnapshot — DB Block Hierarchy', () => {
-  it('builds snapshot from databases with tables', () => {
-    const databases: Record<string, DbBlockLike> = {
-      shared: {
-        tables: {
-          posts: {
-            schema: { title: { type: 'string' }, views: { type: 'number' } },
-          },
-        },
+describe('primary table snapshot', () => {
+  it('builds one flat catalog including fixed system fields', () => {
+    const snapshot = buildSnapshot({
+      posts: { schema: { title, views } },
+      documents: { schema: { content: { type: 'text' } } },
+    });
+    expect(snapshot).toEqual({
+      version: 3,
+      tables: {
+        posts: { latestMigrationVersion: 0, schema: {
+          id: { type: 'string', primaryKey: true },
+          createdAt: { type: 'datetime' }, updatedAt: { type: 'datetime' },
+          title, views,
+        } },
+        documents: { latestMigrationVersion: 0, schema: {
+          id: { type: 'string', primaryKey: true },
+          createdAt: { type: 'datetime' }, updatedAt: { type: 'datetime' },
+          content: { type: 'text' },
+        } },
       },
-    };
-
-    const snapshot = buildSnapshot(databases);
-    expect(snapshot.version).toBe(2);
-    expect(snapshot.databases.shared.tables.posts).toBeDefined();
-    expect(snapshot.databases.shared.tables.posts.schema).toHaveProperty('id');
-    expect(snapshot.databases.shared.tables.posts.schema).toHaveProperty('createdAt');
-    expect(snapshot.databases.shared.tables.posts.schema).toHaveProperty('updatedAt');
-    expect(snapshot.databases.shared.tables.posts.schema).toHaveProperty('title');
-    expect(snapshot.databases.shared.tables.posts.schema).toHaveProperty('views');
+    });
+    expect(snapshot).not.toHaveProperty('databases');
   });
 
-  it('mirrors DB block hierarchy with multiple databases', () => {
-    const databases: Record<string, DbBlockLike> = {
-      shared: {
-        tables: { posts: { schema: { title: { type: 'string' } } } },
-      },
-      workspace: {
-        tables: { documents: { schema: { content: { type: 'text' } } } },
-      },
-    };
-
-    const snapshot = buildSnapshot(databases);
-    expect(Object.keys(snapshot.databases)).toEqual(['shared', 'workspace']);
-    expect(snapshot.databases.shared.tables.posts).toBeDefined();
-    expect(snapshot.databases.workspace.tables.documents).toBeDefined();
+  it('omits disabled automatic and user fields', () => {
+    const snapshot = buildSnapshot({ logs: { schema: { updatedAt: false, discard: false, message: { type: 'text' } } } });
+    expect(snapshot.tables.logs.schema).toEqual({
+      id: { type: 'string', primaryKey: true },
+      createdAt: { type: 'datetime' },
+      message: { type: 'text' },
+    });
   });
 
-  it('auto-fields always included with fixed types (§1a)', () => {
-    const databases: Record<string, DbBlockLike> = {
-      shared: { tables: { posts: { schema: { title: { type: 'string' } } } } },
-    };
-
-    const snapshot = buildSnapshot(databases);
-    const schema = snapshot.databases.shared.tables.posts.schema;
-    expect(schema.id).toEqual({ type: 'string', primaryKey: true });
-    expect(schema.createdAt).toEqual({ type: 'datetime' });
-    expect(schema.updatedAt).toEqual({ type: 'datetime' });
+  it('uses the latest configured migration regardless of list order', () => {
+    const snapshot = buildSnapshot({ logs: { migrations: [{ version: 3 }, { version: 2 }] }, posts: {} });
+    expect(snapshot.tables.logs.latestMigrationVersion).toBe(3);
+    expect(snapshot.tables.posts.latestMigrationVersion).toBe(0);
+    expect(Object.keys(snapshot.tables.posts.schema)).toHaveLength(3);
   });
 
-  it('auto-field disabled with false → excluded from snapshot (§1a)', () => {
-    const databases: Record<string, DbBlockLike> = {
-      shared: {
-        tables: {
-          logs: { schema: { updatedAt: false, message: { type: 'text' } } },
-        },
-      },
-    };
-
-    const snapshot = buildSnapshot(databases);
-    const schema = snapshot.databases.shared.tables.logs.schema;
-    expect(schema).not.toHaveProperty('updatedAt');
-    expect(schema).toHaveProperty('id');
-    expect(schema).toHaveProperty('createdAt');
-    expect(schema).toHaveProperty('message');
-  });
-
-  it('schemaless table → auto-fields only (§1b)', () => {
-    const databases: Record<string, DbBlockLike> = {
-      shared: { tables: { logs: {} } },
-    };
-
-    const snapshot = buildSnapshot(databases);
-    const schema = snapshot.databases.shared.tables.logs.schema;
-    expect(Object.keys(schema)).toHaveLength(3);
-    expect(schema.id).toEqual({ type: 'string', primaryKey: true });
-    expect(schema.createdAt).toEqual({ type: 'datetime' });
-    expect(schema.updatedAt).toEqual({ type: 'datetime' });
-  });
-
-  it('tracks latestMigrationVersion from migrations array', () => {
-    const databases: Record<string, DbBlockLike> = {
-      shared: {
-        tables: {
-          posts: {
-            schema: { title: { type: 'string' } },
-            migrations: [
-              { version: 1 },
-              { version: 3 },
-              { version: 2 },
-            ],
-          },
-        },
-      },
-    };
-
-    const snapshot = buildSnapshot(databases);
-    expect(snapshot.databases.shared.tables.posts.latestMigrationVersion).toBe(3);
-  });
-
-  it('no migrations → latestMigrationVersion is 0', () => {
-    const databases: Record<string, DbBlockLike> = {
-      shared: { tables: { posts: { schema: { title: { type: 'string' } } } } },
-    };
-
-    const snapshot = buildSnapshot(databases);
-    expect(snapshot.databases.shared.tables.posts.latestMigrationVersion).toBe(0);
-  });
-
-  it('empty databases → empty snapshot', () => {
-    const snapshot = buildSnapshot({});
-    expect(snapshot.databases).toEqual({});
-  });
-
-  it('empty tables → empty tables in snapshot', () => {
-    const databases: Record<string, DbBlockLike> = {
-      shared: { tables: {} },
-    };
-    const snapshot = buildSnapshot(databases);
-    expect(snapshot.databases.shared.tables).toEqual({});
+  it('preserves an empty primary catalog', () => {
+    expect(buildSnapshot({})).toEqual({ version: 3, tables: {} });
   });
 });
 
-// ======================================================================
-// 2. Snapshot I/O — loadSnapshot / saveSnapshot (§1, §5)
-// ======================================================================
-
-describe('Snapshot I/O', () => {
-  it('saveSnapshot writes JSON file', () => {
-    const snapshot: SchemaSnapshot = {
-      version: 1,
-      databases: {
-        shared: {
-          tables: {
-            posts: {
-              schema: { id: { type: 'string', primaryKey: true } },
-              latestMigrationVersion: 0,
-            },
-          },
-        },
-      },
-    };
-
-    saveSnapshot(tmpDir, snapshot);
-    const filePath = getSnapshotPath(tmpDir);
-    expect(existsSync(filePath)).toBe(true);
-
-    const raw = readFileSync(filePath, 'utf-8');
-    const parsed = JSON.parse(raw);
-    expect(parsed.version).toBe(1);
-    expect(parsed.databases.shared.tables.posts).toBeDefined();
+describe('schema lock I/O', () => {
+  it('stores a version 3 lock with no staging files left behind', () => {
+    const snap = buildSnapshot({ posts: { schema: { title } } });
+    const path = join(tmpDir, 'flarebase-schema.lock.json');
+    expect(getSnapshotPath(tmpDir)).toBe(path);
+    saveSnapshot(tmpDir, snap);
+    expect(existsSync(path)).toBe(true);
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual(snap);
+    expect(loadSnapshot(tmpDir)).toEqual(snap);
+    expect(readdirSync(tmpDir)).toEqual(['flarebase-schema.lock.json']);
   });
 
-  it('loadSnapshot reads saved snapshot', () => {
-    const snapshot: SchemaSnapshot = {
-      version: 1,
-      databases: { shared: { tables: {} } },
-    };
-
-    saveSnapshot(tmpDir, snapshot);
-    const loaded = loadSnapshot(tmpDir);
-    expect(loaded).toEqual(snapshot);
+  it('returns null only for a missing lock', () => {
+    expect(loadSnapshot(tmpDir)).toBeNull();
   });
 
-  it('loadSnapshot returns null when no file exists', () => {
-    const loaded = loadSnapshot(tmpDir);
-    expect(loaded).toBeNull();
+  it.each([
+    { version: 1, databases: { shared: { tables: {} } } },
+    { version: 2, databases: { primary: { provider: 'd1', tables: {} } } },
+    { version: 3, databases: {}, tables: {} },
+  ])('refuses retired or mixed lock shapes without changing bytes (%j)', old => {
+    const text = JSON.stringify(old);
+    writeFileSync(getSnapshotPath(tmpDir), text);
+    expect(() => loadSnapshot(tmpDir)).toThrow(/version 3 primary database snapshot/);
+    expect(readFileSync(getSnapshotPath(tmpDir), 'utf8')).toBe(text);
   });
 
-  it('loadSnapshot returns null for malformed JSON', () => {
-    const filePath = getSnapshotPath(tmpDir);
-    writeFileSync(filePath, 'not-valid-json', 'utf-8');
-    const loaded = loadSnapshot(tmpDir);
-    expect(loaded).toBeNull();
+  it('rejects invalid JSON rather than mistaking it for a fresh deployment', () => {
+    writeFileSync(getSnapshotPath(tmpDir), 'not JSON');
+    expect(() => loadSnapshot(tmpDir)).toThrow(/cannot be read as JSON/);
+    expect(readFileSync(getSnapshotPath(tmpDir), 'utf8')).toBe('not JSON');
   });
 
-  it('snapshot file is named flarebase-schema.lock.json in project root', () => {
-    const path = getSnapshotPath(tmpDir);
-    expect(path).toBe(join(tmpDir, 'flarebase-schema.lock.json'));
+  it.each([
+    { schema: null, latestMigrationVersion: 0 },
+    { schema: {}, latestMigrationVersion: -1 },
+    { schema: { id: { type: 'unknown' } }, latestMigrationVersion: 0 },
+  ])('rejects invalid table metadata (%j)', posts => {
+    const invalid = { version: 3, tables: { posts } };
+    writeFileSync(getSnapshotPath(tmpDir), JSON.stringify(invalid));
+    expect(() => loadSnapshot(tmpDir)).toThrow(/invalid table metadata/);
+  });
+
+  it.skipIf(process.platform === 'win32')('does not follow a redirected lock file', () => {
+    const target = join(tmpDir, 'elsewhere');
+    writeFileSync(target, '{"version":3,"tables":{}}');
+    symlinkSync(target, getSnapshotPath(tmpDir));
+    expect(() => loadSnapshot(tmpDir)).toThrow(/regular file/);
+    expect(readFileSync(target, 'utf8')).toBe('{"version":3,"tables":{}}');
   });
 });
 
-// ======================================================================
-// 3. detectDestructiveChanges (§2)
-// ======================================================================
-
-describe('detectDestructiveChanges', () => {
-  function makeSnapshot(tables: Record<string, Record<string, { type: string }>>, migrations = 0): SchemaSnapshot {
-    const snapshotTables: Record<string, { schema: Record<string, { type: string }>; latestMigrationVersion: number }> = {};
-    for (const [name, schema] of Object.entries(tables)) {
-      snapshotTables[name] = { schema, latestMigrationVersion: migrations };
+describe('schema diff', () => {
+  it('does not flag an identical catalog, new table, or new column', () => {
+    const saved = buildSnapshot({ posts: { schema: { title } } });
+    for (const next of [saved, buildSnapshot({ posts: { schema: { title, views } }, notes: {} })]) {
+      expect(detectDestructiveChanges(saved, next)).toEqual([]);
     }
-    return { version: 1, databases: { shared: { tables: snapshotTables } } };
-  }
-
-  it('no changes → empty array', () => {
-    const saved = makeSnapshot({ posts: { title: { type: 'string' } } });
-    const current = makeSnapshot({ posts: { title: { type: 'string' } } });
-    expect(detectDestructiveChanges(saved, current)).toHaveLength(0);
   });
 
-  it('column added → not destructive (empty array)', () => {
-    const saved = makeSnapshot({ posts: { title: { type: 'string' } } });
-    const current = makeSnapshot({
-      posts: { title: { type: 'string' }, views: { type: 'number' } },
-    });
-    expect(detectDestructiveChanges(saved, current)).toHaveLength(0);
+  it('detects deleted columns, retyped columns and removed tables in one diff', () => {
+    const saved = buildSnapshot({ posts: { schema: { title, views } }, notes: {} });
+    const next = buildSnapshot({ posts: { schema: { title: views } } });
+    expect(detectDestructiveChanges(saved, next)).toEqual([
+      { type: 'column_type_changed', table: 'posts', column: 'title', detail: "Column 'posts.title' type: string → number" },
+      { type: 'column_deleted', table: 'posts', column: 'views', detail: "Column 'posts.views' removed" },
+      { type: 'table_deleted', table: 'notes', detail: "Table 'notes' removed" },
+    ]);
   });
 
-  it('column deleted → destructive', () => {
-    const saved = makeSnapshot({
-      posts: { title: { type: 'string' }, views: { type: 'number' } },
-    });
-    const current = makeSnapshot({ posts: { title: { type: 'string' } } });
-    const changes = detectDestructiveChanges(saved, current);
-    expect(changes).toHaveLength(1);
-    expect(changes[0].type).toBe('column_deleted');
-    expect(changes[0].detail).toContain('views');
+  it('reports every removed table when the new catalog is empty', () => {
+    expect(detectDestructiveChanges(buildSnapshot({ posts: {}, notes: {} }), buildSnapshot({}))).toMatchObject([
+      { table: 'posts', type: 'table_deleted' }, { table: 'notes', type: 'table_deleted' },
+    ]);
   });
 
-  it('column type changed → destructive', () => {
-    const saved = makeSnapshot({ posts: { score: { type: 'number' } } });
-    const current = makeSnapshot({ posts: { score: { type: 'string' } } });
-    const changes = detectDestructiveChanges(saved, current);
-    expect(changes).toHaveLength(1);
-    expect(changes[0].type).toBe('column_type_changed');
-    expect(changes[0].detail).toContain('number → string');
+  it('treats a rename as removing the old column and adding a non-destructive new column', () => {
+    const saved = buildSnapshot({ posts: { schema: { title } } });
+    const next = buildSnapshot({ posts: { schema: { headline: title } } });
+    expect(detectDestructiveChanges(saved, next)).toEqual([
+      { type: 'column_deleted', table: 'posts', column: 'title', detail: "Column 'posts.title' removed" },
+    ]);
   });
 
-  it('table deleted → destructive', () => {
-    const saved = makeSnapshot({ posts: { title: { type: 'string' } } });
-    const current: SchemaSnapshot = { version: 1, databases: { shared: { tables: {} } } };
-    const changes = detectDestructiveChanges(saved, current);
-    expect(changes).toHaveLength(1);
-    expect(changes[0].type).toBe('table_deleted');
+  it('compares saved tables and columns by own entries, not inherited properties', () => {
+    const saved = buildSnapshot({ constructor: {}, posts: { schema: { constructor: title } } });
+    const next = buildSnapshot({ posts: {} });
+    expect(detectDestructiveChanges(saved, next)).toMatchObject([
+      { table: 'constructor', type: 'table_deleted' },
+      { table: 'posts', column: 'constructor', type: 'column_deleted' },
+    ]);
   });
 
-  it('entire DB block removed → all tables destructive', () => {
-    const saved: SchemaSnapshot = {
-      version: 1,
-      databases: {
-        shared: { tables: { posts: { schema: { title: { type: 'string' } }, latestMigrationVersion: 0 } } },
-        workspace: { tables: { docs: { schema: { content: { type: 'text' } }, latestMigrationVersion: 0 } } },
-      },
-    };
-    const current: SchemaSnapshot = {
-      version: 1,
-      databases: {
-        shared: { tables: { posts: { schema: { title: { type: 'string' } }, latestMigrationVersion: 0 } } },
-      },
-    };
-    const changes = detectDestructiveChanges(saved, current);
-    expect(changes).toHaveLength(1);
-    expect(changes[0].dbKey).toBe('workspace');
-    expect(changes[0].type).toBe('table_deleted');
-  });
-
-  it('new DB block added → not destructive', () => {
-    const saved: SchemaSnapshot = {
-      version: 1,
-      databases: { shared: { tables: { posts: { schema: { title: { type: 'string' } }, latestMigrationVersion: 0 } } } },
-    };
-    const current: SchemaSnapshot = {
-      version: 1,
-      databases: {
-        shared: { tables: { posts: { schema: { title: { type: 'string' } }, latestMigrationVersion: 0 } } },
-        workspace: { tables: { docs: { schema: { content: { type: 'text' } }, latestMigrationVersion: 0 } } },
-      },
-    };
-    expect(detectDestructiveChanges(saved, current)).toHaveLength(0);
-  });
-
-  it('new table added → not destructive', () => {
-    const saved = makeSnapshot({ posts: { title: { type: 'string' } } });
-    const current = makeSnapshot({
-      posts: { title: { type: 'string' } },
-      comments: { body: { type: 'text' } },
-    });
-    expect(detectDestructiveChanges(saved, current)).toHaveLength(0);
-  });
-
-  it('multiple destructive changes detected simultaneously', () => {
-    const saved = makeSnapshot({
-      posts: { title: { type: 'string' }, views: { type: 'number' }, score: { type: 'number' } },
-    });
-    const current = makeSnapshot({
-      posts: { title: { type: 'string' }, score: { type: 'string' } },
-    });
-    const changes = detectDestructiveChanges(saved, current);
-    expect(changes).toHaveLength(2);
-    const types = changes.map(c => c.type);
-    expect(types).toContain('column_deleted');
-    expect(types).toContain('column_type_changed');
-  });
-
-  it('column rename detected as delete + add (not a single rename)', () => {
-    const saved = makeSnapshot({ posts: { oldName: { type: 'string' } } });
-    const current = makeSnapshot({ posts: { newName: { type: 'string' } } });
-    const changes = detectDestructiveChanges(saved, current);
-    // Rename = 1 delete (oldName removed). newName add is non-destructive.
-    expect(changes).toHaveLength(1);
-    expect(changes[0].type).toBe('column_deleted');
-    expect(changes[0].detail).toContain('oldName');
-  });
-});
-
-// ======================================================================
-// 4. filterAutoPassChanges — Per-table Migration (§4)
-// ======================================================================
-
-describe('filterAutoPassChanges — Per-table Migration', () => {
-  it('new migration on affected table → auto-pass (filtered out)', () => {
-    const saved: SchemaSnapshot = {
-      version: 1,
-      databases: {
-        shared: {
-          tables: {
-            posts: { schema: { title: { type: 'string' }, views: { type: 'number' } }, latestMigrationVersion: 1 },
-          },
-        },
-      },
-    };
-    const current: SchemaSnapshot = {
-      version: 1,
-      databases: {
-        shared: {
-          tables: {
-            posts: { schema: { title: { type: 'string' } }, latestMigrationVersion: 2 },
-          },
-        },
-      },
-    };
-
-    const changes = detectDestructiveChanges(saved, current);
-    expect(changes).toHaveLength(1); // views column deleted
-
-    const filtered = filterAutoPassChanges(changes, saved, current);
-    expect(filtered).toHaveLength(0); // auto-passed because migration version 2 > 1
-  });
-
-  it('migration on DIFFERENT table → NOT auto-passed', () => {
-    const saved: SchemaSnapshot = {
-      version: 1,
-      databases: {
-        shared: {
-          tables: {
-            posts: { schema: { title: { type: 'string' }, views: { type: 'number' } }, latestMigrationVersion: 1 },
-            comments: { schema: { body: { type: 'text' } }, latestMigrationVersion: 1 },
-          },
-        },
-      },
-    };
-    const current: SchemaSnapshot = {
-      version: 1,
-      databases: {
-        shared: {
-          tables: {
-            posts: { schema: { title: { type: 'string' } }, latestMigrationVersion: 1 }, // same version!
-            comments: { schema: { body: { type: 'text' } }, latestMigrationVersion: 2 }, // comments has migration
-          },
-        },
-      },
-    };
-
-    const changes = detectDestructiveChanges(saved, current);
-    expect(changes).toHaveLength(1); // posts.views deleted
-
-    const filtered = filterAutoPassChanges(changes, saved, current);
-    expect(filtered).toHaveLength(1); // NOT auto-passed — posts still has no migration
-  });
-
-  it('same migration version → NOT auto-passed', () => {
-    const saved: SchemaSnapshot = {
-      version: 1,
-      databases: {
-        shared: { tables: { posts: { schema: { views: { type: 'number' } }, latestMigrationVersion: 1 } } },
-      },
-    };
-    const current: SchemaSnapshot = {
-      version: 1,
-      databases: {
-        shared: { tables: { posts: { schema: {}, latestMigrationVersion: 1 } } },
-      },
-    };
-
-    const changes = detectDestructiveChanges(saved, current);
-    const filtered = filterAutoPassChanges(changes, saved, current);
-    expect(filtered).toHaveLength(1); // NOT auto-passed — same version
-  });
-
-  it('table deleted → NOT auto-passed (no current table to check)', () => {
-    const saved: SchemaSnapshot = {
-      version: 1,
-      databases: {
-        shared: { tables: { posts: { schema: { title: { type: 'string' } }, latestMigrationVersion: 0 } } },
-      },
-    };
-    const current: SchemaSnapshot = {
-      version: 1,
-      databases: { shared: { tables: {} } },
-    };
-
-    const changes = detectDestructiveChanges(saved, current);
-    const filtered = filterAutoPassChanges(changes, saved, current);
-    expect(filtered).toHaveLength(1); // table delete cannot be auto-passed
-  });
-});
-
-// ======================================================================
-// 5. Snapshot Roundtrip — Full Integration
-// ======================================================================
-
-describe('Snapshot Roundtrip', () => {
-  it('build → save → load → compare with identical config = no changes', () => {
-    const databases: Record<string, DbBlockLike> = {
-      shared: {
-        tables: {
-          posts: { schema: { title: { type: 'string' }, views: { type: 'number' } } },
-          tags: { schema: { name: { type: 'string' } } },
-        },
-      },
-      workspace: {
-        tables: {
-          documents: { schema: { content: { type: 'text' } } },
-        },
-      },
-    };
-
-    const snapshot = buildSnapshot(databases);
-    saveSnapshot(tmpDir, snapshot);
-
-    const loaded = loadSnapshot(tmpDir);
-    expect(loaded).not.toBeNull();
-
-    const current = buildSnapshot(databases);
-    const changes = detectDestructiveChanges(loaded!, current);
-    expect(changes).toHaveLength(0);
-  });
-
-  it('build → save → modify schema → load → detect change', () => {
-    const original: Record<string, DbBlockLike> = {
-      shared: {
-        tables: {
-          posts: { schema: { title: { type: 'string' }, views: { type: 'number' } } },
-        },
-      },
-    };
-    saveSnapshot(tmpDir, buildSnapshot(original));
-
-    const modified: Record<string, DbBlockLike> = {
-      shared: {
-        tables: {
-          posts: { schema: { title: { type: 'string' } } }, // views removed
-        },
-      },
-    };
-
+  it('detects a change after a lock roundtrip', () => {
+    saveSnapshot(tmpDir, buildSnapshot({ posts: { schema: { title, views } }, notes: {} }));
     const saved = loadSnapshot(tmpDir)!;
-    const current = buildSnapshot(modified);
-    const changes = detectDestructiveChanges(saved, current);
-
-    expect(changes).toHaveLength(1);
-    expect(changes[0].type).toBe('column_deleted');
-    expect(changes[0].detail).toContain('views');
-    expect(changes[0].dbKey).toBe('shared');
-    expect(changes[0].table).toBe('posts');
+    expect(detectDestructiveChanges(saved, buildSnapshot({ posts: { schema: { title, views } }, notes: {} }))).toEqual([]);
+    expect(detectDestructiveChanges(saved, buildSnapshot({ posts: { schema: { title } }, notes: {} }))).toMatchObject([
+      { table: 'posts', column: 'views', type: 'column_deleted' },
+    ]);
   });
 });
 
-// ======================================================================
-// 6. detectAuthProviderChange — Auth Provider Tracking
-// ======================================================================
-
-describe('detectAuthProviderChange', () => {
-  it('returns null when both snapshots have same auth provider', () => {
-    const saved: SchemaSnapshot = { version: 2, databases: {}, authProvider: 'd1' };
-    const current: SchemaSnapshot = { version: 2, databases: {}, authProvider: 'd1' };
-    expect(detectAuthProviderChange(saved, current)).toBeNull();
+describe('migration auto-pass', () => {
+  it.each([
+    [2, 1, []],
+    [1, 2, [{ table: 'posts', column: 'views', type: 'column_deleted' }]],
+    [1, 1, [{ table: 'posts', column: 'views', type: 'column_deleted' }]],
+  ])('only a newer migration on the affected table can cover a schema change (%d,%d)', (postsVersion, notesVersion, expected) => {
+    const saved = buildSnapshot({ posts: { schema: { views }, migrations: version(1) }, notes: { migrations: version(1) } });
+    const next = buildSnapshot({ posts: { migrations: version(postsVersion) }, notes: { migrations: version(notesVersion) } });
+    expect(filterAutoPassChanges(detectDestructiveChanges(saved, next), saved, next)).toMatchObject(expected);
   });
 
-  it('detects d1 → neon change', () => {
-    const saved: SchemaSnapshot = { version: 2, databases: {}, authProvider: 'd1' };
-    const current: SchemaSnapshot = { version: 2, databases: {}, authProvider: 'neon' };
-    const change = detectAuthProviderChange(saved, current);
-    expect(change).not.toBeNull();
-    expect(change!.namespace).toBe('_auth');
-    expect(change!.oldProvider).toBe('d1');
-    expect(change!.newProvider).toBe('neon');
-  });
-
-  it('detects neon → d1 change', () => {
-    const saved: SchemaSnapshot = { version: 2, databases: {}, authProvider: 'neon' };
-    const current: SchemaSnapshot = { version: 2, databases: {}, authProvider: 'd1' };
-    const change = detectAuthProviderChange(saved, current);
-    expect(change).not.toBeNull();
-    expect(change!.oldProvider).toBe('neon');
-    expect(change!.newProvider).toBe('d1');
-  });
-
-  it('defaults to d1 when authProvider is undefined', () => {
-    const saved: SchemaSnapshot = { version: 2, databases: {} }; // no authProvider
-    const current: SchemaSnapshot = { version: 2, databases: {} }; // no authProvider
-    expect(detectAuthProviderChange(saved, current)).toBeNull();
-  });
-
-  it('detects change from undefined (d1) to explicit neon', () => {
-    const saved: SchemaSnapshot = { version: 2, databases: {} }; // defaults to d1
-    const current: SchemaSnapshot = { version: 2, databases: {}, authProvider: 'neon' };
-    const change = detectAuthProviderChange(saved, current);
-    expect(change).not.toBeNull();
-    expect(change!.oldProvider).toBe('d1');
-    expect(change!.newProvider).toBe('neon');
-  });
-
-  it('detects change from explicit postgres to undefined (d1)', () => {
-    const saved: SchemaSnapshot = { version: 2, databases: {}, authProvider: 'postgres' };
-    const current: SchemaSnapshot = { version: 2, databases: {} }; // defaults to d1
-    const change = detectAuthProviderChange(saved, current);
-    expect(change).not.toBeNull();
-    expect(change!.oldProvider).toBe('postgres');
-    expect(change!.newProvider).toBe('d1');
+  it('does not auto-pass a deleted table', () => {
+    const saved = buildSnapshot({ posts: { migrations: version(1) }, notes: {} });
+    const next = buildSnapshot({ notes: { migrations: version(2) } });
+    expect(filterAutoPassChanges(detectDestructiveChanges(saved, next), saved, next)).toMatchObject([
+      { table: 'posts', type: 'table_deleted' },
+    ]);
   });
 });
-
-// ======================================================================
-// 7. detectProviderChanges — Data Namespace Provider Tracking
-// ======================================================================
-
-describe('detectProviderChanges', () => {
-  it('returns empty array when no provider changes', () => {
-    const saved: SchemaSnapshot = {
-      version: 2,
-      databases: { shared: { tables: {}, provider: 'do' } },
-    };
-    const current: SchemaSnapshot = {
-      version: 2,
-      databases: { shared: { tables: {}, provider: 'do' } },
-    };
-    expect(detectProviderChanges(saved, current)).toHaveLength(0);
-  });
-
-  it('detects do → d1 change', () => {
-    const saved: SchemaSnapshot = {
-      version: 2,
-      databases: { shared: { tables: {}, provider: 'do' } },
-    };
-    const current: SchemaSnapshot = {
-      version: 2,
-      databases: { shared: { tables: {}, provider: 'd1' } },
-    };
-    const changes = detectProviderChanges(saved, current);
-    expect(changes).toHaveLength(1);
-    expect(changes[0].namespace).toBe('shared');
-    expect(changes[0].oldProvider).toBe('do');
-    expect(changes[0].newProvider).toBe('d1');
-  });
-
-  it('detects d1 → neon change', () => {
-    const saved: SchemaSnapshot = {
-      version: 2,
-      databases: { shared: { tables: {}, provider: 'd1' } },
-    };
-    const current: SchemaSnapshot = {
-      version: 2,
-      databases: { shared: { tables: {}, provider: 'neon' } },
-    };
-    const changes = detectProviderChanges(saved, current);
-    expect(changes).toHaveLength(1);
-    expect(changes[0].oldProvider).toBe('d1');
-    expect(changes[0].newProvider).toBe('neon');
-  });
-
-  it('skips new namespaces (no saved entry)', () => {
-    const saved: SchemaSnapshot = { version: 2, databases: {} };
-    const current: SchemaSnapshot = {
-      version: 2,
-      databases: { newNs: { tables: {}, provider: 'neon' } },
-    };
-    expect(detectProviderChanges(saved, current)).toHaveLength(0);
-  });
-
-  it('detects multiple namespace changes', () => {
-    const saved: SchemaSnapshot = {
-      version: 2,
-      databases: {
-        shared: { tables: {}, provider: 'do' },
-        analytics: { tables: {}, provider: 'd1' },
-      },
-    };
-    const current: SchemaSnapshot = {
-      version: 2,
-      databases: {
-        shared: { tables: {}, provider: 'neon' },
-        analytics: { tables: {}, provider: 'neon' },
-      },
-    };
-    const changes = detectProviderChanges(saved, current);
-    expect(changes).toHaveLength(2);
-  });
-
-  it('defaults to "do" when provider is undefined', () => {
-    const saved: SchemaSnapshot = {
-      version: 2,
-      databases: { shared: { tables: {} } }, // no provider = 'do'
-    };
-    const current: SchemaSnapshot = {
-      version: 2,
-      databases: { shared: { tables: {} } }, // no provider = 'do'
-    };
-    expect(detectProviderChanges(saved, current)).toHaveLength(0);
-  });
-});
-
-// ======================================================================
-// 8. buildSnapshot — authProvider tracking
-// ======================================================================
-
-describe('buildSnapshot — authProvider', () => {
-  it('stores authProvider in snapshot when provided', () => {
-    const snapshot = buildSnapshot({}, 'neon');
-    expect(snapshot.authProvider).toBe('neon');
-  });
-
-  it('omits authProvider when not provided', () => {
-    const snapshot = buildSnapshot({});
-    expect(snapshot.authProvider).toBeUndefined();
-  });
-
-  it('stores provider per database namespace', () => {
-    const databases: Record<string, DbBlockLike> = {
-      shared: { tables: {}, provider: 'neon' },
-    };
-    const snapshot = buildSnapshot(databases);
-    expect(snapshot.databases.shared.provider).toBe('neon');
-  });
-
-  it('round-trips authProvider through save/load', () => {
-    const snapshot = buildSnapshot({}, 'postgres');
-    saveSnapshot(tmpDir, snapshot);
-    const loaded = loadSnapshot(tmpDir);
-    expect(loaded).not.toBeNull();
-    expect(loaded!.authProvider).toBe('postgres');
-  });
-});
-
-// ======================================================================
-// 9. handleDestructiveChanges — agent-safe non-interactive behavior
-// ======================================================================
 
 describe('handleDestructiveChanges', () => {
-  it('rejects release-mode resets as a structured error in non-interactive mode', async () => {
-    setContext({ verbose: false, quiet: false, json: true, nonInteractive: true });
-
-    await expect(handleDestructiveChanges([
-      {
-        dbKey: 'shared',
-        table: 'posts',
-        type: 'table_deleted',
-        detail: 'shared.posts would be deleted',
-      },
-    ], true, false, 'reset')).rejects.toMatchObject({
+  it('rejects unresolved migrations without offering a reset or an interactive bypass', () => {
+    expect(() => handleDestructiveChanges([
+      { table: 'posts', column: 'old', type: 'column_deleted', detail: 'old column removed' },
+    ])).toThrow(expect.objectContaining({
       payload: expect.objectContaining({
         status: 'error',
-        code: 'destructive_reset_not_allowed',
+        code: 'destructive_schema_migration_required',
         field: 'ifDestructive',
+        details: {
+          changes: [{ table: 'posts', column: 'old', type: 'column_deleted', detail: 'old column removed' }],
+          guidance: [{ table: 'posts', hint: expect.stringContaining('database.tables.posts.migrations') }],
+        },
       }),
-    });
+    }));
   });
 });

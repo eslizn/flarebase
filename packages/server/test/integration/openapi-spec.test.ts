@@ -176,18 +176,34 @@ describe('OpenAPI spec stability', () => {
   it('keeps the checked-in SDK contract synchronized with runtime route semantics', async () => {
     const runtime = await fetchSpec();
     const paths = [
-      '/admin/api/backup/restore-preflight',
       '/api/auth/oauth/exchange',
       '/api/auth/oauth/complete/link',
+      '/api/room',
+      '/api/room/connect-check',
+      '/api/room/metadata',
+      '/api/room/summary',
+      '/api/room/summaries',
       '/api/captcha/challenge',
+      '/api/schema',
+      '/api/kv/{namespace}',
+      '/api/db/broadcast',
+      '/api/db/connect-check',
+      '/api/db/subscribe',
       '/api/auth/signout',
       '/api/auth/verify-link-phone',
-      '/api/db/{namespace}/tables/{table}/search',
-      '/api/db/{namespace}/tables/{table}',
-      '/api/db/{namespace}/transact',
-      '/api/db/{namespace}/{instanceId}/tables/{table}/search',
-      '/api/db/{namespace}/{instanceId}/tables/{table}',
-      '/api/db/{namespace}/{instanceId}/transact',
+      '/admin/api/data/tables',
+      '/admin/api/data/tables/{name}/records',
+      '/admin/api/data/tables/{name}/records/{id}',
+      '/admin/api/data/tables/{name}/import',
+      '/admin/api/data/rules-test',
+      '/admin/api/data/schema',
+      '/admin/api/data/namespaces/{namespace}/instances',
+      '/api/db/tables/{table}',
+      '/api/db/tables/{table}/{id}',
+      '/api/db/tables/{table}/count',
+      '/api/db/tables/{table}/search',
+      '/api/db/tables/{table}/batch',
+      '/api/db/tables/{table}/batch-by-filter',
     ];
     for (const path of paths) {
       expect(
@@ -197,9 +213,20 @@ describe('OpenAPI spec stability', () => {
     }
   });
 
-  it('every path has an operationId', async () => {
+  it('exposes exactly nine flat table operations without namespaced routes in either artifact', async () => {
+    const runtime = await fetchSpec();
+    for (const spec of [runtime, staticOpenApi]) {
+      const ops = extractOperations(spec);
+      expect(ops.filter(op => op.includes('/api/db/{namespace}/'))).toEqual([]);
+      expect(ops.filter(op => op.includes('/api/db/tables/'))).toHaveLength(9);
+    }
+  });
+
+  it('every operation has a unique operationId', async () => {
     const spec = await fetchSpec();
     const paths = spec.paths ?? {};
+    expect(Object.keys(paths).every(path => !path.endsWith('/search-related'))).toBe(true);
+    const ids = new Set<string>();
     for (const [path, methods] of Object.entries(paths)) {
       for (const [method, operation] of Object.entries(methods as any)) {
         if (['get', 'post', 'put', 'delete', 'patch'].includes(method)) {
@@ -207,6 +234,8 @@ describe('OpenAPI spec stability', () => {
             (operation as any).operationId,
             `${method.toUpperCase()} ${path} missing operationId`,
           ).toBeDefined();
+          expect(ids.has((operation as any).operationId)).toBe(false);
+          ids.add((operation as any).operationId);
         }
       }
     }

@@ -136,7 +136,6 @@ compatibility_flags = ["nodejs_compat"]
 
 [durable_objects]
 bindings = [
-  { name = "DATABASE", class_name = "DatabaseDO" },
   { name = "AUTH", class_name = "AuthDO" },
   { name = "DATABASE_LIVE", class_name = "DatabaseLiveDO" },
   { name = "ROOMS", class_name = "RoomsDO" },
@@ -145,7 +144,7 @@ bindings = [
 
 [[migrations]]
 tag = "v1"
-new_sqlite_classes = ["DatabaseDO", "AuthDO", "DatabaseLiveDO", "RoomsDO"]
+new_sqlite_classes = ["AuthDO", "DatabaseLiveDO", "RoomsDO"]
 
 [[migrations]]
 tag = "v2"

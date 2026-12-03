@@ -1,3 +1,4 @@
+import type { KvPort } from '@flarebase/ports';
 /**
  * Push notification route — /api/push
  *
@@ -17,30 +18,18 @@
  *
  * All push delivery goes through FCM only. iOS/Android/Web all use FCM Registration Tokens.
  */
+import type { RuntimeBackground } from '@flarebase/ports';
 import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
 import { getPushAccess, getPushHandlers } from '@flarebase/shared';
 import type { AuthContext, PushHookCtx, PushSendInput, PushSendOutput } from '@flarebase/shared';
 import type { Env } from '../types.js';
-import { getD1BindingName, parseConfig, shouldRouteToD1 } from '../lib/do-router.js';
+import { parseConfig } from '../lib/runtime-config.js';
 import { validateKey, buildConstraintCtx } from '../lib/service-key.js';
 import { zodDefaultHook, jsonResponseSchema, errorResponseSchema } from '../lib/schemas.js';
-import { ensureAuthSchema } from '../lib/auth-d1.js';
 import { resolveAuthDb, type AuthDb } from '../lib/auth-db-adapter.js';
-import {
-  registerToken,
-  unregisterToken,
-  getDevicesForUser,
-  removeDeviceFromUser,
-  storePushLog,
-  getPushLogs,
-  type PushLogEntry,
-} from '../lib/push-token.js';
-import {
-  createPushProvider,
-  type FcmProvider,
-  type PushPayload,
-  type PushSendResult,
-} from '../lib/push-provider.js';
+import { storePushLog, getPushLogs, type PushLogEntry } from '../lib/push-token.js';
+import { requireInternalKvPort, getPushPort, getRequestRuntime } from '../lib/request-ports.js';
+import type { PushPayload, PushPort } from '@flarebase/ports';
 
 
 export const pushRoute = new OpenAPIHono<HonoEnv>({ defaultHook: zodDefaultHook });
@@ -52,14 +41,10 @@ const TOKEN_CHUNK_SIZE = 500;
 const MAX_METADATA_BYTES = 1024;
 const utf8Encoder = new TextEncoder();
 
-function getAuthDb(c: { env: Env }): AuthDb {
-  return resolveAuthDb(c.env as unknown as Record<string, unknown>);
-}
-
-async function getPushTokenStore(c: { env: Env }): Promise<{ kv: KVNamespace; authDb: AuthDb }> {
-  const authDb = getAuthDb(c);
-  await ensureAuthSchema(authDb);
-  return { kv: c.env.KV, authDb };
+async function getPushDb(c: { env: Env }): Promise<AuthDb> {
+  const db = resolveAuthDb(c.env as unknown as Record<string, unknown>);
+  await db.ensureAuthSchema();
+  return db;
 }
 
 function asNonEmptyString(value: unknown): string | undefined {
@@ -96,20 +81,21 @@ function extractPushTraceValue(
 }
 
 function waitUntilSafe(
-  c: { executionCtx?: ExecutionContext },
+  c: { env?: unknown; executionCtx?: RuntimeBackground },
   promise: Promise<unknown>,
 ): void {
-  try {
-    c.executionCtx?.waitUntil?.(promise);
-  } catch {
-    void promise.catch((err) => {
-      console.error('[Push] background task failed:', err);
-    });
+  const background = getRequestRuntime(c).background;
+  if (background) {
+    try {
+      background.waitUntil(promise);
+      return;
+    } catch {
+      // Observe already-started work if the runtime cannot extend the request lifetime.
+    }
   }
-}
-
-function asNullableString(value: unknown): string | null {
-  return typeof value === 'string' && value.length > 0 ? value : null;
+  void promise.catch((err) => {
+    console.error('[Push] background task failed:', err);
+  });
 }
 
 function metadataExceedsByteLimit(metadata: Record<string, unknown> | undefined): boolean {
@@ -149,139 +135,8 @@ function pushRuleRejectedMessage(context: string): string {
   return `Push send denied by push access rules for ${context}.`;
 }
 
-function getSharedMirrorDb(env: Env): D1Database | null {
-  const config = parseConfig(env);
-  if (!shouldRouteToD1('shared', config)) return null;
-
-  const bindingName = getD1BindingName('shared');
-  const candidate = (env as unknown as Record<string, unknown>)[bindingName];
-  if (!candidate || typeof candidate !== 'object') return null;
-
-  return typeof (candidate as D1Database).prepare === 'function'
-    ? candidate as D1Database
-    : null;
-}
-
-function isMissingSharedMirrorTable(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error);
-  return /no such table/i.test(message);
-}
-
-async function withSharedMirror(
-  env: Env,
-  operation: string,
-  fn: (db: D1Database) => Promise<void>,
-): Promise<void> {
-  const db = getSharedMirrorDb(env);
-  if (!db) return;
-
-  try {
-    await fn(db);
-  } catch (error) {
-    if (isMissingSharedMirrorTable(error)) return;
-    console.warn(`[Push] shared mirror ${operation} failed:`, error);
-  }
-}
-
-function readMetadataString(
-  metadata: Record<string, unknown> | undefined,
-  ...keys: string[]
-): string | null {
-  if (!metadata) return null;
-
-  for (const key of keys) {
-    const value = metadata[key];
-    if (typeof value === 'string' && value.length > 0) return value;
-  }
-
-  return null;
-}
-
-async function mirrorPushDeviceUpsert(
-  env: Env,
-  entry: {
-    userId: string;
-    deviceId: string;
-    token: string;
-    platform: string;
-    updatedAt: string;
-    deviceInfo?: Record<string, unknown>;
-    metadata?: Record<string, unknown>;
-  },
-): Promise<void> {
-  await withSharedMirror(env, 'device-upsert', async (db) => {
-    const rowKey = `${entry.userId}:${entry.deviceId}`;
-    const runId = readMetadataString(entry.metadata, 'runId', 'run_id');
-    const slotId = readMetadataString(entry.metadata, 'slotId', 'slot_id');
-    const sdk = readMetadataString(entry.metadata, 'sdk');
-
-    await db.prepare(
-      `INSERT INTO devices (
-         rowKey, runId, userId, deviceId, token, platform, slotId, sdk, updatedAt, deviceInfo, metadata
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(rowKey) DO UPDATE SET
-         runId = excluded.runId,
-         userId = excluded.userId,
-         deviceId = excluded.deviceId,
-         token = excluded.token,
-         platform = excluded.platform,
-         slotId = excluded.slotId,
-         sdk = excluded.sdk,
-         updatedAt = excluded.updatedAt,
-         deviceInfo = excluded.deviceInfo,
-         metadata = excluded.metadata`,
-    ).bind(
-      rowKey,
-      runId,
-      entry.userId,
-      entry.deviceId,
-      entry.token,
-      entry.platform,
-      slotId,
-      sdk,
-      entry.updatedAt,
-      entry.deviceInfo ? JSON.stringify(entry.deviceInfo) : null,
-      entry.metadata ? JSON.stringify(entry.metadata) : null,
-    ).run();
-  });
-}
-
-async function mirrorPushDeviceDelete(env: Env, userId: string, deviceId: string): Promise<void> {
-  await withSharedMirror(env, 'device-delete', async (db) => {
-    await db.prepare('DELETE FROM devices WHERE userId = ? AND deviceId = ?')
-      .bind(userId, deviceId)
-      .run();
-  });
-}
-
-async function mirrorPushLog(env: Env, entry: PushLogEntry): Promise<void> {
-  await withSharedMirror(env, 'log-insert', async (db) => {
-    const logKey = `push:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
-    await db.prepare(
-      `INSERT INTO push_log (
-         logKey, runId, probeId, userId, platform, status, sentAt, collapseId,
-         error, title, body, target, topic
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(
-      logKey,
-      asNullableString(entry.runId),
-      asNullableString(entry.probeId),
-      entry.userId,
-      entry.platform,
-      entry.status,
-      entry.sentAt,
-      asNullableString(entry.collapseId),
-      asNullableString(entry.error),
-      asNullableString(entry.title),
-      asNullableString(entry.body),
-      asNullableString(entry.target),
-      asNullableString(entry.topic),
-    ).run();
-  });
-}
-
 async function runBeforeSendHook(
-  c: { env: Env; executionCtx: ExecutionContext; req: { raw: Request } },
+  c: { env: Env; executionCtx: RuntimeBackground; req: { raw: Request } },
   auth: AuthContext | null,
   input: PushSendInput,
 ): Promise<PushSendInput> {
@@ -298,7 +153,7 @@ async function runBeforeSendHook(
 }
 
 function runAfterSendHook(
-  c: { env: Env; executionCtx: ExecutionContext; req: { raw: Request } },
+  c: { env: Env; executionCtx: RuntimeBackground; req: { raw: Request } },
   auth: AuthContext | null,
   input: PushSendInput,
   output: PushSendOutput,
@@ -381,20 +236,11 @@ pushRoute.openapi(pushRegister, async (c) => {
   }
 
   // All tokens are FCM Registration Tokens — store directly
-  await registerToken(await getPushTokenStore(c), auth.id, deviceId, token, platform, body.deviceInfo, body.metadata);
-  await mirrorPushDeviceUpsert(c.env, {
-    userId: auth.id,
-    deviceId,
-    token,
-    platform,
-    updatedAt: new Date().toISOString(),
-    deviceInfo: body.deviceInfo,
-    metadata: body.metadata,
-  });
+  await (await getPushDb(c)).registerToken(auth.id, deviceId, token, platform, body.deviceInfo, body.metadata);
 
   // Auto-subscribe token to 'all' topic for broadcast() support (FCM 일원화)
   const config = parseConfig(c.env);
-  const provider = createPushProvider(config.push, c.env);
+  const provider = getPushPort(config.push, c.env);
   if (provider) {
     // Best-effort — don't fail registration if topic subscription fails
     await provider.subscribeTokenToTopic(token, 'all').catch(() => {});
@@ -441,19 +287,19 @@ pushRoute.openapi(pushUnregister, async (c) => {
   }
 
   // Get the FCM token from user's device array BEFORE removing
-  const devices = await getDevicesForUser(await getPushTokenStore(c), auth.id);
+  const db = await getPushDb(c);
+  const devices = await db.getDevicesForUser(auth.id);
   const device = devices.find(d => d.deviceId === body.deviceId);
   if (device?.token) {
     const config = parseConfig(c.env);
-    const provider = createPushProvider(config.push, c.env);
+    const provider = getPushPort(config.push, c.env);
     if (provider) {
       // Best-effort — don't fail unregister if topic unsubscription fails
       await provider.unsubscribeTokenFromTopic(device.token, 'all').catch(() => {});
     }
   }
 
-  await unregisterToken(await getPushTokenStore(c), auth.id, body.deviceId);
-  await mirrorPushDeviceDelete(c.env, auth.id, body.deviceId);
+  await db.unregisterToken(auth.id, body.deviceId);
   return c.json({ ok: true });
 });
 
@@ -499,7 +345,7 @@ pushRoute.openapi(pushSend, async (c) => {
     return c.json({ code: 401, message: pushInvalidServiceKeyMessage('push notification send') }, 401);
   }
 
-  const provider = createPushProvider(config.push, c.env);
+  const provider = getPushPort(config.push, c.env);
   if (!provider) {
     return c.json({ code: 503, message: pushNotConfiguredMessage('send a push notification') }, 503);
   }
@@ -547,7 +393,7 @@ pushRoute.openapi(pushSend, async (c) => {
     }
   }
 
-  const result = await sendToUser(await getPushTokenStore(c), provider, userId, payload, c.env);
+  const result = await sendToUser(await getPushDb(c), provider, userId, payload, requireInternalKvPort(c.env));
   runAfterSendHook(c, auth, { kind: 'user', userId, payload: payload as Record<string, unknown> }, { ...result, raw: result });
   return c.json(result);
 });
@@ -594,7 +440,7 @@ pushRoute.openapi(pushSendMany, async (c) => {
     return c.json({ code: 401, message: pushInvalidServiceKeyMessage('multi-user push send') }, 401);
   }
 
-  const provider = createPushProvider(config.push, c.env);
+  const provider = getPushPort(config.push, c.env);
   if (!provider) {
     return c.json({ code: 503, message: pushNotConfiguredMessage('send push notifications to multiple users') }, 503);
   }
@@ -650,10 +496,10 @@ pushRoute.openapi(pushSendMany, async (c) => {
   }
 
   // Step 1: Collect all tokens from all userIds
-  const pushStore = await getPushTokenStore(c);
+  const pushDb = await getPushDb(c);
   const allTokens: Array<{ userId: string; deviceId: string; token: string; platform: string }> = [];
   for (const uid of allowedUserIds) {
-    const devices = await getDevicesForUser(pushStore, uid);
+    const devices = await pushDb.getDevicesForUser(uid);
     for (const d of devices) {
       allTokens.push({ userId: uid, deviceId: d.deviceId, token: d.token, platform: d.platform });
     }
@@ -683,14 +529,13 @@ pushRoute.openapi(pushSendMany, async (c) => {
         continue;
       }
 
-      const { userId, deviceId, platform, result } = settled.value;
+      const { userId, deviceId, token, platform, result } = settled.value;
+      const wasRemoved = !result.success && result.remove && await pushDb.removeInvalidToken(userId, deviceId, token);
 
       if (result.success) {
         sent++;
-      } else if (result.remove) {
+      } else if (wasRemoved) {
         removed++;
-        await removeDeviceFromUser(pushStore, userId, deviceId);
-        await mirrorPushDeviceDelete(c.env, userId, deviceId);
       } else {
         failed++;
       }
@@ -699,7 +544,7 @@ pushRoute.openapi(pushSendMany, async (c) => {
         sentAt: new Date().toISOString(),
         userId,
         platform,
-        status: result.success ? 'sent' : (result.remove ? 'removed' : 'failed'),
+        status: result.success ? 'sent' : (wasRemoved ? 'removed' : 'failed'),
         collapseId: payload.collapseId,
         error: result.error,
         runId: extractPushTraceValue(payload, 'runId'),
@@ -708,8 +553,7 @@ pushRoute.openapi(pushSendMany, async (c) => {
         body: payload.body,
         target: deviceId,
       };
-      await storePushLog(c.env.KV, userId, logEntry);
-      await mirrorPushLog(c.env, logEntry);
+      await storePushLog(requireInternalKvPort(c.env), userId, logEntry);
     }
   }
 
@@ -765,7 +609,7 @@ pushRoute.openapi(pushSendToToken, async (c) => {
     return c.json({ code: 401, message: pushInvalidServiceKeyMessage('direct token push send') }, 401);
   }
 
-  const provider = createPushProvider(config.push, c.env);
+  const provider = getPushPort(config.push, c.env);
   if (!provider) {
     return c.json({ code: 503, message: pushNotConfiguredMessage('send a push notification to a token') }, 503);
   }
@@ -821,8 +665,7 @@ pushRoute.openapi(pushSendToToken, async (c) => {
     body: payload.body,
     target: token,
   };
-  await storePushLog(c.env.KV, '__direct-token__', directLogEntry);
-  await mirrorPushLog(c.env, directLogEntry);
+  await storePushLog(requireInternalKvPort(c.env), '__direct-token__', directLogEntry);
 
   runAfterSendHook(
     c,
@@ -890,7 +733,7 @@ pushRoute.openapi(pushSendToTopic, async (c) => {
     return c.json({ code: 401, message: pushInvalidServiceKeyMessage('topic push send') }, 401);
   }
 
-  const provider = createPushProvider(config.push, c.env);
+  const provider = getPushPort(config.push, c.env);
   if (!provider) {
     return c.json({ code: 503, message: pushNotConfiguredMessage('send a push notification to a topic') }, 503);
   }
@@ -934,8 +777,7 @@ pushRoute.openapi(pushSendToTopic, async (c) => {
     body: payload.body,
     topic,
   };
-  await storePushLog(c.env.KV, `topic:${topic}`, topicLogEntry);
-  await mirrorPushLog(c.env, topicLogEntry);
+  await storePushLog(requireInternalKvPort(c.env), `topic:${topic}`, topicLogEntry);
   runAfterSendHook(c, auth, topicInput, { raw: result });
   return c.json(result);
 });
@@ -981,7 +823,7 @@ pushRoute.openapi(pushBroadcast, async (c) => {
     return c.json({ code: 401, message: pushInvalidServiceKeyMessage('push broadcast') }, 401);
   }
 
-  const provider = createPushProvider(config.push, c.env);
+  const provider = getPushPort(config.push, c.env);
   if (!provider) {
     return c.json({ code: 503, message: pushNotConfiguredMessage('broadcast a push notification') }, 503);
   }
@@ -1020,8 +862,7 @@ pushRoute.openapi(pushBroadcast, async (c) => {
     body: payload.body,
     topic: 'all',
   };
-  await storePushLog(c.env.KV, 'broadcast:all', broadcastLogEntry);
-  await mirrorPushLog(c.env, broadcastLogEntry);
+  await storePushLog(requireInternalKvPort(c.env), 'broadcast:all', broadcastLogEntry);
   runAfterSendHook(c, auth, broadcastInput, { raw: result });
   return c.json(result);
 });
@@ -1054,7 +895,7 @@ pushRoute.openapi(pushTopicSubscribe, async (c) => {
   }
 
   const config = parseConfig(c.env);
-  const provider = createPushProvider(config.push, c.env);
+  const provider = getPushPort(config.push, c.env);
   if (!provider) {
     return c.json({ code: 503, message: pushNotConfiguredMessage('subscribe push tokens to a topic') }, 503);
   }
@@ -1071,7 +912,7 @@ pushRoute.openapi(pushTopicSubscribe, async (c) => {
   }
 
   // Get user's devices and subscribe all tokens to the topic
-  const devices = await getDevicesForUser(await getPushTokenStore(c), auth.id);
+  const devices = await (await getPushDb(c)).getDevicesForUser(auth.id);
   if (devices.length === 0) {
     // Topic subscription is a user-level operation — succeeds even with no devices registered.
     // Devices will be subscribed to the topic when they register later.
@@ -1116,7 +957,7 @@ pushRoute.openapi(pushTopicUnsubscribe, async (c) => {
   }
 
   const config = parseConfig(c.env);
-  const provider = createPushProvider(config.push, c.env);
+  const provider = getPushPort(config.push, c.env);
   if (!provider) {
     return c.json({ code: 503, message: pushNotConfiguredMessage('unsubscribe push tokens from a topic') }, 503);
   }
@@ -1132,7 +973,7 @@ pushRoute.openapi(pushTopicUnsubscribe, async (c) => {
     return c.json({ code: 400, message: pushRequiredFieldMessage('topic', 'push topic unsubscription') }, 400);
   }
 
-  const devices = await getDevicesForUser(await getPushTokenStore(c), auth.id);
+  const devices = await (await getPushDb(c)).getDevicesForUser(auth.id);
   if (devices.length === 0) {
     // Topic unsubscription is a user-level operation — succeeds even with no devices registered.
     return c.json({ ok: true, subscribedDevices: 0 }, 200);
@@ -1196,7 +1037,7 @@ pushRoute.openapi(pushLogsRoute, async (c) => {
   const limitStr = c.req.query('limit');
   const limit = limitStr ? Math.min(parseInt(limitStr, 10) || 50, 100) : 50;
 
-  const logs = await getPushLogs(c.env.KV, userId, limit);
+  const logs = await getPushLogs(requireInternalKvPort(c.env), userId, limit);
   return c.json({ items: logs });
 });
 
@@ -1244,7 +1085,7 @@ pushRoute.openapi(pushTokensRoute, async (c) => {
     return c.json({ code: 400, message: "Missing required query parameter 'userId' for push token reads." }, 400);
   }
 
-  const devices = await getDevicesForUser(await getPushTokenStore(c), userId);
+  const devices = await (await getPushDb(c)).getDevicesForUser(userId);
   return c.json({ items: devices });
 });
 
@@ -1318,8 +1159,7 @@ pushRoute.openapi(putPushTokens, async (c) => {
     return c.json({ code: 400, message: pushMetadataTooLargeMessage('push token upsert') }, 400);
   }
 
-  await registerToken(
-    await getPushTokenStore(c),
+  await (await getPushDb(c)).registerToken(
     body.userId,
     body.deviceId,
     body.token,
@@ -1327,17 +1167,8 @@ pushRoute.openapi(putPushTokens, async (c) => {
     body.deviceInfo,
     body.metadata,
   );
-  await mirrorPushDeviceUpsert(c.env, {
-    userId: body.userId,
-    deviceId: body.deviceId,
-    token: body.token,
-    platform: body.platform,
-    updatedAt: new Date().toISOString(),
-    deviceInfo: body.deviceInfo,
-    metadata: body.metadata,
-  });
 
-  const provider = createPushProvider(config.push, c.env);
+  const provider = getPushPort(config.push, c.env);
   if (provider) {
     await provider.subscribeTokenToTopic(body.token, 'all').catch(() => {});
   }
@@ -1404,33 +1235,9 @@ pushRoute.openapi(patchPushTokens, async (c) => {
     return c.json({ code: 400, message: pushMetadataTooLargeMessage('push token metadata update') }, 400);
   }
 
-  const pushStore = await getPushTokenStore(c);
-  const devices = await getDevicesForUser(pushStore, body.userId);
-  const device = devices.find(d => d.deviceId === body.deviceId);
-  if (!device) {
+  if (!await (await getPushDb(c)).updateDeviceMetadata(body.userId, body.deviceId, body.metadata)) {
     return c.json({ code: 404, message: `Push device '${body.deviceId}' for user '${body.userId}' was not found.` }, 404);
   }
-
-  device.metadata = body.metadata;
-  device.updatedAt = new Date().toISOString();
-  await registerToken(
-    pushStore,
-    body.userId,
-    device.deviceId,
-    device.token,
-    device.platform,
-    device.deviceInfo,
-    body.metadata,
-  );
-  await mirrorPushDeviceUpsert(c.env, {
-    userId: body.userId,
-    deviceId: device.deviceId,
-    token: device.token,
-    platform: device.platform,
-    updatedAt: device.updatedAt,
-    deviceInfo: device.deviceInfo,
-    metadata: body.metadata,
-  });
 
   return c.json({ ok: true });
 });
@@ -1438,14 +1245,13 @@ pushRoute.openapi(patchPushTokens, async (c) => {
 // ─── Internal: Send to a single user's devices ───
 
 async function sendToUser(
-  store: KVNamespace | { kv: KVNamespace; authDb?: AuthDb | null },
-  provider: FcmProvider,
+  db: AuthDb,
+  provider: PushPort,
   userId: string,
   payload: PushPayload,
-  env: Env,
+  kv: KvPort,
 ): Promise<{ sent: number; failed: number; removed: number }> {
-  const kv = 'kv' in store ? store.kv : store;
-  const devices = await getDevicesForUser(store, userId);
+  const devices = await db.getDevicesForUser(userId);
 
   if (devices.length === 0) {
     return { sent: 0, failed: 0, removed: 0 };
@@ -1457,13 +1263,13 @@ async function sendToUser(
 
   // Send to all devices in parallel via FCM
   const sendResults = await Promise.allSettled(
-    devices.map(async (device): Promise<{ deviceId: string; platform: string; result: PushSendResult }> => {
+    devices.map(async (device) => {
       const result = await provider.send({
         token: device.token,
         platform: device.platform,
         payload,
       });
-      return { deviceId: device.deviceId, platform: device.platform, result };
+      return { device, result };
     }),
   );
 
@@ -1474,14 +1280,13 @@ async function sendToUser(
       continue;
     }
 
-    const { deviceId, platform, result } = settled.value;
+    const { device: { deviceId, token, platform }, result } = settled.value;
+    const wasRemoved = !result.success && result.remove && await db.removeInvalidToken(userId, deviceId, token);
 
     if (result.success) {
       sent++;
-    } else if (result.remove) {
+    } else if (wasRemoved) {
       removed++;
-      await removeDeviceFromUser(store, userId, deviceId);
-      await mirrorPushDeviceDelete(env, userId, deviceId);
     } else {
       failed++;
     }
@@ -1490,7 +1295,7 @@ async function sendToUser(
       sentAt: new Date().toISOString(),
       userId,
       platform,
-      status: result.success ? 'sent' : (result.remove ? 'removed' : 'failed'),
+      status: result.success ? 'sent' : (wasRemoved ? 'removed' : 'failed'),
       collapseId: payload.collapseId,
       error: result.error,
       runId: extractPushTraceValue(payload, 'runId'),
@@ -1500,7 +1305,6 @@ async function sendToUser(
       target: deviceId,
     };
     await storePushLog(kv, userId, logEntry);
-    await mirrorPushLog(env, logEntry);
   }
 
   return { sent, failed, removed };

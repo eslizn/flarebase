@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defineConfig, FlareBaseError } from '@flarebase/shared';
-import { setConfig } from '../lib/do-router.js';
+import { setConfig } from '../lib/runtime-config.js';
 import { OpenAPIHono, type HonoEnv } from '../lib/hono.js';
 import { storageRoute } from '../routes/storage.js';
 import type { Env } from '../types.js';

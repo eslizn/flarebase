@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { StorageMetadata, StoragePort, StoragePutOptions } from '@flarebase/ports';
 import {
   assertSignedMultipartUploadGrant,
   assertSignedUploadGrantActive,
@@ -18,12 +19,12 @@ import {
   terminateSignedMultipartUploadGrant,
 } from '../lib/signed-upload-grants.js';
 
-function object(key: string, etag = 'etag', customMetadata: Record<string, string> = {}): R2Object {
-  return { key, etag, customMetadata } as unknown as R2Object;
+function object(key: string, etag = 'etag', customMetadata: Record<string, string> = {}): StorageMetadata {
+  return { key, etag, customMetadata } as unknown as StorageMetadata;
 }
 
-function conditional(options: R2PutOptions): R2Conditional {
-  return options.onlyIf as R2Conditional;
+function matchTag(options: StoragePutOptions): string | undefined {
+  return options.condition?.kind === 'if-match' ? options.condition.etag : undefined;
 }
 
 describe('signed upload grant state', () => {
@@ -41,15 +42,15 @@ describe('signed upload grant state', () => {
   it('uses a conditional zero-byte marker to atomically consume a grant', async () => {
     const claims = { expiresAt: Date.now() + 60_000, grantId: 'a'.repeat(32) };
     const markerKey = signedUploadGrantMarkerKey(claims);
-    let marker: R2Object | null = null;
-    const put = vi.fn(async (key: string, value: unknown, options: R2PutOptions) => {
+    let marker: StorageMetadata | null = null;
+    const put = vi.fn(async (key: string, value: unknown, options: StoragePutOptions) => {
       expect(value).toBeNull();
-      expect(options.onlyIf).toEqual({ etagDoesNotMatch: '*' });
+      expect(options.condition).toEqual({ kind: 'if-absent' });
       if (marker) return null;
       marker = object(key);
       return marker;
     });
-    const storage = { put } as unknown as R2Bucket;
+    const storage = { put } as unknown as StoragePort;
 
     await consumeSignedUploadGrant(storage, claims);
     await expect(consumeSignedUploadGrant(storage, claims)).rejects.toMatchObject({
@@ -57,23 +58,23 @@ describe('signed upload grant state', () => {
       slug: 'access-denied',
     });
     expect(put).toHaveBeenNthCalledWith(1, markerKey, null, {
-      onlyIf: { etagDoesNotMatch: '*' },
+      condition: { kind: 'if-absent' },
     });
   });
 
   it('allows only one competing multipart create to claim the grant', async () => {
     const claims = { expiresAt: Date.now() + 60_000, grantId: 'd'.repeat(32) };
     const markerKey = signedUploadGrantMarkerKey(claims);
-    let marker: R2Object | null = null;
-    const put = vi.fn(async (key: string, value: unknown, options: R2PutOptions) => {
+    let marker: StorageMetadata | null = null;
+    const put = vi.fn(async (key: string, value: unknown, options: StoragePutOptions) => {
       expect(value).toMatch(/^[a-f0-9]{32}$/);
-      expect(options.onlyIf).toEqual({ etagDoesNotMatch: '*' });
+      expect(options.condition).toEqual({ kind: 'if-absent' });
       await Promise.resolve();
       if (marker) return null;
       marker = object(key, 'claim-etag', options.customMetadata);
       return marker;
     });
-    const storage = { put } as unknown as R2Bucket;
+    const storage = { put } as unknown as StoragePort;
 
     const results = await Promise.allSettled([
       claimSignedMultipartUploadGrant(storage, claims),
@@ -96,21 +97,21 @@ describe('signed upload grant state', () => {
     let marker = object(markerKey, 'claim-etag', {
       [SIGNED_UPLOAD_GRANT_STATE_METADATA_KEY]: 'creating',
     });
-    const put = vi.fn(async (key: string, value: unknown, options: R2PutOptions) => {
+    const put = vi.fn(async (key: string, value: unknown, options: StoragePutOptions) => {
       expect(key).toBe(markerKey);
-      expect(value).toBeNull();
-      if (conditional(options).etagMatches !== marker.etag) return null;
+      expect(value).toMatch(/^[a-f0-9]{32}$/);
+      if (matchTag(options) !== marker.etag) return null;
       marker = object(key, 'bound-etag', options.customMetadata);
       return marker;
     });
     const storage = {
       put,
       head: vi.fn(async () => marker),
-    } as unknown as R2Bucket;
+    } as unknown as StoragePort;
 
     await bindSignedMultipartUploadGrant(storage, claims, { etag: 'claim-etag' }, 'upload-1');
-    expect(put).toHaveBeenCalledWith(markerKey, null, {
-      onlyIf: { etagMatches: 'claim-etag' },
+    expect(put).toHaveBeenCalledWith(markerKey, expect.stringMatching(/^[a-f0-9]{32}$/), {
+      condition: { kind: 'if-match', etag: 'claim-etag' },
       customMetadata: {
         [SIGNED_UPLOAD_GRANT_STATE_METADATA_KEY]: 'multipart',
         [SIGNED_MULTIPART_UPLOAD_ID_METADATA_KEY]: 'upload-1',
@@ -141,17 +142,17 @@ describe('signed upload grant state', () => {
     });
     const storage = {
       head: vi.fn(async () => marker),
-      put: vi.fn(async (key: string, value: unknown, options: R2PutOptions) => {
+      put: vi.fn(async (key: string, value: unknown, options: StoragePutOptions) => {
         expect(key).toBe(markerKey);
-        expect(value).toBeNull();
-        const expectedEtag = conditional(options).etagMatches;
+        expect(value).toMatch(/^[a-f0-9]{32}$/);
+        const expectedEtag = matchTag(options);
         await Promise.resolve();
         if (expectedEtag !== marker.etag) return null;
         revision += 1;
         marker = object(key, `etag-${revision}`, options.customMetadata);
         return marker;
       }),
-    } as unknown as R2Bucket;
+    } as unknown as StoragePort;
 
     const results = await Promise.allSettled(Array.from(
       { length: 8 },
@@ -180,7 +181,7 @@ describe('signed upload grant state', () => {
       grantId: '4'.repeat(32),
       maxBytes: 10,
     };
-    const storage = { head: vi.fn(), put: vi.fn() } as unknown as R2Bucket;
+    const storage = { head: vi.fn(), put: vi.fn() } as unknown as StoragePort;
 
     await expect(reserveSignedMultipartUploadBytes(
       storage,
@@ -198,16 +199,16 @@ describe('signed upload grant state', () => {
     let marker = object(markerKey, 'claim-etag', {
       [SIGNED_UPLOAD_GRANT_STATE_METADATA_KEY]: 'creating',
     });
-    const put = vi.fn(async (key: string, value: unknown, options: R2PutOptions) => {
-      expect(value).toBeNull();
-      if (conditional(options).etagMatches !== marker.etag) return null;
+    const put = vi.fn(async (key: string, value: unknown, options: StoragePutOptions) => {
+      expect(value).toMatch(/^[a-f0-9]{32}$/);
+      if (matchTag(options) !== marker.etag) return null;
       marker = object(key, 'failed-etag', options.customMetadata);
       return marker;
     });
     const storage = {
       put,
       head: vi.fn(async () => marker),
-    } as unknown as R2Bucket;
+    } as unknown as StoragePort;
 
     await expect(terminateSignedMultipartUploadGrant(
       storage,
@@ -228,7 +229,7 @@ describe('signed upload grant state', () => {
     const marker = object(signedUploadGrantMarkerKey(claims), 'bound', {
       [SIGNED_MULTIPART_UPLOAD_ID_METADATA_KEY]: 'upload-1',
     });
-    const storage = { head: vi.fn().mockResolvedValue(marker) } as unknown as R2Bucket;
+    const storage = { head: vi.fn().mockResolvedValue(marker) } as unknown as StoragePort;
 
     await expect(assertSignedMultipartUploadGrant(storage, claims, 'upload-1')).rejects.toMatchObject({
       code: 403,
@@ -238,7 +239,7 @@ describe('signed upload grant state', () => {
 
   it('rejects multipart claiming at the expiry boundary before writing a marker', async () => {
     const claims = { expiresAt: Date.now(), grantId: 'f'.repeat(32) };
-    const storage = { put: vi.fn() } as unknown as R2Bucket;
+    const storage = { put: vi.fn() } as unknown as StoragePort;
 
     await expect(claimSignedMultipartUploadGrant(storage, claims)).rejects.toMatchObject({
       code: 403,
@@ -249,7 +250,7 @@ describe('signed upload grant state', () => {
 
   it('rejects a new single-upload attempt at the expiry boundary before consuming it', async () => {
     const claims = { expiresAt: Date.now(), grantId: '0'.repeat(32) };
-    const storage = { put: vi.fn() } as unknown as R2Bucket;
+    const storage = { put: vi.fn() } as unknown as StoragePort;
 
     await expect(consumeSignedUploadGrant(storage, claims)).rejects.toMatchObject({
       code: 403,
@@ -259,7 +260,7 @@ describe('signed upload grant state', () => {
   });
 
   it('fails closed for legacy upload tokens without a single-use grant', async () => {
-    const storage = { head: vi.fn() } as unknown as R2Bucket;
+    const storage = { head: vi.fn() } as unknown as StoragePort;
     await expect(assertSignedUploadGrantActive(storage, {
       expiresAt: Date.now() + 60_000,
       grantId: null,
@@ -278,7 +279,7 @@ describe('signed upload grant state', () => {
         truncated: false,
       }),
       delete: remove,
-    } as unknown as R2Bucket;
+    } as unknown as StoragePort;
 
     await expect(cleanupExpiredSignedUploadGrants(storage, now)).resolves.toBe(1);
     expect(remove).toHaveBeenCalledWith([expired]);

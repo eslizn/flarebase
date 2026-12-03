@@ -42,7 +42,6 @@ const user = client.getUser();
 
 ```ts
 const posts = await client
-  .db('app')
   .table('posts')
   .where('published', '==', true)
   .getList();
@@ -70,7 +69,6 @@ client.clearSession();
 - `getUser()` is synchronous and returns decoded JWT payload data or `null`
 - `getSession()` is synchronous
 - `setSession()` and `clearSession()` are synchronous cookie operations
-- `client.db(namespace, id?)` takes the instance id positionally
 - this package exposes `db`, `storage`, and `functions`
 - this package does not expose browser auth flows, database live, rooms, or push
 
@@ -90,7 +88,7 @@ client.getUser()                                                  -> ServerUser 
 client.getSession()                                               -> { accessToken, refreshToken }
 client.setSession(tokens)                                         -> void
 client.clearSession()                                             -> void
-client.db(namespace, id?)                                         -> DbRef
+client.table(name)                                         -> TableRef
 client.storage                                                    -> StorageClient
 client.functions                                                  -> FunctionsClient
 ```

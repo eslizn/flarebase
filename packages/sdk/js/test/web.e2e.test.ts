@@ -119,9 +119,9 @@ describe('js-web:auth — listSessions / revokeSession', () => {
   });
 });
 
-// ─── 3. db — client.db('shared').table('posts') ───────────────────────────────
+// ─── 3. db — client.table('posts') ───────────────────────────────
 
-describe('js-web:db — TableRef via client.db()', () => {
+describe('js-web:db — TableRef via client.table()', () => {
   const client = createClient(SERVER);
   let postId: string;
   const ids: string[] = [];
@@ -133,12 +133,12 @@ describe('js-web:db — TableRef via client.db()', () => {
 
   afterAll(async () => {
     for (const id of ids) {
-      await raw('DELETE', `/api/db/shared/tables/posts/${id}`);
+      await raw('DELETE', `/api/db/tables/posts/${id}`);
     }
   });
 
   it('insert → id 반환', async () => {
-    const post = await client.db('shared').table<{ id: string; title: string }>('posts').insert({
+    const post = await client.table<{ id: string; title: string }>('posts').insert({
       title: 'Web SDK Create',
     });
     expect(typeof post.id).toBe('string');
@@ -148,57 +148,57 @@ describe('js-web:db — TableRef via client.db()', () => {
 
   it('getOne → title 일치', async () => {
     if (!postId) return;
-    const post = await client.db('shared').table<{ id: string; title: string }>('posts').getOne(postId);
+    const post = await client.table<{ id: string; title: string }>('posts').getOne(postId);
     expect(post.title).toBe('Web SDK Create');
   });
 
   it('update → 변경됨', async () => {
     if (!postId) return;
-    const post = await client.db('shared').table<{ id: string; title: string }>('posts').update(postId, {
+    const post = await client.table<{ id: string; title: string }>('posts').update(postId, {
       title: 'Web SDK Updated',
     });
     expect(post.title).toBe('Web SDK Updated');
   });
 
   it('getList() 리스트 → items 배열', async () => {
-    const result = await client.db('shared').table('posts').limit(5).getList();
+    const result = await client.table('posts').limit(5).getList();
     expect(Array.isArray(result.items)).toBe(true);
   });
 
   it('where filter → 필터링됨', async () => {
     if (!postId) return;
-    const result = await client.db('shared').table<any>('posts')
+    const result = await client.table<any>('posts')
       .where('id', '==', postId)
       .getList();
     expect(result.items.some((i: any) => i.id === postId)).toBe(true);
   });
 
   it('search() matches Korean token prefixes', async () => {
-    const created = await client.db('shared').table<any>('posts').insert({
+    const created = await client.table<any>('posts').insert({
       title: '검색 테스트',
       content: '준규야 반가워',
     });
     ids.push(created.id);
 
-    const result = await client.db('shared').table<any>('posts').search('준규').getList();
+    const result = await client.table<any>('posts').search('준규').getList();
     expect(result.items.some((item: any) => item.id === created.id)).toBe(true);
   });
 
   it('count() → number', async () => {
-    const total = await client.db('shared').table('posts').count();
+    const total = await client.table('posts').count();
     expect(typeof total).toBe('number');
     expect(total).toBeGreaterThanOrEqual(0);
   });
 
   it('doc(id).get() → record', async () => {
     if (!postId) return;
-    const post = await client.db('shared').table<{ id: string; title: string }>('posts').doc(postId).get();
+    const post = await client.table<{ id: string; title: string }>('posts').doc(postId).get();
     expect(post.id).toBe(postId);
   });
 
   it('doc(id).update() → 변경됨', async () => {
     if (!postId) return;
-    const post = await client.db('shared').table<{ id: string; title: string }>('posts').doc(postId).update({
+    const post = await client.table<{ id: string; title: string }>('posts').doc(postId).update({
       title: 'Web Doc Updated',
     });
     expect(post.title).toBe('Web Doc Updated');
@@ -206,19 +206,19 @@ describe('js-web:db — TableRef via client.db()', () => {
 
   it('doc(id).delete() → 완료', async () => {
     if (!postId) return;
-    await client.db('shared').table('posts').doc(postId).delete();
+    await client.table('posts').doc(postId).delete();
     ids.splice(ids.indexOf(postId), 1);
   });
 
   it('offset/page pagination', async () => {
-    const r1 = await client.db('shared').table('posts').limit(2).offset(0).getList();
-    const r2 = await client.db('shared').table('posts').limit(2).offset(2).getList();
+    const r1 = await client.table('posts').limit(2).offset(0).getList();
+    const r2 = await client.table('posts').limit(2).offset(2).getList();
     for (const item of r1.items) {
       expect(r2.items.some((i: any) => i.id === (item as any).id)).toBe(false);
     }
   });
 
-  it('onSnapshot receives inserts on the namespace-aware database-live channel', async () => {
+  it('onSnapshot receives inserts on the flat database-live channel', async () => {
     const publisher = createClient(SERVER);
     const subscriber = createClient(SERVER);
     const title = `DbLive ${Date.now()}`;
@@ -241,7 +241,7 @@ describe('js-web:db — TableRef via client.db()', () => {
           reject(new Error('Timed out waiting for database-live insert'));
         }, 4000);
 
-        sub = subscriber.db('shared').table<any>('posts').onSnapshot((snapshot) => {
+        sub = subscriber.table<any>('posts').onSnapshot((snapshot) => {
           if (snapshot.changes.added.some((item: any) => item.title === title)) {
             clearTimeout(timeout);
             sub.unsubscribe();
@@ -252,7 +252,7 @@ describe('js-web:db — TableRef via client.db()', () => {
 
       await new Promise((r) => setTimeout(r, 500));
 
-      const inserted = await publisher.db('shared').table<any>('posts').insert({
+      const inserted = await publisher.table<any>('posts').insert({
         title,
         content: 'DbLive payload',
         authorId: publisher.auth.currentUser!.id,
@@ -264,7 +264,7 @@ describe('js-web:db — TableRef via client.db()', () => {
       expect(snapshot.changes.added.some((item: any) => item.id === insertedId)).toBe(true);
     } finally {
       if (insertedId) {
-        await raw('DELETE', `/api/db/shared/tables/posts/${insertedId}`);
+        await raw('DELETE', `/api/db/tables/posts/${insertedId}`);
       }
       publisher.destroy();
       subscriber.destroy();
@@ -282,19 +282,19 @@ describe('js-web:db — cursor pagination', () => {
     const email = `jsweb-cursor-${crypto.randomUUID().slice(0, 8)}@test.com`;
     await client.auth.signUp({ email, password: 'Web1234!' });
     for (let i = 0; i < 5; i++) {
-      const { data } = await raw('POST', '/api/db/shared/tables/posts', { title: `Cursor ${i}` });
+      const { data } = await raw('POST', '/api/db/tables/posts', { title: `Cursor ${i}` });
       if (data?.id) ids.push(data.id);
     }
   });
 
   afterAll(async () => {
-    for (const id of ids) await raw('DELETE', `/api/db/shared/tables/posts/${id}`);
+    for (const id of ids) await raw('DELETE', `/api/db/tables/posts/${id}`);
   });
 
   it('after(cursor) → 커서 이후 레코드', async () => {
-    const page1 = await client.db('shared').table<any>('posts').limit(2).getList();
+    const page1 = await client.table<any>('posts').limit(2).getList();
     if (!page1.cursor) return;
-    const page2 = await client.db('shared').table<any>('posts').limit(2).after(page1.cursor).getList();
+    const page2 = await client.table<any>('posts').limit(2).after(page1.cursor).getList();
     for (const item of page1.items) {
       expect(page2.items.some((i: any) => i.id === item.id)).toBe(false);
     }
@@ -302,7 +302,7 @@ describe('js-web:db — cursor pagination', () => {
 
   it('offset과 after() 동시 사용 → 에러', async () => {
     try {
-      await client.db('shared').table('posts')
+      await client.table('posts')
         .limit(2)
         .offset(1)
         .after('some-cursor')
@@ -324,17 +324,17 @@ describe('js-web:db — OR filter', () => {
     const email = `jsweb-or-${crypto.randomUUID().slice(0, 8)}@test.com`;
     await client.auth.signUp({ email, password: 'Web1234!' });
     for (const t of ['OR One', 'OR Two', 'OR Three']) {
-      const { data } = await raw('POST', '/api/db/shared/tables/posts', { title: t });
+      const { data } = await raw('POST', '/api/db/tables/posts', { title: t });
       if (data?.id) ids.push(data.id);
     }
   });
 
   afterAll(async () => {
-    for (const id of ids) await raw('DELETE', `/api/db/shared/tables/posts/${id}`);
+    for (const id of ids) await raw('DELETE', `/api/db/tables/posts/${id}`);
   });
 
   it('or() → 두 조건 중 하나 매칭', async () => {
-    const result = await client.db('shared').table<any>('posts')
+    const result = await client.table<any>('posts')
       .or(q => q.where('title', '==', 'OR One').where('title', '==', 'OR Two'))
       .getList();
     const titles = result.items.map((i: any) => i.title);

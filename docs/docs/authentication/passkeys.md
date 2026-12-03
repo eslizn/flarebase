@@ -227,7 +227,7 @@ await fetch(`/api/auth/passkeys/${encodeURIComponent(credentialId)}`, {
 
 ## Architecture Notes
 
-- **Credential storage**: WebAuthn credentials (public key, counter, transports) are stored in D1 (AUTH_DB) in the `_webauthn_credentials` table
+- **Credential storage**: WebAuthn credentials (public key, counter, transports) are stored in D1 (DB) in the `_webauthn_credentials` table
 - **D1 index**: A `_passkey_index` table in D1 maps `credentialId` to `userId`, enabling credential lookup during authentication
 - **Challenge management**: Registration and authentication challenges are stored in KV with a 5-minute TTL and are single-use (deleted after verification)
 - **PKCE-like flow**: The server generates challenges and the client proves possession of the private key, similar to the OAuth PKCE pattern

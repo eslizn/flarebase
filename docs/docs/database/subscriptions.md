@@ -10,12 +10,12 @@ sidebar_label: Subscriptions
 This feature is in **beta**. Core behavior is stable and ready to try, but some APIs or configuration may still evolve before general availability.
 :::
 
-Listen to real-time database changes with `onSnapshot`. Use `client.db(namespace).table(name)` to access the correct DB block.
+Listen to real-time database changes with `onSnapshot`. Use `client.table(name)` for a configured business table.
 
 ## Table Subscription
 
 ```typescript
-const unsubscribe = client.db('app').table('posts').onSnapshot((snapshot) => {
+const unsubscribe = client.table('posts').onSnapshot((snapshot) => {
   console.log('Current posts:', snapshot.items);
   console.log('Added:', snapshot.changes.added);
   console.log('Modified:', snapshot.changes.modified);
@@ -31,7 +31,7 @@ unsubscribe();
 Subscribe to changes on a single document:
 
 ```typescript
-const unsubscribe = client.db('app').table('posts').doc('post-id').onSnapshot((post, change) => {
+const unsubscribe = client.table('posts').doc('post-id').onSnapshot((post, change) => {
   console.log(change.changeType, post);
 });
 ```
@@ -47,7 +47,7 @@ Filter events using `where()`.
 On the JavaScript/TypeScript SDK, filtered table subscriptions now use server-side filtering by default, so the server only sends matching events:
 
 ```typescript
-const unsubscribe = client.db('app').table('posts')
+const unsubscribe = client.table('posts')
   .where('status', '==', 'published')
   .onSnapshot((snapshot) => {
     console.log(snapshot.items);
@@ -59,7 +59,7 @@ This reduces bandwidth and client-side processing without any extra option.
 If you intentionally want the old client-side behavior in JavaScript, opt out explicitly:
 
 ```typescript
-const unsubscribe = client.db('app').table('posts')
+const unsubscribe = client.table('posts')
   .where('status', '==', 'published')
   .onSnapshot((snapshot) => {
     console.log(snapshot.items);
@@ -136,7 +136,7 @@ For scenarios with very frequent updates (e.g., real-time analytics), consider d
 ```typescript
 let pending: Array<Record<string, unknown>> = [];
 
-client.db('app').table('metrics').onSnapshot((snapshot) => {
+client.table('metrics').onSnapshot((snapshot) => {
   pending.push(
     ...snapshot.changes.added,
     ...snapshot.changes.modified,
@@ -159,7 +159,7 @@ Use your generated types when you create the table ref:
 import type { Post } from './flarebase.d.ts';
 
 // Typed subscription — snapshot.items is Post[]
-const unsub = client.db('app').table<Post>('posts').onSnapshot((snapshot) => {
+const unsub = client.table<Post>('posts').onSnapshot((snapshot) => {
   console.log(snapshot.items[0]?.title); // TypeScript autocomplete
 });
 ```
@@ -170,13 +170,11 @@ Database subscriptions reuse the table's existing `read` access rule. No additio
 
 ```typescript
 export default defineConfig({
-  databases: {
-    app: {
-      tables: {
-        posts: {
-          access: {
-            read(auth, doc) { return auth !== null },  // also used for onSnapshot
-          },
+  database: {
+    tables: {
+      posts: {
+        access: {
+          read(auth, doc) { return auth !== null },  // also used for onSnapshot
         },
       },
     },
@@ -184,14 +182,14 @@ export default defineConfig({
 });
 ```
 
-When a client calls `.onSnapshot()`, the server evaluates the `read` rule once at subscribe time. After subscription, every database change event is delivered to the subscriber. Use [server-side filters](./server-side-filters) for per-event filtering.
+The server enforces the table's read rule before delivering row changes. [Server-side filters](./server-side-filters) further narrow the stream; they do not grant access. After reconnecting, re-read authorized data because the Live channel does not replay missed changes.
 
 ## Connection Management
 
 - **Auto-reconnect** — Reconnects automatically on disconnection with exponential backoff
-- **Namespace-aware** — Use `client.db(namespace, id?)` to route subscriptions to the correct DB block
+- **Table-based** — Subscribe to the configured table or an individual record by ID
 - **Tab token sync** — Auth/token state is synchronized across browser tabs
-- **Hibernation recovery** — Idle WebSocket connections cost $0 via Cloudflare's Hibernation API. On wake-up, the SDK automatically re-registers filters and resumes subscriptions.
+- **Hibernation recovery** — The Cloudflare actor can hibernate idle WebSockets. The client re-establishes its subscription after reconnecting.
 
 ## Server-Side Broadcast
 

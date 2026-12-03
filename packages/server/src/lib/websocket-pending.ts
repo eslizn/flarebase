@@ -1,17 +1,19 @@
+import type { KvPort } from '@flarebase/ports';
+
 function parsePendingCount(value: string | null): number {
   const parsed = Number.parseInt(value ?? '', 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 }
 
 export async function getPendingWebSocketCount(
-  kv: KVNamespace,
+  kv: KvPort,
   key: string,
 ): Promise<number> {
   return parsePendingCount(await kv.get(key));
 }
 
 export async function acquirePendingWebSocketSlot(
-  kv: KVNamespace,
+  kv: KvPort,
   key: string,
   maxPending: number,
   ttlSeconds: number,
@@ -21,12 +23,12 @@ export async function acquirePendingWebSocketSlot(
     return false;
   }
 
-  await kv.put(key, String(current + 1), { expirationTtl: ttlSeconds });
+  await kv.put(key, String(current + 1), { ttlSeconds });
   return true;
 }
 
 export async function releasePendingWebSocketSlot(
-  kv: KVNamespace,
+  kv: KvPort,
   key: string,
   ttlSeconds: number,
 ): Promise<void> {
@@ -36,5 +38,5 @@ export async function releasePendingWebSocketSlot(
     return;
   }
 
-  await kv.put(key, String(current - 1), { expirationTtl: ttlSeconds });
+  await kv.put(key, String(current - 1), { ttlSeconds });
 }

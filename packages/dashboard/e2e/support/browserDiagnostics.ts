@@ -15,7 +15,14 @@ export interface BrowserDiagnostics {
 	assertNoUnexpectedErrors(): void;
 }
 
-export function monitorBrowserDiagnostics(page: Page): BrowserDiagnostics {
+export function monitorBrowserDiagnostics(
+	page: Page,
+	options: { expectConnectionRefused?: (url: URL) => boolean } = {},
+): BrowserDiagnostics {
+	function isExpectedConnectionRefusal(url: string, error: string) {
+		return !!url && /^(?:Failed to load resource: )?net::ERR_CONNECTION_REFUSED$/.test(error)
+			&& options.expectConnectionRefused?.(new URL(url));
+	}
 	const errors: string[] = [];
 
 	page.on('pageerror', (error) => {
@@ -32,18 +39,14 @@ export function monitorBrowserDiagnostics(page: Page): BrowserDiagnostics {
 			/^Failed to load resource: the server responded with a status of 401\b/i.test(text)
 			&& location.url.endsWith('/admin/api/auth/refresh')
 		) return;
-		// The Neon projects probe returns 400 when the dev sidecar has no Neon
-		// credentials; the migration modal surfaces that error to the user.
-		if (
-			/^Failed to load resource: the server responded with a status of 400\b/i.test(text)
-			&& /\/integrations\/neon\/projects(?:\?|$)/.test(location.url)
-		) return;
+		if (isExpectedConnectionRefusal(location.url, text)) return;
 		const locationText = location.url ? ` @ ${location.url}:${location.lineNumber}:${location.columnNumber}` : '';
 		errors.push(`console: ${text}${locationText}`);
 	});
 
 	page.on('requestfailed', (request) => {
 		const failure = request.failure();
+		if (request.method() === 'GET' && failure && isExpectedConnectionRefusal(request.url(), failure.errorText)) return;
 		errors.push(`requestfailed: ${request.url()} (${failure?.errorText ?? 'unknown'})`);
 	});
 

@@ -120,23 +120,21 @@ await admin.auth.revokeAllSessions('user-id');
 
 ### Table Reference
 
-Access database tables through namespace and optional instance ID.
+Use `admin.table(name)` to access a configured business table in the primary
+database. An authorized Service Key may bypass row rules on the tables it can
+access; backend callers must enforce any required tenant filtering.
 
 ```typescript
-// Static app database
-const posts = admin.db('app').table('posts');
-
-// Dynamic per-workspace database
-const docs = admin.db('workspace', 'ws-456').table('documents');
-
-// Per-user database
-const notes = admin.db('user', 'user-123').table('notes');
+const posts = admin.table('posts');
+const projectDocs = await admin.table('documents')
+  .where('workspaceId', '==', verifiedWorkspaceId)
+  .getList();
 ```
 
 ### CRUD Operations
 
 ```typescript
-const table = admin.db('app').table('posts');
+const table = admin.table('posts');
 
 // Create
 const post = await table.insert({ title: 'Hello', body: 'World' });
@@ -145,11 +143,11 @@ const post = await table.insert({ title: 'Hello', body: 'World' });
 const found = await table.getOne('post-id');
 
 // List with filters
-const recent = await table.list({
-  where: { published: true },
-  orderBy: { createdAt: 'desc' },
-  limit: 10,
-});
+const recent = await table
+  .where('published', '==', true)
+  .orderBy('createdAt', 'desc')
+  .limit(10)
+  .getList();
 
 // Update
 const updated = await table.update('post-id', { title: 'Updated Title' });
@@ -158,24 +156,13 @@ const updated = await table.update('post-id', { title: 'Updated Title' });
 await table.delete('post-id');
 ```
 
-### Raw SQL
-
-Execute arbitrary SQL queries against a database namespace.
-
-```typescript
-const rows = await admin.sql(
-  'app', undefined,
-  'SELECT authorId, COUNT(*) as cnt FROM posts GROUP BY authorId ORDER BY cnt DESC LIMIT ?',
-  [10],
-);
-```
-
 ### Broadcast
 
-Send server-side events to database subscription channels.
+Send server-side events to a custom Live channel. This example requires the
+`db:channel:broadcast/news:broadcast` Service Key scope.
 
 ```typescript
-await admin.broadcast('posts', 'new_post', { id: 'post-123', title: 'Hello' });
+await admin.broadcast('dblive:$broadcast:news', 'new_post', { id: 'post-123', title: 'Hello' });
 ```
 
 ---
@@ -353,13 +340,6 @@ await kv.delete('key');
 const keys = await kv.list({ prefix: 'user:' });
 ```
 
-### D1
-
-```typescript
-const d1 = admin.d1('MY_DATABASE');
-const results = await d1.execute('SELECT * FROM users WHERE active = ?', [true]);
-```
-
 ### Vectorize
 
 ```typescript
@@ -384,12 +364,12 @@ const matches = await vec.query([0.1, 0.2, 0.3], { topK: 5 });
 | `setCustomClaims(userId, claims)` | Set custom JWT claims |
 | `revokeAllSessions(userId)` | Force re-authentication on all devices |
 
-### `admin.db(namespace, id?).table(name)`
+### `admin.table(name)`
 
 | Method | Description |
 | --- | --- |
-| `get(id)` | Get a record by ID |
-| `list(options?)` | List records with filters, ordering, and pagination |
+| `getOne(id)` | Get a record by ID |
+| `getList()` | List records using the configured query builder |
 | `insert(data)` | Insert a new record |
 | `update(id, data)` | Update an existing record |
 | `delete(id)` | Delete a record |
@@ -437,10 +417,8 @@ const matches = await vec.query([0.1, 0.2, 0.3], { topK: 5 });
 
 | Method | Description |
 | --- | --- |
-| `admin.sql(namespace, id, query, params?)` | Execute raw SQL |
-| `admin.broadcast(channel, event, payload?)` | Broadcast to a database subscription channel |
+| `admin.broadcast(channel, event, payload?)` | Broadcast to a custom Live channel |
 | `admin.kv(namespace)` | Access Cloudflare KV |
-| `admin.d1(database)` | Access Cloudflare D1 |
 | `admin.vector(index)` | Access Cloudflare Vectorize |
 
 ---

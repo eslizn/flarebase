@@ -20,10 +20,10 @@ atomic state consumption.
 
 | Operation | How it works | Cost |
 |-----------|-------------|------|
-| Sign in / Sign up | D1 (AUTH_DB) read/write | Covered by D1 limits (Free or Paid) |
+| Sign in / Sign up | D1 (DB) read/write | Covered by D1 limits (Free or Paid) |
 | Token verification | Local JWT signature check | $0 (no I/O) |
-| Token refresh | D1 (AUTH_DB) read/write | Covered by D1 limits (Free or Paid) |
-| Session management | D1 (AUTH_DB) operations | Covered by D1 limits (Free or Paid) |
+| Token refresh | D1 (DB) read/write | Covered by D1 limits (Free or Paid) |
+| Session management | D1 (DB) operations | Covered by D1 limits (Free or Paid) |
 | OAuth start / callback | D1 plus key-sharded AUTH Durable Object | Covered by the selected Workers/Durable Objects plan |
 
 ## Comparison
@@ -39,7 +39,7 @@ atomic state consumption.
 *Firebase charges per-MAU after 50K free tier. Supabase charges $0.00325/MAU after 100K included.*
 
 :::tip Scaling beyond D1
-The Free plan already includes 5M reads/day and 100K writes/day. The Workers Paid plan raises this to 25B reads and 50M writes/month. If you outgrow D1 limits, switch the auth provider to **Neon PostgreSQL** with a single config change — no code modifications. Auth remains $0 per MAU regardless of provider.
+The Free plan already includes 5M reads/day and 100K writes/day. The Workers Paid plan raises this to 25B reads and 50M writes/month. Authentication uses the primary `DB` binding.
 :::
 
 ## Email Costs

@@ -1,14 +1,8 @@
+import type { KvPort, RuntimeBackground, UpdateUserInput } from '@flarebase/ports';
 import { FlareBaseError } from '@flarebase/shared';
 import type { AuthDb } from './auth-db-adapter.js';
-import {
-  deleteEmailPending,
-  deletePhonePending,
-  registerEmailPending,
-  registerPhonePending,
-} from './auth-d1.js';
-import * as authService from './auth-d1-service.js';
+import * as authView from './auth-view.js';
 import { invalidatePublicUserCache, syncPublicUserProjection } from './public-user-profile.js';
-import { unregisterAllTokens } from './push-token.js';
 import { hashPassword, isPasswordHash } from './password.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -20,8 +14,8 @@ const UPDATABLE_USER_FIELDS = new Set([
   'phoneVerified', 'metadata', 'appMetadata', 'disabled', 'locale',
 ]);
 interface ManagedUserOptions {
-  executionCtx?: ExecutionContext;
-  kv?: KVNamespace;
+  executionCtx?: RuntimeBackground;
+  kv?: KvPort;
 }
 
 export interface CreateManagedUserInput {
@@ -82,35 +76,18 @@ function invalidateManagedUserCaches(
   userId: string,
   options: ManagedUserOptions,
 ): void {
-  const profileTask = invalidatePublicUserCache(userId, {
+  void invalidatePublicUserCache(userId, {
     kv: options.kv,
     executionCtx: options.executionCtx,
     awaitCacheWrites: false,
   }).catch((err) => {
     console.error(`[FlareBase] Failed to invalidate public profile cache for ${userId}:`, err);
   });
-
-  if (!options.kv) {
-    void profileTask;
-    return;
-  }
-
-  const pushTask = unregisterAllTokens(options.kv, userId).catch((err) => {
-    console.error(`[FlareBase] Failed to invalidate push token cache for ${userId}:`, err);
-  });
-  const task = Promise.all([profileTask, pushTask]).then(() => undefined);
-
-  if (options.executionCtx) {
-    options.executionCtx.waitUntil(task);
-    return;
-  }
-
-  void task;
 }
 
 export async function normalizeAdminUserUpdates(
   raw: Record<string, unknown>,
-): Promise<authService.UpdateUserInput> {
+): Promise<UpdateUserInput> {
   const updates = { ...raw } as Record<string, unknown>;
 
   if (hasOwn(updates, 'email')) {
@@ -195,7 +172,7 @@ export async function normalizeAdminUserUpdates(
     );
   }
 
-  return updates as authService.UpdateUserInput;
+  return updates as UpdateUserInput;
 }
 
 export async function createManagedAdminUser(
@@ -205,7 +182,7 @@ export async function createManagedAdminUser(
 ): Promise<Record<string, unknown>> {
   let emailReservationId: string;
   try {
-    emailReservationId = await registerEmailPending(db, input.email, input.userId);
+    emailReservationId = await db.registerEmailPending(input.email, input.userId);
   } catch (err) {
     if (['EMAIL_ALREADY_REGISTERED', 'EMAIL_RESERVATION_CONFLICT'].includes((err as Error).message)) {
       throw new FlareBaseError(409, 'Email already registered.');
@@ -214,7 +191,7 @@ export async function createManagedAdminUser(
   }
 
   try {
-    await authService.finalizeManagedUserCreation(db, {
+    await db.finalizeManagedUserCreation({
       user: {
         userId: input.userId,
         email: input.email,
@@ -233,8 +210,7 @@ export async function createManagedAdminUser(
     // If COMMIT outcome was ambiguous, this owner-scoped delete is a no-op
     // for a transaction that actually confirmed the email. It can never
     // remove an existing user's identity.
-    await deleteEmailPending(
-      db,
+    await db.deleteEmailPending(
       input.email,
       input.userId,
       emailReservationId,
@@ -242,11 +218,11 @@ export async function createManagedAdminUser(
     throw toFlareBaseError(err, 500, 'User creation failed.');
   }
 
-  const user = await authService.getUserById(db, input.userId);
+  const user = await db.getUserById(input.userId);
   if (!user) {
     throw new FlareBaseError(500, 'User creation completed but the user could not be read.');
   }
-  await syncPublicUserProjection(db, input.userId, authService.buildPublicUserData(user), {
+  await syncPublicUserProjection(db, input.userId, authView.buildPublicUserData(user), {
     executionCtx: options.executionCtx,
     kv: options.kv,
     awaitCacheWrites: false,
@@ -262,25 +238,10 @@ export async function deleteManagedAdminUser(
   userId: string,
   options: ManagedUserOptions = {},
 ): Promise<boolean> {
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   if (!user) return false;
 
-  await db.batch([
-    { sql: `DELETE FROM _email_tokens WHERE userId = ?`, params: [userId] },
-    { sql: `DELETE FROM _sessions WHERE userId = ?`, params: [userId] },
-    { sql: `DELETE FROM _oauth_accounts WHERE userId = ?`, params: [userId] },
-    { sql: `DELETE FROM _mfa_recovery_codes WHERE userId = ?`, params: [userId] },
-    { sql: `DELETE FROM _mfa_factors WHERE userId = ?`, params: [userId] },
-    { sql: `DELETE FROM _webauthn_credentials WHERE userId = ?`, params: [userId] },
-    { sql: `DELETE FROM _passkey_index WHERE userId = ?`, params: [userId] },
-    { sql: `DELETE FROM _email_index WHERE userId = ?`, params: [userId] },
-    { sql: `DELETE FROM _phone_index WHERE userId = ?`, params: [userId] },
-    { sql: `DELETE FROM _oauth_index WHERE userId = ?`, params: [userId] },
-    { sql: `DELETE FROM _anon_index WHERE userId = ?`, params: [userId] },
-    { sql: `DELETE FROM _push_devices WHERE userId = ?`, params: [userId] },
-    { sql: `DELETE FROM _users_public WHERE id = ?`, params: [userId] },
-    { sql: `DELETE FROM _users WHERE id = ?`, params: [userId] },
-  ]);
+  await db.deleteManagedUserRecords(userId);
 
   invalidateManagedUserCaches(userId, options);
 
@@ -294,7 +255,7 @@ export async function updateManagedAdminUser(
   options: ManagedUserOptions = {},
 ): Promise<Record<string, unknown> | null> {
   const updates = await normalizeAdminUserUpdates(rawUpdates);
-  const existing = await authService.getUserById(db, userId);
+  const existing = await db.getUserById(userId);
   if (!existing) return null;
 
   const oldEmail = toNullableString(existing.email);
@@ -312,7 +273,7 @@ export async function updateManagedAdminUser(
 
   if (emailChanged && newEmail) {
     try {
-      emailReservationId = await registerEmailPending(db, newEmail, userId);
+      emailReservationId = await db.registerEmailPending(newEmail, userId);
     } catch (err) {
       if (['EMAIL_ALREADY_REGISTERED', 'EMAIL_RESERVATION_CONFLICT'].includes((err as Error).message)) {
         throw new FlareBaseError(409, 'Email already registered.');
@@ -323,10 +284,10 @@ export async function updateManagedAdminUser(
 
   if (phoneChanged && typeof newPhone === 'string') {
     try {
-      phoneReservationId = await registerPhonePending(db, newPhone, userId);
+      phoneReservationId = await db.registerPhonePending(newPhone, userId);
     } catch (err) {
       if (emailChanged && newEmail && emailReservationId) {
-        await deleteEmailPending(db, newEmail, userId, emailReservationId).catch(() => {});
+        await db.deleteEmailPending(newEmail, userId, emailReservationId).catch(() => {});
       }
       if (['PHONE_ALREADY_REGISTERED', 'PHONE_RESERVATION_CONFLICT'].includes((err as Error).message)) {
         throw new FlareBaseError(409, 'Phone number is already registered.');
@@ -336,7 +297,7 @@ export async function updateManagedAdminUser(
   }
 
   try {
-    await authService.finalizeManagedUserUpdate(db, {
+    await db.finalizeManagedUserUpdate({
       userId,
       expectedAuthRevision: Number(existing.authRevision ?? 0),
       updates,
@@ -357,10 +318,10 @@ export async function updateManagedAdminUser(
     });
   } catch (err) {
     if (newEmail && emailReservationId) {
-      await deleteEmailPending(db, newEmail, userId, emailReservationId).catch(() => {});
+      await db.deleteEmailPending(newEmail, userId, emailReservationId).catch(() => {});
     }
     if (typeof newPhone === 'string' && phoneReservationId) {
-      await deletePhonePending(db, newPhone, userId, phoneReservationId).catch(() => {});
+      await db.deletePhonePending(newPhone, userId, phoneReservationId).catch(() => {});
     }
     if (err instanceof Error && err.message === 'AUTH_STATE_CONFLICT') {
       throw new FlareBaseError(409, 'User changed concurrently. Retry the update.');
@@ -368,12 +329,12 @@ export async function updateManagedAdminUser(
     throw toFlareBaseError(err, 500, 'User update failed.');
   }
 
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   if (!user) return null;
 
   // The canonical auth transaction is committed. Projection refresh is
   // best-effort and must never compensate by overwriting newer auth state.
-  await syncPublicUserProjection(db, userId, authService.buildPublicUserData(user), {
+  await syncPublicUserProjection(db, userId, authView.buildPublicUserData(user), {
     executionCtx: options.executionCtx,
     kv: options.kv,
     awaitCacheWrites: false,

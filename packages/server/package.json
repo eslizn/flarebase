@@ -1,6 +1,6 @@
 {
     "name": "@flarebase/server",
-    "version": "0.5.0",
+    "version": "1.0.0",
     "description": "FlareBase runtime assets consumed by the FlareBase CLI",
     "license": "MIT",
     "repository": {
@@ -42,22 +42,24 @@
     },
     "dependencies": {
         "@flarebase/core": "workspace:*",
+        "@flarebase/platform-cloudflare": "workspace:*",
+        "@flarebase/ports": "workspace:*",
         "@flarebase/shared": "workspace:*",
         "@hono/zod-openapi": "^1.2.2",
         "@simplewebauthn/server": "^10",
         "bcryptjs": "^3.0.3",
         "hono": "4.12.25",
         "jose": "^6.0.0",
-        "pg": "^8.16.3",
         "zod": "^4.3.6"
     },
     "devDependencies": {
+        "@flarebase/adapter-scheduler": "workspace:*",
+        "@flarebase/adapter-sql": "workspace:*",
         "@cloudflare/vitest-pool-workers": "^0.8.71",
         "@cloudflare/workers-types": "4.20260305.1",
         "@stryker-mutator/core": "^8.7.0",
         "@stryker-mutator/typescript-checker": "^8.7.0",
         "@stryker-mutator/vitest-runner": "^8.7.0",
-        "@types/pg": "^8.11.0",
         "@types/ws": "^8.18.1",
         "@vitest/runner": "3.2.6",
         "@vitest/snapshot": "3.2.6",

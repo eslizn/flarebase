@@ -10,8 +10,8 @@ describe('_functions-registry runtime config wiring', () => {
   it('registers plugin handlers from parseConfig() instead of the bundled config object', () => {
     const content = readFileSync(registryPath, 'utf-8');
 
-    expect(content).toContain("import { parseConfig } from './lib/do-router.js'");
+    expect(content).toContain("import { parseConfig } from './lib/runtime-config.js'");
     expect(content).toContain('const keepBundled = [config, registerMiddleware, RoomsDO];');
-    expect(content).toContain('const resolvedConfig = parseConfig();');
+    expect(content).toContain('registerPluginFunctions(parseConfig().plugins);');
   });
 });

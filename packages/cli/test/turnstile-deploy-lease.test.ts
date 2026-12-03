@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  acquireTurnstileDeployLease,
-  renewTurnstileDeployLease,
-  releaseTurnstileDeployLease,
-} from '../src/lib/turnstile-deploy-lease.js';
+import { bindCloudflareDeploy } from '../src/lib/cloudflare-deploy-port.js';
+
+const accountId = '0123456789abcdef0123456789abcdef';
+const databaseId = '11111111-2222-3333-4444-555555555555';
+const port = bindCloudflareDeploy({ accountId, apiToken: 'synthetic-api-token' }).captchaLease;
 
 function d1Response(results: Array<Record<string, unknown>> = []) {
   return new Response(JSON.stringify({
@@ -32,13 +32,9 @@ describe('managed Turnstile remote deploy lease', () => {
       .mockResolvedValueOnce(d1Response());
     vi.stubGlobal('fetch', fetchMock);
 
-    const lease = await acquireTurnstileDeployLease(
-      '0123456789abcdef0123456789abcdef',
-      '11111111-2222-3333-4444-555555555555',
-      'synthetic-api-token',
-    );
-    const renewed = await renewTurnstileDeployLease(lease, 'synthetic-api-token');
-    await releaseTurnstileDeployLease(renewed, 'synthetic-api-token');
+    const lease = await port.acquire(databaseId);
+    const renewed = await port.renew(lease);
+    await port.release(renewed);
 
     expect(lease.owner).toMatch(/^[0-9a-f]{32}$/);
     const acquireBody = JSON.parse(String((fetchMock.mock.calls[1]![1] as RequestInit).body));
@@ -62,32 +58,24 @@ describe('managed Turnstile remote deploy lease', () => {
       .mockResolvedValueOnce(d1Response())
       .mockResolvedValueOnce(d1Response([])));
 
-    await expect(acquireTurnstileDeployLease(
-      '0123456789abcdef0123456789abcdef',
-      '11111111-2222-3333-4444-555555555555',
-      'synthetic-api-token',
-    )).rejects.toThrow(/another managed Turnstile deployment holds/i);
+    await expect(port.acquire(databaseId)).rejects.toThrow(/another managed Turnstile deployment holds/i);
   });
 
   it('fails closed when renewal no longer owns the lease', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(d1Response([])));
-    await expect(renewTurnstileDeployLease({
+    await expect(port.renew({
       accountId: '0123456789abcdef0123456789abcdef',
       databaseId: '11111111-2222-3333-4444-555555555555',
       owner: 'a'.repeat(32),
       expiresAt: 0,
-    }, 'synthetic-api-token')).rejects.toThrow(/expired or changed owner/i);
+    })).rejects.toThrow(/expired or changed owner/i);
   });
 
   it('rejects oversized D1 responses before parsing', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('x', {
       headers: { 'Content-Length': String(64 * 1024 + 1) },
     })));
-    await expect(acquireTurnstileDeployLease(
-      '0123456789abcdef0123456789abcdef',
-      '11111111-2222-3333-4444-555555555555',
-      'synthetic-api-token',
-    )).rejects.toThrow(/exceeded 64 KiB/i);
+    await expect(port.acquire(databaseId)).rejects.toThrow(/exceeded 64 KiB/i);
   });
 
   it('bounds an unavailable D1 lease API', async () => {
@@ -96,11 +84,7 @@ describe('managed Turnstile remote deploy lease', () => {
       new Promise((_resolve, reject) => {
         init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
       })));
-    const pending = acquireTurnstileDeployLease(
-      '0123456789abcdef0123456789abcdef',
-      '11111111-2222-3333-4444-555555555555',
-      'synthetic-api-token',
-    );
+    const pending = port.acquire(databaseId);
     const assertion = expect(pending).rejects.toThrow(/timed out after 10000ms/i);
     await vi.advanceTimersByTimeAsync(10_001);
     await assertion;

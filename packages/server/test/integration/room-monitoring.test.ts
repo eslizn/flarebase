@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { useRoomProfile } from './room-test-profile.js';
 
 const BASE = 'http://localhost';
 const SK = 'test-service-key-for-admin';
@@ -18,11 +19,12 @@ async function createSession(email?: string) {
 }
 
 let wsCounter = 0;
-async function createRoomSocket(namespace: string, roomId: string): Promise<WebSocket> {
+async function createRoomSocket(profile: string, roomId: string): Promise<WebSocket> {
+  await useRoomProfile(profile);
   const fakeIp = `10.8.${Math.floor(wsCounter / 256) % 256}.${wsCounter % 256}`;
   wsCounter++;
   const res = await (globalThis as any).SELF.fetch(
-    `${BASE}/api/room?namespace=${namespace}&id=${roomId}`,
+    `${BASE}/api/room?id=${encodeURIComponent(roomId)}`,
     { headers: { Upgrade: 'websocket', 'X-Forwarded-For': fakeIp } },
   );
   const ws = (res as any).webSocket;
@@ -89,7 +91,7 @@ describe('room monitoring', () => {
 
       const liveStats = await waitForMonitoring((data) => (
         data?.rooms?.channelDetails?.some?.(
-          (entry: any) => entry.channel === `test-game::${roomId}` && entry.subscribers >= 1,
+          (entry: any) => entry.channel === `room:${roomId}` && entry.subscribers >= 1,
         )
       ));
 
@@ -99,11 +101,11 @@ describe('room monitoring', () => {
       ws.close(1000, 'test cleanup');
 
       const clearedStats = await waitForMonitoring((data) => !data?.rooms?.channelDetails?.some?.(
-        (entry: any) => entry.channel === `test-game::${roomId}`,
+        (entry: any) => entry.channel === `room:${roomId}`,
       ));
 
       expect(clearedStats.rooms.channelDetails.some(
-        (entry: any) => entry.channel === `test-game::${roomId}`,
+        (entry: any) => entry.channel === `room:${roomId}`,
       )).toBe(false);
     } finally {
       try {

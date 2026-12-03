@@ -33,37 +33,38 @@ Open `flarebase.config.ts` and replace the contents with:
 import { defineConfig } from 'flarebase';
 
 export default defineConfig({
-  databases: {
-    app: {
-      tables: {
-        todos: {
-          schema: {
-            title: { type: 'string', required: true, min: 1, max: 300 },
-            completed: { type: 'boolean', default: false },
-            userId: { type: 'string', required: true },
+  release: true,
+  database: {
+    tables: {
+      todos: {
+        schema: {
+          title: { type: 'string', required: true, min: 1, max: 300 },
+          completed: { type: 'boolean', default: false },
+          userId: { type: 'string' },
+        },
+        indexes: [{ fields: ['userId', 'createdAt'] }],
+        access: {
+          read(auth, row) {
+            return auth !== null && auth.id === row.userId;
           },
-          indexes: [{ fields: ['userId', 'createdAt'] }],
-          access: {
-            read(auth, row) {
-              return auth !== null && auth.id === row.userId;
-            },
-            insert(auth) {
-              return auth !== null;
-            },
-            update(auth, row) {
-              return auth !== null && auth.id === row.userId;
-            },
-            delete(auth, row) {
-              return auth !== null && auth.id === row.userId;
-            },
+          insert(auth) {
+            return auth !== null;
           },
-          handlers: {
-            hooks: {
-              beforeInsert: async (auth, data) => {
-                // Always stamp the authenticated user's ID
-                data.userId = auth.id;
-                return data;
-              },
+          update(auth, row) {
+            return auth !== null && auth.id === row.userId;
+          },
+          delete(auth, row) {
+            return auth !== null && auth.id === row.userId;
+          },
+        },
+        handlers: {
+          hooks: {
+            beforeInsert(auth) {
+              if (!auth) throw new Error('Sign in to create a todo.');
+              return { userId: auth.id };
+            },
+            beforeUpdate(_auth, previous) {
+              return { userId: previous.userId };
             },
           },
         },
@@ -88,8 +89,8 @@ Save the file. The dev server picks up config changes automatically.
 
 | Section | Purpose |
 |---------|---------|
-| `databases.app.tables.todos` | Defines a `todos` table inside the `app` DB block (single shared database) |
-| `schema` | Three fields: `title` (required string), `completed` (boolean, defaults to `false`), `userId` (required string) |
+| `database.tables.todos` | Defines the `todos` table in the primary database |
+| `schema` | Three fields: `title` (required string), `completed` (boolean, defaults to `false`), `userId` (store the authenticated user ID via the hook) |
 | `indexes` | Composite index on `userId + createdAt` for fast per-user queries |
 | `access` | Users can only read, update, and delete rows where `userId` matches their own `auth.id` |
 | `handlers.hooks.beforeInsert` | Overwrites `userId` with the authenticated user's ID server-side, preventing spoofing |
@@ -181,7 +182,7 @@ Create `frontend/index.html`:
     import { createClient } from 'flarebase/web';
 
     const client = createClient('http://localhost:8787');
-    const todos = client.db('app').table('todos');
+    const todos = client.table('todos');
 
     // DOM elements
     const authSection = document.getElementById('auth-section');
@@ -353,7 +354,7 @@ The SDK stores tokens in memory and handles refresh automatically. `onAuthStateC
 ### CRUD Operations
 
 ```javascript
-const todos = client.db('app').table('todos');
+const todos = client.table('todos');
 
 // Insert -- userId is set server-side by the beforeInsert hook
 await todos.insert({ title: 'Buy groceries' });
@@ -467,7 +468,7 @@ You now have a working full-stack app with auth, access control, and real-time. 
 - **Add due dates** -- Add a `dueDate: { type: 'datetime' }` field to the schema and sort by it.
 - **Full-text search** -- Add `fts: ['title']` to the table config and use `.search('groceries')` on the client.
 - **Categories or tags** -- Add a `category` field with `enum: ['work', 'personal', 'shopping']`.
-- **Per-user database** -- Move todos to a `user` DB block for physical per-user isolation. Change `client.db('app')` to `client.db('user', userId)` and remove the `userId` field entirely -- each user has their own database.
+- **Per-user data** — Keep the owner column and row rules. Never rely on a client filter for isolation.
 - **Push notifications** -- Send a reminder when a todo is due using [Push Notifications](/docs/push).
 - **File attachments** -- Let users attach images to todos using [Storage](/docs/storage/upload-download).
 

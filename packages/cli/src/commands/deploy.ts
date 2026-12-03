@@ -1,6 +1,27 @@
 import { Command } from 'commander';
-import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
-import { wranglerArgs, wranglerCommand, wranglerHint } from '../lib/wrangler.js';
+import { resolveDatabaseTables, type FlareBaseConfig } from '@flarebase/shared';
+import {
+  ensurePrimaryD1Ownership, finalizePrimaryD1Ownership, resolveCompletedPrimaryD1,
+  type PrimaryD1Target,
+} from '../lib/primary-d1-ownership.js';
+import {
+  ensureKvOwnership, finalizeKvOwnership, isOwnedKv, planKvBindings, type KvBindingPlan,
+} from '../lib/cloudflare-kv-ownership.js';
+import {
+  finalizeVectorizeOwnership, planVectorizeBindings, provisionVectorizeOwnership, type VectorizeBinding,
+} from '../lib/cloudflare-vectorize-ownership.js';
+import { finalizeR2Ownership, planR2Bindings, provisionR2Ownership, type R2Binding } from '../lib/cloudflare-r2-ownership.js';
+import {
+  ensureWorkerOwnership, finalizeWorkerOwnership, requireWorkerOwnership, toWorkerOwnership,
+} from '../lib/cloudflare-worker-ownership.js';
+import { finalizeTurnstileOwnership, openTurnstileOwnership, ownedTurnstileFromManifest, turnstileManifestRecord } from '../lib/cloudflare-turnstile-ownership.js';
+import { execFileSync } from 'node:child_process';
+import {
+  parseD1DatabaseListOutput, parseKvNamespaceListOutput, parseWranglerJsonOutput,
+  registerDeploySubprocessTimeout, type DeployLease, type WranglerResourceRunner,
+} from '@flarebase/platform-cloudflare/deploy';
+import { bindCloudflareDeploy } from '../lib/cloudflare-deploy-port.js';
+import { wranglerHint } from '../lib/wrangler.js';
 import {
   existsSync,
   mkdirSync,
@@ -32,10 +53,8 @@ import {
   validateRouteNames,
 } from '../lib/function-registry.js';
 import {
-  extractDatabases,
   generateTempWranglerToml,
   isSafeWorkerBindingName,
-  mergePluginTables,
   RUNTIME_PROCESS_ENV_COMPATIBILITY_FLAGS,
   type ProvisionedBinding,
 } from '../lib/deploy-shared.js';
@@ -46,41 +65,22 @@ import {
   detectDestructiveChanges,
   filterAutoPassChanges,
   handleDestructiveChanges,
-  resetLocalDoState,
-  detectProviderChanges,
-  detectAuthProviderChange,
 } from '../lib/schema-check.js';
-import {
-  dumpCurrentData,
-  restoreToNewProvider,
-  promptMigration,
-  type DumpedData,
-  type MigrationOptions,
-} from '../lib/migrator.js';
 import { isCliStructuredError, raiseCliError, raiseNeedsInput } from '../lib/agent-contract.js';
 import {
   resolveOptionalServiceKey,
-  resolveServiceKey as resolveServiceKeyFromOptions,
 } from '../lib/resolve-options.js';
 import { parseDevVars, parseEnvFile } from '../lib/dev-sidecar.js';
 import { ensureCloudflareAuth, ensureWranglerToml, resolveApiToken } from '../lib/cf-auth.js';
-import { fetchWithTimeout } from '../lib/fetch-with-timeout.js';
 import { spin } from '../lib/spinner.js';
 import { isJson, isNonInteractive, isQuiet } from '../lib/cli-context.js';
 import { promptConfirm } from '../lib/prompts.js';
 import {
-  cleanupLegacyTurnstileWidgets,
   finalizeTurnstileProvision,
   injectCaptchaSiteKey,
   provisionTurnstile,
   type TurnstileProvisionResult,
 } from '../lib/turnstile-provision.js';
-import {
-  acquireTurnstileDeployLease,
-  renewTurnstileDeployLease,
-  releaseTurnstileDeployLease,
-  type TurnstileDeployLease,
-} from '../lib/turnstile-deploy-lease.js';
 import {
   DEPLOY_CONTROL_WORKER_SECRET_NAMES,
   listWranglerSecretNames,
@@ -88,29 +88,21 @@ import {
 } from '../lib/wrangler-secrets.js';
 import {
   assertCloudflareAccountContinuity,
-  findCloudflareResourceRecord,
   normalizeProvenCloudflareWorkerOrigin,
   readCloudflareDeployManifest,
   writeCloudflareDeployManifest,
   type CloudflareResourceRecord,
+  type CloudflareDeployManifest,
 } from '../lib/cloudflare-deploy-manifest.js';
 import { parseWranglerResourceConfig } from '../lib/cloudflare-wrangler-resources.js';
 import {
-  buildLegacyManagedR2BucketName,
-  buildLegacyManagedD1DatabaseName,
-  buildLegacyWorkerScopedD1DatabaseName,
-  buildManagedD1DatabaseName,
-  buildManagedR2BucketName,
   buildManagedWorkerResourceName,
 } from '../lib/managed-resource-names.js';
-import { upsertEnvValue } from '../lib/neon.js';
+import { upsertEnvValue } from '../lib/local-secrets.js';
 import {
   resolveProjectWorkerName,
-  resolveProjectWorkerUrl,
+  resolveProjectWranglerPath,
 } from '../lib/project-runtime.js';
-import {
-  INTERNAL_D1_BINDINGS,
-} from '../lib/runtime-scaffold.js';
 import { createAppBundle } from '../lib/app-bundle.js';
 import {
   ensureBootstrapAdmin,
@@ -120,14 +112,8 @@ import {
   type EnsureBootstrapAdminResult,
 } from '../lib/admin-bootstrap.js';
 
-const FULL_CONFIG_EVAL = { allowRegexFallback: false } as const;
 const RELEASE_ENV_HEADER = '# FlareBase production secrets';
 const ANSI_ESCAPE_REGEX = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*[a-zA-Z]`, 'g');
-const DEPLOY_SUBPROCESS_TIMEOUT_MS = 10 * 60 * 1000;
-const DEPLOY_SUBPROCESS_FORCE_KILL_DELAY_MS = 5_000;
-const WRANGLER_RESOURCE_COMMAND_TIMEOUT_MS = 30_000;
-const HYPERDRIVE_API_TIMEOUT_MS = 10_000;
-const HYPERDRIVE_API_RESPONSE_MAX_BYTES = 64 * 1024;
 const PROJECT_POST_SCAFFOLD_HOOK_TIMEOUT_MS = 5 * 60_000;
 const PERSISTED_SECRETS_MAX_BYTES = 64 * 1024;
 const PERSISTED_SECRETS_MAX_ENTRIES = 256;
@@ -168,90 +154,6 @@ export function extractWorkerVersionIdFromWranglerDeployOutput(output: string): 
     /(?:Current|Worker)\s+Version ID:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/gi,
   )];
   return matches.at(-1)?.[1] ?? null;
-}
-
-export function registerDeploySubprocessTimeout(
-  child: Pick<ChildProcess, 'kill'>,
-  onTimeout: () => void,
-  timeoutMs = DEPLOY_SUBPROCESS_TIMEOUT_MS,
-): () => void {
-  let active = true;
-  let forceKillTimer: NodeJS.Timeout | undefined;
-  const timeout = setTimeout(() => {
-    if (!active) return;
-    onTimeout();
-    child.kill('SIGTERM');
-    forceKillTimer = setTimeout(() => {
-      if (active) child.kill('SIGKILL');
-    }, DEPLOY_SUBPROCESS_FORCE_KILL_DELAY_MS);
-  }, timeoutMs);
-  timeout.unref?.();
-
-  return () => {
-    if (!active) return;
-    active = false;
-    clearTimeout(timeout);
-    if (forceKillTimer) clearTimeout(forceKillTimer);
-  };
-}
-
-type RemoteWorkerLookupRunner = (
-  command: string,
-  args: string[],
-  options: { cwd: string; encoding: 'utf-8'; stdio: ['ignore', 'pipe', 'pipe']; timeout: number },
-) => string;
-
-function commandFailureText(error: unknown): string {
-  if (!error || typeof error !== 'object') return String(error ?? '');
-  const record = error as { message?: unknown; stdout?: unknown; stderr?: unknown };
-  return [record.message, record.stdout, record.stderr]
-    .map((value) => Buffer.isBuffer(value) ? value.toString('utf8') : String(value ?? ''))
-    .join('\n');
-}
-
-export function classifyRemoteWorkerLookupFailure(
-  error: unknown,
-): 'absent' | 'exists-without-deployment' | 'unknown' {
-  const message = commandFailureText(error);
-  if (/\bhas no deployments\b/i.test(message)) return 'exists-without-deployment';
-  if (
-    /\b(?:10090|10092)\b/.test(message)
-    || /\bWorker\b[^\n]*(?:not found|does not exist)/i.test(message)
-  ) return 'absent';
-  return 'unknown';
-}
-
-/**
- * Remote Cloudflare state is authoritative. A local deploy manifest is
- * intentionally gitignored and is commonly absent in CI, so using it to infer
- * a first deploy would rotate SERVICE_KEY/JWT secrets on every fresh checkout.
- */
-export function remoteWorkerExists(
-  projectDir: string,
-  workerName: string,
-  runner?: RemoteWorkerLookupRunner,
-): boolean {
-  const run = runner ?? ((command, args, options) => execFileSync(command, args, options));
-  try {
-    run(
-      wranglerCommand(),
-      wranglerArgs(['wrangler', 'deployments', 'status', '--name', workerName, '--json']),
-      {
-        cwd: projectDir,
-        encoding: 'utf-8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        timeout: 30_000,
-      },
-    );
-    return true;
-  } catch (error) {
-    const state = classifyRemoteWorkerLookupFailure(error);
-    if (state === 'absent') return false;
-    if (state === 'exists-without-deployment') return true;
-    throw new Error(
-      `Cannot determine whether Worker '${workerName}' already exists: ${commandFailureText(error).split('\n')[0]}`,
-    );
-  }
 }
 
 const TEMP_DEPLOY_SECRET_PATTERN = /^\.deploy-secrets-(\d+)-[0-9a-f]{12}\.json$/;
@@ -363,25 +265,10 @@ export async function verifyBootstrapAdminDomain(
   workerName: string,
   apiToken: string,
 ): Promise<string> {
-  const endpoint = new URL(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/workers/domains`);
-  endpoint.searchParams.set('hostname', origin.hostname);
-  endpoint.searchParams.set('service', workerName);
-
-  let verified = false;
+  let verified: boolean;
   try {
-    const response = await fetchWithTimeout(endpoint.href, {
-      redirect: 'error',
-      headers: { Authorization: `Bearer ${apiToken}` },
-    }, 10_000);
-    if (response.ok) {
-      const body = await response.json() as {
-        success?: boolean;
-        result?: Array<{ hostname?: string; service?: string; environment?: string; enabled?: boolean }>;
-      };
-      verified = body.success === true && Array.isArray(body.result) && body.result.some((domain) =>
-        domain?.hostname === origin.hostname && domain.service === workerName
-        && domain.environment === 'production' && domain.enabled === true);
-    }
+    const { worker } = bindCloudflareDeploy({ accountId, apiToken });
+    verified = await worker.verifyDomain(workerName, origin.hostname);
   } catch (error) {
     raiseCliError({
       code: 'deploy_bootstrap_domain_lookup_failed',
@@ -599,6 +486,10 @@ export function validateConfig(
   errors: string[],
 ): void {
   const SERVICE_KEY_KID_PATTERN = /^[A-Za-z0-9-]+$/;
+  const auth = config.auth;
+  if (auth && typeof auth === 'object' && (Object.hasOwn(auth, 'provider') || Object.hasOwn(auth, 'connectionString'))) {
+    errors.push('auth.provider and auth.connectionString have been removed. Authentication uses the primary DB binding.');
+  }
 
   // ─── Check 0: Release mode warning ───
   if (!config.release) {
@@ -722,45 +613,16 @@ export function validateConfig(
     ) {
       warnings.push(
         'All root-tier Service Keys are request-scoped via tenant/ipCidr constraints. ' +
-          'Internal FlareBase self-calls for auth hooks, storage hooks, plugin migrations, and function admin helpers ' +
+          'Internal FlareBase self-calls for auth hooks, storage hooks, and function admin helpers ' +
           'need at least one root-tier key without tenant/ipCidr constraints. Prefer a dedicated root key with secretRef: \'SERVICE_KEY\'.',
       );
     }
   }
 
-  // ─── Check 2: Table name uniqueness across DB blocks (§18) ───
-  // Different DB blocks must not share table names — this would cause DO routing collisions.
-  const RESERVED_TOP_KEYS = new Set([
-    'release',
-    'storage',
-    'rooms',
-    'auth',
-    'serviceKeys',
-    'captcha',
-    'email',
-    'push',
-    'plugins',
-    'rateLimits',
-    'functions',
-    'databases',
-  ]);
-  const seenTables = new Map<string, string>(); // tableName → dbKey
-  for (const [dbKey, dbBlock] of Object.entries(
-    (config.databases as Record<string, unknown> | undefined) ?? {},
-  )) {
-    if (RESERVED_TOP_KEYS.has(dbKey)) continue;
-    const tables = (dbBlock as Record<string, unknown>)?.tables;
-    if (!tables || typeof tables !== 'object') continue;
-    for (const tableName of Object.keys(tables as Record<string, unknown>)) {
-      if (seenTables.has(tableName)) {
-        errors.push(
-          `Table name '${tableName}' is duplicated in DB block '${seenTables.get(tableName)}' and '${dbKey}'. ` +
-            `Table names must be unique across all DB blocks.`,
-        );
-      } else {
-        seenTables.set(tableName, dbKey);
-      }
-    }
+  try {
+    resolveDatabaseTables(config as FlareBaseConfig);
+  } catch (error) {
+    errors.push(error instanceof Error ? error.message : 'Invalid primary database schema.');
   }
 }
 
@@ -771,29 +633,16 @@ export const _internals = {
   scanFunctions,
   generateFunctionRegistry,
   validateRouteNames,
-  mergePluginTables,
   provisionKvNamespaces,
-  provisionD1Databases,
-  provisionSingleInstanceD1Databases,
-  buildMergedKvConfig,
+  provisionPrimaryD1,
+  assertLeanCoreWranglerStorage,
   dedupeBindingConfigs,
-  buildMergedD1Config,
   buildManagedWorkerResourceName,
   parseWranglerJsonOutput,
   parseKvNamespaceListOutput,
   parseD1DatabaseListOutput,
-  parseVectorizeIndexListOutput,
-  parseHyperdriveListOutput,
-  listHyperdriveConfigs,
   dedupeManifestResources,
-  provisionR2Buckets,
-  provisionVectorizeIndexes,
-  provisionProviderHyperdrives,
-  provisionAuthPostgresHyperdrive,
-  createHyperdriveConfigViaApi,
-  readBoundedJsonResponse,
   assertRequiredBindingCoverage,
-  scopePreviousManifestToAccount,
   assertCloudflareAccountContinuity,
   assertWorkerIdentityContinuity,
   createDeployAppBundle,
@@ -808,19 +657,11 @@ export const _internals = {
   generateTempWranglerToml,
   provisionTurnstile,
   injectCaptchaSiteKey,
-  extractDatabases,
-  isPostgresProvider,
-  isHyperdriveAlreadyExistsError,
   resolveAdminUrlFromRuntime,
   resolveReleaseSecretVars,
   inspectAuthEnv,
   collectAuthEnvWarnings,
   copyDevelopmentAuthProviderToRelease,
-  resolveExistingR2BucketRecord,
-  isValidCloudflareAccountId,
-  isValidHyperdriveConfigName,
-  classifyRemoteWorkerLookupFailure,
-  remoteWorkerExists,
   scavengeStaleDeploySecrets,
   registerDeploySecretCleanup,
   registerDeploySubprocessTimeout,
@@ -849,197 +690,6 @@ function dedupeBindingConfigs<T extends { binding: string }>(
   return deduped;
 }
 
-function buildInternalKvConfig(): Record<string, { binding: string }> {
-  return {
-    internal: { binding: 'KV' },
-  };
-}
-
-function buildMergedKvConfig(
-  explicitKvConfig: Record<string, { binding: string }> | undefined,
-): Record<string, { binding: string }> {
-  const merged: Record<string, { binding: string }> = {};
-  const add = (entries: Record<string, { binding: string }>) => {
-    const deduped = dedupeBindingConfigs(entries);
-    const existingBindings = new Set(Object.values(merged).map((entry) => entry.binding));
-
-    for (const [name, value] of Object.entries(deduped)) {
-      if (existingBindings.has(value.binding)) continue;
-      merged[name] = value;
-      existingBindings.add(value.binding);
-    }
-  };
-
-  add(buildInternalKvConfig());
-  if (explicitKvConfig) add(explicitKvConfig);
-
-  return merged;
-}
-
-function parseWranglerJsonOutput(output: string): unknown {
-  const trimmed = output.replace(ANSI_ESCAPE_REGEX, '').trim();
-  const candidates = [trimmed];
-  for (const opening of ['[', '{']) {
-    const start = trimmed.indexOf(opening);
-    if (start >= 0) candidates.push(trimmed.slice(start));
-  }
-  const uniqueCandidates = candidates.filter(
-    (candidate, index, all) => candidate.length > 0 && all.indexOf(candidate) === index,
-  );
-
-  for (const candidate of uniqueCandidates) {
-    try {
-      return JSON.parse(candidate) as unknown;
-    } catch {
-      // Try the next candidate.
-    }
-  }
-
-  throw new Error('Unexpected Wrangler JSON output.');
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
-}
-
-function isBoundedNonEmptyString(value: unknown, maxLength = 512): value is string {
-  return typeof value === 'string' && value.length > 0 && value.length <= maxLength;
-}
-
-function isCloudflareResourceId(value: unknown): value is string {
-  return typeof value === 'string' && (
-    /^[a-f0-9]{32}$/i.test(value)
-    || /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value)
-  );
-}
-
-function parseKvNamespaceListOutput(output: string): Array<{ title: string; id: string }> {
-  const parsed = parseWranglerJsonOutput(output);
-  if (!Array.isArray(parsed) || !parsed.every((item) =>
-    isRecord(item)
-    && isBoundedNonEmptyString(item.title)
-    && typeof item.id === 'string'
-    && /^[a-f0-9]{32}$/i.test(item.id)
-  )) {
-    throw new Error('Unexpected Wrangler KV namespace list shape.');
-  }
-  return parsed as Array<{ title: string; id: string }>;
-}
-
-function parseD1DatabaseListOutput(output: string): Array<{ name: string; uuid: string }> {
-  const parsed = parseWranglerJsonOutput(output);
-  if (!Array.isArray(parsed) || !parsed.every((item) =>
-    isRecord(item)
-    && isBoundedNonEmptyString(item.name)
-    && isCloudflareResourceId(item.uuid)
-  )) {
-    throw new Error('Unexpected Wrangler D1 database list shape.');
-  }
-  return parsed as Array<{ name: string; uuid: string }>;
-}
-
-function parseVectorizeIndexListOutput(output: string): Array<{ name: string }> {
-  const parsed = parseWranglerJsonOutput(output);
-  if (!Array.isArray(parsed) || !parsed.every((item) =>
-    isRecord(item) && isBoundedNonEmptyString(item.name)
-  )) {
-    throw new Error('Unexpected Wrangler Vectorize index list shape.');
-  }
-  return parsed as Array<{ name: string }>;
-}
-
-function parseHyperdriveListOutput(output: string): Array<{ id: string; name: string }> {
-  const normalized = output.replace(ANSI_ESCAPE_REGEX, '');
-  const trimmed = normalized.trim();
-  if (!trimmed) throw new Error('Unexpected empty Wrangler Hyperdrive list output.');
-
-  if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
-    const parsed = parseWranglerJsonOutput(normalized);
-    if (!Array.isArray(parsed) || !parsed.every((item) =>
-      isRecord(item)
-      && typeof item.id === 'string'
-      && /^[a-f0-9]{32}$/i.test(item.id)
-      && isBoundedNonEmptyString(item.name)
-    )) {
-      throw new Error('Unexpected Wrangler Hyperdrive list JSON shape.');
-    }
-    return parsed as Array<{ id: string; name: string }>;
-  }
-
-  const rows: Array<{ id: string; name: string }> = [];
-  let sawHeader = false;
-  for (const line of normalized.split(/\r?\n/)) {
-    if (!line.trim().startsWith('│')) {
-      continue;
-    }
-
-    const cells = line
-      .split('│')
-      .slice(1, -1)
-      .map((cell) => cell.trim());
-
-    if (cells.length < 2) throw new Error('Unexpected Wrangler Hyperdrive table row.');
-
-    const [id, name] = cells;
-    if (id.toLowerCase() === 'id' && name.toLowerCase() === 'name') {
-      sawHeader = true;
-      continue;
-    }
-
-    if (!/^[a-f0-9]{32}$/i.test(id) || !isBoundedNonEmptyString(name)) {
-      throw new Error('Unexpected Wrangler Hyperdrive table row shape.');
-    }
-
-    rows.push({ id, name });
-  }
-
-  if (!sawHeader) {
-    const lines = normalized.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-    const sawListBanner = lines.some((line) => line === '📋 Listing Hyperdrive configs');
-    const unknownLines = lines.filter((line) =>
-      line !== '📋 Listing Hyperdrive configs'
-      && !/wrangler\s+\d+\.\d+\.\d+/i.test(line)
-      && !/^-+$/.test(line)
-    );
-    if (sawListBanner && unknownLines.length === 0) return [];
-    throw new Error('Unexpected Wrangler Hyperdrive list table.');
-  }
-  return rows;
-}
-
-type WranglerResourceRunner = (
-  args: string[],
-  options: {
-    cwd: string;
-    stdio: ['ignore' | 'pipe', 'pipe', 'ignore' | 'pipe'];
-  },
-) => string;
-
-type ResourceProvisionOptions = {
-  previousManifest?: ReturnType<typeof readCloudflareDeployManifest>;
-};
-
-const runWranglerResourceCommand: WranglerResourceRunner = (args, options) =>
-  execFileSync(
-    wranglerCommand(),
-    wranglerArgs(args),
-    {
-      cwd: options.cwd,
-      encoding: 'utf-8',
-      stdio: options.stdio,
-      timeout: WRANGLER_RESOURCE_COMMAND_TIMEOUT_MS,
-    },
-  );
-
-function provisioningFailureDetail(error: unknown): string {
-  const lines = commandFailureText(error)
-    .replace(ANSI_ESCAPE_REGEX, '')
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  return [...new Set(lines)].join(' | ').slice(0, 500) || 'unknown error';
-}
-
 function assertRequiredBindingCoverage(
   resourceType: string,
   expectedBindings: Iterable<string>,
@@ -1054,349 +704,22 @@ function assertRequiredBindingCoverage(
   }
 }
 
-function findPreviousManifestBinding(
-  manifest: ReturnType<typeof readCloudflareDeployManifest>,
-  type: CloudflareResourceRecord['type'],
-  binding: string,
-): CloudflareResourceRecord | null {
-  return manifest?.resources.find((resource) =>
-    resource.type === type && resource.binding === binding,
-  ) ?? null;
-}
-
-function scopePreviousManifestToAccount(
-  manifest: ReturnType<typeof readCloudflareDeployManifest>,
-  accountId: string,
-): ReturnType<typeof readCloudflareDeployManifest> {
-  return manifest?.accountId.toLowerCase() === accountId.toLowerCase() ? manifest : null;
-}
-
 function assertWorkerIdentityContinuity(
   previousManifest: ReturnType<typeof readCloudflareDeployManifest>,
   currentWorkerName: string,
-  allowWorkerRename: boolean,
 ): void {
   const previousWorkerName = previousManifest?.worker.name.trim();
   const currentName = currentWorkerName.trim();
   if (
     !previousWorkerName
     || previousWorkerName.toLowerCase() === currentName.toLowerCase()
-    || allowWorkerRename
   ) return;
 
   throw new Error(
     `Cloudflare Worker identity changed from '${previousWorkerName}' to '${currentName}'. `
     + 'Deploying under a new Worker name creates separate Durable Object storage and can make existing data appear lost. '
-    + 'Migrate or intentionally retire the previous Worker and its managed resources first, then rerun with '
-    + '--allow-worker-rename to acknowledge the new isolated Worker identity.',
+    + 'Use a fresh, isolated project for a different Worker; keep this manifest with the existing deployment.',
   );
-}
-
-function resolveExistingManagedBindingOwnership(
-  previousRecord: CloudflareResourceRecord | null,
-): Pick<ProvisionedBinding, 'managed' | 'source'> {
-  return {
-    managed: previousRecord?.managed ?? true,
-    source: previousRecord?.source === 'created' ? 'created' : 'existing',
-  };
-}
-
-function matchPreviousOwnership(
-  previousRecord: CloudflareResourceRecord | null,
-  existingId: string,
-  legacyNameMatched: boolean,
-): CloudflareResourceRecord | null {
-  if (!previousRecord) return null;
-  return previousRecord.id
-    ? (previousRecord.id === existingId ? previousRecord : null)
-    : (legacyNameMatched ? previousRecord : null);
-}
-
-function listHyperdriveConfigs(
-  projectDir: string,
-  runner: WranglerResourceRunner = runWranglerResourceCommand,
-): Array<{ id: string; name: string }> {
-  try {
-    const output = runner(['wrangler', 'hyperdrive', 'list'], {
-      cwd: projectDir,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    return parseHyperdriveListOutput(output);
-  } catch (err) {
-    throw new Error(
-      'Cannot safely provision required Hyperdrive configs because the existing-config list '
-      + `could not be verified: ${provisioningFailureDetail(err)}`,
-    );
-  }
-}
-
-function isHyperdriveAlreadyExistsError(message: string): boolean {
-  return /already exists\s*\[code:\s*2017\]/i.test(message);
-}
-
-interface HyperdriveOrigin {
-  scheme: string;
-  host: string;
-  port: number;
-  database: string;
-  user: string;
-  password: string;
-}
-
-/**
- * Parse a Postgres connection string into Hyperdrive origin fields so the
- * password can be sent in a request body instead of on the command line.
- */
-function parsePostgresConnectionString(connectionString: string): HyperdriveOrigin | null {
-  try {
-    const url = new URL(connectionString);
-    const scheme = url.protocol.replace(/:$/, '');
-    if (scheme !== 'postgres' && scheme !== 'postgresql') return null;
-    const database = decodeURIComponent(url.pathname.replace(/^\//, ''));
-    if (!url.hostname || !database) return null;
-    return {
-      scheme: 'postgres',
-      host: url.hostname,
-      port: url.port ? Number(url.port) : 5432,
-      database,
-      user: decodeURIComponent(url.username),
-      password: decodeURIComponent(url.password),
-    };
-  } catch {
-    return null;
-  }
-}
-
-type HyperdriveCreateResult =
-  | { status: 'created'; id: string }
-  | { status: 'exists'; message: string }
-  | { status: 'error'; message: string };
-
-function isValidCloudflareAccountId(value: string): boolean {
-  return /^[a-f0-9]{32}$/i.test(value);
-}
-
-function isValidHyperdriveConfigName(value: string): boolean {
-  return /^[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?$/i.test(value);
-}
-
-async function readBoundedJsonResponse(
-  response: Response,
-  maxBytes = HYPERDRIVE_API_RESPONSE_MAX_BYTES,
-): Promise<unknown> {
-  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
-    throw new Error('Hyperdrive API response limit is invalid.');
-  }
-
-  const contentLength = response.headers.get('content-length');
-  if (contentLength && /^\d+$/.test(contentLength) && Number(contentLength) > maxBytes) {
-    throw new Error(`Hyperdrive API response exceeded ${maxBytes} bytes.`);
-  }
-  if (!response.body) throw new Error('Hyperdrive API returned an empty response body.');
-
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let totalBytes = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value) continue;
-      totalBytes += value.byteLength;
-      if (totalBytes > maxBytes) {
-        await reader.cancel().catch(() => undefined);
-        throw new Error(`Hyperdrive API response exceeded ${maxBytes} bytes.`);
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-
-  const bytes = new Uint8Array(totalBytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  const text = new TextDecoder().decode(bytes);
-  if (!text.trim()) throw new Error('Hyperdrive API returned an empty response body.');
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    throw new Error('Hyperdrive API returned malformed JSON.');
-  }
-}
-
-type HyperdriveApiOptions = {
-  fetchImpl?: typeof fetch;
-  apiToken?: string;
-  timeoutMs?: number;
-  maxResponseBytes?: number;
-};
-
-/**
- * Create a Hyperdrive config via the Cloudflare REST API. The connection string
- * (which contains the database password) is sent in the JSON request body, not
- * as a `wrangler hyperdrive create --connection-string=…` CLI argument that
- * would be visible to other users via `ps`/`/proc`.
- */
-async function createHyperdriveConfigViaApi(
-  hdName: string,
-  connectionString: string,
-  accountId: string,
-  options: HyperdriveApiOptions = {},
-): Promise<HyperdriveCreateResult> {
-  if (!isValidCloudflareAccountId(accountId)) {
-    return { status: 'error', message: 'Cloudflare account id must be exactly 32 hexadecimal characters.' };
-  }
-  if (!isValidHyperdriveConfigName(hdName)) {
-    return { status: 'error', message: 'Hyperdrive config name contains unsupported characters or length.' };
-  }
-  const origin = parsePostgresConnectionString(connectionString);
-  if (!origin) {
-    return { status: 'error', message: 'Could not parse the Postgres connection string (expected postgres://…).' };
-  }
-
-  let apiToken: string;
-  try {
-    apiToken = options.apiToken ?? resolveApiToken().token;
-  } catch (err) {
-    return { status: 'error', message: err instanceof Error ? err.message : String(err) };
-  }
-
-  const controller = new AbortController();
-  const timeoutMs = options.timeoutMs ?? HYPERDRIVE_API_TIMEOUT_MS;
-  const timeout = setTimeout(
-    () => controller.abort(new Error(`Hyperdrive API request timed out after ${timeoutMs}ms.`)),
-    timeoutMs,
-  );
-  timeout.unref?.();
-
-  try {
-    // Sending the explicitly configured database origin (including its
-    // password) to Cloudflare's fixed Hyperdrive endpoint is the purpose of
-    // this user-requested provisioning action. It is never sent elsewhere.
-    const resp = await (options.fetchImpl ?? fetch)( // lgtm[js/file-access-to-http]
-      `https://api.cloudflare.com/client/v4/accounts/${accountId}/hyperdrive/configs`,
-      {
-        method: 'POST',
-        redirect: 'error',
-        signal: controller.signal,
-        headers: {
-          Authorization: `Bearer ${apiToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ name: hdName, origin }),
-      },
-    );
-    const json = await readBoundedJsonResponse(
-      resp,
-      options.maxResponseBytes ?? HYPERDRIVE_API_RESPONSE_MAX_BYTES,
-    );
-    if (!isRecord(json)) {
-      return { status: 'error', message: `Hyperdrive API returned an invalid response shape (HTTP ${resp.status}).` };
-    }
-
-    const result = isRecord(json.result) ? json.result : null;
-    if (
-      resp.ok
-      && json.success === true
-      && result
-      && typeof result.id === 'string'
-      && /^[a-f0-9]{32}$/i.test(result.id)
-    ) {
-      return { status: 'created', id: result.id };
-    }
-
-    const errors = Array.isArray(json.errors)
-      ? json.errors.filter(isRecord)
-      : [];
-    const message = errors
-      .map((error) => isBoundedNonEmptyString(error.message, 1_000) ? error.message : null)
-      .filter((value): value is string => !!value)
-      .join('; ')
-      || `Hyperdrive API returned HTTP ${resp.status}`;
-    if (errors.some((error) => error.code === 2017) || isHyperdriveAlreadyExistsError(message)) {
-      return { status: 'exists', message };
-    }
-    return { status: 'error', message };
-  } catch (err) {
-    return { status: 'error', message: err instanceof Error ? err.message : String(err) };
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
-function isR2BucketAlreadyExistsError(message: string): boolean {
-  return /bucket.+already exists|already own bucket|bucket named.+already exists/i.test(message);
-}
-
-/**
- * Diagnose common Cloudflare provisioning errors and return actionable hints.
- */
-function diagnoseProvisioningError(
-  resourceType: 'R2' | 'D1' | 'KV' | 'Hyperdrive' | 'Vectorize',
-  errorMessage: string,
-): string[] {
-  const hints: string[] = [];
-  // Strip ANSI escape codes before pattern matching
-  const msg = errorMessage.replace(ANSI_ESCAPE_REGEX, '').toLowerCase();
-
-  // R2 not enabled
-  if (msg.includes('please enable r2') || msg.includes('code: 10042') || (msg.includes('r2') && msg.includes('enable'))) {
-    hints.push('R2 is not enabled on your Cloudflare account.');
-    hints.push('To enable: Cloudflare Dashboard → R2 Object Storage → Get Started');
-    hints.push(`Or remove 'storage' from flarebase.config.ts if your app doesn't need file storage.`);
-    return hints;
-  }
-
-  // Authentication / permission errors
-  if (msg.includes('authentication error') || msg.includes('code: 10000')) {
-    hints.push('Authentication failed — your Cloudflare token may have expired or lack permissions.');
-    hints.push('Try: npx wrangler login');
-    if (resourceType === 'D1') {
-      hints.push('Ensure your API token has D1 edit permissions.');
-    }
-    return hints;
-  }
-
-  // Quota / limit errors
-  if (msg.includes('quota') || msg.includes('limit') || msg.includes('exceeded') || msg.includes('maximum')) {
-    hints.push(`You may have reached the ${resourceType} resource limit on your Cloudflare plan.`);
-    hints.push('Check your plan limits: Cloudflare Dashboard → Workers & Pages → Plans');
-    if (resourceType === 'D1') {
-      hints.push('Free plan allows up to 10 D1 databases. Delete unused databases or upgrade your plan.');
-    }
-    return hints;
-  }
-
-  // Paid plan required
-  if (msg.includes('paid') || msg.includes('upgrade') || msg.includes('subscription')) {
-    hints.push(`${resourceType} may require a paid Workers plan.`);
-    hints.push('Check: Cloudflare Dashboard → Workers & Pages → Plans');
-    return hints;
-  }
-
-  // Network / timeout
-  if (msg.includes('timeout') || msg.includes('timed out') || msg.includes('econnrefused') || msg.includes('network') || msg.includes('fetch failed') || msg.includes('slow network')) {
-    hints.push('Network error — check your internet connection and try again.');
-    return hints;
-  }
-
-  return hints;
-}
-
-function toManifestResourceRecord(binding: ProvisionedBinding): CloudflareResourceRecord {
-  return {
-    type: binding.type,
-    name: binding.name,
-    binding: binding.binding,
-    id: binding.id,
-    managed: binding.managed ?? true,
-    source: binding.source ?? 'existing',
-    metadata: binding.resourceName ? { resourceName: binding.resourceName } : undefined,
-  };
 }
 
 function dedupeManifestResources(resources: CloudflareResourceRecord[]): CloudflareResourceRecord[] {
@@ -1411,566 +734,121 @@ function dedupeManifestResources(resources: CloudflareResourceRecord[]): Cloudfl
   return Array.from(seen.values());
 }
 
-function resolveExistingR2BucketRecord(
-  existingRecord: CloudflareResourceRecord | null | undefined,
-): Pick<CloudflareResourceRecord, 'managed' | 'source'> {
-  if (existingRecord?.source === 'created') {
-    return {
-      managed: existingRecord.managed ?? true,
-      source: 'created',
-    };
-  }
-
-  return {
-    managed: false,
-    source: existingRecord?.source ?? 'existing',
-  };
-}
-
-function provisionR2Buckets(
-  projectDir: string,
-  previousManifest: ReturnType<typeof readCloudflareDeployManifest>,
-  runner: WranglerResourceRunner = runWranglerResourceCommand,
-): CloudflareResourceRecord[] {
-  const wranglerPath = join(projectDir, 'wrangler.toml');
-  if (!existsSync(wranglerPath)) return [];
-
-  const wranglerContent = readFileSync(wranglerPath, 'utf-8');
-  const { r2Buckets } = parseWranglerResourceConfig(wranglerContent);
-  const resources: CloudflareResourceRecord[] = [];
-  const workerName = resolveProjectWorkerName(projectDir) || 'flarebase';
-
-  for (const bucket of r2Buckets) {
-    const manifestRecord = findPreviousManifestBinding(
-      previousManifest,
-      'r2_bucket',
-      bucket.binding,
-    );
-    const existingRecord = manifestRecord && (
-      manifestRecord.id === bucket.bucketName || manifestRecord.name === bucket.bucketName
-    ) ? manifestRecord : null;
-    const scopedDefaultName = buildManagedR2BucketName(workerName);
-    const legacyDefaultName = buildLegacyManagedR2BucketName(workerName);
-    const isScopedDefault = bucket.binding === 'STORAGE' && bucket.bucketName === scopedDefaultName;
-    const isLegacyDefault = bucket.binding === 'STORAGE' && bucket.bucketName === legacyDefaultName;
-    if (isLegacyDefault && !existingRecord) {
-      throw new Error(
-        `Legacy R2 bucket '${bucket.bucketName}' cannot be reused or created without a current-account `
-        + `deploy manifest proving binding '${bucket.binding}'. Regenerate the managed wrangler.toml `
-        + 'or restore .flarebase/cloudflare-deploy-manifest.json before deploying.',
-      );
-    }
-    const args = ['wrangler', 'r2', 'bucket', 'create', bucket.bucketName];
-    if (bucket.jurisdiction) {
-      args.push(`--jurisdiction=${bucket.jurisdiction}`);
-    }
-
-    try {
-      runner(args, {
-        cwd: projectDir,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
-      console.log(chalk.green('✓'), `R2 '${bucket.binding}': created → ${bucket.bucketName}`);
-      resources.push({
-        type: 'r2_bucket',
-        name: bucket.bucketName,
-        binding: bucket.binding,
-        id: bucket.bucketName,
-        managed: true,
-        source: 'created',
-        metadata: bucket.jurisdiction ? { jurisdiction: bucket.jurisdiction } : undefined,
-      });
-    } catch (err) {
-      const msg = commandFailureText(err);
-      if (isR2BucketAlreadyExistsError(msg)) {
-        const ownership = isScopedDefault
-          ? resolveExistingManagedBindingOwnership(existingRecord)
-          : resolveExistingR2BucketRecord(existingRecord);
-        console.log(chalk.dim(`  R2 '${bucket.binding}': already exists → ${bucket.bucketName}`));
-        resources.push({
-          type: 'r2_bucket',
-          name: bucket.bucketName,
-          binding: bucket.binding,
-          id: bucket.bucketName,
-          managed: ownership.managed,
-          source: ownership.source,
-          metadata: bucket.jurisdiction ? { jurisdiction: bucket.jurisdiction } : undefined,
-        });
-        continue;
-      }
-      console.log(chalk.red('✗'), `R2 '${bucket.binding}': provisioning failed — ${msg}`);
-      const hints = diagnoseProvisioningError('R2', msg);
-      for (const hint of hints) {
-        console.log(chalk.dim(`    ${hint}`));
-      }
-      throw new Error(
-        `Required R2 binding '${bucket.binding}' could not be provisioned: ${provisioningFailureDetail(err)}`,
-      );
-    }
-  }
-
-  assertRequiredBindingCoverage('R2', r2Buckets.map((bucket) => bucket.binding), resources);
-  return resources;
-}
-
-/**
- * Provision KV namespaces declared in config.kv.
- * For each namespace: check if it exists via `wrangler kv namespace list`,
- * create if missing via `wrangler kv namespace create`.
- */
 function provisionKvNamespaces(
-  kvConfig: Record<string, { binding: string }>,
+  plan: KvBindingPlan,
   projectDir: string,
-  options: ResourceProvisionOptions = {},
-  runner: WranglerResourceRunner = runWranglerResourceCommand,
-): ProvisionedBinding[] {
-  const bindings: ProvisionedBinding[] = [];
-  const dedupedKvConfig = dedupeBindingConfigs(kvConfig);
-  const workerName = resolveProjectWorkerName(projectDir) || 'flarebase';
-
-  // Get existing KV namespaces
-  let existingNamespaces: Array<{ title: string; id: string }>;
-  try {
-    const output = runner(['wrangler', 'kv', 'namespace', 'list'], {
-      cwd: projectDir,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    existingNamespaces = parseKvNamespaceListOutput(output);
-  } catch (err) {
-    throw new Error(
-      'Cannot safely provision required KV namespaces because the existing-namespace list '
-      + `could not be verified: ${provisioningFailureDetail(err)}`,
-    );
-  }
-
-  for (const [name, config] of Object.entries(dedupedKvConfig)) {
-    const bindingName = config.binding;
-    const namespaceTitle = buildManagedWorkerResourceName(workerName, 'kv', bindingName);
-    const previousRecord = findPreviousManifestBinding(
-      options.previousManifest ?? null,
-      'kv_namespace',
-      bindingName,
-    );
-    const legacyTitles = new Set([bindingName, `${workerName}-${bindingName}`]);
-    const existing = existingNamespaces.find(
-      (namespace) => namespace.title === namespaceTitle,
-    ) ?? (previousRecord
-      ? existingNamespaces.find((namespace) =>
-          previousRecord.id
-            ? namespace.id === previousRecord.id
-            : legacyTitles.has(namespace.title),
-        )
-      : undefined);
-
-    const existingNamespace = existing;
-
-    if (existingNamespace) {
-      const ownershipRecord = matchPreviousOwnership(
-        previousRecord,
-        existingNamespace.id,
-        legacyTitles.has(existingNamespace.title),
-      );
-      const ownership = resolveExistingManagedBindingOwnership(ownershipRecord);
-      console.log(
-        chalk.dim(`  KV '${name}' (${bindingName}): already exists → ${existingNamespace.id.slice(0, 8)}…`),
-      );
-      bindings.push({
-        type: 'kv_namespace',
-        name,
-        binding: bindingName,
-        id: existingNamespace.id,
-        managed: ownership.managed,
-        source: ownership.source,
-      });
-    } else {
-      // Create new KV namespace
-      try {
-        const output = runner(['wrangler', 'kv', 'namespace', 'create', namespaceTitle], {
-          cwd: projectDir,
-          stdio: ['pipe', 'pipe', 'pipe'],
-        });
-        // Extract ID from output: "Add the following to your configuration file..."
-        // "kv_namespaces = [{ binding = "...", id = "..." }]"
-        const idMatch = output.match(/id\s*=\s*"([^"]+)"/);
-        if (!idMatch || !/^[a-f0-9]{32}$/i.test(idMatch[1])) {
-          throw new Error('Wrangler reported success without a valid KV namespace id.');
-        }
-        console.log(
-          chalk.green('✓'),
-          `KV '${name}' (${bindingName}): created → ${idMatch[1].slice(0, 8)}…`,
-        );
-        bindings.push({
-          type: 'kv_namespace',
-          name,
-          binding: bindingName,
-          id: idMatch[1],
-          managed: true,
-          source: 'created',
-        });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.log(chalk.red('✗'), `KV '${name}': provisioning failed — ${msg}`);
-        const hints = diagnoseProvisioningError('KV', msg);
-        for (const hint of hints) {
-          console.log(chalk.dim(`    ${hint}`));
-        }
-        throw new Error(
-          `Required KV binding '${bindingName}' could not be provisioned: ${provisioningFailureDetail(err)}`,
-        );
-      }
-    }
-  }
-
-  assertRequiredBindingCoverage(
-    'KV',
-    Object.values(dedupedKvConfig).map((config) => config.binding),
-    bindings,
-  );
-  return bindings;
+  target: PrimaryD1Target,
+  manifest: ReturnType<typeof readCloudflareDeployManifest>,
+  runner?: WranglerResourceRunner,
+  wranglerPath = join(projectDir, 'wrangler.toml'),
+  requireRecorded = false,
+) {
+  const { kv } = bindCloudflareDeploy({
+    accountId: target.accountId, resourceConfig: { cwd: projectDir, configPath: wranglerPath }, runResource: runner,
+  });
+  return ensureKvOwnership({
+    projectDir, target, manifest, plan, requireRecorded,
+    list: () => kv.list().map(({ id, name }) => ({ id, title: name })),
+    create: title => kv.create(title).id,
+  });
 }
 
-/**
- * Provision D1 databases declared in config.d1.
- * For each database: check via `wrangler d1 list`, create if missing.
- */
-function provisionD1Databases(
-  d1Config: Record<string, { binding: string }>,
-  projectDir: string,
-  options?: {
-    previousManifest?: ReturnType<typeof readCloudflareDeployManifest>;
+async function assertLeanCoreWranglerStorage(
+  wranglerPath: string,
+  expected?: PrimaryD1Target & {
+    id?: string; databaseName?: string; kv?: KvBindingPlan['external']; vectorize?: VectorizeBinding[]; r2?: R2Binding[];
   },
-  runner: WranglerResourceRunner = runWranglerResourceCommand,
-): ProvisionedBinding[] {
-  const bindings: ProvisionedBinding[] = [];
-  const dedupedD1Config = dedupeBindingConfigs(d1Config);
-  const workerName = resolveProjectWorkerName(projectDir) || 'flarebase';
-
-  // Get existing D1 databases
-  let existingDatabases: Array<{ name: string; uuid: string }>;
-  try {
-    const output = runner(['wrangler', 'd1', 'list', '--json'], {
-      cwd: projectDir,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    existingDatabases = parseD1DatabaseListOutput(output);
-  } catch (err) {
-    throw new Error(
-      'Cannot safely provision required D1 databases because the existing-database list '
-      + `could not be verified: ${provisioningFailureDetail(err)}`,
-    );
+) {
+  if (process.env.CLOUDFLARE_ENV?.trim()) {
+    throw new Error('Lean Core deployment uses a single Worker. Unset CLOUDFLARE_ENV.');
   }
 
-  for (const [name, config] of Object.entries(dedupedD1Config)) {
-    const bindingName = config.binding;
-    const dbName = buildManagedD1DatabaseName(workerName, name);
-    const legacyDbName = buildLegacyManagedD1DatabaseName(name);
-    const legacyWorkerDbName = buildLegacyWorkerScopedD1DatabaseName(workerName, name);
-    const previousRecord = findPreviousManifestBinding(
-      options?.previousManifest ?? null,
-      'd1_database',
-      bindingName,
-    );
-    const existing = existingDatabases.find(
-      (db) => db.name === dbName
-        || (!!previousRecord && (
-          previousRecord.id
-            ? db.uuid === previousRecord.id
-            : db.name === legacyDbName || db.name === legacyWorkerDbName
-        )),
-    );
-
-    if (existing) {
-      const ownershipRecord = matchPreviousOwnership(
-        previousRecord,
-        existing.uuid,
-        existing.name === legacyDbName || existing.name === legacyWorkerDbName,
-      );
-      const ownership = resolveExistingManagedBindingOwnership(ownershipRecord);
-      console.log(
-        chalk.dim(
-          `  D1 '${name}' (${bindingName}): already exists → ${existing.uuid.slice(0, 8)}…`,
-        ),
-      );
-      bindings.push({
-        type: 'd1_database',
-        name,
-        binding: bindingName,
-        id: existing.uuid,
-        resourceName: existing.name,
-        managed: ownership.managed,
-        source: ownership.source,
-      });
-    } else {
-      try {
-        const output = runner(['wrangler', 'd1', 'create', dbName], {
-          cwd: projectDir,
-          stdio: ['pipe', 'pipe', 'pipe'],
-        });
-        const idMatch = output.match(/database_id\s*=\s*"([^"]+)"/);
-        if (!idMatch || !isCloudflareResourceId(idMatch[1])) {
-          throw new Error('Wrangler reported success without a valid D1 database id.');
-        }
-        console.log(
-          chalk.green('✓'),
-          `D1 '${name}' (${bindingName}): created → ${idMatch[1].slice(0, 8)}…`,
-        );
-        bindings.push({
-          type: 'd1_database',
-          name,
-          binding: bindingName,
-          id: idMatch[1],
-          resourceName: dbName,
-          managed: true,
-          source: 'created',
-        });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.log(chalk.red('✗'), `D1 '${name}': provisioning failed — ${msg}`);
-        const hints = diagnoseProvisioningError('D1', msg);
-        for (const hint of hints) {
-          console.log(chalk.dim(`    ${hint}`));
-        }
-        throw new Error(
-          `Required D1 binding '${bindingName}' could not be provisioned: ${provisioningFailureDetail(err)}`,
-        );
-      }
-    }
-  }
-
-  assertRequiredBindingCoverage(
-    'D1',
-    Object.values(dedupedD1Config).map((config) => config.binding),
-    bindings,
+  // Use the pinned Wrangler parser too: quoted keys, dotted TOML keys, or inline
+  // values can have storage semantics the template rewriter does not recognize.
+  const { experimental_readRawConfig } = await import('wrangler');
+  const { rawConfig, redirected } = experimental_readRawConfig(
+    { config: wranglerPath },
+    { useRedirectIfAvailable: true },
   );
-  return bindings;
-}
-
-function provisionInternalD1Databases(
-  projectDir: string,
-  options?: {
-    previousManifest?: ReturnType<typeof readCloudflareDeployManifest>;
-  },
-): ProvisionedBinding[] {
-  const d1Config = buildInternalD1Config();
-  return provisionD1Databases(d1Config, projectDir, options);
-}
-
-/**
- * Provision D1 databases for single-instance DB namespaces.
- * Same routing logic as server's shouldRouteToD1() — namespaces without
- * instance flag, DB-level access callbacks, and non-DO providers default to D1.
- *
- * Builds a D1 config map and delegates to provisionD1Databases().
- * Convention: binding = DB_D1_{NAMESPACE_UPPER}, database_name = flarebase-db-{namespace}
- */
-interface DeployDbBlockMeta {
-  provider?: string;
-  connectionString?: string;
-  instance?: boolean;
-  access?: { canCreate?: unknown; access?: unknown };
-  tables?: unknown;
-}
-
-function buildInternalD1Config(): Record<string, { binding: string }> {
-  return Object.fromEntries(INTERNAL_D1_BINDINGS.map(({ name, binding }) => [name, { binding }]));
-}
-
-function isDynamicDbBlock(dbBlock: DeployDbBlockMeta): boolean {
-  if (dbBlock.instance) return true;
-  // loadConfigSafe() strips function values, so DB-level access often arrives
-  // as an empty object. Presence still means "this namespace is dynamic".
-  if (dbBlock.access && typeof dbBlock.access === 'object') return true;
-  return false;
-}
-
-function isPostgresProvider(provider?: string): boolean {
-  return provider === 'neon' || provider === 'postgres';
-}
-
-function buildSingleInstanceD1Config(
-  databasesConfig: Record<string, DeployDbBlockMeta>,
-): Record<string, { binding: string }> {
-  const d1Map: Record<string, { binding: string }> = {};
-
-  for (const [namespace, dbBlock] of Object.entries(databasesConfig)) {
-    if (!dbBlock) continue;
-    const provider = dbBlock.provider;
-    if (provider === 'neon' || provider === 'postgres' || provider === 'do') continue;
-    if (provider !== 'd1' && isDynamicDbBlock(dbBlock)) continue;
-    d1Map[`db-${namespace}`] = { binding: `DB_D1_${namespace.toUpperCase()}` };
+  if (redirected) throw new Error('Lean Core deploy does not use redirected Wrangler configuration.');
+  if (expected && (rawConfig.name !== expected.workerName
+    || rawConfig.account_id?.toLowerCase() !== expected.accountId.toLowerCase())) {
+    throw new Error('The Wrangler config does not match the selected Cloudflare account and Worker.');
+  }
+  const namedEnvironments = Object.values(rawConfig.env ?? {});
+  const environmentHas = (key: string) => namedEnvironments.some(env =>
+    env !== null && typeof env === 'object' && Object.hasOwn(env, key));
+  if (rawConfig.hyperdrive !== undefined || environmentHas('hyperdrive')) {
+    throw new Error('Hyperdrive bindings are not supported by the Lean Core deploy path.');
   }
 
-  return d1Map;
-}
-
-function buildMergedD1Config(
-  explicitD1Config: Record<string, { binding: string }> | undefined,
-  databasesConfig: Record<string, DeployDbBlockMeta> | undefined,
-): Record<string, { binding: string }> {
-  const merged: Record<string, { binding: string }> = {};
-  const add = (entries: Record<string, { binding: string }>) => {
-    const deduped = dedupeBindingConfigs(entries);
-    const existingBindings = new Set(Object.values(merged).map((entry) => entry.binding));
-
-    for (const [name, value] of Object.entries(deduped)) {
-      if (existingBindings.has(value.binding)) continue;
-      merged[name] = value;
-      existingBindings.add(value.binding);
-    }
-  };
-
-  add(buildInternalD1Config());
-  if (databasesConfig) add(buildSingleInstanceD1Config(databasesConfig));
-  if (explicitD1Config) add(explicitD1Config);
-
-  return merged;
-}
-
-function provisionSingleInstanceD1Databases(
-  databasesConfig: Record<string, DeployDbBlockMeta>,
-  projectDir: string,
-  options?: {
-    previousManifest?: ReturnType<typeof readCloudflareDeployManifest>;
-  },
-): ProvisionedBinding[] {
-  const d1Map = buildSingleInstanceD1Config(databasesConfig);
-  if (Object.keys(d1Map).length === 0) return [];
-  return provisionD1Databases(d1Map, projectDir, options);
-}
-
-/**
- * Provision Vectorize indexes declared in config.vectorize.
- * For each index: check via `wrangler vectorize list`, create if missing.
- */
-function provisionVectorizeIndexes(
-  vectorizeConfig: Record<string, { dimensions?: number; metric?: string; binding?: string }>,
-  projectDir: string,
-  options: ResourceProvisionOptions = {},
-  runner: WranglerResourceRunner = runWranglerResourceCommand,
-): ProvisionedBinding[] {
-  const bindings: ProvisionedBinding[] = [];
-  const workerName = resolveProjectWorkerName(projectDir) || 'flarebase';
-
-  // Get existing Vectorize indexes
-  let existingIndexes: Array<{ name: string }>;
-  try {
-    const output = runner(['wrangler', 'vectorize', 'list', '--json'], {
-      cwd: projectDir,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    existingIndexes = parseVectorizeIndexListOutput(output);
-  } catch (err) {
-    throw new Error(
-      'Cannot safely provision required Vectorize indexes because the existing-index list '
-      + `could not be verified: ${provisioningFailureDetail(err)}`,
-    );
+  const databases = rawConfig.d1_databases ?? [];
+  const rewriterBindings = parseWranglerResourceConfig(readFileSync(wranglerPath, 'utf8'));
+  if (!Array.isArray(databases) || databases.length !== rewriterBindings.d1Databases.length
+    || (rawConfig.d1_databases !== undefined && databases.length !== 1) || environmentHas('d1_databases')
+    || databases.some(db => !db || db.binding !== 'DB' || !db.database_name
+      || Object.keys(db).some(key => !['binding', 'database_name', 'database_id'].includes(key))
+      || db.database_id !== (expected?.id ?? 'local'))) {
+    throw new Error('Lean Core deploy does not adopt Wrangler D1 bindings. Keep only the DB placeholder with database_id = "local"; CLI-managed D1 ownership is stored separately.');
+  }
+  if (expected?.id && (databases.length !== 1 || databases[0].database_name !== expected.databaseName)) {
+    throw new Error('The generated Wrangler config must bind exactly the verified primary DB.');
   }
 
-  for (const [name, config] of Object.entries(vectorizeConfig)) {
-    if (!config || typeof config !== 'object') {
-      throw new Error(`Vectorize resource '${name}' must be an object.`);
-    }
-    const bindingName = config.binding ?? `VECTORIZE_${name.toUpperCase()}`;
-    if (typeof bindingName !== 'string' || !bindingName.trim()) {
-      throw new Error(`Vectorize resource '${name}' must resolve to a non-empty binding.`);
-    }
-    const indexName = buildManagedWorkerResourceName(workerName, 'vectorize', name);
-    const previousRecord = findPreviousManifestBinding(
-      options.previousManifest ?? null,
-      'vectorize',
-      bindingName,
-    );
-    const legacyIndexName = `flarebase-${name}`;
-    const existing = existingIndexes.find((index) => index.name === indexName)
-      ?? (previousRecord
-        ? existingIndexes.find((index) =>
-            previousRecord.id
-              ? index.name === previousRecord.id
-              : index.name === legacyIndexName,
-          )
-        : undefined);
-
-    if (existing) {
-      const ownershipRecord = matchPreviousOwnership(
-        previousRecord,
-        existing.name,
-        existing.name === legacyIndexName,
-      );
-      const ownership = resolveExistingManagedBindingOwnership(ownershipRecord);
-      console.log(chalk.dim(`  Vectorize '${name}' (${bindingName}): already exists`));
-      bindings.push({
-        type: 'vectorize',
-        name,
-        binding: bindingName,
-        id: existing.name,
-        managed: ownership.managed,
-        source: ownership.source,
-      });
-    } else {
-      const dimensions = config.dimensions ?? 1536;
-      const metric = config.metric ?? 'cosine';
-      try {
-        runner(
-          [
-            'wrangler',
-            'vectorize',
-            'create',
-            indexName,
-            `--dimensions=${dimensions}`,
-            `--metric=${metric}`,
-          ],
-          {
-            cwd: projectDir,
-            stdio: ['pipe', 'pipe', 'pipe'],
-          },
-        );
-        console.log(
-          chalk.green('✓'),
-          `Vectorize '${name}' (${bindingName}): created (${dimensions}d, ${metric})`,
-        );
-        bindings.push({
-          type: 'vectorize',
-          name,
-          binding: bindingName,
-          id: indexName,
-          managed: true,
-          source: 'created',
-        });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.log(chalk.yellow('⚠'), `Vectorize '${name}': provisioning failed — ${msg}`);
-        const vectorizeHints = diagnoseProvisioningError('Vectorize', msg);
-        if (vectorizeHints.length > 0) {
-          for (const hint of vectorizeHints) {
-            console.log(chalk.dim(`    ${hint}`));
-          }
-        } else {
-          console.log(chalk.dim('    Vectorize requires a paid Workers plan.'));
-        }
-        throw new Error(
-          `Required Vectorize binding '${bindingName}' could not be provisioned: ${provisioningFailureDetail(err)}`,
-        );
-      }
+  const kvBindings = rawConfig.kv_namespaces ?? [];
+  if (environmentHas('kv_namespaces') || !Array.isArray(kvBindings)
+    || (rawConfig.kv_namespaces !== undefined && kvBindings.length === 0)
+    || rewriterBindings.kvNamespaces.length !== kvBindings.length) {
+    throw new Error('Use root [[kv_namespaces]] blocks for Lean Core deployment.');
+  }
+  if (expected?.kv) {
+    if (kvBindings.length !== expected.kv.length || expected.kv.some(({ binding, id }) => {
+      const matching = kvBindings.filter(entry => entry?.binding === binding);
+      return matching.length !== 1 || matching[0].id?.toLowerCase() !== id.toLowerCase();
+    })) {
+      throw new Error('The generated Wrangler config does not match the verified KV bindings.');
     }
   }
-
-  assertRequiredBindingCoverage(
-    'Vectorize',
-    Object.entries(vectorizeConfig).map(
-      ([name, config]) => config.binding ?? `VECTORIZE_${name.toUpperCase()}`,
-    ),
-    bindings,
-  );
-  return bindings;
+  const vectorize = rawConfig.vectorize ?? [];
+  if (environmentHas('vectorize') || !Array.isArray(vectorize)
+    || (rawConfig.vectorize !== undefined && vectorize.length === 0)
+    || rewriterBindings.vectorizeIndexes.length !== vectorize.length) {
+    throw new Error('Use root [[vectorize]] blocks for Lean Core deployment.');
+  }
+  if (expected?.vectorize && (vectorize.length !== expected.vectorize.length || expected.vectorize.some(({ binding, indexName }) => {
+    const entries = vectorize.filter(entry => entry?.binding === binding);
+    return entries.length !== 1 || entries[0].index_name !== indexName;
+  }))) {
+    throw new Error('The generated Wrangler config does not match the verified Vectorize bindings.');
+  }
+  const r2 = planR2Bindings(rawConfig.r2_buckets);
+  if (environmentHas('r2_buckets') || (rawConfig.r2_buckets !== undefined && r2.length === 0)
+    || rewriterBindings.r2Buckets.length !== r2.length) {
+    throw new Error('Use root [[r2_buckets]] blocks for Lean Core deployment.');
+  }
+  if (expected?.r2 && (r2.length !== expected.r2.length || expected.r2.some(entry =>
+    !r2.some(actual => actual.binding === entry.binding && actual.name === entry.name && actual.jurisdiction === entry.jurisdiction)))) {
+    throw new Error('The generated Wrangler config does not match the verified R2 bindings.');
+  }
+  return { kv: rawConfig.kv_namespaces, vectorize: rawConfig.vectorize, r2 };
 }
 
-/**
- * Read a single env value from a .env file by key.
- */
-function readEnvValue(envPath: string, key: string): string | undefined {
-  if (!existsSync(envPath)) return undefined;
-  const value = parseEnvFile(envPath)[key];
-  return value?.trim() || undefined;
+function provisionPrimaryD1(
+  projectDir: string,
+  target: PrimaryD1Target,
+  previousManifest: ReturnType<typeof readCloudflareDeployManifest>,
+  runner?: WranglerResourceRunner,
+  wranglerPath = join(projectDir, 'wrangler.toml'),
+  requireRecorded = false,
+) {
+  const { database } = bindCloudflareDeploy({
+    accountId: target.accountId, resourceConfig: { cwd: projectDir, configPath: wranglerPath }, runResource: runner,
+  });
+  return ensurePrimaryD1Ownership({
+    projectDir, target, previousManifest, requireRecorded,
+    list: () => database.list().map(({ id, name }) => ({ uuid: id, name })),
+    create: name => database.create(name).id,
+  });
 }
 
 type PostScaffoldHookRunner = (
@@ -2012,355 +890,37 @@ export function runProjectPostScaffoldHook(
   }
 }
 
-/**
- * Provision Hyperdrive configs for database blocks with provider='neon'|'postgres'.
- * For each DB block with non-DO provider: check if Hyperdrive config exists,
- * create if missing via `wrangler hyperdrive create`.
- * Connection string is read from .env.release (DB_POSTGRES_{NAMESPACE}_URL by default,
- * or the db block's custom connectionString env key when provided).
- *
- * Binding convention: DB_POSTGRES_{NAMESPACE_UPPER}
- * Hyperdrive name: deterministic Worker-scoped managed name
- */
-async function provisionProviderHyperdrives(
-  databases: Record<string, DeployDbBlockMeta>,
-  projectDir: string,
-  accountId: string,
-  dependencies: {
-    runner?: WranglerResourceRunner;
-    createConfig?: typeof createHyperdriveConfigViaApi;
-    previousManifest?: ReturnType<typeof readCloudflareDeployManifest>;
-  } = {},
-): Promise<ProvisionedBinding[]> {
-  const bindings: ProvisionedBinding[] = [];
-  const workerName = resolveProjectWorkerName(projectDir) || 'flarebase';
-
-  // Filter to PostgreSQL-backed DB blocks
-  const pgBlocks = Object.entries(databases).filter(
-    ([, block]) => isPostgresProvider(block.provider),
-  );
-  if (pgBlocks.length === 0) return bindings;
-
-  // Get existing Hyperdrive configs
-  const runner = dependencies.runner ?? runWranglerResourceCommand;
-  const createConfig = dependencies.createConfig ?? createHyperdriveConfigViaApi;
-  let existingConfigs = listHyperdriveConfigs(projectDir, runner);
-
-  for (const [namespace, block] of pgBlocks) {
-    const hdName = buildManagedWorkerResourceName(workerName, 'hyperdrive', `db-${namespace}`);
-    const legacyHdName = `flarebase-db-${namespace}`;
-    const normalized = namespace.toUpperCase().replace(/-/g, '_');
-    const bindingName = `DB_POSTGRES_${normalized}`;
-    const previousRecord = findPreviousManifestBinding(
-      dependencies.previousManifest ?? null,
-      'hyperdrive',
-      bindingName,
-    );
-    const findExisting = (configs: Array<{ id: string; name: string }>) =>
-      configs.find((config) => config.name === hdName)
-      ?? (previousRecord
-        ? configs.find((config) =>
-            previousRecord.id
-              ? config.id === previousRecord.id
-              : config.name === legacyHdName,
-          )
-        : undefined);
-    const existing = findExisting(existingConfigs);
-
-    if (existing) {
-      const ownershipRecord = matchPreviousOwnership(
-        previousRecord,
-        existing.id,
-        existing.name === legacyHdName,
-      );
-      const ownership = resolveExistingManagedBindingOwnership(ownershipRecord);
-      console.log(
-        chalk.dim(
-          `  Hyperdrive '${namespace}' (provider): already exists → ${existing.id.slice(0, 8)}…`,
-        ),
-      );
-      bindings.push({
-        type: 'hyperdrive',
-        name: namespace,
-        binding: bindingName,
-        id: existing.id,
-        managed: ownership.managed,
-        source: ownership.source,
-      });
-      continue;
-    }
-
-    // Read connection string from .env.release
-    const envReleasePath = join(projectDir, '.env.release');
-    const secretKey = block.connectionString ?? `${bindingName}_URL`;
-    const connectionString = readEnvValue(envReleasePath, secretKey);
-
-    if (!connectionString) {
-      const setupHint = block.provider === 'neon'
-        ? `\n    Or run npm run flarebase -- neon setup --namespace ${namespace}`
-        : '';
-      console.warn(
-        chalk.yellow(
-          `  ⚠ Hyperdrive '${namespace}' (provider): connection string not found.\n` +
-            `    Add ${secretKey}=postgres://... to .env.release${setupHint}`,
-        ),
-      );
-      throw new Error(
-        `Required Hyperdrive binding '${bindingName}' is missing connection string ${secretKey}. Deployment aborted.`,
-      );
-    }
-
-    // Create Hyperdrive config (connection string sent in the API request
-    // body, never on argv).
-    const result = await createConfig(hdName, connectionString, accountId);
-
-    if (result.status === 'created' && /^[a-f0-9]{32}$/i.test(result.id)) {
-      bindings.push({
-        type: 'hyperdrive',
-        name: namespace,
-        binding: bindingName,
-        id: result.id,
-        managed: true,
-        source: 'created',
-      });
-      console.log(
-        chalk.green('✓'),
-        `Hyperdrive '${namespace}' (provider): created → ${result.id.slice(0, 8)}…`,
-      );
-      continue;
-    }
-
-    if (result.status === 'exists') {
-      const existingConfig = findExisting(listHyperdriveConfigs(projectDir, runner));
-      if (existingConfig) {
-        const ownershipRecord = matchPreviousOwnership(
-          previousRecord,
-          existingConfig.id,
-          existingConfig.name === legacyHdName,
-        );
-        const ownership = resolveExistingManagedBindingOwnership(ownershipRecord);
-        console.log(
-          chalk.dim(
-            `  Hyperdrive '${namespace}' (provider): already exists → ${existingConfig.id.slice(0, 8)}…`,
-          ),
-        );
-        bindings.push({
-          type: 'hyperdrive',
-          name: namespace,
-          binding: bindingName,
-          id: existingConfig.id,
-          managed: ownership.managed,
-          source: ownership.source,
-        });
-        existingConfigs = [...existingConfigs, existingConfig];
-        continue;
-      }
-    }
-
-    const failureMessage = result.status === 'created'
-      ? 'Hyperdrive API returned an invalid config id.'
-      : result.message;
-    console.log(
-      chalk.yellow('⚠'),
-      `Hyperdrive '${namespace}' (provider): provisioning failed — ${failureMessage}`,
-    );
-    const hints = diagnoseProvisioningError('Hyperdrive', failureMessage);
-    for (const hint of hints) {
-      console.log(chalk.dim(`    ${hint}`));
-    }
-    throw new Error(
-      `Required Hyperdrive binding '${bindingName}' could not be provisioned: ${failureMessage}`,
-    );
-  }
-
-  assertRequiredBindingCoverage(
-    'Hyperdrive',
-    pgBlocks.map(([namespace]) =>
-      `DB_POSTGRES_${namespace.toUpperCase().replace(/-/g, '_')}`,
-    ),
-    bindings,
-  );
-  return bindings;
-}
-
-/**
- * Provision Hyperdrive config for auth PostgreSQL when config.auth.provider is 'neon'|'postgres'.
- * Follows the same pattern as provisionProviderHyperdrives but for a single global auth binding.
- *
- * Binding name: AUTH_POSTGRES (matches getAuthPostgresBindingName() in server)
- * Hyperdrive name: deterministic Worker-scoped managed name
- * Connection string: read from .env.release AUTH_POSTGRES_URL (or config.auth.connectionString)
- */
-async function provisionAuthPostgresHyperdrive(
-  authConfig: { provider?: string; connectionString?: string },
-  projectDir: string,
-  accountId: string,
-  dependencies: {
-    runner?: WranglerResourceRunner;
-    createConfig?: typeof createHyperdriveConfigViaApi;
-    previousManifest?: ReturnType<typeof readCloudflareDeployManifest>;
-  } = {},
-): Promise<ProvisionedBinding[]> {
-  const bindings: ProvisionedBinding[] = [];
-  const provider = authConfig.provider;
-
-  if (provider !== 'neon' && provider !== 'postgres') return bindings;
-
-  const workerName = resolveProjectWorkerName(projectDir) || 'flarebase';
-  const hdName = buildManagedWorkerResourceName(workerName, 'hyperdrive', 'auth');
-  const legacyHdName = 'flarebase-auth';
-  const bindingName = 'AUTH_POSTGRES';
-
-  // Check existing Hyperdrive configs
-  const runner = dependencies.runner ?? runWranglerResourceCommand;
-  const createConfig = dependencies.createConfig ?? createHyperdriveConfigViaApi;
-  const existingConfigs = listHyperdriveConfigs(projectDir, runner);
-  const previousRecord = findPreviousManifestBinding(
-    dependencies.previousManifest ?? null,
-    'hyperdrive',
-    bindingName,
-  );
-  const findExisting = (configs: Array<{ id: string; name: string }>) =>
-    configs.find((config) => config.name === hdName)
-    ?? (previousRecord
-      ? configs.find((config) =>
-          previousRecord.id
-            ? config.id === previousRecord.id
-            : config.name === legacyHdName,
-        )
-      : undefined);
-
-  const existing = findExisting(existingConfigs);
-  if (existing) {
-    const ownershipRecord = matchPreviousOwnership(
-      previousRecord,
-      existing.id,
-      existing.name === legacyHdName,
-    );
-    const ownership = resolveExistingManagedBindingOwnership(ownershipRecord);
-    console.log(
-      chalk.dim(`  Hyperdrive 'auth' (${provider}): already exists → ${existing.id.slice(0, 8)}…`),
-    );
-    bindings.push({
-      type: 'hyperdrive',
-      name: 'auth',
-      binding: bindingName,
-      id: existing.id,
-      managed: ownership.managed,
-      source: ownership.source,
-    });
-    return bindings;
-  }
-
-  // Read connection string from .env.release
-  const envReleasePath = join(projectDir, '.env.release');
-  const secretKey = authConfig.connectionString ?? 'AUTH_POSTGRES_URL';
-  const connectionString = readEnvValue(envReleasePath, secretKey);
-
-  if (!connectionString) {
-    const setupHint = provider === 'neon'
-      ? '\n    Or run npm run flarebase -- neon setup --auth'
-      : '';
-    console.warn(
-      chalk.yellow(
-        `  ⚠ Hyperdrive 'auth' (${provider}): connection string not found.\n` +
-          `    Add ${secretKey}=postgres://... to .env.release${setupHint}`,
-      ),
-    );
-    throw new Error(
-      `Required Hyperdrive binding '${bindingName}' is missing connection string ${secretKey}. Deployment aborted.`,
-    );
-  }
-
-  // Create Hyperdrive config (connection string sent in the API request body,
-  // never on argv).
-  const result = await createConfig(hdName, connectionString, accountId);
-
-  if (result.status === 'created' && /^[a-f0-9]{32}$/i.test(result.id)) {
-    bindings.push({
-      type: 'hyperdrive',
-      name: 'auth',
-      binding: bindingName,
-      id: result.id,
-      managed: true,
-      source: 'created',
-    });
-    console.log(
-      chalk.green('✓'),
-      `Hyperdrive 'auth' (${provider}): created → ${result.id.slice(0, 8)}…`,
-    );
-    return bindings;
-  }
-
-  if (result.status === 'exists') {
-    const existingConfig = findExisting(listHyperdriveConfigs(projectDir, runner));
-    if (existingConfig) {
-      const ownershipRecord = matchPreviousOwnership(
-        previousRecord,
-        existingConfig.id,
-        existingConfig.name === legacyHdName,
-      );
-      const ownership = resolveExistingManagedBindingOwnership(ownershipRecord);
-      console.log(
-        chalk.dim(`  Hyperdrive 'auth' (${provider}): already exists → ${existingConfig.id.slice(0, 8)}…`),
-      );
-      bindings.push({
-        type: 'hyperdrive',
-        name: 'auth',
-        binding: bindingName,
-        id: existingConfig.id,
-        managed: ownership.managed,
-        source: ownership.source,
-      });
-      return bindings;
-    }
-  }
-
-  const failureMessage = result.status === 'created'
-    ? 'Hyperdrive API returned an invalid config id.'
-    : result.message;
-  console.log(chalk.yellow('⚠'), `Hyperdrive 'auth' (${provider}): provisioning failed — ${failureMessage}`);
-  const hints = diagnoseProvisioningError('Hyperdrive', failureMessage);
-  for (const hint of hints) {
-    console.log(chalk.dim(`    ${hint}`));
-  }
-
-  throw new Error(
-    `Required Hyperdrive binding '${bindingName}' could not be provisioned: ${failureMessage}`,
-  );
-}
-
 export const deployCommand = new Command('deploy')
   .alias('dp')
   .description('Deploy to Cloudflare')
   .option('--dry-run', 'Validate config without deploying')
-  .option(
-    '--allow-worker-rename',
-    'Acknowledge that a changed Worker name creates separate Durable Object storage',
-  )
-  .option(
-    '--allow-account-change',
-    'Acknowledge that a changed Cloudflare account creates separate storage and resources',
-  )
   .option('--bootstrap-admin-email <email>', 'Bootstrap admin email to ensure for release deployments')
   .option('--bootstrap-admin-url <https-origin>', 'Verified Cloudflare Custom Domain for post-deploy checks')
   .option('--bootstrap-admin-password-file <path>', 'Read the bootstrap admin password from a file')
   .option('--bootstrap-admin-password-stdin', 'Read the bootstrap admin password from stdin')
   .option(
     '--if-destructive <action>',
-    'Action on destructive schema changes in CI/CD: reject (default) or reset',
+    'Reject destructive schema changes; use reject (the default)',
     'reject',
   )
   .action(async (options: {
     dryRun?: boolean;
-    allowWorkerRename?: boolean;
-    allowAccountChange?: boolean;
     ifDestructive?: string;
     bootstrapAdminEmail?: string;
     bootstrapAdminUrl?: string;
     bootstrapAdminPasswordFile?: string;
     bootstrapAdminPasswordStdin?: boolean;
   }) => {
+    if (options.ifDestructive !== undefined && options.ifDestructive !== 'reject') {
+      raiseCliError({
+        code: options.ifDestructive === 'reset' ? 'deploy_reset_local_only' : 'deploy_invalid_schema_action',
+        field: 'ifDestructive',
+        message: options.ifDestructive === 'reset'
+          ? 'Cloudflare deploy cannot reset any database.'
+          : '--if-destructive only accepts reject.',
+        hint: 'Add a schema migration. To reset verified local D1 state only, run dev --reset-local-db separately.',
+      });
+    }
     const projectDir = resolve('.');
     const configPath = join(projectDir, 'flarebase.config.ts');
     const isDryRun = !!options.dryRun;
@@ -2387,8 +947,18 @@ export const deployCommand = new Command('deploy')
     assertWorkerIdentityContinuity(
       storedPreviousManifest,
       resolveWorkerNameFromProject(projectDir),
-      options.allowWorkerRename === true,
     );
+
+    const sourceWrangler = resolveProjectWranglerPath(projectDir);
+    const sourceBindings = sourceWrangler ? await assertLeanCoreWranglerStorage(sourceWrangler) : undefined;
+    if (storedPreviousManifest) {
+      const storedWorker = requireWorkerOwnership(storedPreviousManifest);
+      ownedTurnstileFromManifest(storedPreviousManifest, storedWorker);
+      resolveCompletedPrimaryD1(storedPreviousManifest, {
+        accountId: storedPreviousManifest.accountId,
+        workerName: resolveWorkerNameFromProject(projectDir),
+      });
+    }
 
     if (!isQuiet()) {
       console.log(chalk.blue(isDryRun ? '⚡ Validating FlareBase deploy...' : '⚡ Deploying FlareBase...'));
@@ -2435,10 +1005,20 @@ export const deployCommand = new Command('deploy')
 
     if (existsSync(configPath)) {
       try {
-        configJson = loadConfigSafe(configPath, projectDir, FULL_CONFIG_EVAL);
+        configJson = loadConfigSafe(configPath, projectDir);
 
         if (configJson) {
           validateConfig(configJson, warnings, errors);
+          try {
+            planKvBindings(configJson.kv as Record<string, { binding: string }> | undefined, sourceBindings?.kv);
+          } catch (error) {
+            errors.push(error instanceof Error ? error.message : 'Invalid KV bindings.');
+          }
+          try {
+            planVectorizeBindings(configJson.vectorize as Parameters<typeof planVectorizeBindings>[0], sourceBindings?.vectorize);
+          } catch (error) {
+            errors.push(error instanceof Error ? error.message : 'Invalid Vectorize bindings.');
+          }
         }
       } catch (err) {
         raiseCliError({
@@ -2450,6 +1030,57 @@ export const deployCommand = new Command('deploy')
     }
 
     warnings.push(...collectAuthEnvWarnings(projectDir));
+
+    for (const w of warnings) {
+      if (isJson()) console.error(chalk.yellow('⚠'), w);
+      else console.log(chalk.yellow('⚠'), w);
+    }
+
+    if (!isJson()) {
+      for (const e of errors) console.log(chalk.red('✗'), e);
+    }
+    if (errors.length > 0) {
+      raiseCliError({
+        code: 'deploy_config_invalid',
+        message: `${errors.length} config error(s) found. Fix them before deploying.`,
+        hint: 'Docs: https://github.com/eslizn/flarebase/blob/master/docs/docs/getting-started/configuration.md',
+        details: {
+          errors,
+        },
+      });
+    }
+
+    const cloudflareEmailBinding = resolveCloudflareEmailBinding(configJson);
+    const selfDestructCfg = configJson?.selfDestruct as { enabled?: boolean } | undefined;
+    const storeCfCredentials = selfDestructCfg?.enabled === true
+      || process.env.FLAREBASE_STORE_CF_TOKEN === '1';
+
+    // ─── Schema Destructive Change Detection ───
+    let currentSnapshot: ReturnType<typeof buildSnapshot> | null = null;
+    let hasSchemaSnapshot = false;
+    if (configJson) {
+      try {
+        currentSnapshot = buildSnapshot(resolveDatabaseTables(configJson as FlareBaseConfig));
+        const savedSnapshot = loadSnapshot(projectDir);
+        hasSchemaSnapshot = savedSnapshot !== null;
+
+        if (savedSnapshot) {
+          const changes = filterAutoPassChanges(
+            detectDestructiveChanges(savedSnapshot, currentSnapshot),
+            savedSnapshot,
+            currentSnapshot,
+          );
+          if (changes.length > 0) handleDestructiveChanges(changes);
+        }
+      } catch (err) {
+        if (isCliStructuredError(err)) throw err;
+        raiseCliError({
+          code: 'deploy_schema_detection_failed',
+          message: `Schema change detection failed: ${err instanceof Error ? err.message : String(err)}`,
+          hint: 'Restore the last valid primary DB schema lock. Old namespace locks are not migrated; use a clean project for a fresh deployment.',
+        });
+      }
+    }
 
     if (
       !isDryRun
@@ -2475,172 +1106,6 @@ export const deployCommand = new Command('deploy')
       validateAdminEmail(bootstrapAdminEmail);
     }
 
-    for (const w of warnings) {
-      console.log(chalk.yellow('⚠'), w);
-    }
-
-    for (const e of errors) {
-      console.log(chalk.red('✗'), e);
-    }
-    if (errors.length > 0) {
-      raiseCliError({
-        code: 'deploy_config_invalid',
-        message: `${errors.length} config error(s) found. Fix them before deploying.`,
-        hint: 'Docs: https://github.com/eslizn/flarebase/blob/master/docs/docs/getting-started/configuration.md',
-        details: {
-          errors,
-        },
-      });
-    }
-
-    const cloudflareEmailBinding = resolveCloudflareEmailBinding(configJson);
-    const selfDestructCfg = configJson?.selfDestruct as { enabled?: boolean } | undefined;
-    const storeCfCredentials = selfDestructCfg?.enabled === true
-      || process.env.FLAREBASE_STORE_CF_TOKEN === '1';
-
-    // ─── Schema Destructive Change Detection ───
-    let currentSnapshot: ReturnType<typeof buildSnapshot> | null = null;
-    let hasSchemaSnapshot = false;
-    if (configJson) {
-      try {
-        const databases = extractDatabases(configJson);
-        if (databases && Object.keys(databases).length > 0) {
-          const authProvider = (configJson.auth as { provider?: string } | undefined)?.provider;
-          currentSnapshot = buildSnapshot(
-            databases as Parameters<typeof buildSnapshot>[0],
-            authProvider,
-          );
-          const savedSnapshot = loadSnapshot(projectDir);
-
-          if (savedSnapshot) {
-            hasSchemaSnapshot = true;
-            let changes = detectDestructiveChanges(savedSnapshot, currentSnapshot);
-            changes = filterAutoPassChanges(changes, savedSnapshot, currentSnapshot);
-
-            if (changes.length > 0 && !isDryRun) {
-              const isRelease = !!configJson.release;
-              const result = await handleDestructiveChanges(
-                changes,
-                isRelease,
-                isTTY,
-                options.ifDestructive,
-              );
-
-              if (result.action === 'reset') {
-                resetLocalDoState(projectDir);
-                saveSnapshot(projectDir, currentSnapshot);
-                console.log(chalk.green('✓'), 'Schema snapshot updated after DB reset');
-              } else if (result.action === 'migration_guide') {
-                raiseCliError({
-                  code: 'deploy_cancelled_for_migration_guide',
-                  message: 'Deploy cancelled after showing the migration guide.',
-                  hint: 'Add a migration or rerun after choosing an explicit destructive-change strategy.',
-                });
-              }
-            }
-          } else if (!isDryRun) {
-            // First deploy — create initial snapshot
-            saveSnapshot(projectDir, currentSnapshot);
-            console.log(
-              chalk.green('✓'),
-              'Initial schema snapshot created (flarebase-schema.lock.json)',
-            );
-          }
-        }
-      } catch (err) {
-        if (isCliStructuredError(err)) throw err;
-        raiseCliError({
-          code: 'deploy_schema_detection_failed',
-          message: `Schema change detection failed: ${err instanceof Error ? err.message : String(err)}`,
-          hint: 'Delete flarebase-schema.lock.json to reset detection if needed. Docs: https://github.com/eslizn/flarebase/blob/master/docs/docs/cli/reference.md#deploy',
-        });
-      }
-    }
-
-    // ─── Provider Change Detection + Migration ───
-    let pendingRestore: { dumped: DumpedData; serverUrl: string; serviceKey: string } | null = null;
-
-    if (configJson && currentSnapshot) {
-      const savedSnapshot = loadSnapshot(projectDir);
-      if (savedSnapshot) {
-        const providerChanges = detectProviderChanges(savedSnapshot, currentSnapshot);
-        const authChange = detectAuthProviderChange(savedSnapshot, currentSnapshot);
-
-        const allChanges = [...providerChanges];
-        if (authChange) allChanges.push(authChange);
-
-        if (allChanges.length > 0 && isDryRun) {
-          if (!isJson()) {
-            console.log();
-            console.log(chalk.yellow('⚠ Database provider changes detected:'));
-            for (const pc of allChanges) {
-              console.log(chalk.yellow(`  • ${pc.namespace}: ${pc.oldProvider} → ${pc.newProvider}`));
-            }
-            console.log(chalk.yellow('  Dry-run skips dump/restore. Run `npm run flarebase -- migrate` or deploy without --dry-run.'));
-            console.log();
-          }
-        } else if (allChanges.length > 0 && (isTTY || isNonInteractive())) {
-          const answer = await promptMigration(allChanges);
-
-          if (answer === 'migrate') {
-            // Resolve Worker URL from wrangler.toml (currently deployed Worker)
-            let workerUrl = process.env.FLAREBASE_URL ?? '';
-            if (!workerUrl) workerUrl = resolveProjectWorkerUrl(projectDir);
-
-            if (!workerUrl) {
-              raiseCliError({
-                code: 'deploy_migration_url_required',
-                message: 'Cannot determine Worker URL for migration.',
-                hint: 'Set FLAREBASE_URL or ensure wrangler.toml has a name.',
-              });
-            }
-
-            // Resolve service key (exits with guidance if not found)
-            const serviceKey = resolveServiceKeyFromOptions({});
-
-            // Determine scope and namespaces
-            const dataNamespaces = providerChanges.map((pc) => pc.namespace);
-            const scope: MigrationOptions['scope'] = authChange
-              ? dataNamespaces.length > 0
-                ? 'all'
-                : 'auth'
-              : 'data';
-
-            console.log();
-            console.log(chalk.blue('📦 Pre-deploy: Dumping data from current provider...'));
-            try {
-              const dumped = await dumpCurrentData({
-                scope,
-                namespaces: dataNamespaces.length > 0 ? dataNamespaces : undefined,
-                serverUrl: workerUrl,
-                serviceKey,
-                dryRun: false,
-              });
-              pendingRestore = { dumped, serverUrl: workerUrl, serviceKey };
-              console.log(chalk.green('✓'), 'Data dumped successfully. Proceeding with deploy...');
-            } catch (err) {
-              console.error(chalk.red('✗ Pre-deploy dump failed:'), (err as Error).message);
-              console.error(chalk.dim('  Deploy will continue without migration.'));
-              console.error(
-                chalk.dim('  You can migrate manually later with `npm run flarebase -- migrate`.'),
-              );
-              console.log();
-            }
-          }
-        } else if (allChanges.length > 0) {
-          // Non-TTY: show warning only
-          console.log();
-          console.log(chalk.yellow('⚠ Database provider changes detected:'));
-          for (const pc of allChanges) {
-            console.log(chalk.yellow(`  • ${pc.namespace}: ${pc.oldProvider} → ${pc.newProvider}`));
-          }
-          console.log();
-          console.log(chalk.yellow('  Run `npm run flarebase -- migrate` to migrate data interactively.'));
-          console.log();
-        }
-      }
-    }
-
     // TODO(future): Additional validations
     // - references validation against defined tables
     // - origin: '*' + credentials: true conflict (M10)
@@ -2652,7 +1117,7 @@ export const deployCommand = new Command('deploy')
         join('.flarebase', 'targets', 'deploy-app-dry-run'),
       );
       const functionsCount = dryRunBundle.functions.length;
-      if (existsSync(functionsDir) && functionsCount === 0) {
+      if (!isQuiet() && existsSync(functionsDir) && functionsCount === 0) {
         console.log(chalk.yellow('⚠'), 'functions/ directory exists but no .ts files found.');
       }
 
@@ -2714,13 +1179,11 @@ export const deployCommand = new Command('deploy')
     assertCloudflareAccountContinuity(
       storedPreviousManifest,
       cfAuth.accountId,
-      options.allowAccountChange === true,
     );
     ensureWranglerToml(projectDir, cfAuth.accountId);
     assertWorkerIdentityContinuity(
       storedPreviousManifest,
       resolveWorkerNameFromProject(projectDir),
-      options.allowWorkerRename === true,
     );
     runProjectPostScaffoldHook(projectDir);
     const deployBundle = createDeployAppBundle(
@@ -2733,29 +1196,38 @@ export const deployCommand = new Command('deploy')
     }
     const deployRuntimeDir = deployBundle.outputDir;
     const deployWranglerPath = join(deployRuntimeDir, 'wrangler.toml');
-    const postHookPreviousManifest = readCloudflareDeployManifest(projectDir);
-    assertCloudflareAccountContinuity(
-      postHookPreviousManifest,
-      cfAuth.accountId,
-      options.allowAccountChange === true,
-    );
-    const previousManifest = scopePreviousManifestToAccount(
-      postHookPreviousManifest,
-      cfAuth.accountId,
-    );
+    const previousManifest = readCloudflareDeployManifest(projectDir);
+    assertCloudflareAccountContinuity(previousManifest, cfAuth.accountId);
     const currentWorkerName = resolveWorkerNameFromProject(projectDir);
     assertWorkerIdentityContinuity(
       previousManifest,
       currentWorkerName,
-      options.allowWorkerRename === true,
     );
-    let workerAlreadyDeployed = remoteWorkerExists(
-      projectDir,
-      currentWorkerName,
+    const primaryTarget = { accountId: cfAuth.accountId, workerName: currentWorkerName };
+    resolveCompletedPrimaryD1(previousManifest, primaryTarget);
+    const stagedBindings = await assertLeanCoreWranglerStorage(deployWranglerPath, primaryTarget);
+    const kvPlan = planKvBindings(configJson?.kv as Parameters<typeof planKvBindings>[0], stagedBindings.kv);
+    const vectorizePlan = planVectorizeBindings(
+      configJson?.vectorize as Parameters<typeof planVectorizeBindings>[0], stagedBindings.vectorize,
     );
+    const workerToken = resolveApiToken().token;
+    const deployment = bindCloudflareDeploy({
+      accountId: primaryTarget.accountId,
+      apiToken: workerToken,
+      resourceConfig: { cwd: projectDir, configPath: deployWranglerPath },
+    });
+    const workers = deployment.worker;
+    const ownedWorker = await ensureWorkerOwnership(projectDir, primaryTarget, previousManifest, workerToken);
+    const checkWorker = async () => {
+      const verified = await workers.verify(ownedWorker);
+      if (!verified) throw new Error('Worker ownership could not be verified.');
+      return !!previousManifest || verified.deployed;
+    };
+    let workerAlreadyDeployed = ownedWorker.deployed;
+    const listOwnedWorkerSecrets = () => workers.listSecretNames();
     if (workerAlreadyDeployed) {
       try {
-        const remoteSecretNames = listWranglerSecretNames(projectDir);
+        const remoteSecretNames = listOwnedWorkerSecrets();
         assertNoReservedRemoteWorkerSecrets(remoteSecretNames);
         assertNoDeployOnlyRemoteWorkerSecrets(remoteSecretNames, storeCfCredentials);
       } catch (error) {
@@ -2788,6 +1260,9 @@ export const deployCommand = new Command('deploy')
 
     // ─── Cloudflare Resource Provisioning ───
     const provisionedBindings: ProvisionedBinding[] = [];
+    let ownedKv: ReturnType<typeof provisionKvNamespaces> = [];
+    let ownedVectorize: Awaited<ReturnType<typeof provisionVectorizeOwnership>> = [];
+    let ownedR2: Awaited<ReturnType<typeof provisionR2Ownership>> = [];
     const manifestResources: CloudflareResourceRecord[] = [];
     const rateLimitBindings = resolveRateLimitBindings(configJson ?? undefined);
     let tempWranglerPath: string | null = null;
@@ -2795,90 +1270,55 @@ export const deployCommand = new Command('deploy')
     let disposeTempDeploySecretCleanup: (() => void) | null = null;
     let turnstileSecret: string | undefined;
     let turnstileProvision: TurnstileProvisionResult | null = null;
-    let turnstileDeployLease: TurnstileDeployLease | null = null;
+    let turnstileDeployLease: DeployLease | null = null;
     const renewManagedTurnstileLease = async () => {
       if (!turnstileDeployLease) {
         throw new Error('Managed Turnstile mutation requires an active remote deploy lease.');
       }
       const apiToken = process.env.CLOUDFLARE_API_TOKEN;
       if (!apiToken) throw new Error('CLOUDFLARE_API_TOKEN is required to renew the deploy lease.');
-      turnstileDeployLease = await renewTurnstileDeployLease(
-        turnstileDeployLease,
-        apiToken,
-      );
+      await checkWorker();
+      turnstileDeployLease = await bindCloudflareDeploy({ accountId: primaryTarget.accountId, apiToken })
+        .captchaLease.renew(turnstileDeployLease);
     };
     const releaseManagedTurnstileLease = async () => {
       if (!turnstileDeployLease) return;
       const lease = turnstileDeployLease;
       const apiToken = process.env.CLOUDFLARE_API_TOKEN;
       if (!apiToken) throw new Error('CLOUDFLARE_API_TOKEN disappeared before deploy-lease release.');
-      await releaseTurnstileDeployLease(lease, apiToken);
+      await bindCloudflareDeploy({ accountId: primaryTarget.accountId, apiToken }).captchaLease.release(lease);
       if (turnstileDeployLease === lease) turnstileDeployLease = null;
     };
     const provisionSpinner = spin('Provisioning Cloudflare resources...');
     const wranglerPath = deployWranglerPath;
 
+    // A Worker that already received code cannot be recovered onto newly created
+    // data resources if its pending ownership records were lost.
+    const requireRecorded = workerAlreadyDeployed && !previousManifest;
+    const turnstileTarget = { ...primaryTarget, workerId: ownedWorker.id };
+    const turnstileOwnership = openTurnstileOwnership(
+      projectDir, turnstileTarget, previousManifest, configJson?.captcha === true, requireRecorded,
+    );
     try {
-      manifestResources.push(...provisionR2Buckets(projectDir, previousManifest));
-
-      if (configJson) {
-        const kvCfg = configJson.kv as Record<string, { binding: string }> | undefined;
-        const d1Cfg = configJson.d1 as Record<string, { binding: string }> | undefined;
-        const vecCfg = configJson.vectorize as
-          | Record<string, { dimensions?: number; metric?: string; binding?: string }>
-          | undefined;
-        const dbsCfg = configJson.databases as Record<string, DeployDbBlockMeta> | undefined;
-
-        // Check for PostgreSQL-backed database blocks (Hyperdrive)
-        const hasProviderDbs =
-          dbsCfg && Object.values(dbsCfg).some((db) => isPostgresProvider(db.provider));
-
-        // Check for auth PostgreSQL provider (Hyperdrive)
-        const authCfg = configJson.auth as
-          | { provider?: string; connectionString?: string }
-          | undefined;
-        const hasAuthPostgres = authCfg?.provider === 'neon' || authCfg?.provider === 'postgres';
-
-        const mergedKvConfig = buildMergedKvConfig(kvCfg);
-        if (Object.keys(mergedKvConfig).length > 0) {
-          provisionedBindings.push(...provisionKvNamespaces(
-            mergedKvConfig,
-            projectDir,
-            { previousManifest },
-          ));
-        }
-        const mergedD1Config = buildMergedD1Config(d1Cfg, dbsCfg);
-        if (Object.keys(mergedD1Config).length > 0) {
-          provisionedBindings.push(...provisionD1Databases(mergedD1Config, projectDir, { previousManifest }));
-        }
-        if (vecCfg && Object.keys(vecCfg).length > 0) {
-          provisionedBindings.push(...provisionVectorizeIndexes(
-            vecCfg,
-            projectDir,
-            { previousManifest },
-          ));
-        }
-        if (dbsCfg && hasProviderDbs) {
-          provisionedBindings.push(...await provisionProviderHyperdrives(
-            dbsCfg,
-            projectDir,
-            cfAuth.accountId,
-            { previousManifest },
-          ));
-        }
-        if (authCfg && hasAuthPostgres) {
-          provisionedBindings.push(...await provisionAuthPostgresHyperdrive(
-            authCfg,
-            projectDir,
-            cfAuth.accountId,
-            { previousManifest },
-          ));
-        }
-      } else {
-        provisionedBindings.push(...provisionInternalD1Databases(projectDir, { previousManifest }));
-      }
-
-      manifestResources.push(...provisionedBindings.map(toManifestResourceRecord));
+      const primaryD1 = provisionPrimaryD1(projectDir, primaryTarget, previousManifest, undefined, deployWranglerPath, requireRecorded);
+      provisionedBindings.push({
+        type: 'd1_database', binding: 'DB', name: 'primary',
+        id: primaryD1.id, resourceName: primaryD1.metadata.resourceName,
+        managed: true, source: 'created',
+      });
+      ownedKv = provisionKvNamespaces(kvPlan, projectDir, primaryTarget, previousManifest, undefined, deployWranglerPath, requireRecorded);
+      provisionedBindings.push(...ownedKv.map(record => ({
+        type: record.type, binding: record.binding, name: record.name, id: record.id,
+        resourceName: record.metadata.resourceName, managed: true, source: 'created' as const,
+      })));
+      ownedVectorize = await provisionVectorizeOwnership(
+        projectDir, primaryTarget, vectorizePlan, previousManifest, () => resolveApiToken().token, requireRecorded,
+      );
+      provisionedBindings.push(...ownedVectorize);
+      ownedR2 = await provisionR2Ownership(
+        projectDir, primaryTarget, stagedBindings.r2, previousManifest, () => resolveApiToken().token, requireRecorded,
+      );
+      manifestResources.push(primaryD1, ...ownedKv, ...ownedVectorize, ...ownedR2);
 
       // Generate temp wrangler.toml with bindings + cron triggers
       if (
@@ -2897,64 +1337,25 @@ export const deployCommand = new Command('deploy')
             requiredCompatibilityFlags: RUNTIME_PROCESS_ENV_COMPATIBILITY_FLAGS,
           },
         );
-        if (tempWranglerPath) {
-          console.log(
-            chalk.green('✓'),
-            `Generated temp wrangler.toml with ${provisionedBindings.length} resource binding(s)`,
-          );
-        }
       }
+      if (!tempWranglerPath) throw new Error('Missing Wrangler config for the verified primary DB.');
+      try {
+        await assertLeanCoreWranglerStorage(tempWranglerPath, {
+          ...primaryTarget, id: primaryD1.id, databaseName: primaryD1.metadata.resourceName,
+          kv: [...ownedKv, ...kvPlan.external],
+          vectorize: [...ownedVectorize.map(record => ({ binding: record.binding, indexName: record.id })), ...vectorizePlan.external],
+          r2: ownedR2.map(record => ({ binding: record.binding, name: record.id, jurisdiction: record.metadata.jurisdiction })),
+        });
+      } catch (error) {
+        unlinkSync(tempWranglerPath);
+        throw error;
+      }
+      console.log(chalk.green('✓'), `Generated temp wrangler.toml with ${provisionedBindings.length} resource binding(s)`);
 
       provisionSpinner.succeed('Cloudflare resources provisioned');
     } catch (err) {
       provisionSpinner.fail('Cloudflare resource provisioning failed');
       throw err;
-    }
-
-    // Generate temp wrangler.toml for cron triggers even if no resource bindings
-    if (!tempWranglerPath && (cronSchedules.length > 0 || rateLimitBindings.length > 0)) {
-      const cronOnlyWranglerPath = deployWranglerPath;
-      if (existsSync(cronOnlyWranglerPath)) {
-        tempWranglerPath = generateTempWranglerToml(
-          cronOnlyWranglerPath,
-          {
-            bindings: [],
-            triggerMode: 'replace',
-            managedCrons: cronSchedules,
-            rateLimitBindings,
-            sendEmailBinding: cloudflareEmailBinding,
-            runtimeMode: 'cloudflare',
-            requiredCompatibilityFlags: RUNTIME_PROCESS_ENV_COMPATIBILITY_FLAGS,
-          },
-        );
-        if (tempWranglerPath) {
-          if (rateLimitBindings.length > 0 && cronSchedules.length > 0) {
-            console.log(
-              chalk.green('✓'),
-              'Generated temp wrangler.toml with rate-limit bindings and cron trigger(s)',
-            );
-          } else if (rateLimitBindings.length > 0) {
-            console.log(chalk.green('✓'), 'Generated temp wrangler.toml with rate-limit bindings');
-          } else {
-            console.log(chalk.green('✓'), 'Generated temp wrangler.toml with cron trigger(s)');
-          }
-        }
-      }
-    }
-
-    // Ensure the admin dashboard assets ship with deploys even for custom wrangler.toml
-    // files that omitted the FlareBase-managed [assets] block.
-    if (!tempWranglerPath && existsSync(wranglerPath)) {
-      tempWranglerPath = generateTempWranglerToml(wranglerPath, {
-        bindings: [],
-        triggerMode: 'preserve',
-        sendEmailBinding: cloudflareEmailBinding,
-        runtimeMode: 'cloudflare',
-        requiredCompatibilityFlags: RUNTIME_PROCESS_ENV_COMPATIBILITY_FLAGS,
-      });
-      if (tempWranglerPath) {
-        console.log(chalk.green('✓'), 'Generated temp wrangler.toml with admin assets binding');
-      }
     }
 
     // ─── Turnstile Auto-Provisioning ───
@@ -2966,35 +1367,28 @@ export const deployCommand = new Command('deploy')
       if (captchaCfg) {
         try {
           if (captchaCfg === true) {
-            const controlDb = provisionedBindings.find((binding) =>
-              binding.type === 'd1_database' && binding.binding === 'CONTROL_DB',
+            const primaryDb = provisionedBindings.find((binding) =>
+              binding.type === 'd1_database' && binding.binding === 'DB',
             );
             const apiToken = process.env.CLOUDFLARE_API_TOKEN;
-            if (!controlDb || !apiToken) {
+            if (!primaryDb || !apiToken) {
               throw new Error(
-                'Managed CAPTCHA requires the provisioned CONTROL_DB and a '
+                'Managed CAPTCHA requires the provisioned DB and a '
                 + 'CLOUDFLARE_API_TOKEN with D1 Write plus Turnstile Edit permissions.',
               );
             }
-            turnstileDeployLease = await acquireTurnstileDeployLease(
-              cfAuth.accountId,
-              controlDb.id,
-              apiToken,
-            );
+            turnstileDeployLease = await bindCloudflareDeploy({ accountId: cfAuth.accountId, apiToken })
+              .captchaLease.acquire(primaryDb.id);
             // The pre-provisioning lookup may be stale after waiting for the
             // distributed lease. Re-read remote authority while holding it so
             // first-deploy secret preparation cannot overwrite a deploy that
             // completed immediately before this owner acquired the lease.
-            workerAlreadyDeployed = remoteWorkerExists(
-              projectDir,
-              resolveWorkerNameFromProject(projectDir),
-            );
+            workerAlreadyDeployed = await checkWorker();
           }
           turnstileProvision = await provisionTurnstile(
             captchaCfg,
-            projectDir,
             configJson,
-            cfAuth.accountId,
+            turnstileOwnership,
             renewManagedTurnstileLease,
           );
           if (!turnstileProvision) {
@@ -3003,10 +1397,8 @@ export const deployCommand = new Command('deploy')
           if (turnstileDeployLease) {
             const apiToken = process.env.CLOUDFLARE_API_TOKEN;
             if (!apiToken) throw new Error('CLOUDFLARE_API_TOKEN is required to renew the deploy lease.');
-            turnstileDeployLease = await renewTurnstileDeployLease(
-              turnstileDeployLease,
-              apiToken,
-            );
+            turnstileDeployLease = await bindCloudflareDeploy({ accountId: primaryTarget.accountId, apiToken })
+              .captchaLease.renew(turnstileDeployLease);
           }
 
           // The site key and exact hostname allowlist are public runtime vars;
@@ -3032,23 +1424,8 @@ export const deployCommand = new Command('deploy')
           });
         }
 
-        if (turnstileProvision.managed && turnstileProvision.widgetName) {
-          const previousTurnstile = findCloudflareResourceRecord(previousManifest, {
-            type: 'turnstile_widget',
-            name: turnstileProvision.widgetName,
-            id: turnstileProvision.widgetName,
-          });
-          manifestResources.push({
-            type: 'turnstile_widget',
-            name: turnstileProvision.widgetName,
-            id: turnstileProvision.widgetName,
-            managed: previousTurnstile?.managed ?? true,
-            source: turnstileProvision.source,
-            metadata: {
-              siteKey: turnstileProvision.siteKey,
-              hostnames: turnstileProvision.hostnames.join(','),
-            },
-          });
+        if (turnstileProvision.ownership) {
+          manifestResources.push(turnstileManifestRecord(turnstileProvision.ownership, turnstileProvision.hostnames));
         }
         console.log();
       }
@@ -3060,11 +1437,12 @@ export const deployCommand = new Command('deploy')
     // redeploy windows where a new Turnstile site key is paired with an old
     // secret (or the old Worker suddenly receives a rotated secret).
     try {
+      workerAlreadyDeployed = await checkWorker();
       tempDeploySecretsPath = prepareAtomicDeploySecrets(
         projectDir,
         cfAuth.accountId,
         workerAlreadyDeployed,
-        { storeCfCredentials, turnstileSecret },
+        { storeCfCredentials, turnstileSecret, remoteSecretNames: workerAlreadyDeployed ? listOwnedWorkerSecrets() : undefined },
       );
       if (tempDeploySecretsPath) {
         disposeTempDeploySecretCleanup = registerDeploySecretCleanup(tempDeploySecretsPath);
@@ -3084,77 +1462,43 @@ export const deployCommand = new Command('deploy')
     }
 
     // ─── Deploy ───
-    const deployArgs = ['wrangler', 'deploy'];
     if (tempWranglerPath) {
-      deployArgs.push('--config', tempWranglerPath);
       console.log(chalk.dim(`  Using generated config: ${tempWranglerPath}`));
     }
     if (tempDeploySecretsPath) {
-      deployArgs.push('--secrets-file', tempDeploySecretsPath);
       console.log(chalk.dim('  Applying runtime secrets atomically with the Worker version'));
     }
     if (!isQuiet()) console.log(chalk.dim('  Running wrangler deploy...'));
 
-    // Wrap deploy in a promise so we can await post-deploy migration restore
+    // Await Wrangler before verifying the deployed runtime
     let deployExitCode: number;
     let deployOutput: string;
     try {
-      ({ code: deployExitCode, output: deployOutput } = await new Promise<{
-        code: number;
-        output: string;
-      }>((resolveDeploy, rejectDeploy) => {
-        const wrangler = spawn(wranglerCommand(), wranglerArgs(deployArgs), {
-          cwd: deployRuntimeDir,
-          stdio: ['inherit', 'pipe', 'pipe'],
-        });
-        let capturedDeployOutput = '';
-        const disposeDeployTimeout = registerDeploySubprocessTimeout(wrangler, () => {
-          const timeoutMessage = '\nWrangler deploy exceeded 10 minutes and was terminated.\n';
-          capturedDeployOutput += timeoutMessage;
-          process.stderr.write(timeoutMessage);
-        });
-
-        wrangler.stdout?.on('data', (chunk) => {
-          const text = chunk.toString();
-          capturedDeployOutput += text;
-          process.stdout.write(text);
-        });
-        wrangler.stderr?.on('data', (chunk) => {
-          const text = chunk.toString();
-          capturedDeployOutput += text;
-          process.stderr.write(text);
-        });
-
-        wrangler.on('error', (err) => {
-          disposeDeployTimeout();
-          if (tempWranglerPath)
-            try {
-              unlinkSync(tempWranglerPath);
-            } catch {
-              /* ignore */
-            }
-          disposeTempDeploySecretCleanup?.();
-          rejectDeploy(err);
-        });
-
-        wrangler.on('exit', (code) => {
-          disposeDeployTimeout();
-          if (tempWranglerPath) {
-            try {
-              unlinkSync(tempWranglerPath);
-            } catch {
-              /* ignore */
-            }
-            console.log(chalk.dim('  Cleaned up temp wrangler.toml'));
-          }
-          if (tempDeploySecretsPath) {
-            disposeTempDeploySecretCleanup?.();
-            console.log(chalk.dim('  Removed temporary deploy secrets file'));
-          }
-          resolveDeploy({ code: code ?? 1, output: capturedDeployOutput });
-        });
+      // Wrangler uploads by name, so re-check the reserved ID immediately before spawning it.
+      await checkWorker();
+      ({ code: deployExitCode, output: deployOutput } = await deployment.publish({
+        cwd: deployRuntimeDir,
+        configPath: tempWranglerPath ?? undefined,
+        secretsPath: tempDeploySecretsPath ?? undefined,
+      }, {
+        stdout: text => { process.stdout.write(text); },
+        stderr: text => { process.stderr.write(text); },
       }));
+      if (tempWranglerPath) {
+        try {
+          unlinkSync(tempWranglerPath);
+        } catch {
+          // The staged config may already have been removed.
+        }
+        console.log(chalk.dim('  Cleaned up temp wrangler.toml'));
+      }
+      if (tempDeploySecretsPath) {
+        disposeTempDeploySecretCleanup?.();
+        console.log(chalk.dim('  Removed temporary deploy secrets file'));
+      }
     } catch (err) {
+      disposeTempDeploySecretCleanup?.();
+      if (tempWranglerPath && existsSync(tempWranglerPath)) unlinkSync(tempWranglerPath);
       try {
         await releaseManagedTurnstileLease();
       } catch {
@@ -3197,6 +1541,20 @@ export const deployCommand = new Command('deploy')
     }
 
     try {
+      const deployedIdentity = await workers.verify(ownedWorker);
+      if (!deployedIdentity?.deployed) {
+        throw new Error('Cloudflare has not confirmed a deployment on the recorded Worker ID; keep the pending ownership record.');
+      }
+    } catch (error) {
+      try {
+        await releaseManagedTurnstileLease();
+      } catch {
+        // The lease expires if releasing it is not possible.
+      }
+      throw error;
+    }
+
+    try {
       if (turnstileDeployLease) {
         // Assert ownership immediately after Wrangler returns. The process may
         // have been suspended beyond the bounded lease while the child deploy
@@ -3224,64 +1582,34 @@ export const deployCommand = new Command('deploy')
     }
 
     const deployedWorkerUrl = resolveDeployedWorkerUrl(projectDir, deployOutput);
-    let persistedManifestResources = dedupeManifestResources([
+    const persistedManifestResources = dedupeManifestResources([
       ...(previousManifest?.resources ?? []),
       ...manifestResources,
     ]);
-    const deployManifestPath = writeCloudflareDeployManifest(projectDir, {
+    const completedManifest: CloudflareDeployManifest = {
       version: 2,
       deployedAt: new Date().toISOString(),
       accountId: cfAuth.accountId,
       worker: {
-        name: resolveWorkerNameFromProject(projectDir),
+        name: ownedWorker.name,
         url: deployedWorkerUrl,
+        ownership: toWorkerOwnership(ownedWorker),
       },
       resources: persistedManifestResources,
-    });
+    };
+    const deployManifestPath = writeCloudflareDeployManifest(projectDir, completedManifest);
+    finalizeWorkerOwnership(projectDir, primaryTarget, ownedWorker);
+    finalizePrimaryD1Ownership(projectDir, primaryTarget);
+    finalizeKvOwnership(projectDir, primaryTarget, ownedKv);
+    finalizeVectorizeOwnership(projectDir, primaryTarget, ownedVectorize);
+    finalizeR2Ownership(projectDir, primaryTarget, ownedR2);
+    finalizeTurnstileOwnership(projectDir, turnstileTarget, turnstileProvision?.ownership);
     if (!isJson()) {
       console.log(chalk.dim(`  Saved deploy manifest: ${deployManifestPath}`));
     }
 
-    try {
-      const retiredTurnstileWidgets = await cleanupLegacyTurnstileWidgets(
-        turnstileProvision,
-        cfAuth.accountId,
-      );
-      if (retiredTurnstileWidgets.length > 0) {
-        const retiredNames = new Set(retiredTurnstileWidgets.map((widget) => widget.name));
-        persistedManifestResources = persistedManifestResources.filter((resource) =>
-          resource.type !== 'turnstile_widget' || !retiredNames.has(resource.name),
-        );
-        writeCloudflareDeployManifest(projectDir, {
-          version: 2,
-          deployedAt: new Date().toISOString(),
-          accountId: cfAuth.accountId,
-          worker: {
-            name: resolveWorkerNameFromProject(projectDir),
-            url: deployedWorkerUrl,
-          },
-          resources: persistedManifestResources,
-        });
-        if (!isQuiet()) {
-          console.log(
-            chalk.green('✓'),
-            `Removed ${retiredTurnstileWidgets.length} legacy Turnstile widget(s)`,
-          );
-        }
-      }
-    } catch (err) {
-      raiseCliError({
-        code: 'captcha_legacy_widget_cleanup_failed',
-        message: `Worker deploy succeeded, but legacy Turnstile widget cleanup failed: ${(err as Error).message}`,
-        hint: 'No live/recent widget was deleted. Fix Cloudflare API access and re-run deploy before the account reaches its widget quota.',
-      });
-    }
-
     // Store deploy manifest in KV for runtime self-destruct
-    storeManifestInKv(projectDir, persistedManifestResources, cfAuth.accountId, {
-      workerName: resolveWorkerNameFromProject(projectDir),
-      workerUrl: deployedWorkerUrl,
-    });
+    storeManifestInKv(completedManifest, deployment.kv.writeOwnershipManifest);
 
     // A custom domain is verified against the authenticated account for this
     // request. The manifest retains its separate workers.dev identity authority.
@@ -3324,15 +1652,12 @@ export const deployCommand = new Command('deploy')
 
     // ─── Post-deploy: Success ───
     if (isJson()) {
-      // Note: JSON output after migration below
-      if (!pendingRestore) {
-        console.log(JSON.stringify({
-          status: 'success',
-          url: postDeployUrl,
-          adminUrl: deployedAdminUrl,
-          ...(bootstrapAdminResult ? { bootstrapAdmin: bootstrapAdminResult.status } : {}),
-        }));
-      }
+      console.log(JSON.stringify({
+        status: 'success',
+        url: postDeployUrl,
+        adminUrl: deployedAdminUrl,
+        ...(bootstrapAdminResult ? { bootstrapAdmin: bootstrapAdminResult.status } : {}),
+      }));
     } else {
       console.log();
       console.log(chalk.green('✅ Deployed successfully!'));
@@ -3360,47 +1685,6 @@ export const deployCommand = new Command('deploy')
           console.log(chalk.dim(`  Requested bootstrap email: ${bootstrapAdminResult.requestedEmail}`));
         }
         console.log(chalk.dim('  Add or rotate admins from the dashboard settings or with `npm run flarebase -- admin bootstrap`/admin APIs instead of reusing deploy bootstrap.'));
-      }
-    }
-
-    // ─── Post-deploy: Migration Restore ───
-    if (pendingRestore) {
-      console.log();
-      console.log(chalk.blue('📥 Post-deploy: Restoring data to new provider...'));
-
-      // Determine scope from dumped data
-      const hasAuth = !!pendingRestore.dumped.auth;
-      const hasData =
-        !!pendingRestore.dumped.data && Object.keys(pendingRestore.dumped.data).length > 0;
-      const scope: MigrationOptions['scope'] = hasAuth ? (hasData ? 'all' : 'auth') : 'data';
-
-      try {
-        await restoreToNewProvider(
-          {
-            scope,
-            namespaces: hasData ? Object.keys(pendingRestore.dumped.data!) : undefined,
-            serverUrl: pendingRestore.serverUrl,
-            serviceKey: pendingRestore.serviceKey,
-            dryRun: false,
-          },
-          pendingRestore.dumped,
-        );
-        console.log();
-        console.log(chalk.green('✓ Data migration complete!'));
-      } catch (err) {
-        console.error();
-        console.error(chalk.red('✗ Post-deploy restore failed:'), (err as Error).message);
-        console.error(chalk.dim('  The deploy succeeded but data was not migrated.'));
-        console.error(chalk.dim('  You can retry with: npm run flarebase -- migrate'));
-      }
-
-      if (isJson()) {
-        console.log(JSON.stringify({
-          status: 'success',
-          url: postDeployUrl,
-          migrated: true,
-          ...(bootstrapAdminResult ? { bootstrapAdmin: bootstrapAdminResult.status } : {}),
-        }));
       }
     }
 
@@ -3664,6 +1948,7 @@ function resolveReleaseSecretVars(projectDir: string): Record<string, string> {
   if (!existsSync(envReleasePath)) return {};
 
   const vars = parseEnvFile(envReleasePath);
+  delete vars.FLAREBASE_DOCKER_DEPLOYMENT_ID;
   assertNoReservedReleaseSecretVars(vars);
   assertNoDeployOnlyReleaseSecretVars(vars);
   for (const key of Object.keys(vars)) {
@@ -3933,14 +2218,12 @@ async function promptToSyncAuthReleaseEnv(projectDir: string): Promise<void> {
  * for self-destruct ("Delete App" from dashboard).
  */
 function storeManifestInKv(
-  projectDir: string,
-  resources: CloudflareResourceRecord[],
-  accountId: string,
-  worker: { workerName: string; workerUrl: string | null },
+  manifest: CloudflareDeployManifest,
+  write: (namespaceId: string, serializedManifest: string) => void,
 ): void {
   // Find the internal KV namespace ID from manifest resources
-  const kvResource = resources.find(
-    (r) => r.type === 'kv_namespace' && (r.binding === 'KV' || r.name === 'internal'),
+  const kvResource = manifest.resources.find(
+    (r) => isOwnedKv(r) && r.binding === 'KV',
   );
   if (!kvResource?.id) {
     if (!isQuiet()) {
@@ -3949,34 +2232,8 @@ function storeManifestInKv(
     return;
   }
 
-  const manifest = {
-    version: 2,
-    deployedAt: new Date().toISOString(),
-    accountId,
-    worker: {
-      name: worker.workerName,
-      url: worker.workerUrl,
-    },
-    resources,
-  };
-
   try {
-    execFileSync(
-      wranglerCommand(),
-      wranglerArgs([
-        'wrangler', 'kv', 'key', 'put',
-        '--namespace-id', kvResource.id,
-        '--remote',
-        '__flarebase_deploy_manifest',
-        JSON.stringify(manifest),
-      ]),
-      {
-        cwd: projectDir,
-        encoding: 'utf-8',
-        stdio: ['pipe', 'pipe', 'pipe'],
-        timeout: WRANGLER_RESOURCE_COMMAND_TIMEOUT_MS,
-      },
-    );
+    write(kvResource.id, JSON.stringify(manifest));
     if (!isQuiet()) {
       console.log(chalk.dim('  Deploy manifest stored in KV for runtime access'));
     }

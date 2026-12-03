@@ -52,7 +52,6 @@ const USER_BEARER_PREFIXES: string[] = [];
 
 const SERVICE_KEY_ONLY_PATHS = new Set([
   '/api/db/broadcast',
-  '/api/sql',
   '/api/push/send',
   '/api/push/send-many',
   '/api/push/send-to-token',
@@ -66,10 +65,8 @@ const SERVICE_KEY_ONLY_PATHS = new Set([
 
 const SERVICE_KEY_ONLY_PREFIXES = [
   '/admin/api/internal/',
-  '/admin/api/backup/',
   '/api/auth/admin/',
   '/api/kv/',
-  '/api/d1/',
   '/api/vectorize/',
 ];
 

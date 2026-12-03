@@ -49,33 +49,25 @@ describe('AdminFlareBase — 생성', () => {
 
 });
 
-// ─── B. admin.db() — DbRef 반환 ───────────────────────────────────────────────
+// ─── B. admin.table() ───────────────────────────────────────────────
 
-describe('AdminFlareBase — db()', () => {
-  it('db("shared")는 DbRef 반환', () => {
+describe('AdminFlareBase — table()', () => {
+  it('table("posts") returns a TableRef', () => {
     const admin = createAdminClient(DUMMY_URL, { serviceKey: DUMMY_SK });
-    const db = admin.db('shared');
-    expect(db).toBeTruthy();
-    admin.destroy();
-  });
-
-  it('db("shared").table("posts") — TableRef 반환', () => {
-    const admin = createAdminClient(DUMMY_URL, { serviceKey: DUMMY_SK });
-    const table = admin.db('shared').table('posts');
+    const table = admin.table('posts');
     expect(table).toBeTruthy();
     admin.destroy();
   });
 
-  it('db("workspace", "ws-123") — instance ID 지원', () => {
+  it('does not expose a database or instance wrapper', () => {
     const admin = createAdminClient(DUMMY_URL, { serviceKey: DUMMY_SK });
-    const db = admin.db('workspace', 'ws-123');
-    expect(db).toBeTruthy();
+    expect(admin).not.toHaveProperty('db');
     admin.destroy();
   });
 
   it('TableRef.where() — 새 인스턴스 반환 (불변)', () => {
     const admin = createAdminClient(DUMMY_URL, { serviceKey: DUMMY_SK });
-    const t1 = admin.db('shared').table('posts');
+    const t1 = admin.table('posts');
     const t2 = t1.where('status', '==', 'published');
     expect(t1).not.toBe(t2);
     admin.destroy();
@@ -83,7 +75,7 @@ describe('AdminFlareBase — db()', () => {
 
   it('TableRef.limit() — 새 인스턴스 반환', () => {
     const admin = createAdminClient(DUMMY_URL, { serviceKey: DUMMY_SK });
-    const t1 = admin.db('shared').table('posts');
+    const t1 = admin.table('posts');
     const t2 = t1.limit(10);
     expect(t1).not.toBe(t2);
     admin.destroy();
@@ -91,7 +83,7 @@ describe('AdminFlareBase — db()', () => {
 
   it('TableRef.orderBy() — 새 인스턴스 반환', () => {
     const admin = createAdminClient(DUMMY_URL, { serviceKey: DUMMY_SK });
-    const t1 = admin.db('shared').table('posts');
+    const t1 = admin.table('posts');
     const t2 = t1.orderBy('createdAt', 'desc');
     expect(t1).not.toBe(t2);
     admin.destroy();
@@ -99,7 +91,7 @@ describe('AdminFlareBase — db()', () => {
 
   it('TableRef.after() — 새 인스턴스 반환', () => {
     const admin = createAdminClient(DUMMY_URL, { serviceKey: DUMMY_SK });
-    const t1 = admin.db('shared').table('posts');
+    const t1 = admin.table('posts');
     const t2 = t1.after('some-cursor');
     expect(t1).not.toBe(t2);
     admin.destroy();
@@ -107,7 +99,7 @@ describe('AdminFlareBase — db()', () => {
 
   it('TableRef.before() — 새 인스턴스 반환', () => {
     const admin = createAdminClient(DUMMY_URL, { serviceKey: DUMMY_SK });
-    const t1 = admin.db('shared').table('posts');
+    const t1 = admin.table('posts');
     const t2 = t1.before('some-cursor');
     expect(t1).not.toBe(t2);
     admin.destroy();
@@ -115,7 +107,7 @@ describe('AdminFlareBase — db()', () => {
 
   it('TableRef.page() — 새 인스턴스 반환', () => {
     const admin = createAdminClient(DUMMY_URL, { serviceKey: DUMMY_SK });
-    const t1 = admin.db('shared').table('posts');
+    const t1 = admin.table('posts');
     const t2 = t1.page(2);
     expect(t1).not.toBe(t2);
     admin.destroy();
@@ -123,7 +115,7 @@ describe('AdminFlareBase — db()', () => {
 
   it('TableRef.offset() — 새 인스턴스 반환', () => {
     const admin = createAdminClient(DUMMY_URL, { serviceKey: DUMMY_SK });
-    const t1 = admin.db('shared').table('posts');
+    const t1 = admin.table('posts');
     const t2 = t1.offset(20);
     expect(t1).not.toBe(t2);
     admin.destroy();
@@ -131,7 +123,7 @@ describe('AdminFlareBase — db()', () => {
 
   it('TableRef.or() — 새 인스턴스 반환', () => {
     const admin = createAdminClient(DUMMY_URL, { serviceKey: DUMMY_SK });
-    const t1 = admin.db('shared').table('posts');
+    const t1 = admin.table('posts');
     const t2 = t1.or(q => q.where('x', '==', 1));
     expect(t1).not.toBe(t2);
     admin.destroy();
@@ -139,7 +131,7 @@ describe('AdminFlareBase — db()', () => {
 
   it('TableRef 체인 — 여러 where 누적', () => {
     const admin = createAdminClient(DUMMY_URL, { serviceKey: DUMMY_SK });
-    const t = admin.db('shared').table('posts')
+    const t = admin.table('posts')
       .where('status', '==', 'published')
       .where('views', '>', 100)
       .orderBy('createdAt', 'desc')
@@ -168,23 +160,12 @@ describe('AdminFlareBase — kv()', () => {
   });
 });
 
-// ─── D. admin.d1() ───────────────────────────────────────────────────────────
-
-describe('AdminFlareBase — d1()', () => {
-  it('d1("analytics") → D1Client 반환', () => {
-    const admin = createAdminClient(DUMMY_URL, { serviceKey: DUMMY_SK });
-    const d1 = admin.d1('analytics');
-    expect(d1).toBeTruthy();
-    admin.destroy();
-  });
-
-  it('d1("db1") ≠ d1("db2")', () => {
-    const admin = createAdminClient(DUMMY_URL, { serviceKey: DUMMY_SK });
-    const d1a = admin.d1('db1');
-    const d1b = admin.d1('db2');
-    expect(d1a).not.toBe(d1b);
-    admin.destroy();
-  });
+it('does not expose the removed standalone D1 proxy', () => {
+  const admin = createAdminClient(DUMMY_URL, { serviceKey: DUMMY_SK });
+  expect(admin).not.toHaveProperty('d1');
+  expect(admin.kv).toBeTypeOf('function');
+  expect(admin.vector).toBeTypeOf('function');
+  admin.destroy();
 });
 
 // ─── E. admin.vector() ───────────────────────────────────────────────────────
@@ -224,7 +205,6 @@ describe('AdminFlareBase — storage.getUrl()', () => {
 
 import { AnalyticsClient } from '../../src/analytics.js';
 import { KvClient } from '../../src/kv.js';
-import { D1Client } from '../../src/d1.js';
 import { VectorizeClient } from '../../src/vectorize.js';
 import { PushClient } from '../../src/push.js';
 import { AdminAuthClient } from '../../src/admin-auth.js';
@@ -257,24 +237,6 @@ describe('KvClient — method signatures', () => {
     const admin = createAdminClient(DUMMY_URL, { serviceKey: DUMMY_SK });
     const kv = admin.kv('test');
     expect(typeof kv.list).toBe('function');
-    admin.destroy();
-  });
-});
-
-// ─── I. D1Client — method signatures ────────────────────────────────────────
-
-describe('D1Client — method signatures', () => {
-  it('exec is a function', () => {
-    const admin = createAdminClient(DUMMY_URL, { serviceKey: DUMMY_SK });
-    const d1 = admin.d1('analytics');
-    expect(typeof d1.exec).toBe('function');
-    admin.destroy();
-  });
-
-  it('query is a function (alias of exec)', () => {
-    const admin = createAdminClient(DUMMY_URL, { serviceKey: DUMMY_SK });
-    const d1 = admin.d1('analytics');
-    expect(typeof d1.query).toBe('function');
     admin.destroy();
   });
 });
@@ -470,12 +432,12 @@ describe('AnalyticsClient — method signatures', () => {
   });
 });
 
-// ─── M. AdminFlareBase — sql/broadcast signatures ────────────────────────────
+// ─── M. AdminFlareBase — additional methods ────────────────────────────
 
 describe('AdminFlareBase — additional methods', () => {
-  it('sql is a function', () => {
+  it('does not expose application SQL', () => {
     const admin = createAdminClient(DUMMY_URL, { serviceKey: DUMMY_SK });
-    expect(typeof admin.sql).toBe('function');
+    expect(admin).not.toHaveProperty('sql');
     admin.destroy();
   });
 

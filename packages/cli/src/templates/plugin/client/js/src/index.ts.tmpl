@@ -22,8 +22,6 @@
  */
 import type { PluginClientFactory, PluginClientHost } from 'flarebase/plugin';
 
-const NS = '{{PLUGIN_NAME}}';
-
 // ─── Types ───
 
 export interface Item {
@@ -37,13 +35,13 @@ export interface Item {
 export interface PluginClient {
   /**
    * Example function — replace with your own.
-   * Calls server function: {{PLUGIN_NAME}}/do-something
+   * Calls server function: do-something
    */
   doSomething(data: { input: string }): Promise<{ result: string }>;
 
   /**
    * List items from the plugin's table.
-   * Reads from: {{PLUGIN_NAME}}/items
+   * Reads from: items
    */
   getItems(): Promise<Item[]>;
 }
@@ -55,13 +53,13 @@ export const createPlugin: PluginClientFactory<PluginClient> = (
 ): PluginClient => ({
 
   async doSomething(data) {
-    return (await jb.functions.call(`${NS}/do-something`, data)) as { result: string };
+    return (await jb.functions.call('do-something', data)) as { result: string };
   },
 
   async getItems() {
-    const result = await (jb.table(`${NS}/items`) as {
-      list(opts?: Record<string, unknown>): Promise<{ items: Item[] }>;
-    }).list();
+    const result = await (jb.table('items') as {
+      getList(): Promise<{ items: Item[] }>;
+    }).getList();
     return result.items;
   },
 

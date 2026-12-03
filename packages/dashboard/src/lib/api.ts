@@ -129,7 +129,7 @@ async function schemaMutation<T = unknown>(path: string, opts: RequestOpts = {})
 		throw new ApiError(0, 'NOT_DEV_MODE', 'Schema mutations require dev mode with sidecar');
 	}
 
-	const url = `http://localhost:${info.sidecarPort}/${path}`;
+	const url = `http://127.0.0.1:${info.sidecarPort}/${path}`;
 	try {
 		return await rawFetch<T>(url, opts);
 	} catch (err) {

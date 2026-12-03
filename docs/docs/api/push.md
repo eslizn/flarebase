@@ -18,7 +18,7 @@ FlareBase provides a unified push notification system built on Firebase Cloud Me
 
 `POST /api/push/register`
 
-Register a device's push notification token with FlareBase. The token is associated with the authenticated user and stored in KV for fast edge-cached lookups.
+Register a device's push notification token with FlareBase. The token is associated with the authenticated user and stored in the deployment’s primary D1 database.
 
 | Request Body | Type | Required | Description |
 |---|---|---|---|

@@ -153,13 +153,17 @@ describe('self-host authenticated control plane', () => {
   it('executes exact target ids and modes, and returns one-to-one outcomes in request order', async () => {
     const first = envelope([target('one'), target('two', 'reconcile')]);
     const second = envelope([target('three')], first.scheduledTime + 60_000);
-    executeManagedScheduledEnvelopesMock.mockResolvedValue({
-      complete: false,
-      outcomes: [
-        outcome(second, target('three').id, 'succeeded'),
-        outcome(first, target('two').id, 'timed_out'),
-        outcome(first, target('one').id, 'duplicate'),
-      ],
+    const backgroundTask = Promise.resolve();
+    executeManagedScheduledEnvelopesMock.mockImplementation(async (_envelopes, _env, background) => {
+      background.waitUntil(backgroundTask);
+      return {
+        complete: false,
+        outcomes: [
+          outcome(second, target('three').id, 'succeeded'),
+          outcome(first, target('two').id, 'timed_out'),
+          outcome(first, target('one').id, 'duplicate'),
+        ],
+      };
     });
 
     const response = await postSchedules(requestBody([first, second]));
@@ -167,8 +171,9 @@ describe('self-host authenticated control plane', () => {
     expect(executeManagedScheduledEnvelopesMock).toHaveBeenCalledWith(
       [first, second],
       ENV,
-      EXECUTION_CONTEXT,
+      { waitUntil: expect.any(Function) },
     );
+    expect(EXECUTION_CONTEXT.waitUntil).toHaveBeenCalledExactlyOnceWith(backgroundTask);
     expect(response.status).toBe(409);
     await expect(response.json()).resolves.toEqual({
       schemaVersion: 2,

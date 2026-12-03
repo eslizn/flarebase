@@ -10,6 +10,7 @@
  * in query-engine.ts. The 3-way sync test in query.test.ts enforces this.
  */
 import { z } from '@hono/zod-openapi';
+import { SERVER_VERSION } from './version.js';
 
 // ─── Query Parameters ───────────────────────────────────────────────────────
 
@@ -83,7 +84,7 @@ export const successResponseSchema = z.object({
 export const healthResponseSchema = z.object({
   status: z.string().openapi({ example: 'ok' }),
   timestamp: z.string().openapi({ example: '2026-01-01T00:00:00.000Z' }),
-  version: z.string().optional().openapi({ example: '0.5.0' }),
+  version: z.string().optional().openapi({ example: SERVER_VERSION }),
 });
 
 // ─── Shared Parameter Schemas ─────────────────────────────────────────────
@@ -104,18 +105,6 @@ export const okResponseSchema = z.object({
 }).openapi({ description: 'Operation succeeded' });
 
 // ─── Shared Body Schemas ──────────────────────────────────────────────────
-
-export const d1BodySchema = z.object({
-  query: z.string().openapi({ description: 'SQL query string' }),
-  params: z.array(z.unknown()).optional().openapi({ description: 'Bind parameters' }),
-});
-
-export const sqlBodySchema = z.object({
-  namespace: z.string().openapi({ description: 'Database namespace' }),
-  id: z.string().optional().openapi({ description: 'Instance ID (for dynamic DBs)' }),
-  sql: z.string().openapi({ description: 'SQL query' }),
-  params: z.array(z.unknown()).optional().openapi({ description: 'Bind parameters' }),
-});
 
 export const kvBodySchema = z.object({
   action: z.enum(['get', 'set', 'delete', 'list']).openapi({ description: 'KV operation' }),

@@ -29,14 +29,12 @@ RUN { \
     echo '#!/bin/sh'; \
     echo 'set -eu'; \
     echo ''; \
-    echo 'PERSIST_DIR="${PERSIST_DIR:-/data}"'; \
-    echo 'HOST="${HOST:-0.0.0.0}"'; \
-    echo 'PORT="${PORT:-8787}"'; \
-    echo 'WRANGLER_CONFIG="${WRANGLER_CONFIG:-wrangler.toml}"'; \
+    echo 'RUNTIME=/app/.flarebase/self-host/self-host-docker-entrypoint.mjs'; \
+    echo 'if [ "${1:-}" = "--verify-persistence" ]; then'; \
+    echo '  exec node "$RUNTIME" --verify-persistence'; \
+    echo 'fi'; \
+    echo 'node "$RUNTIME" --prepare-persistence "$(id -u flarebase)" "$(id -g flarebase)"'; \
     echo 'GENERATED_CONFIG_PATH="/app/.flarebase/runtime/server/src/generated-config.ts"'; \
-    echo ''; \
-    echo 'mkdir -p "${PERSIST_DIR}" /home/flarebase/.config'; \
-    echo 'chown -R flarebase:flarebase "${PERSIST_DIR}" /home/flarebase/.config'; \
     echo ''; \
     echo 'if [ -n "${FLAREBASE_CONFIG:-}" ]; then'; \
     echo '  printf "%s\n\n%s\n" "const config = ${FLAREBASE_CONFIG};" "export default config;" > "${GENERATED_CONFIG_PATH}"'; \

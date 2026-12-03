@@ -467,11 +467,7 @@ describe('pack distribution formats', () => {
       `import { defineConfig } from '@flarebase/shared';
 
 export default defineConfig({
-  databases: {
-    shared: {
-      tables: {},
-    },
-  },
+  database: { tables: {} },
 });
 `,
     );
@@ -684,11 +680,7 @@ export default defineConfig({
         `import { defineConfig } from '@flarebase/shared';
 
 export default defineConfig({
-  databases: {
-    shared: {
-      tables: {},
-    },
-  },
+  database: { tables: {} },
 });
 `,
       );
@@ -741,11 +733,7 @@ export default defineConfig({
         `import { defineConfig } from '@flarebase/shared';
 
 export default defineConfig({
-  databases: {
-    shared: {
-      tables: {},
-    },
-  },
+  database: { tables: {} },
   frontend: {
     directory: './web/dist',
     mountPath: '/app',
@@ -843,11 +831,7 @@ export default defineConfig({
       `import { defineConfig } from '@flarebase/shared';
 
 export default defineConfig({
-  databases: {
-    shared: {
-      tables: {},
-    },
-  },
+  database: { tables: {} },
   frontend: {
     directory: './web/dist',
     mountPath: '/app',

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildSearchQuery,
   buildSubstringSearchQuery,
-} from '../lib/query-engine.js';
+} from '@flarebase/adapter-sql/query-engine';
 import type {
   SearchRelatedAncestry,
   SearchRelatedGrantSource,
@@ -191,7 +191,7 @@ describe('related search query compilation', () => {
     db.close();
   });
 
-  it('uses bounded required ancestor ids as the only ancestry authority on both providers', () => {
+  it('uses bounded required ancestor ids as the only ancestry authority on SQLite', () => {
     const relation = directRelation();
     const ancestry = relation.ancestry as SearchRelatedAncestry & {
       requiredAncestorIds: string[];
@@ -212,15 +212,6 @@ describe('related search query compilation', () => {
     ) as Array<{ id: string }>;
     expect(rows.map(({ id }) => id)).toEqual(['allowed-group', 'allowed-user']);
 
-    const postgres = buildSubstringSearchQuery('blocks', 'needle', {
-      fields: ['plainText'],
-      pagination: { limit: 100 },
-      sort: [{ field: 'id', direction: 'asc' }],
-      relatedSearch: relation,
-    }, 'postgres');
-    expect(postgres.sql).toContain('= ANY(');
-    expect(postgres.sql).not.toContain('"page_permissions"');
-    expect(postgres.sql).not.toContain('shared-root');
     db.close();
   });
 
@@ -292,7 +283,7 @@ describe('related search query compilation', () => {
       },
     };
 
-    const sqlite = buildSearchQuery('blocks', 'needle', options, 'sqlite');
+    const sqlite = buildSearchQuery('blocks', 'needle', options);
     expect(sqlite.sql.match(/"blocks_fts" MATCH \?/g)).toHaveLength(1);
     expect(sqlite.sql).toContain(
       '("blocks"."pageId" > ? OR ("blocks"."pageId" = ? AND "blocks"."id" > ?))',
@@ -329,36 +320,22 @@ describe('related search query compilation', () => {
     ]);
     db.close();
 
-    const postgres = buildSearchQuery('blocks', 'needle', options, 'postgres');
-    expect(postgres.sql).toContain('"_fts_text" ILIKE');
-    expect(postgres.sql).toContain(
-      '("blocks"."pageId" > $3 OR ("blocks"."pageId" = $4 AND "blocks"."id" > $5))',
-    );
-    expect(postgres.params).toEqual([
-      'needle',
-      'alternate',
-      'page-1',
-      'page-1',
-      'block-1',
-      3,
-    ]);
-    expect(postgres.countParams).toEqual(['needle', 'alternate']);
   });
 
-  it('emits bound PostgreSQL recursion/path checks for SELECT and COUNT', () => {
+  it('emits bound SQLite recursion/path checks for SELECT and COUNT', () => {
     const relation = directRelation();
     const query = buildSubstringSearchQuery('blocks', 'needle', {
       fields: ['plainText'],
       pagination: { after: 'block-010', limit: 25 },
       sort: [{ field: 'id', direction: 'asc' }],
       relatedSearch: relation,
-    }, 'postgres');
+    });
 
     expect(query.sql).toContain('WITH RECURSIVE');
-    expect(query.sql).toContain(' = ANY(');
-    expect(query.sql).toContain('IS NOT TRUE');
+    expect(query.sql).toContain('FROM json_each(');
+    expect(query.sql).toContain('IS NOT 1');
     expect(query.sql).toContain('"organization_group_members"');
-    expect(query.sql).toMatch(/ORDER BY "id" ASC LIMIT \$\d+$/);
+    expect(query.sql).toMatch(/ORDER BY "id" ASC LIMIT \?$/);
     expect(query.countSql).toContain('WITH RECURSIVE');
     expect(query.params).toEqual(expect.arrayContaining([
       'needle',

@@ -24,7 +24,7 @@ import { defineFunction } from 'flarebase';
 export default defineFunction({
   trigger: { type: 'auth', event: 'afterSignUp' },
   handler: async (ctx) => {
-    await ctx.admin.db('app').table('profiles').insert({
+    await ctx.admin.table('profiles').insert({
       userId: String(ctx.data?.after?.id),
       displayName: String(ctx.data?.after?.displayName ?? 'New User'),
     });
@@ -41,7 +41,6 @@ interface AuthHookContext {
   request: Request;
   auth: null;
   admin: {
-    db(namespace: string, id?: string): { table(name: string): TableProxy };
     table(name: string): TableProxy;
     auth: {
       getUser(userId: string): Promise<Record<string, unknown>>;
@@ -50,11 +49,9 @@ interface AuthHookContext {
       setCustomClaims(userId: string, claims: Record<string, unknown>): Promise<void>;
       revokeAllSessions(userId: string): Promise<void>;
     };
-    sql(namespace: string, id: string | undefined, query: string, params?: unknown[]): Promise<unknown[]>;
     broadcast(channel: string, event: string, payload?: Record<string, unknown>): Promise<void>;
     functions: { call(name: string, data?: unknown): Promise<unknown> };
     kv(namespace: string): unknown;
-    d1(database: string): unknown;
     vector(index: string): unknown;
     push: unknown;
   };
@@ -120,7 +117,7 @@ export default defineFunction({
     const user = ctx.data?.after;
     if (!user?.id) return;
 
-    await ctx.admin.db('app').table('profiles').insert({
+    await ctx.admin.table('profiles').insert({
       userId: String(user.id),
       displayName: String(user.displayName ?? 'New User'),
     });
@@ -141,10 +138,8 @@ export default defineFunction({
     const userId = String(ctx.data?.after?.id ?? '');
     if (!userId) return;
 
-    const { items } = await ctx.admin.db('app').table('subscriptions').list({
-      limit: 1,
-      filter: [['userId', '==', userId]],
-    });
+    const { items } = await ctx.admin.table('subscriptions')
+      .where('userId', '==', userId).limit(1).getList();
 
     const active = items[0];
     return {
@@ -169,7 +164,7 @@ export default defineFunction({
     if (!userId) return;
 
     await ctx.admin.auth.revokeAllSessions(userId);
-    await ctx.admin.db('app').table('activity_log').insert({
+    await ctx.admin.table('activity_log').insert({
       type: 'password_reset',
       userId,
       timestamp: new Date().toISOString(),
@@ -189,7 +184,7 @@ export default defineFunction({
     const userId = String(ctx.data?.after?.userId ?? '');
     if (!userId) return;
 
-    await ctx.admin.db('app').table('activity_log').insert({
+    await ctx.admin.table('activity_log').insert({
       type: 'sign_out',
       userId,
       timestamp: new Date().toISOString(),
@@ -220,7 +215,6 @@ export default defineFunction({
 
 ## Notes
 
-- Use `ctx.admin.db(...).table(...).list({ filter, limit })` for table lookups inside authentication triggers. The auth-trigger admin proxy exposes `get`, `list`, `insert`, `update`, and `delete`.
-- Use `ctx.admin.sql(...)` when you need joins, aggregation, or bulk cleanup.
+- Use `ctx.admin.table(name)` for configured business tables inside authentication triggers. It supports `.getOne(id)`, `.getList()`, `.insert(data)`, `.update(id, data)`, and `.delete(id)`.
 - Throwing from a blocking trigger returns a rejection to the caller. Non-blocking triggers only log failures.
 - The authentication trigger pipeline always passes data through `ctx.data?.after`; there is no legacy multi-argument handler signature in the current runtime.

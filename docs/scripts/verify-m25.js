@@ -61,27 +61,22 @@ function verifySdkTabs() {
   assert(tabBlockCount > 0, 'No SDK tab blocks found');
 }
 
-function verifyApiReference(filePath) {
-  const content = read(filePath);
-  const rel = path.relative(workspaceRoot, filePath);
-
-  assert(content.includes('/api/db'), `${rel} must reference /api/db`);
-  assert(!content.includes('/ws'), `${rel} must not reference /ws`);
-
-  assert(content.includes('/api/collections/:name?upsert=true'), `${rel} must include upsert query-mode endpoint`);
-  assert(content.includes('/api/collections/:name/batch-by-filter'), `${rel} must include batch-by-filter endpoint`);
-  assert(content.includes('?filter=[["status","==","published"]]'), `${rel} must document tuple filter format`);
-  assert(content.includes('?sort=createdAt:desc'), `${rel} must document sort query parameter`);
-
-  assert(content.includes('/api/storage/:bucket/upload'), `${rel} must include storage upload endpoint`);
-  assert(content.includes('/api/storage/:bucket/signed-url'), `${rel} must include signed-url endpoint`);
-  assert(content.includes('/api/storage/:bucket/signed-upload-url'), `${rel} must include signed-upload-url endpoint`);
-
-  assert(content.includes('"code": 400'), `${rel} must use numeric error code example`);
-  assert(!content.includes('"error": {'), `${rel} must not use nested error wrapper format`);
-  assert(!content.includes('VALIDATION_ERROR'), `${rel} must not use string error code enums`);
-  assert(content.includes('"type": "batch_changes", "channel": "realtime:shared:posts"'), `${rel} must use canonical channel field in batch_changes example`);
-  assert(!content.includes('"type": "batch_changes", "collection": "posts"'), `${rel} must not use collection field in batch_changes example`);
+function verifyPrimaryDatabaseDocs(baseDir) {
+  const database = read(path.join(baseDir, 'api', 'database.md'));
+  const live = read(path.join(baseDir, 'api', 'database-subscriptions.md'));
+  for (const path of ['/api/db/tables/:name', '/api/db/tables/:name?upsert=true',
+    '/api/db/tables/:name/batch-by-filter', '/api/db/tables/:name/count',
+    '/api/db/tables/:name/search']) {
+    assert(database.includes(path), `database API docs must include ${path}`);
+  }
+  assert(live.includes('dblive:posts') && live.includes('dblive:$broadcast:news'),
+    'Live API docs must distinguish flat table and custom channels');
+  for (const filePath of walkMarkdownFiles(baseDir)) {
+    const content = read(filePath);
+    const rel = path.relative(baseDir, filePath);
+    assert(!/\b(?:client|admin)\.db\(/.test(content), `${rel} must use flat table SDK references`);
+    assert(!/^\s*databases\s*:/m.test(content), `${rel} must configure database.tables`);
+  }
 }
 
 function verifyStorageDocs(baseDir) {
@@ -111,7 +106,8 @@ function verifyCliReference(filePath) {
 
   assert(content.includes('npm run flarebase -- typegen'), `${rel} must include typegen command`);
   assert(content.includes('npm run flarebase -- logs'), `${rel} must include logs command`);
-  assert(content.includes('npm run flarebase -- backup create'), `${rel} must include backup command`);
+  assert(content.includes('Deployment data recovery'), `${rel} must document operator-managed recovery`);
+  assert(!/flarebase -- (?:backup|export|migrate)\b/.test(content), `${rel} must not advertise removed data commands`);
   assert(!content.includes('npm run flarebase -- generate'), `${rel} must not reference deprecated generate command`);
 }
 
@@ -207,12 +203,9 @@ function verifyReadmeDocsLink() {
 }
 
 function verifyContractSync() {
-  const currentApi = path.join(docsDir, 'api-reference.md');
   const currentCli = path.join(docsDir, 'cli', 'reference.md');
 
-  if (fs.existsSync(currentApi)) {
-    verifyApiReference(currentApi);
-  }
+  verifyPrimaryDatabaseDocs(docsDir);
   if (fs.existsSync(currentCli)) {
     verifyCliReference(currentCli);
   }

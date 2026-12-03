@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ContextManager } from '../../src/context.js';
 import { HttpClient } from '../../src/http.js';
 import type { ITokenManager, ITokenPair } from '../../src/types.js';
 
@@ -19,7 +18,6 @@ describe('HttpClient HttpOnly-cookie auth transport', () => {
 
     const client = new HttpClient({
       baseUrl: 'https://api.example.com',
-      contextManager: new ContextManager(),
       refreshTokenTransport: 'httpOnlyCookie',
     });
 
@@ -27,7 +25,7 @@ describe('HttpClient HttpOnly-cookie auth transport', () => {
     await client.get('/api/auth/sessions');
     await client.patch('/api/auth/profile', { displayName: 'Updated' });
     await client.delete('/api/auth/sessions/session-2');
-    await client.get('/api/db/shared/tables/posts');
+    await client.get('/api/db/tables/posts');
 
     const authInit = fetchMock.mock.calls[0]?.[1] as RequestInit;
     expect(authInit.credentials).toBe('include');
@@ -87,11 +85,10 @@ describe('HttpClient HttpOnly-cookie auth transport', () => {
 
     const client = new HttpClient({
       baseUrl: 'https://api.example.com',
-      contextManager: new ContextManager(),
       tokenManager,
       refreshTokenTransport: 'httpOnlyCookie',
     });
-    await client.get('/api/db/shared/tables/posts');
+    await client.get('/api/db/tables/posts');
 
     const refreshInit = fetchMock.mock.calls[0]?.[1] as RequestInit;
     expect(refreshInit.credentials).toBe('include');
@@ -110,7 +107,6 @@ describe('HttpClient HttpOnly-cookie auth transport', () => {
     vi.stubGlobal('fetch', fetchMock);
     const client = new HttpClient({
       baseUrl: 'https://api.example.com',
-      contextManager: new ContextManager(),
     });
 
     await client.postPublic('/api/auth/signin', {});
@@ -136,12 +132,11 @@ describe('HttpClient HttpOnly-cookie auth transport', () => {
     }));
     const client = new HttpClient({
       baseUrl: 'https://api.example.com',
-      contextManager: new ContextManager(),
       tokenManager,
       refreshTokenTransport: 'httpOnlyCookie',
     });
 
-    await expect(client.get('/api/db/shared/tables/posts')).rejects.toMatchObject({
+    await expect(client.get('/api/db/tables/posts')).rejects.toMatchObject({
       code: 0,
       slug: 'network-error',
     });
@@ -156,7 +151,6 @@ describe('HttpClient HttpOnly-cookie auth transport', () => {
     })));
     const client = new HttpClient({
       baseUrl: 'https://api.example.com',
-      contextManager: new ContextManager(),
       refreshTokenTransport: 'httpOnlyCookie',
     });
 

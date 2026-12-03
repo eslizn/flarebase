@@ -76,3 +76,86 @@ export function writeLocalSecrets(projectDir: string, values: Record<string, str
 
   writeSecretsJson(projectDir, { ...readSecretsJson(projectDir), ...values });
 }
+
+export function upsertEnvValue(
+  filePath: string,
+  key: string,
+  value: string,
+  headerComment: string,
+): void {
+  if (!existsSync(filePath)) {
+    const freshContent = [headerComment, '', `${key}=${value}`, ''].join('\n');
+    writeFileSync(filePath, freshContent, 'utf-8');
+    chmodSync(filePath, 0o600);
+    return;
+  }
+
+  const lines = readFileSync(filePath, 'utf-8').split(/\r?\n/);
+  const updatedLines: string[] = [];
+  let replaced = false;
+
+  for (const line of lines) {
+    if (line.trimStart().startsWith(`${key}=`)) {
+      if (!replaced) {
+        updatedLines.push(`${key}=${value}`);
+        replaced = true;
+      }
+      continue;
+    }
+    updatedLines.push(line);
+  }
+
+  if (!replaced) {
+    while (updatedLines.length > 0 && updatedLines[updatedLines.length - 1] === '') {
+      updatedLines.pop();
+    }
+    if (updatedLines.length > 0) updatedLines.push('');
+    updatedLines.push(`${key}=${value}`);
+  }
+
+  updatedLines.push('');
+  writeFileSync(filePath, updatedLines.join('\n'), 'utf-8');
+  chmodSync(filePath, 0o600);
+}
+
+export function removeEnvValue(filePath: string, key: string): void {
+  if (!existsSync(filePath)) return;
+
+  const lines = readFileSync(filePath, 'utf-8').split(/\r?\n/);
+  const updatedLines: string[] = [];
+  let removed = false;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) {
+      updatedLines.push(line);
+      continue;
+    }
+
+    const eqIdx = line.indexOf('=');
+    if (eqIdx === -1) {
+      updatedLines.push(line);
+      continue;
+    }
+
+    const existingKey = line.slice(0, eqIdx).trim();
+    if (existingKey === key) {
+      removed = true;
+      continue;
+    }
+
+    updatedLines.push(line);
+  }
+
+  if (!removed) return;
+
+  while (updatedLines.length > 1 && updatedLines[updatedLines.length - 1] === '' && updatedLines[updatedLines.length - 2] === '') {
+    updatedLines.pop();
+  }
+  if (updatedLines.length === 0 || updatedLines[updatedLines.length - 1] !== '') {
+    updatedLines.push('');
+  }
+
+  writeFileSync(filePath, updatedLines.join('\n'), 'utf-8');
+  chmodSync(filePath, 0o600);
+}

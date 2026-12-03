@@ -90,19 +90,17 @@ Client B ◀── shared_delta ──────────│  (auto-broadca
 import { defineConfig } from 'flarebase';
 
 export default defineConfig({
-  rooms: {
-    'counter': {
-      handlers: {
-        lifecycle: {
-          onCreate(room) {
-            room.setSharedState(() => ({ count: 0 }));
-          },
+  room: {
+    handlers: {
+      lifecycle: {
+        onCreate(room) {
+          room.setSharedState(() => ({ count: 0 }));
         },
-        actions: {
-          INCREMENT: (_payload, room) => {
-            room.setSharedState(s => ({ ...s, count: (s.count as number) + 1 }));
-            return { newCount: room.getSharedState().count };
-          },
+      },
+      actions: {
+        INCREMENT: (_payload, room) => {
+          room.setSharedState(s => ({ ...s, count: (s.count as number) + 1 }));
+          return { newCount: room.getSharedState().count };
         },
       },
     },
@@ -115,7 +113,7 @@ export default defineConfig({
 Assume `client` is already initialized with your platform SDK.
 
 ```typescript
-const room = client.room('counter', 'room-1');
+const room = client.room('room-1');
 await room.join();
 
 room.state.onSharedChange((state) => {
@@ -164,7 +162,7 @@ Legacy flat methods such as `room.send(...)`, `room.getSharedState()`, and `room
 | `handlers.lifecycle.onJoin(sender, room, ctx)` | Each player joins | Initialize player state. Throw to reject. |
 | `handlers.actions[type](payload, room, sender, ctx)` | Client calls `send()` | Process action, mutate state, return result |
 | `handlers.lifecycle.onLeave(sender, room, ctx, reason)` | Player leaves | `reason`: `'leave'` \| `'disconnect'` \| `'kicked'` |
-| `handlers.lifecycle.onDestroy(room, ctx)` | Last player leaves | Persist final results via `ctx.admin.db()` |
+| `handlers.lifecycle.onDestroy(room, ctx)` | Last player leaves | Persist final results via `ctx.admin.table()` |
 
 ---
 
@@ -177,7 +175,7 @@ Room is not a feature you'll find in Firebase, Supabase, Appwrite, or any other 
 | **What it is** | Standalone game server framework | Collaboration SDK | Built-in BaaS feature |
 | **Requires separate infra?** | Yes — dedicated Node.js servers | Yes — separate deployment | No — runs inside your FlareBase project |
 | **Auth integration** | Build your own | Build your own | Uses FlareBase Auth (JWT, access rules) |
-| **Database access** | Separate DB needed | Separate DB needed | Direct `ctx.admin.db()` in handlers |
+| **Database access** | Separate DB needed | Separate DB needed | Direct `ctx.admin.table()` in handlers |
 | **Delta sync** | Manual or schema-based | CRDT-based | Automatic diff-based deltas |
 | **3-tier state** | No (single state) | No | Yes — shared / player / server |
 | **Cost** | Server hosting 24/7 | Per-connection pricing | DO duration only — idle = $0 |

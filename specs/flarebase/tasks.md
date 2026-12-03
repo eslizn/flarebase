@@ -1,5 +1,7 @@
 # FlareBase 首版实施清单
 
+> 历史归档：适用于 FlareBase 0.5，不作为 1.0 的实施或验收依据。现行标准见 [Lean Core 计划](lean-core-plan.md)。
+
 任务中的编号对应[首版需求](./requirements.md)。技术边界和业务项目入口见[技术设计](./design.md)。
 
 功能验收、测试结果和覆盖缺口见[验收记录](./acceptance.md)。

@@ -2,6 +2,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { setContext } from '../src/lib/cli-context.js';
 
 const ensureCloudflareAuth = vi.fn();
 const ensureWranglerToml = vi.fn();
@@ -25,11 +26,9 @@ const createAppBundle = vi.fn((projectDir: string, _options?: Record<string, unk
 }));
 const loadConfigSafe = vi.fn(() => ({
   release: true,
-  databases: {
-    shared: {
-      tables: {
-        posts: { schema: { title: { type: 'string' } } },
-      },
+  database: {
+    tables: {
+      posts: { schema: { title: { type: 'string' } } },
     },
   },
 }));
@@ -89,6 +88,7 @@ describe('deploy command dry-run', () => {
   });
 
   afterEach(() => {
+    setContext({ json: false });
     process.chdir(originalCwd);
     for (const name of ambientNames) {
       const value = originalAmbient[name];
@@ -114,5 +114,18 @@ describe('deploy command dry-run', () => {
     expect(ensureWranglerToml).not.toHaveBeenCalled();
     expect(ensureRuntimeScaffold).not.toHaveBeenCalled();
     expect(saveSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('emits one JSON result while sending configuration warnings to stderr', async () => {
+    setContext({ json: true });
+    loadConfigSafe.mockReturnValueOnce({ release: false, database: { tables: {} } });
+    const { deployCommand } = await import('../src/commands/deploy.js');
+    await deployCommand.parseAsync(['--dry-run'], { from: 'user' });
+
+    expect(console.log).toHaveBeenCalledTimes(1);
+    const output = vi.mocked(console.log).mock.calls[0]![0];
+    expect(JSON.parse(output)).toMatchObject({ status: 'dry-run', warnings: 1, errors: 0 });
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('⚠'), expect.stringContaining('release is false'));
+    expect(ensureCloudflareAuth).not.toHaveBeenCalled();
   });
 });

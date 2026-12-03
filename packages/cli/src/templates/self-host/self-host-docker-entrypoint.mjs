@@ -1,8 +1,11 @@
-/* global AbortController, AbortSignal, clearTimeout, console, fetch, process, setTimeout */
+/* global AbortController, AbortSignal, Buffer, clearTimeout, console, fetch, process, setTimeout */
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import {
+  closeSync, constants, fchmodSync, fchownSync, fstatSync, fsyncSync, lstatSync,
+  mkdtempSync, openSync, opendirSync, readFileSync, readdirSync, readSync, rmSync, writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -17,6 +20,91 @@ const RUNTIME_PREBUILD_GROUP_SHUTDOWN_TIMEOUT_MS = 2_000;
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 const GATEWAY_DRAIN_TIMEOUT_MS = 5_000;
 const SHA256_PATTERN = /^sha256:[a-f0-9]{64}$/;
+const DEPLOYMENT_ID_PATTERN = /^[a-f0-9]{32}$/;
+const VOLUME_MARKER = '.flarebase-docker-volume.json';
+const VOLUME_FORMAT = 'lean-core-single-d1';
+const VOLUME_MARKER_MAX_BYTES = 4_096;
+
+function readVolumeMarker(path) {
+  const entry = lstatSync(path, { throwIfNoEntry: false });
+  if (!entry) return null;
+  if (!entry.isFile() || entry.nlink !== 1 || entry.size < 1 || entry.size > VOLUME_MARKER_MAX_BYTES) {
+    throw new Error('Invalid FlareBase Docker volume marker file.');
+  }
+  let fd;
+  try {
+    // No symlink traversal or blocking on a FIFO from an unverified volume.
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    throw new Error('Unable to open the FlareBase Docker volume marker safely.', { cause: error });
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.dev !== entry.dev || stat.ino !== entry.ino || stat.size !== entry.size) {
+      throw new Error('Invalid FlareBase Docker volume marker file.');
+    }
+    const bytes = Buffer.alloc(stat.size + 1);
+    const length = readSync(fd, bytes, 0, bytes.length, 0);
+    let marker;
+    try {
+      if (length !== stat.size) throw new Error('Marker changed during read.');
+      marker = JSON.parse(bytes.toString('utf8', 0, length));
+    } catch (error) {
+      throw new Error('Invalid FlareBase Docker volume marker contents.', { cause: error });
+    }
+    if (!marker || marker.version !== 1 || marker.format !== VOLUME_FORMAT
+      || typeof marker.deploymentId !== 'string' || !DEPLOYMENT_ID_PATTERN.test(marker.deploymentId)) {
+      throw new Error('Unsupported FlareBase Docker volume format or invalid ownership marker.');
+    }
+    return marker;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function checkDockerVolume(persistDir, deploymentId, { initialize = false, owner } = {}) {
+  if (typeof deploymentId !== 'string' || !DEPLOYMENT_ID_PATTERN.test(deploymentId)) {
+    throw new Error('FLAREBASE_DOCKER_DEPLOYMENT_ID must be 32 lowercase hexadecimal digits.');
+  }
+  const directoryFd = openSync(persistDir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    const markerPath = join(persistDir, VOLUME_MARKER);
+    const marker = readVolumeMarker(markerPath);
+    if (marker) {
+      if (marker.deploymentId !== deploymentId) {
+        throw new Error('FlareBase Docker volume belongs to a different deployment.');
+      }
+    } else {
+      const directory = opendirSync(persistDir);
+      try {
+        if (directory.readSync() !== null) {
+          throw new Error('FlareBase Docker volume contains data but has no ownership marker. Use a new volume; legacy data is not adopted.');
+        }
+      } finally {
+        directory.closeSync();
+      }
+      if (!initialize) return 'empty';
+      const fd = openSync(markerPath, 'wx', 0o444);
+      try {
+        fchmodSync(fd, 0o444);
+        writeFileSync(fd, `${JSON.stringify({ version: 1, format: VOLUME_FORMAT, deploymentId })}\n`);
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+      fsyncSync(directoryFd);
+    }
+    if (owner) {
+      // Only the supported runtime account gets the verified directory itself;
+      // never traverse files or change their owners.
+      const { uid, gid } = fstatSync(directoryFd);
+      if (uid !== owner.uid || gid !== owner.gid) fchownSync(directoryFd, owner.uid, owner.gid);
+    }
+    return 'owned';
+  } finally {
+    closeSync(directoryFd);
+  }
+}
 
 function positivePort(value, name) {
   const port = Number(value);
@@ -278,6 +366,31 @@ function prebuildSelfHostRuntime({
 }
 
 const { manifest, assets } = verifySelfHostAssets();
+const persistDir = '/data';
+if (process.env.PERSIST_DIR !== undefined && process.env.PERSIST_DIR !== persistDir) {
+  throw new Error('Docker persistence must be mounted at /data.');
+}
+const mounts = readFileSync('/proc/self/mountinfo', 'utf8').split('\n');
+const dataMount = mounts.find((line) => line.split(' ', 6)[4] === persistDir);
+if (!dataMount || dataMount.split(' - ', 2)[1]?.startsWith('tmpfs ')) {
+  throw new Error('Mount a persistent Docker volume at /data before starting FlareBase.');
+}
+const deploymentId = process.env.FLAREBASE_DOCKER_DEPLOYMENT_ID;
+if (process.argv[2] === '--verify-persistence') {
+  const state = checkDockerVolume(persistDir, deploymentId);
+  console.log(`flarebase-docker-volume-v1:${state}`);
+  process.exit(0);
+}
+if (process.argv[2] === '--prepare-persistence') {
+  const [uid, gid] = process.argv.slice(3, 5).map(Number);
+  if (process.getuid() !== 0 || !Number.isSafeInteger(uid) || !Number.isSafeInteger(gid) || uid < 1 || gid < 1) {
+    throw new Error('Invalid FlareBase Docker volume preparation user.');
+  }
+  checkDockerVolume(persistDir, deploymentId, { initialize: true, owner: { uid, gid } });
+  process.exit(0);
+}
+checkDockerVolume(persistDir, deploymentId, { initialize: true });
+delete process.env.FLAREBASE_DOCKER_DEPLOYMENT_ID;
 const gatewayModule = await import(pathToFileURL(join(APP_ROOT, assets.gateway.path)).href);
 const supervisorModule = await import(
   pathToFileURL(join(APP_ROOT, assets.scheduleSupervisor.path)).href
@@ -296,7 +409,6 @@ const externalHost = process.env.HOST || '0.0.0.0';
 const externalPort = positivePort(process.env.PORT || '8787', 'PORT');
 const internalPort = positivePort(process.env.FLAREBASE_INTERNAL_PORT || '8788', 'FLAREBASE_INTERNAL_PORT');
 if (externalPort === internalPort) throw new Error('PORT and FLAREBASE_INTERNAL_PORT must differ.');
-const persistDir = process.env.PERSIST_DIR || '/data';
 const filesystemAdmissionController = gatewayModule.createFilesystemCapacityAdmissionController({
   path: persistDir,
   minimumFreeBytes: process.env.FLAREBASE_GATEWAY_MIN_FREE_BYTES,

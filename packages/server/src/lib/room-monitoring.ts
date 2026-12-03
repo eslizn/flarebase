@@ -1,5 +1,8 @@
+import type { KvPort } from '@flarebase/ports';
+import { isRoomId, roomActorName } from './room-runtime.js';
+
 export interface RoomMonitoringSnapshot {
-  room: string;
+  roomId: string;
   activeConnections: number;
   authenticatedConnections: number;
   updatedAt: string;
@@ -12,7 +15,7 @@ export interface RoomMonitoringStats {
   channelDetails: Array<{ channel: string; subscribers: number }>;
 }
 
-const ROOM_MONITORING_PREFIX = 'monitoring:room:';
+const ROOM_MONITORING_PREFIX = 'monitoring:room-id:';
 const ROOM_MONITORING_TTL_SECONDS = 600;
 
 function emptyRoomMonitoringStats(): RoomMonitoringStats {
@@ -24,39 +27,39 @@ function emptyRoomMonitoringStats(): RoomMonitoringStats {
   };
 }
 
-function buildRoomMonitoringKey(room: string): string {
-  return `${ROOM_MONITORING_PREFIX}${room}`;
+function buildRoomMonitoringKey(roomId: string): string {
+  return `${ROOM_MONITORING_PREFIX}${roomId}`;
 }
 
 function isRoomMonitoringSnapshot(value: unknown): value is RoomMonitoringSnapshot {
   if (!value || typeof value !== 'object') return false;
   const raw = value as Record<string, unknown>;
   return (
-    typeof raw.room === 'string'
+    isRoomId(raw.roomId)
     && typeof raw.activeConnections === 'number'
     && typeof raw.authenticatedConnections === 'number'
   );
 }
 
 export async function persistRoomMonitoringSnapshot(
-  kv: KVNamespace | undefined,
+  kv: KvPort | undefined,
   snapshot: RoomMonitoringSnapshot | null,
 ): Promise<void> {
-  if (!kv || !snapshot?.room) return;
+  if (!kv || !snapshot || !isRoomId(snapshot.roomId)) return;
 
-  const key = buildRoomMonitoringKey(snapshot.room);
+  const key = buildRoomMonitoringKey(snapshot.roomId);
   if (snapshot.activeConnections <= 0) {
     await kv.delete(key);
     return;
   }
 
   await kv.put(key, JSON.stringify(snapshot), {
-    expirationTtl: ROOM_MONITORING_TTL_SECONDS,
+    ttlSeconds: ROOM_MONITORING_TTL_SECONDS,
   });
 }
 
 export async function fetchRoomMonitoringStatsFromKv(
-  kv: KVNamespace | undefined,
+  kv: KvPort | undefined,
 ): Promise<RoomMonitoringStats> {
   if (!kv) return emptyRoomMonitoringStats();
 
@@ -66,7 +69,17 @@ export async function fetchRoomMonitoringStatsFromKv(
   do {
     const page = await kv.list({ prefix: ROOM_MONITORING_PREFIX, cursor });
     const pageSnapshots = await Promise.all(
-      page.keys.map(async ({ name }) => kv.get(name, 'json')),
+      page.keys.map(async key => {
+        const value = await kv.get(key);
+        if (value === null) return null;
+        try {
+          const parsed: unknown = JSON.parse(value);
+          return parsed;
+        } catch {
+          // Samples can disappear or contain invalid data; skip only that key.
+          return null;
+        }
+      }),
     );
 
     for (const entry of pageSnapshots) {
@@ -75,12 +88,12 @@ export async function fetchRoomMonitoringStatsFromKv(
       }
     }
 
-    cursor = page.list_complete ? undefined : page.cursor;
+    cursor = page.cursor;
   } while (cursor);
 
   const channelDetails = snapshots
     .map((snapshot) => ({
-      channel: snapshot.room,
+      channel: roomActorName(snapshot.roomId),
       subscribers: snapshot.activeConnections,
     }))
     .sort((a, b) => b.subscribers - a.subscribers);

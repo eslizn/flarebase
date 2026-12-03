@@ -10,12 +10,14 @@
  * The admin dashboard uses /admin/api/data/analytics instead (separate auth).
  */
 import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
+import type { AnalyticsEvent } from '@flarebase/ports';
 import type { Env } from '../types.js';
-import { parseConfig } from '../lib/do-router.js';
+import { getAnalyticsPort, getRequestRuntime } from '../lib/request-ports.js';
+import { parseConfig } from '../lib/runtime-config.js';
 import { validateKey, buildConstraintCtx, resolveServiceKeyCandidate } from '../lib/service-key.js';
 import { FlareBaseError } from '@flarebase/shared';
 import { zodDefaultHook, trackEventsBodySchema, jsonResponseSchema, errorResponseSchema } from '../lib/schemas.js';
-import { executeAnalyticsQuery, resolveAnalyticsGroupBy } from '../lib/analytics-query.js';
+import { executeAnalyticsQuery, queryAnalyticsEvents, resolveAnalyticsGroupBy } from '../lib/analytics-query.js';
 
 
 export const analyticsApi = new OpenAPIHono<HonoEnv>({ defaultHook: zodDefaultHook });
@@ -80,7 +82,7 @@ analyticsApi.openapi(queryAnalytics, async (c) => {
   const excludeCategory = c.req.query('excludeCategory') || undefined;
   const groupBy = resolveAnalyticsGroupBy(range, start, end, c.req.query('groupBy') || undefined);
 
-  const result = await executeAnalyticsQuery(c.env, { range, category, metric, groupBy, start, end, excludeCategory });
+  const result = await executeAnalyticsQuery(getAnalyticsPort(c.env), { range, category, metric, groupBy, start, end, excludeCategory });
   return c.json(result);
 });
 
@@ -132,28 +134,11 @@ analyticsApi.openapi(trackEvents, async (c) => {
     }
   } catch { /* not a service key call */ }
 
-  // Extract region from cf object or CF-Ray header
-  let region = '';
-  try {
-    const cf = (c.req.raw as unknown as { cf?: { colo?: string } }).cf;
-    if (cf?.colo) region = cf.colo;
-  } catch { /* ignore */ }
-  if (!region) {
-    const cfRay = c.req.header('cf-ray');
-    if (cfRay) {
-      const parts = cfRay.split('-');
-      if (parts.length >= 2) region = parts[parts.length - 1];
-    }
-  }
+  const runtime = getRequestRuntime(c);
+  const region = runtime.region(c.req) ?? '';
 
   // Validate and normalize events
-  const validatedEvents: Array<{
-    timestamp: number;
-    userId: string | null;
-    eventName: string;
-    properties: Record<string, unknown> | null;
-    region: string;
-  }> = [];
+  const validatedEvents: AnalyticsEvent[] = [];
 
   for (const e of events) {
     const name = e.name ?? e.eventName;
@@ -187,7 +172,7 @@ analyticsApi.openapi(trackEvents, async (c) => {
     }
 
     validatedEvents.push({
-      timestamp: typeof e.timestamp === 'number' ? e.timestamp : Date.now(),
+      timestamp: typeof e.timestamp === 'number' ? e.timestamp : runtime.now(),
       userId,
       eventName: name.trim(),
       properties,
@@ -195,35 +180,20 @@ analyticsApi.openapi(trackEvents, async (c) => {
     });
   }
 
-  // Write to LogsDO (always, both Cloud and Docker)
-  if (!c.env.LOGS) {
-    // No LOGS binding — log and return success (best-effort)
-    console.warn('[Analytics] LOGS binding not available, custom events dropped.');
+  const store = getAnalyticsPort(c.env)?.events;
+  if (!store) {
+    console.warn('[Analytics] Custom event storage unavailable; events dropped.');
     return c.json({ ok: true, count: 0 });
   }
-
-  const logsDO = c.env.LOGS.get(c.env.LOGS.idFromName('logs:main'));
-
-  // Non-blocking write using waitUntil if available
-  const writePromise = logsDO.fetch(
-    new Request('http://internal/internal/events/write', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ events: validatedEvents }),
-    }),
-  ).then(resp => {
-    if (!resp.ok) {
-      console.error('[Analytics] Events write failed:', resp.status);
-    }
-  }).catch(err => {
-    console.error('[Analytics] Events write error:', err);
+  const writePromise = store.append(validatedEvents).catch(error => {
+    console.error('[Analytics] Events write failed:', error);
   });
 
   try {
-    const ctx = c.executionCtx;
-    ctx.waitUntil(writePromise);
+    if (runtime.background) runtime.background.waitUntil(writePromise);
+    else await writePromise;
   } catch {
-    // No execution context (unit tests) — wait inline
+    // A host that refuses lifetime extension must still finish recording the events.
     await writePromise;
   }
 
@@ -267,24 +237,8 @@ analyticsApi.openapi(queryCustomEvents, async (c) => {
   const limit = c.req.query('limit') || '50';
   const cursor = c.req.query('cursor') || '';
 
-  if (!c.env.LOGS) {
-    // No LOGS binding — return empty
-    if (metric === 'list') return c.json({ events: [], cursor: undefined, hasMore: false });
-    if (metric === 'count') return c.json({ totalEvents: 0, uniqueUsers: 0 });
-    if (metric === 'timeSeries') return c.json({ timeSeries: [] });
-    if (metric === 'topEvents') return c.json({ topEvents: [] });
-    return c.json({ events: [] });
-  }
-
-  const logsDO = c.env.LOGS.get(c.env.LOGS.idFromName('logs:main'));
-  const params = new URLSearchParams({ range, metric, groupBy, limit });
-  if (event) params.set('event', event);
-  if (userId) params.set('userId', userId);
-  if (cursor) params.set('cursor', cursor);
-
-  const resp = await logsDO.fetch(
-    new Request(`http://internal/internal/events/query?${params}`),
-  );
-  const data = await resp.json();
-  return c.json(data);
+  const result = await queryAnalyticsEvents(getAnalyticsPort(c.env), {
+    range, event, userId, metric, groupBy, limit, cursor,
+  });
+  return c.json(result);
 });

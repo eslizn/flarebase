@@ -10,13 +10,12 @@ FlareBase uses `access` functions to control product surfaces that accept client
 
 | Feature | Operations | Config Location |
 | --- | --- | --- |
-| Database table | `read`, `insert`, `update`, `delete` | `databases[ns].tables[name].access` |
-| Database block | `canCreate`, `access` | `databases[ns].access` |
+| Database table | `read`, `insert`, `update`, `delete` | `database.tables[name].access` |
 | Storage bucket | `read`, `write`, `delete` | `storage.buckets[name].access` |
-| Room | `metadata`, `join`, `action` | `rooms[namespace].access` |
+| Room | `metadata`, `join`, `action` | `room.access` |
 | Push | `send` | `push.access` |
 | Authentication action | `signUp`, `signIn`, `refresh`, `signOut`, ... | `auth.access` |
-| KV | `read`, `write` | `kv[namespace].rules` |
+| KV HTTP API | `get`, `list`, `set`, `delete` | [Service Key namespace scopes](/docs/server/service-keys) |
 
 Use [`auth.handlers.hooks.enrich`](/docs/server/enrich-auth) when access checks need request-scoped metadata.
 
@@ -24,16 +23,14 @@ Use [`auth.handlers.hooks.enrich`](/docs/server/enrich-auth) when access checks 
 
 ```typescript
 export default defineConfig({
-  databases: {
-    app: {
-      tables: {
-        posts: {
-          access: {
-            read: () => true,
-            insert: (auth) => auth !== null,
-            update: (auth, row) => auth?.id === row.authorId,
-            delete: (auth, row) => auth?.role === 'admin',
-          },
+  database: {
+    tables: {
+      posts: {
+        access: {
+          read: () => true,
+          insert: (auth) => auth !== null,
+          update: (auth, row) => auth?.id === row.authorId,
+          delete: (auth, row) => auth?.role === 'admin',
         },
       },
     },
@@ -70,7 +67,7 @@ export default defineConfig({
 
 ## Service Keys
 
-Server-side service keys bypass access checks for trusted backend operations.
+A valid Service Key can bypass row or resource rules only for operations within its granted scopes. Keep it on the trusted backend.
 
 That bypass is exposed across all Admin SDKs.
 

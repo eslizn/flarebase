@@ -1,5 +1,5 @@
 import { FlareBaseError } from '@flarebase/shared';
-import { parseConfig } from './do-router.js';
+import { parseConfig } from './runtime-config.js';
 import type { Env } from '../types.js';
 import { getTrustedClientIp } from './client-ip.js';
 

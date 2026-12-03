@@ -24,7 +24,7 @@ Query automatic API usage metrics (same data shown in the Admin Dashboard).
 |---|---|---|---|
 | `range` | string | `"24h"` | `"1h"`, `"6h"`, `"24h"`, `"7d"`, `"30d"`, `"90d"` |
 | `metric` | string | `"overview"` | `"overview"`, `"timeSeries"`, `"breakdown"`, `"topEndpoints"` |
-| `category` | string | — | Filter by route category. Common values include `"auth"`, `"db"`, `"storage"`, `"databaseLive"`, `"room"`, `"push"`, `"function"`, `"kv"`, `"sql"`, `"d1"`, `"vectorize"`, `"admin"`, `"config"`, and `"health"` |
+| `category` | string | — | Filter by route category. Common values include `"auth"`, `"db"`, `"storage"`, `"databaseLive"`, `"room"`, `"push"`, `"function"`, `"kv"`, `"vectorize"`, `"admin"`, `"config"`, and `"health"` |
 | `groupBy` | string | `"hour"` | `"minute"`, `"tenMinute"`, `"hour"`, `"day"` |
 | `start` | string | — | Custom ISO start time (e.g. `"2026-03-01T00:00:00Z"`). When both `start` and `end` are set, overrides `range`. |
 | `end` | string | — | Custom ISO end time (e.g. `"2026-03-02T00:00:00Z"`) |

@@ -2,7 +2,7 @@
  * @flarebase/core — Shared modules used by both Client and Admin SDKs.
  *: Core 모듈 (Client + Admin 공통)
  *
- * Modules: HttpClient, TableRef, StorageClient, FieldOps, Context, Errors, Types
+ * Modules: HttpClient, TableRef, StorageClient, FieldOps, Errors, Types
  */
 
 // Abstract interfaces for decoupling
@@ -16,30 +16,17 @@ export { HttpClient, type HttpClientOptions } from './http.js';
 export {
   TableRef,
   DocRef,
-  DbRef,
   OrBuilder,
-  TABLE_SQL_PARAM_MARKER_PREFIX,
-  TABLE_SQL_PARAM_MARKER_SUFFIX,
   MIN_MAX_RESPONSE_BYTES,
   RESPONSE_CURSOR_PREFIX,
-  MAX_COMPACT_TRANSACT_RESPONSE_BYTES,
   type ListResult,
+  type FlatTableTransport,
   type TableSnapshot,
   type FilterTuple,
   type UpsertResult,
   type BatchByFilterResult,
   type InsertInput,
   type CommittedRow,
-  type TransactOperation,
-  type TransactInsertResult,
-  type TransactOperationResult,
-  type TransactResults,
-  type TransactResult,
-  type CompactTransactResult,
-  type TransactFullOptions,
-  type TransactCompactOptions,
-  type TransactOptions,
-  type TableSqlExecutor,
   type FlareBaseTableRecord,
   type FlareBaseTableMap,
 } from './table.js';
@@ -52,9 +39,6 @@ export { getMimeType } from './mime.js';
 
 // Field Operations
 export { increment, deleteField } from './field-ops.js';
-
-// Context
-export { ContextManager, type ContextValue } from './context.js';
 
 // Functions
 export { FunctionsClient, type FunctionCallOptions } from './functions.js';

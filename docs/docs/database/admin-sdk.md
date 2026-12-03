@@ -35,15 +35,7 @@ const admin = createAdminClient();
 Admin SDK requests authenticated with a Service Key bypass FlareBase's app-level rate limits entirely, including `global`. This makes Admin SDK suitable for high-throughput server-to-server operations.
 :::
 
-Use `admin.db(namespace, id?)` to select a DB block, then `.table(name)` to access a table:
-
-```typescript
-admin.db('app')                    // single-instance DB block
-admin.db('workspace', 'ws-456')       // workspace-isolated DB block
-admin.db('user', userId)              // per-user DB block
-```
-
-Single-instance block names are just config keys. Older docs may show `shared`, but `app`, `catalog`, or any other descriptive name works the same way.
+Use `admin.table(name)` to access a table configured in `database.tables`.
 
 ### TypeScript Generics
 
@@ -60,7 +52,7 @@ interface Post {
   updatedAt: string;
 }
 
-const posts = admin.db('app').table<Post>('posts');
+const posts = admin.table<Post>('posts');
 
 // All return types are now typed as Post
 const post = await posts.getOne('post-id');         // Post
@@ -99,7 +91,7 @@ All SDK methods **throw on failure** — there is no `{ data, error }` return pa
 import { FlareBaseError } from 'flarebase/core';
 
 try {
-  await admin.db('app').table('posts').getOne('nonexistent');
+  await admin.table('posts').getOne('nonexistent');
 } catch (error) {
   if (error instanceof FlareBaseError) {
     console.error(error.status);   // 404
@@ -114,7 +106,7 @@ try {
 ## Insert
 
 ```typescript
-const post = await admin.db('app').table('posts').insert({
+const post = await admin.table('posts').insert({
   title: 'Hello World',
   content: 'My first post.',
   status: 'published',
@@ -129,19 +121,38 @@ returned by `insertMany()`) as the canonical committed state; do not continue
 from the input object when a later write depends on generated fields or a row
 revision.
 
+## Upsert
+
+`upsert()` requires trusted server code or a Service Key with write permission
+on the table. It matches by ID by default. To match on a different field, pass
+`{ conflictTarget: 'slug' }`; the field must be configured as unique and its
+value must be supplied. The result includes the committed row and the action.
+
+```typescript
+const posts = admin.table('posts');
+const { item, action } = await posts.upsert({
+  id: 'launch-post',
+  title: 'Launch notes',
+});
+```
+
+`upsertMany(items, options?)` returns the committed rows in input order. It makes
+one atomic request and does not split batches. A concurrent change or uniqueness
+conflict fails the entire request.
+
 ## Read
 
 ### Get a single record
 
 ```typescript
-const post = await admin.db('app').table('posts').getOne('record-id');
+const post = await admin.table('posts').getOne('record-id');
 ```
 
 :::tip doc() Pattern
 The Admin SDK also supports the `doc()` pattern for single-record operations:
 
 ```js
-const ref = admin.db('app').table('posts').doc('record-id');
+const ref = admin.table('posts').doc('record-id');
 await ref.get();           // Same as getOne('record-id')
 await ref.update({...});   // Same as update('record-id', {...})
 await ref.delete();        // Same as delete('record-id')
@@ -156,7 +167,7 @@ available through client SDKs.
 Retrieve the first record matching query conditions. Returns `null` if no records match.
 
 ```typescript
-const user = await admin.db('app').table('users')
+const user = await admin.table('users')
   .where('email', '==', 'june@example.com')
   .getFirst();
 // user → T | null
@@ -167,7 +178,7 @@ const user = await admin.db('app').table('users')
 ### List records
 
 ```typescript
-const result = await admin.db('app').table('posts')
+const result = await admin.table('posts')
   .orderBy('createdAt', 'desc')
   .limit(20)
   .getList();
@@ -180,7 +191,7 @@ const result = await admin.db('app').table('posts')
 ## Update
 
 ```typescript
-await admin.db('app').table('posts').update('record-id', {
+await admin.table('posts').update('record-id', {
   title: 'Updated Title',
   status: 'published',
 });
@@ -191,7 +202,7 @@ await admin.db('app').table('posts').update('record-id', {
 ```typescript
 import { increment, deleteField } from 'flarebase/core';
 
-await admin.db('app').table('posts').update('record-id', {
+await admin.table('posts').update('record-id', {
   views: increment(1),           // Atomic increment
   tempField: deleteField(),       // Set to NULL
 });
@@ -200,7 +211,7 @@ await admin.db('app').table('posts').update('record-id', {
 ## Delete
 
 ```typescript
-await admin.db('app').table('posts').delete('record-id');
+await admin.table('posts').delete('record-id');
 ```
 
 ---
@@ -216,12 +227,12 @@ Use `.or()` to combine conditions with OR logic. Conditions inside `.or()` are j
 
 ```typescript
 // OR across different fields
-const results = await admin.db('app').table('posts')
+const results = await admin.table('posts')
   .or(q => q.where('status', '==', 'draft').where('authorId', '==', userId))
   .getList();
 
 // AND + OR combined
-const results = await admin.db('app').table('posts')
+const results = await admin.table('posts')
   .where('createdAt', '>', '2025-01-01')
   .or(q => q.where('status', '==', 'draft').where('status', '==', 'archived'))
   .getList();
@@ -232,23 +243,23 @@ For same-field OR, the `in` operator is more efficient: `where('status', 'in', [
 
 ```typescript
 // Simple filter
-const published = await admin.db('app').table('posts')
+const published = await admin.table('posts')
   .where('status', '==', 'published')
   .getList();
 
 // Multiple filters (AND)
-const myPosts = await admin.db('app').table('posts')
+const myPosts = await admin.table('posts')
   .where('authorId', '==', currentUser.id)
   .where('status', '==', 'published')
   .getList();
 
 // Contains (partial text match)
-const results = await admin.db('app').table('posts')
+const results = await admin.table('posts')
   .where('title', 'contains', 'tutorial')
   .getList();
 
 // In (match any of the values)
-const featured = await admin.db('app').table('posts')
+const featured = await admin.table('posts')
   .where('status', 'in', ['published', 'featured'])
   .getList();
 ```
@@ -257,12 +268,12 @@ const featured = await admin.db('app').table('posts')
 
 ```typescript
 // Single sort
-const latest = await admin.db('app').table('posts')
+const latest = await admin.table('posts')
   .orderBy('createdAt', 'desc')
   .getList();
 
 // Multi-sort
-const sorted = await admin.db('app').table('posts')
+const sorted = await admin.table('posts')
   .orderBy('status', 'asc')
   .orderBy('createdAt', 'desc')
   .getList();
@@ -274,13 +285,13 @@ const sorted = await admin.db('app').table('posts')
 
 ```typescript
 // Using offset
-const page2 = await admin.db('app').table('posts')
+const page2 = await admin.table('posts')
   .limit(20)
   .offset(20)
   .getList();
 
 // Using page (alias for offset-based pagination)
-const page3 = await admin.db('app').table('posts')
+const page3 = await admin.table('posts')
   .page(3)
   .limit(20)
   .getList();
@@ -297,18 +308,18 @@ const page3 = await admin.db('app').table('posts')
 For better performance with large datasets, use cursor pagination with UUID v7 keys:
 
 ```typescript
-const firstPage = await admin.db('app').table('posts')
+const firstPage = await admin.table('posts')
   .limit(20)
   .getList();
 
 // Next page using cursor (forward)
-const nextPage = await admin.db('app').table('posts')
+const nextPage = await admin.table('posts')
   .limit(20)
   .after(firstPage.items[firstPage.items.length - 1].id)
   .getList();
 
 // Previous page using cursor (backward)
-const prevPage = await admin.db('app').table('posts')
+const prevPage = await admin.table('posts')
   .limit(20)
   .before(nextPage.items[0].id)
   .getList();
@@ -322,11 +333,11 @@ const prevPage = await admin.db('app').table('posts')
 Get the count of records without fetching them:
 
 ```typescript
-const total = await admin.db('app').table('posts').count();
+const total = await admin.table('posts').count();
 // total → 150
 
 // With filter
-const published = await admin.db('app').table('posts')
+const published = await admin.table('posts')
   .where('status', '==', 'published')
   .count();
 ```
@@ -340,7 +351,7 @@ const published = await admin.db('app').table('posts')
 Create multiple records in a single atomic transaction (all-or-nothing):
 
 ```typescript
-const posts = await admin.db('app').table('posts').insertMany([
+const posts = await admin.table('posts').insertMany([
   { title: 'Post 1', status: 'published' },
   { title: 'Post 2', status: 'draft' },
   { title: 'Post 3', status: 'published' },
@@ -353,7 +364,7 @@ const posts = await admin.db('app').table('posts').insertMany([
 Update all records matching a filter condition:
 
 ```typescript
-const result = await admin.db('app').table('posts')
+const result = await admin.table('posts')
   .where('status', '==', 'draft')
   .updateMany({ status: 'archived' });
 // result.totalProcessed → 42, result.totalSucceeded → 42
@@ -364,41 +375,18 @@ const result = await admin.db('app').table('posts')
 Delete all records matching a filter condition:
 
 ```typescript
-const result = await admin.db('app').table('posts')
+const result = await admin.table('posts')
   .where('status', '==', 'archived')
   .deleteMany();
 // result.totalProcessed → 15, result.totalSucceeded → 15
 ```
 
-### upsertMany
-
-Batch upsert — insert or update multiple records atomically:
-
-```typescript
-await admin.db('app').table('settings').upsertMany([
-  { id: 'theme', value: 'dark' },
-  { id: 'lang', value: 'ko' },
-]);
-```
-
-You can also upsert by a unique field using `conflictTarget`:
-
-```typescript
-await admin.db('app').table('categories').upsertMany(
-  [
-    { name: 'Tech', slug: 'tech' },
-    { name: 'Science', slug: 'science' },
-  ],
-  { conflictTarget: 'slug' }
-);
-```
-
-:::info Transaction Behavior
-- **Maximum 500 items** per server batch call. The REST API returns `400` if a single request exceeds 500 items.
-- **SDK auto-chunking**: When `insertMany` receives more than 500 items, the SDK automatically splits them into 500-item chunks and sends them sequentially. Each chunk is an independent transaction, so partial failures are possible.
-- **`insertMany` (≤ 500)** — All-or-nothing (single transaction)
-- **`updateMany / deleteMany`** — Each batch is an independent transaction
-- **`upsertMany` (≤ 500)** — All-or-nothing (single transaction)
+:::info Batch limits
+The single-database REST routes accept at most **100** changes in
+one atomic batch. Filtered writes reject more than **100 authorized matches**;
+to retry, narrow the filter. Both routes cap the JSON request body at **1 MiB**
+and materialized changes plus row snapshots at **8 MiB**. Service Keys do not
+change these limits.
 :::
 
 ---
@@ -416,7 +404,7 @@ posts: {
 ```
 
 ```typescript
-const results = await admin.db('app').table('posts')
+const results = await admin.table('posts')
   .search('typescript tutorial')
   .limit(20)
   .getList();
@@ -428,38 +416,3 @@ const results = await admin.db('app').table('posts')
 `.search()` can be combined with `.where()`, `.orderBy()`, and `.limit()` like any other query. Uses trigram tokenizer for CJK language support.
 
 For more details, see [Advanced — Full-Text Search](advanced#full-text-search).
-
----
-
-## Raw SQL (App Functions Only)
-
-Inside [App Functions](/docs/functions), you can execute raw SQL using `admin.sql()`:
-
-```typescript
-// functions/analytics.ts
-import { defineFunction } from 'flarebase';
-
-export default defineFunction({
-  trigger: { type: 'http', path: '/api/functions/analytics-top-authors', method: 'GET' },
-  handler: async (context) => {
-    const topAuthors = await context.admin.sql(
-      'posts',
-      'SELECT authorId, COUNT(*) as postCount FROM posts WHERE status = ? GROUP BY authorId ORDER BY postCount DESC LIMIT ?',
-      ['published', 10]
-    );
-    return Response.json(topAuthors);
-  },
-});
-```
-
-:::tip Alternative API
-The `db.sql` tagged template is also available as an alternative syntax. Both forms are fully supported:
-
-```typescript
-// Tagged template
-const rows = await context.admin.db('app').sql`SELECT * FROM posts WHERE status = ${'published'}`;
-
-// Parameterized (recommended for dynamic queries)
-const rows = await context.admin.sql('posts', 'SELECT * FROM posts WHERE status = ?', ['published']);
-```
-:::

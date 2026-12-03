@@ -245,6 +245,21 @@ beforeEach(async () => {
 });
 
 describe('build-app command', () => {
+  it('rejects a plugin function that shares a file function name before publishing a bundle', () => {
+    const projectDir = createTempProject('plugin-function-conflict');
+    mkdirSync(join(projectDir, 'functions'), { recursive: true });
+    writeFileSync(join(projectDir, 'flarebase.config.ts'), `
+      export default { plugins: [{
+        name: 'audit-plugin', pluginApiVersion: 1, config: {},
+        functions: { report: { trigger: { type: 'http', method: 'POST' }, handler: async () => null } },
+      }] };
+    `);
+    writeFileSync(join(projectDir, 'functions', 'report.ts'), 'export const GET = async () => "app";');
+    expect(() => createAppBundle(projectDir, { outputDir: 'bundle', overwrite: true }))
+      .toThrow(/Duplicate function name 'report'.*audit-plugin.*application function/);
+    expect(existsSync(join(projectDir, 'bundle'))).toBe(false);
+  });
+
   it('bundles a business Worker and keeps its generated FlareBase runtime import local', () => {
     const projectDir = createTempProject('business-worker');
     mkdirSync(join(projectDir, 'src'), { recursive: true });
@@ -285,7 +300,7 @@ describe('build-app command', () => {
     const projectDir = createTempProject('protected-wrangler-selector');
     writeFileSync(
       join(projectDir, 'flarebase.config.ts'),
-      `export default { release: true, databases: { shared: { tables: {} } } };\n`,
+      `export default { release: true, database: { tables: {} } };\n`,
     );
     writeFileSync(
       join(projectDir, 'wrangler.toml'),
@@ -327,7 +342,7 @@ describe('build-app command', () => {
       `import { defineConfig, defineFunction } from '@flarebase/shared';
 
 export default defineConfig({
-  databases: { shared: { tables: {} } },
+  database: { tables: {} },
   plugins: [{
     name: 'synthetic-plugin',
     pluginApiVersion: 1,
@@ -476,7 +491,7 @@ export default defineFunction({
       const projectDir = createTempProject(`atomic-${faultPoint}`);
       writeFileSync(
         join(projectDir, 'flarebase.config.ts'),
-        'export default { databases: { shared: { tables: {} } } };\n',
+        "export default { database: { tables: {} } };\n",
       );
       const initial = createAppBundle(projectDir, { outputDir: 'live', overwrite: true });
       if (faultPoint === 'after-previous-rename') {
@@ -495,7 +510,7 @@ export default defineFunction({
       );
       writeFileSync(
         join(projectDir, 'flarebase.config.ts'),
-        'export default { databases: { shared: { tables: {} } }, cloudflare: { extraCrons: ["5 6 * * *"] } };\n',
+        "export default { database: { tables: {} }, cloudflare: { extraCrons: [\"5 6 * * *\"] } };\n",
       );
 
       expect(() => syncAppBundle(projectDir, initial.outputDir, {
@@ -538,14 +553,14 @@ export default defineFunction({
       const projectDir = createTempProject(`hard-crash-${faultPoint}`);
       writeFileSync(
         join(projectDir, 'flarebase.config.ts'),
-        'export default { databases: { shared: { tables: {} } } };\n',
+        "export default { database: { tables: {} } };\n",
       );
       const initial = createAppBundle(projectDir, { outputDir: 'live', overwrite: true });
       expect(lstatSync(initial.outputDir).isSymbolicLink()).toBe(true);
       const initialGeneration = initial.manifest.generation;
       writeFileSync(
         join(projectDir, 'flarebase.config.ts'),
-        'export default { databases: { shared: { tables: {} } }, cloudflare: { extraCrons: ["5 6 * * *"] } };\n',
+        "export default { database: { tables: {} }, cloudflare: { extraCrons: [\"5 6 * * *\"] } };\n",
       );
       const crashScript = join(projectDir, 'crash-publication.mts');
       const appBundleModule = pathToFileURL(
@@ -629,11 +644,7 @@ export default defineFunction({
 import { META_TAG } from './config/meta';
 
 export default defineConfig({
-  databases: {
-    shared: {
-      tables: {},
-    },
-  },
+  database: { tables: {} },
   metaTag: META_TAG,
 });
 `,
@@ -761,11 +772,7 @@ export async function GET() {
       `import { defineConfig } from '@flarebase/shared';
 
 export default defineConfig({
-  databases: {
-    shared: {
-      tables: {},
-    },
-  },
+  database: { tables: {} },
   frontend: {
     directory: './web/dist',
   },
@@ -836,11 +843,7 @@ export default defineConfig({
     writeFileSync(
       join(projectDir, 'flarebase.config.ts'),
       `export default {
-  databases: {
-    shared: {
-      tables: {},
-    },
-  },
+  database: { tables: {} },
 };
 `,
     );
@@ -890,7 +893,7 @@ export default defineConfig({
     writeFileSync(
       join(projectDir, 'flarebase.config.ts'),
       `export default {
-  databases: { shared: { tables: {} } },
+  database: { tables: {} },
   frontend: { directory: './web/dist' },
 };
 `,
@@ -933,11 +936,7 @@ export default defineConfig({
       `import { defineConfig } from '@flarebase/shared';
 
 export default defineConfig({
-  databases: {
-    shared: {
-      tables: {},
-    },
-  },
+  database: { tables: {} },
 });
 `,
     );
@@ -1011,7 +1010,7 @@ export default defineConfig({
 
     writeFileSync(
       join(projectDir, 'flarebase.config.ts'),
-      'export default { databases: { shared: { tables: {} } } };\n',
+      "export default { database: { tables: {} } };\n",
     );
     writeFileSync(
       join(projectDir, 'functions', 'health.ts'),

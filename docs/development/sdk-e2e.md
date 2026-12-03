@@ -19,9 +19,3 @@ Run the dashboard suite served by the local Worker after building the workspace 
 pnpm --dir packages/dashboard exec playwright install chromium
 pnpm --dir packages/dashboard run test:e2e:live
 ```
-
-To also verify a candidate Git package with Docker Compose, pass `--docker-backup` to the release smoke test. It uses two disposable volumes and checks restored records and object bytes.
-
-```bash
-node scripts/smoke-git-release.mjs 'git+file:///absolute/path/to/staged-release#v0.5.0' --docker-backup
-```

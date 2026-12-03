@@ -2,6 +2,7 @@ import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { describe, expect, it } from 'vitest';
+import spec from '../../openapi.json';
 
 interface SmokeSkipEntry {
   method: string;
@@ -27,20 +28,17 @@ function readReport(): SmokeSkipReport {
 }
 
 describe('smoke skip report', () => {
-  it('tracks the current skip budget by reason', () => {
+  it('covers all smoke-testable OpenAPI operations with no skipped routes', () => {
     const report = readReport();
+    const methods = new Set(['get', 'post', 'put', 'delete', 'patch']);
+    const operationCount = Object.values(spec.paths)
+      .flatMap((path) => Object.keys(path))
+      .filter((method) => methods.has(method)).length;
 
-    expect({
-      totalRoutes: report.totalRoutes,
-      skippedRouteCount: report.skippedRouteCount,
-      summaryByReason: report.summaryByReason,
-    }).toMatchInlineSnapshot(`
-      {
-        "skippedRouteCount": 0,
-        "summaryByReason": {},
-        "totalRoutes": 203,
-      }
-    `);
+    expect(report.totalRoutes).toBe(operationCount);
+    expect(report.skippedRouteCount).toBe(0);
+    expect(report.summaryByReason).toEqual({});
+    expect(report.skippedRoutes).toEqual([]);
   });
 
   it('keeps skipped routes sorted and unique', () => {

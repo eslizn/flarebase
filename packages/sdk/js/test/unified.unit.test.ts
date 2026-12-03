@@ -31,14 +31,14 @@ describe('@flarebase/sdk unified exports', () => {
 
     const client = createUnifiedClient('http://localhost:8787');
     expect(client.auth).toBeTruthy();
-    expect(client.db('shared')).toBeTruthy();
+    expect(client.table('posts')).toBeTruthy();
     client.destroy();
 
     const admin = createUnifiedAdminClient('http://localhost:8787', {
       serviceKey: 'test-service-key',
     });
     expect(admin.auth).toBeTruthy();
-    expect(admin.db('shared')).toBeTruthy();
+    expect(admin.table('posts')).toBeTruthy();
     admin.destroy();
   });
 });

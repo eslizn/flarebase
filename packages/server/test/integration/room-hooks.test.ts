@@ -6,6 +6,7 @@
  * the correct context.
  */
 import { afterEach, describe, it, expect } from 'vitest';
+import { useRoomProfile } from './room-test-profile.js';
 
 const BASE = 'http://localhost';
 const sockets = new Set<WebSocket>();
@@ -28,11 +29,12 @@ async function createSession(email?: string) {
 }
 
 let wsCounter = 0;
-async function createWS(namespace: string, roomId: string): Promise<WebSocket> {
+async function createWS(profile: string, roomId: string): Promise<WebSocket> {
+  await useRoomProfile(profile);
   const fakeIp = `10.6.${Math.floor(wsCounter / 256) % 256}.${wsCounter % 256}`;
   wsCounter++;
   const res = await (globalThis as any).SELF.fetch(
-    `${BASE}/api/room?namespace=${namespace}&id=${roomId}`,
+    `${BASE}/api/room?id=${encodeURIComponent(roomId)}`,
     { headers: { Upgrade: 'websocket', 'X-Forwarded-For': fakeIp } },
   );
   const ws = (res as any).webSocket;
@@ -60,9 +62,9 @@ function waitForFrame(ws: WebSocket, predicate: (msg: any) => boolean, timeout =
   });
 }
 
-async function connectToRoom(namespace: string, roomId: string, email?: string) {
+async function connectToRoom(profile: string, roomId: string, email?: string) {
   const session = await createSession(email);
-  const ws = await createWS(namespace, roomId);
+  const ws = await createWS(profile, roomId);
   ws.send(JSON.stringify({ type: 'auth', token: session.accessToken }));
   const auth = await waitForFrame(ws, (msg) => msg.type === 'auth_success');
   ws.send(JSON.stringify({ type: 'join' }));
@@ -70,16 +72,17 @@ async function connectToRoom(namespace: string, roomId: string, email?: string) 
   return { ws, sync, userId: auth.userId, connectionId: auth.connectionId, token: session.accessToken };
 }
 
-async function fetchRoomMetadata(namespace: string, roomId: string): Promise<any> {
+async function fetchRoomMetadata(profile: string, roomId: string): Promise<any> {
+  await useRoomProfile(profile);
   const res = await (globalThis as any).SELF.fetch(
-    `${BASE}/api/room/metadata?namespace=${namespace}&id=${roomId}`,
+    `${BASE}/api/room/metadata?id=${encodeURIComponent(roomId)}`,
   );
   return await res.json();
 }
 
-async function waitForMetadata(namespace: string, roomId: string, predicate: (meta: any) => boolean): Promise<any> {
+async function waitForMetadata(profile: string, roomId: string, predicate: (meta: any) => boolean): Promise<any> {
   for (let attempt = 0; attempt < 20; attempt++) {
-    const meta = await fetchRoomMetadata(namespace, roomId);
+    const meta = await fetchRoomMetadata(profile, roomId);
     if (predicate(meta)) return meta;
     await new Promise((r) => setTimeout(r, 50));
   }

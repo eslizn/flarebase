@@ -8,7 +8,6 @@ compatibility_flags = ["nodejs_compat"]
 # ─── Durable Objects ───
 [durable_objects]
 bindings = [
-  { name = "DATABASE", class_name = "DatabaseDO" },
   { name = "AUTH", class_name = "AuthDO" },
   { name = "DATABASE_LIVE", class_name = "DatabaseLiveDO" },
   { name = "ROOMS", class_name = "RoomsDO" },
@@ -17,7 +16,7 @@ bindings = [
 
 [[migrations]]
 tag = "v1"
-new_sqlite_classes = ["DatabaseDO", "AuthDO", "LogsDO", "DatabaseLiveDO", "RoomsDO"]
+new_sqlite_classes = ["AuthDO", "LogsDO", "DatabaseLiveDO", "RoomsDO"]
 
 # ─── R2 (local emulation) ───
 [[r2_buckets]]
@@ -29,29 +28,23 @@ bucket_name = "flarebase-test-storage"
 binding = "KV"
 id = "test-kv-id"
 
-# ─── D1 (Auth Control Plane,) ───
-[[d1_databases]]
-binding = "AUTH_DB"
-database_name = "flarebase-auth-test"
-database_id = "test-d1-id"
-
-# ─── D1 (Internal Control Plane) ───
-[[d1_databases]]
-binding = "CONTROL_DB"
-database_name = "flarebase-control-test"
-database_id = "test-control-id"
-
-# ─── D1 (Single-Instance Databases) ───
-[[d1_databases]]
-binding = "DB_D1_SHARED"
-database_name = "flarebase-db-shared-test"
-database_id = "test-d1-shared-id"
-
 # ─── User-defined D1 ───
 [[d1_databases]]
 binding = "TEST_D1"
 database_name = "flarebase-user-d1-test"
 database_id = "test-user-d1-id"
+
+# ─── Primary D1 ───
+[[d1_databases]]
+binding = "DB"
+database_name = "flarebase-single-db-test"
+database_id = "test-single-d1-id"
+
+# Isolated database for auth-before-business initialization assertions.
+[[d1_databases]]
+binding = "SCHEMA_PROBE_DB"
+database_name = "flarebase-schema-probe-test"
+database_id = "test-schema-probe-d1-id"
 
 # ─── User-defined KV ───
 [[kv_namespaces]]

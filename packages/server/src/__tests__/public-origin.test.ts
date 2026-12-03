@@ -1,12 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { defineConfig, FlareBaseError } from '@flarebase/shared';
-import { setConfig } from '../lib/do-router.js';
+import { setConfig } from '../lib/runtime-config.js';
 import { OpenAPIHono, type HonoEnv } from '../lib/hono.js';
-import {
-  SELF_HOST_GATEWAY_AUTHORITY_HEADER,
-  resolvePublicRequestOrigin,
-  trustsSelfHostedProxyHeaders,
-} from '../lib/public-origin.js';
+import { SELF_HOST_GATEWAY_AUTHORITY_HEADER } from '@flarebase/platform-cloudflare';
+import { resolvePublicRequestOrigin } from '../lib/public-origin.js';
+import { getRuntimePort } from '../lib/request-ports.js';
 import { storageRoute } from '../routes/storage.js';
 import type { Env } from '../types.js';
 
@@ -27,7 +25,7 @@ describe('public request origin trust boundary', () => {
     ];
 
     for (const [env, expected] of cases) {
-      expect(trustsSelfHostedProxyHeaders(env)).toBe(expected);
+      expect(getRuntimePort(env).trustsProxy()).toBe(expected);
     }
   });
 
@@ -65,7 +63,7 @@ describe('public request origin trust boundary', () => {
           ...(supplied ? { 'X-FlareBase-Self-Host-Gateway': supplied } : {}),
         },
       });
-      expect(trustsSelfHostedProxyHeaders(env, request)).toBe(false);
+      expect(getRuntimePort(env).trustsProxy(request)).toBe(false);
       expect(resolvePublicRequestOrigin(env, request)).toBe('http://127.0.0.1:8787');
     }
 
@@ -75,7 +73,7 @@ describe('public request origin trust boundary', () => {
         [SELF_HOST_GATEWAY_AUTHORITY_HEADER]: secret,
       },
     });
-    expect(trustsSelfHostedProxyHeaders(env, proven)).toBe(true);
+    expect(getRuntimePort(env).trustsProxy(proven)).toBe(true);
     expect(resolvePublicRequestOrigin(env, proven)).toBe('https://files.example.com');
   });
 

@@ -24,6 +24,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { _internals, dockerCommand } from '../src/commands/docker.js';
+import { buildManagedD1DatabaseName } from '../src/lib/managed-resource-names.js';
 import type {
   CreateAppBundleOptions,
   CreateAppBundleResult,
@@ -33,7 +34,6 @@ import {
   createDockerContextGenerationManager,
   type DockerContextGenerationManager,
 } from '../src/lib/docker-context-generation.js';
-import { buildManagedD1DatabaseName } from '../src/lib/managed-resource-names.js';
 import { resolveTsxCommand } from '../src/lib/node-tools.js';
 
 let tmpDir: string;
@@ -710,7 +710,7 @@ describe('Docker build argument construction', () => {
     mkdirSync(join(tmpDir, 'functions'), { recursive: true });
     writeFileSync(
       join(tmpDir, 'flarebase.config.ts'),
-      'export default { databases: { shared: { tables: {} } } };\n',
+      'export default { database: { tables: {} } };\n',
     );
     writeFileSync(
       join(tmpDir, 'functions', 'health.ts'),
@@ -1421,16 +1421,16 @@ describe('Docker build argument construction', () => {
     expect(stateEntries(tmpDir, 'bundleWorkDir')).toEqual([]);
   });
 
-  it('adds managed D1 bindings only through the high-level staged bundle path', async () => {
+  it('finalizes the staged Docker bundle with exactly one local DB binding', async () => {
     writeDockerProjectFixture(tmpDir);
-    writeFileSync(join(tmpDir, 'flarebase.config.ts'), 'export default { databases: { app: { tables: {} } } };\n');
+    writeFileSync(join(tmpDir, 'flarebase.config.ts'), 'export default { database: { tables: {} } };\n');
     const sourceWrangler = [
       'name = "docker-worker"',
       'main = ".flarebase/runtime/server/src/index.ts"',
       'compatibility_date = "2025-02-10"',
       '',
       '[[d1_databases]]',
-      'binding = "AUTH_DB"',
+      'binding = "DB"',
       'database_name = "docker-worker-auth"',
       'database_id = "local"',
     ].join('\n');
@@ -1461,11 +1461,11 @@ describe('Docker build argument construction', () => {
     expect(observation.finalizerCalls).toHaveLength(1);
     expect(existsSync(retainedBundleDir)).toBe(true);
     const wranglerToml = readFileSync(join(retainedBundleDir, 'wrangler.toml'), 'utf-8');
-    expect(wranglerToml).toContain('binding = "AUTH_DB"');
-    expect(wranglerToml).toContain('binding = "CONTROL_DB"');
-    expect(wranglerToml).toContain('binding = "DB_D1_APP"');
+    expect(wranglerToml).toContain('binding = "DB"');
+    expect(wranglerToml).not.toContain('binding = "CONTROL_DB"');
+    expect(wranglerToml).not.toContain('binding = "DB_D1_APP"');
+    expect(wranglerToml.match(/^\[\[d1_databases\]\]$/gm)).toHaveLength(1);
     for (const [binding, className] of [
-      ['DATABASE', 'DatabaseDO'],
       ['AUTH', 'AuthDO'],
       ['DATABASE_LIVE', 'DatabaseLiveDO'],
       ['ROOMS', 'RoomsDO'],
@@ -1476,9 +1476,7 @@ describe('Docker build argument construction', () => {
     }
     expect.soft(wranglerToml).toContain('binding = "KV"');
     expect.soft(wranglerToml).toContain('binding = "STORAGE"');
-    expect(wranglerToml).toContain(
-      `database_name = "${buildManagedD1DatabaseName('docker-worker', 'db-app')}"`,
-    );
+    expect(wranglerToml).toContain(`database_name = "${buildManagedD1DatabaseName('docker-worker', 'primary')}"`);
     expect(wranglerToml).toContain('FLAREBASE_RUNTIME_MODE = "self-hosted"');
     expect(wranglerToml).toContain(
       'compatibility_flags = ["nodejs_compat", "nodejs_compat_populate_process_env"]',
@@ -1488,6 +1486,28 @@ describe('Docker build argument construction', () => {
   it('keeps the high-level Docker lifetime API without exporting its low-level finalizer', () => {
     expect(typeof _internals.withDockerBuildContext).toBe('function');
     expect(Object.prototype.hasOwnProperty.call(_internals, 'finalizeDockerWrangler')).toBe(false);
+  });
+
+  it('never publishes a staged bundle or invokes Docker work for a retired database layout', async () => {
+    writeDockerProjectFixture(tmpDir);
+    const legacy = 'export default { databases: { app: { provider: "d1", tables: {} } } };\n';
+    const configPath = join(tmpDir, 'flarebase.config.ts');
+    writeFileSync(configPath, legacy);
+    const observation: SyntheticBundleObservation = {
+      finalizerCalls: [],
+      prepareStaging(stagingDir) {
+        writeFileSync(join(stagingDir, 'wrangler.toml'), 'name = "docker-worker"\n');
+      },
+    };
+    let invoked = false;
+    await expect(_internals.withDockerBuildContext(
+      tmpDir,
+      { publication: 'current', bundleCreator: syntheticBundleCreator('legacy-db', observation) },
+      () => { invoked = true; },
+    )).rejects.toThrow(/config.databases has been removed/);
+    expect(invoked).toBe(false);
+    expect(stateEntries(tmpDir, 'bundleWorkDir')).toEqual([]);
+    expect(readFileSync(configPath, 'utf8')).toBe(legacy);
   });
 
   it('detects a responsive docker daemon via docker info', () => {
@@ -1576,24 +1596,39 @@ describe('Docker run argument construction', () => {
 
   it('builds basic docker run command', () => {
     const options = { tag: 'flarebase:latest', port: '8787', volume: 'flarebase-data', detach: false, name: 'flarebase' };
-    const args = [
-      'run',
-      '--name', options.name,
-      '-p', `${options.port}:8787`,
-      '-v', `${options.volume}:/data`,
-      '--restart', 'unless-stopped',
-    ];
-    args.push(options.tag);
+    const deploymentId = 'a'.repeat(32);
+    const args = _internals.buildDockerRunArgs({ ...options, deploymentId });
 
     expect(args).toContain('--name');
     expect(args).toContain('flarebase');
     expect(args).toContain('-p');
     expect(args).toContain('8787:8787');
-    expect(args).toContain('-v');
-    expect(args).toContain('flarebase-data:/data');
+    expect(args).toContain('--mount');
+    expect(args).toContain('type=volume,source=flarebase-data,target=/data,volume-nocopy');
+    expect(args).toContain(`FLAREBASE_DOCKER_DEPLOYMENT_ID=${deploymentId}`);
     expect(args).toContain('--restart');
     expect(args).toContain('unless-stopped');
     expect(args[args.length - 1]).toBe('flarebase:latest');
+  });
+
+  it('verifies a named volume read-only with the effective immutable image executable', () => {
+    const id = `sha256:${'a'.repeat(64)}`;
+    const commands: string[][] = [];
+    const runner = ((_command: string, args: string[]) => {
+      commands.push(args);
+      if (args[0] === 'image') return JSON.stringify({
+        Id: id,
+        Config: { Cmd: ['node', '/app/.flarebase/self-host/self-host-docker-entrypoint.mjs'] },
+      });
+      return args.some((arg) => arg.includes('source=')) ? 'flarebase-docker-volume-v1:owned\n' : 'flarebase-docker-volume-v1:empty\n';
+    }) as unknown as Parameters<typeof _internals.assertProtectedDockerImage>[1];
+    const image = _internals.assertProtectedDockerImage('moving-tag', runner);
+    expect(_internals.verifyDockerVolume(image, 'b'.repeat(32), 'named-volume', runner)).toBe('owned');
+    const named = commands[2];
+    expect(named).toContain('--read-only');
+    expect(named).toContain('type=volume,source=named-volume,target=/data,volume-nocopy,readonly');
+    expect(named.slice(-5)).toEqual(['--entrypoint', 'node', id, image.args[0], '--verify-persistence']);
+    expect(() => _internals.verifyDockerVolume(image, 'b'.repeat(32), '/some/bind', runner)).toThrow(/named volume/);
   });
 
   it('includes --env-file when provided', () => {
@@ -1654,6 +1689,85 @@ describe('Docker run argument construction', () => {
   });
 });
 
+describe('Docker volume ownership', () => {
+  const deploymentId = 'a'.repeat(32);
+  const markerName = '.flarebase-docker-volume.json';
+  const marker = { version: 1, format: 'lean-core-single-d1', deploymentId };
+
+  function volumeGate(initialize = false, id = deploymentId) {
+    const source = readFileSync(join(cliPackageDir, 'src', 'templates', 'self-host', 'self-host-docker-entrypoint.mjs'), 'utf8');
+    const fixture = source.slice(0, source.indexOf('function positivePort('));
+    return spawnSync(process.execPath, [
+      '--input-type=module', '-e', `${fixture}\nconsole.log(checkDockerVolume(process.argv[1], process.argv[2], { initialize: ${initialize} }));`,
+      tmpDir, id,
+    ], { encoding: 'utf8', timeout: 5_000 });
+  }
+
+  it('generates one stable identity in the environment file and preserves the value', () => {
+    const envPath = join(tmpDir, '.env.release');
+    const first = _internals.ensureEnvFileSecrets(envPath);
+    const contents = readFileSync(envPath, 'utf8');
+    expect(first).toMatchObject({ created: true, deploymentId: expect.stringMatching(/^[a-f0-9]{32}$/) });
+    expect(contents).toContain(`FLAREBASE_DOCKER_DEPLOYMENT_ID=${first.deploymentId}\n`);
+    expect(_internals.ensureEnvFileSecrets(envPath)).toEqual({ created: false, deploymentId: first.deploymentId, addedKeys: [] });
+    expect(readFileSync(envPath, 'utf8')).toBe(contents);
+  });
+
+  it.each([
+    'FLAREBASE_DOCKER_DEPLOYMENT_ID=',
+    'FLAREBASE_DOCKER_DEPLOYMENT_ID',
+    `FLAREBASE_DOCKER_DEPLOYMENT_ID=${'A'.repeat(32)}`,
+    `FLAREBASE_DOCKER_DEPLOYMENT_ID=${deploymentId}\nFLAREBASE_DOCKER_DEPLOYMENT_ID=${'b'.repeat(32)}`,
+    'PERSIST_DIR=/different-mount',
+  ])('rejects invalid persistence configuration without altering the env file: %s', (contents) => {
+    const envPath = join(tmpDir, '.env.release');
+    writeFileSync(envPath, contents);
+    expect(() => _internals.ensureEnvFileSecrets(envPath)).toThrow(/FLAREBASE_DOCKER_DEPLOYMENT_ID|mounted at \/data/);
+    expect(readFileSync(envPath, 'utf8')).toBe(contents);
+  });
+
+  it.skipIf(process.platform === 'win32')('checks the empty volume read-only, then creates a stable marker only on initialization', () => {
+    expect(volumeGate()).toMatchObject({ status: 0, stdout: 'empty\n' });
+    expect(readdirSync(tmpDir)).toEqual([]);
+    expect(volumeGate(true)).toMatchObject({ status: 0, stdout: 'owned\n' });
+    const path = join(tmpDir, markerName);
+    const bytes = readFileSync(path, 'utf8');
+    const stat = lstatSync(path);
+    expect(JSON.parse(bytes)).toEqual(marker);
+    expect(volumeGate(true)).toMatchObject({ status: 0, stdout: 'owned\n' });
+    expect(volumeGate(true, 'b'.repeat(32))).toMatchObject({ status: 1, stderr: expect.stringContaining('different deployment') });
+    expect(readFileSync(path, 'utf8')).toBe(bytes);
+    expect(lstatSync(path).mtimeMs).toBe(stat.mtimeMs);
+  });
+
+  it.skipIf(process.platform === 'win32')('does not adopt populated data without a marker, including hidden entries', () => {
+    writeFileSync(join(tmpDir, '.old-data'), 'keep');
+    expect(volumeGate(true)).toMatchObject({ status: 1, stderr: expect.stringContaining('contains data but has no ownership marker') });
+    expect(readdirSync(tmpDir)).toEqual(['.old-data']);
+    expect(readFileSync(join(tmpDir, '.old-data'), 'utf8')).toBe('keep');
+  });
+
+  it.skipIf(process.platform === 'win32').each([
+    ['malformed JSON', '{unknown'],
+    ['too large', 'x'.repeat(4_097)],
+    ['unrecognized format', JSON.stringify({ ...marker, format: 'older' })],
+    ['unrecognized marker version', JSON.stringify({ ...marker, version: 2 })],
+  ])('refuses a %s marker without editing it', (_label, body) => {
+    const path = join(tmpDir, markerName);
+    writeFileSync(path, body);
+    expect(volumeGate(true)).toMatchObject({ status: 1, stderr: expect.stringMatching(/Docker volume marker|Docker volume format/) });
+    expect(readFileSync(path, 'utf8')).toBe(body);
+  });
+
+  it.skipIf(process.platform === 'win32')('does not follow a marker symlink even if it targets matching metadata', () => {
+    const target = join(tmpDir, 'other');
+    writeFileSync(target, JSON.stringify(marker));
+    symlinkSync(target, join(tmpDir, markerName));
+    expect(volumeGate(true)).toMatchObject({ status: 1, stderr: expect.stringContaining('Invalid FlareBase Docker volume marker file') });
+    expect(readlinkSync(join(tmpDir, markerName))).toBe(target);
+  });
+});
+
 // ======================================================================
 // 3. Dockerfile detection
 // ======================================================================
@@ -1676,7 +1790,10 @@ describe('Dockerfile detection', () => {
     );
 
     expect(dockerfile).toContain('flarebase-entrypoint.sh');
-    expect(dockerfile).toContain('chown -R flarebase:flarebase "${PERSIST_DIR}" /home/flarebase/.config');
+    expect(dockerfile).not.toContain('chown -R flarebase:flarebase "${PERSIST_DIR}"');
+    expect(dockerfile.indexOf('node "$RUNTIME" --prepare-persistence')).toBeLessThan(dockerfile.indexOf('exec su -s /bin/sh flarebase -c'));
+    expect(runtimeEntrypoint.indexOf('checkDockerVolume(persistDir, deploymentId, { initialize: true });'))
+      .toBeLessThan(runtimeEntrypoint.indexOf('await import(pathToFileURL(join(APP_ROOT, assets.gateway.path)).href)'));
     expect(dockerfile).toContain('exec su -s /bin/sh flarebase -c');
     expect(dockerfile).toContain('exec node /app/.flarebase/self-host/self-host-docker-entrypoint.mjs');
     expect(dockerfile).not.toContain('exec wrangler dev --config "$WRANGLER_CONFIG"');

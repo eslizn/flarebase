@@ -6,7 +6,6 @@
  * 2. Wrangler dev arguments & --open flag
  * 3. Functions Directory: scanFunctions
  * 4. Functions Registry: generateFunctionRegistry
- * 5. Plugin Tables Merge: mergePluginTables (Explicit Import Pattern)
  * 6. Runtime Config Sync: flarebase.config.ts → generated-config.ts shim
  * 7. File Watch Scenarios
  * 8. Full Pipeline: scan → generate
@@ -19,6 +18,7 @@ import {
   readFileSync,
   readlinkSync,
   readdirSync,
+  symlinkSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -29,6 +29,7 @@ import { createServer as createNetServer } from 'node:net';
 import { _internals } from '../src/commands/deploy.js';
 import { _devInternals, resolveLocalDevBindings } from '../src/commands/dev.js';
 import { parseEnvFile } from '../src/lib/dev-sidecar.js';
+import { acquirePrimaryD1StateLease, claimPrimaryD1State, PRIMARY_D1_STATE_MARKER, resetPrimaryD1State } from '../src/lib/local-d1-state.js';
 import { buildManagedR2BucketName } from '../src/lib/managed-resource-names.js';
 import {
   buildDefaultWranglerToml,
@@ -40,7 +41,7 @@ import {
   writeRuntimeConfigShim,
 } from '../src/lib/runtime-scaffold.js';
 
-const { scanFunctions, generateFunctionRegistry, mergePluginTables } = _internals;
+const { scanFunctions, generateFunctionRegistry } = _internals;
 
 let tmpDir: string;
 
@@ -337,8 +338,7 @@ describe('Runtime config scaffold', () => {
     _devInternals.rebuildFunctionsRegistry(join(tmpDir, 'functions'), registryPath);
 
     const registry = readFileSync(registryPath, 'utf-8');
-    expect(registry).toContain('Plugin Functions + Hooks Registration');
-    expect(registry).toContain('registerFunction(`${plugin.name}/${funcName}`');
+    expect(registry).toContain('registerPluginFunctions(parseConfig().plugins)');
     expect(registry).toContain('rebuildCompiledRoutes()');
   });
 
@@ -590,45 +590,37 @@ describe('Wrangler dev arguments', () => {
     expect(args).toContain('--port');
   });
 
-  it('adds local D1 bindings for single-instance namespaces in dev', () => {
-    const bindings = resolveLocalDevBindings({
-      databases: {
-        shared: {
-          tables: {
-            posts: { schema: { title: { type: 'string' } } },
-          },
-        },
-        cache: {
-          provider: 'd1',
-          tables: {
-            entries: { schema: { key: { type: 'string' } } },
-          },
-        },
-        workspace: {
-          instance: true,
-          tables: {
-            posts: { schema: { title: { type: 'string' } } },
-          },
-        },
-        logs: {
-          provider: 'do',
-          tables: {
-            events: { schema: { name: { type: 'string' } } },
-          },
-        },
-      },
-    });
-
-    expect(bindings).toEqual([
-      { type: 'd1_database', name: 'auth', binding: 'AUTH_DB', id: 'local' },
-      { type: 'd1_database', name: 'control', binding: 'CONTROL_DB', id: 'local' },
-      { type: 'd1_database', name: 'db-shared', binding: 'DB_D1_SHARED', id: 'local' },
-      { type: 'd1_database', name: 'db-cache', binding: 'DB_D1_CACHE', id: 'local' },
-    ]);
+  it('rejects a retired namespace configuration without opening the old or new state directory', () => {
+    const legacy = join(tmpDir, '.flarebase', 'targets', 'dev-app', '.wrangler', 'state');
+    mkdirSync(legacy, { recursive: true });
+    writeFileSync(join(legacy, 'old-state'), 'retired layout');
+    const config = join(tmpDir, 'flarebase.config.ts');
+    writeFileSync(config, 'export default { databases: { shared: { provider: "d1" } } };');
+    expect(() => _devInternals.evaluateDevConfig(config, tmpDir, {})).toThrow(/config.databases has been removed/);
+    expect(readFileSync(join(legacy, 'old-state'), 'utf8')).toBe('retired layout');
+    expect(existsSync(join(tmpDir, '.flarebase', 'dev', 'primary-state'))).toBe(false);
   });
 
-  it('keeps the legacy shared state path for the default port', () => {
-    expect(_devInternals.resolveDevPersistence(tmpDir, 8787)).toEqual({});
+  it('uses only DB for flat configurations and never adopts unmarked local state', () => {
+    const primaryBinding = [{ type: 'd1_database', name: 'primary', binding: 'DB', id: 'local' }];
+    expect(resolveLocalDevBindings({ database: { tables: {} } })).toEqual(primaryBinding);
+    expect(resolveLocalDevBindings({ auth: { emailAuth: true } })).toEqual(primaryBinding);
+    expect(resolveLocalDevBindings({
+      plugins: [{ name: 'audit', pluginApiVersion: 1, tables: { audit_events: {} }, config: {} }],
+    })).toEqual(primaryBinding);
+    const primary = _devInternals.resolveDevPersistence(tmpDir, 8787).persistTo;
+    expect(primary).toBe(join(tmpDir, '.flarebase', 'dev', 'primary-state'));
+    claimPrimaryD1State(tmpDir, primary);
+    const before = readFileSync(join(primary, PRIMARY_D1_STATE_MARKER), 'utf-8');
+    claimPrimaryD1State(tmpDir, primary);
+    expect(readFileSync(join(primary, PRIMARY_D1_STATE_MARKER), 'utf-8')).toBe(before);
+
+    const legacy = join(tmpDir, '.flarebase', 'dev', 'legacy', 'state');
+    mkdirSync(legacy, { recursive: true });
+    writeFileSync(join(legacy, 'db-state'), 'existing state');
+    expect(() => claimPrimaryD1State(tmpDir, legacy)).toThrow(/unmarked dev state/);
+    expect(readdirSync(legacy)).toEqual(['db-state']);
+    expect(readFileSync(join(legacy, 'db-state'), 'utf-8')).toBe('existing state');
   });
 
   it('isolates non-default ports under .flarebase/dev', () => {
@@ -643,6 +635,55 @@ describe('Wrangler dev arguments', () => {
       label: 'qa-team',
       persistTo: join(tmpDir, '.flarebase', 'dev', 'qa-team', 'state'),
     });
+  });
+
+  it('archives only the owned D1 directory and makes no change to other stores', () => {
+    const state = _devInternals.resolveDevPersistence(tmpDir, 8787, 'owned').persistTo;
+    claimPrimaryD1State(tmpDir, state);
+    for (const store of ['d1', 'do', 'kv', 'r2']) {
+      const path = join(state, 'v3', store);
+      mkdirSync(path, { recursive: true });
+      writeFileSync(join(path, 'sentinel'), store);
+    }
+    const archive = resetPrimaryD1State(tmpDir, state)!;
+    expect(existsSync(join(state, 'v3', 'd1'))).toBe(false);
+    expect(readFileSync(join(archive, 'sentinel'), 'utf8')).toBe('d1');
+    for (const store of ['do', 'kv', 'r2']) {
+      expect(readFileSync(join(state, 'v3', store, 'sentinel'), 'utf8')).toBe(store);
+    }
+    expect(resetPrimaryD1State(tmpDir, state)).toBeUndefined();
+    expect(readFileSync(join(archive, 'sentinel'), 'utf8')).toBe('d1');
+  });
+
+  it('does not reset an active named slot, even when ports differ', () => {
+    const first = _devInternals.resolveDevPersistence(tmpDir, 8787, 'shared-name').persistTo;
+    const second = _devInternals.resolveDevPersistence(tmpDir, 9999, 'shared-name').persistTo;
+    claimPrimaryD1State(tmpDir, first);
+    const release = acquirePrimaryD1StateLease(tmpDir, first);
+    try {
+      expect(() => resetPrimaryD1State(tmpDir, second)).toThrow(/state is locked/);
+      expect(() => acquirePrimaryD1StateLease(tmpDir, second)).toThrow(/state is locked/);
+    } finally {
+      release();
+    }
+    expect(resetPrimaryD1State(tmpDir, second)).toBeUndefined();
+  });
+
+  it('does not claim or touch old, unmarked, or redirected D1 stores during reset', () => {
+    const state = _devInternals.resolveDevPersistence(tmpDir, 8787, 'legacy').persistTo;
+    mkdirSync(join(state, 'v3', 'd1'), { recursive: true });
+    const old = join(state, 'v3', 'd1', 'sentinel');
+    writeFileSync(old, 'old D1');
+    expect(() => resetPrimaryD1State(tmpDir, state)).toThrow(/unmarked dev state/);
+    expect(readdirSync(state)).toEqual(['v3']);
+    expect(readFileSync(old, 'utf8')).toBe('old D1');
+
+    const redirect = _devInternals.resolveDevPersistence(tmpDir, 8787, 'redirect').persistTo;
+    claimPrimaryD1State(tmpDir, redirect);
+    mkdirSync(join(redirect, 'v3'), { recursive: true });
+    symlinkSync(join(state, 'v3', 'd1'), join(redirect, 'v3', 'd1'), process.platform === 'win32' ? 'junction' : 'dir');
+    expect(() => resetPrimaryD1State(tmpDir, redirect)).toThrow(/real directory/);
+    expect(readFileSync(old, 'utf8')).toBe('old D1');
   });
 
   it('finds the next available port when the preferred port is occupied', async () => {
@@ -1054,9 +1095,9 @@ describe('Functions Registry — generateFunctionRegistry()', () => {
 
     const content = readFileSync(registryPath, 'utf-8');
     expect(content).toContain("import config from './generated-config.js'");
-    expect(content).toContain("import { parseConfig } from './lib/do-router.js'");
+    expect(content).toContain("import { parseConfig } from './lib/runtime-config.js'");
     expect(content).toContain('const keepBundled = [config, registerMiddleware, RoomsDO];');
-    expect(content).toContain('const resolvedConfig = parseConfig();');
+    expect(content).toContain('registerPluginFunctions(parseConfig().plugins);');
   });
 
   it('supports a custom functions import base path for runtime scaffolds', () => {
@@ -1087,94 +1128,6 @@ describe('Functions Registry — generateFunctionRegistry()', () => {
     );
   });
 
-  it('registers blocking storage hook events as storage triggers', () => {
-    const outputDir = join(tmpDir, 'src');
-    mkdirSync(outputDir, { recursive: true });
-    const registryPath = join(outputDir, '_functions-registry.ts');
-
-    generateFunctionRegistry([], registryPath, { configImportPath: './generated-config.js' });
-
-    const content = readFileSync(registryPath, 'utf-8');
-    expect(content).toContain('const STORAGE_EVENTS = new Set');
-    expect(content).toContain("'beforeUpload'");
-    expect(content).toContain("'beforeDownload'");
-    expect(content).toContain("'beforeDelete'");
-    expect(content).toContain("'afterUpload'");
-    expect(content).toContain("'afterDelete'");
-    expect(content).toContain("'onMetadataUpdate'");
-  });
-});
-
-// ======================================================================
-// 5. Plugin Tables Merge: mergePluginTables() — Explicit Import Pattern
-// ======================================================================
-
-describe('Plugin Tables Merge — mergePluginTables()', () => {
-  it('merges plugin tables into shared db by default', () => {
-    const databases: Record<string, { tables?: Record<string, unknown> }> = {
-      shared: { tables: { posts: { schema: {} } } },
-    };
-    const plugins = [
-      {
-        name: 'plugin-stripe',
-        config: {},
-        tables: { customers: { schema: { userId: { type: 'string' } } } },
-      },
-    ];
-
-    mergePluginTables(databases, plugins as any);
-
-    expect(databases.shared.tables).toHaveProperty('plugin-stripe/customers');
-    expect(databases.shared.tables).toHaveProperty('posts');
-  });
-
-  it('uses custom dbBlock', () => {
-    const databases: Record<string, { tables?: Record<string, unknown> }> = {};
-    const plugins = [
-      { name: 'plugin-logs', config: {}, dbBlock: 'logs', tables: { entries: { schema: {} } } },
-    ];
-
-    mergePluginTables(databases, plugins as any);
-
-    expect(databases).toHaveProperty('logs');
-    expect(databases.logs.tables).toHaveProperty('plugin-logs/entries');
-  });
-
-  it('handles plugins without tables', () => {
-    const databases: Record<string, { tables?: Record<string, unknown> }> = {
-      shared: { tables: { posts: {} } },
-    };
-
-    mergePluginTables(databases, [{ name: 'plugin-empty', config: {} }] as any);
-
-    expect(Object.keys(databases.shared.tables!)).toEqual(['posts']);
-  });
-
-  it('handles empty plugins array', () => {
-    const databases: Record<string, { tables?: Record<string, unknown> }> = {
-      shared: { tables: { posts: {} } },
-    };
-
-    mergePluginTables(databases, []);
-
-    expect(Object.keys(databases.shared.tables!)).toEqual(['posts']);
-  });
-
-  it('merges multiple plugins with multiple tables', () => {
-    const databases: Record<string, { tables?: Record<string, unknown> }> = {
-      shared: { tables: {} },
-    };
-    const plugins = [
-      { name: 'plugin-a', config: {}, tables: { t1: { schema: {} }, t2: { schema: {} } } },
-      { name: 'plugin-b', config: {}, tables: { t1: { schema: {} } } },
-    ];
-
-    mergePluginTables(databases, plugins as any);
-
-    expect(databases.shared.tables).toHaveProperty('plugin-a/t1');
-    expect(databases.shared.tables).toHaveProperty('plugin-a/t2');
-    expect(databases.shared.tables).toHaveProperty('plugin-b/t1');
-  });
 });
 
 // ======================================================================

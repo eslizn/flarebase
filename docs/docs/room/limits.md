@@ -14,8 +14,8 @@ Technical limits for FlareBase Room (server-authoritative multiplayer state chan
 
 | Limit | Default | Configurable | Notes |
 |-------|---------|:---:|-------|
-| Max players per room | **100** | Yes | `rooms.*.maxPlayers` (max 32,768) |
-| Max state size | **1 MB** | Yes | `rooms.*.maxStateSize` (min 1 KB) — shared + all player states combined |
+| Max players per room | **100** | Yes | `room.maxPlayers` (max 32,768) |
+| Max state size | **1 MB** | Yes | `room.maxStateSize` (min 1 KB) — shared + all player states combined |
 | Max dot-path depth | **5** levels | No | e.g. `a.b.c.d.e` for nested state operations (enforced in tests; not yet validated at runtime) |
 
 ## Timing
@@ -24,7 +24,7 @@ Technical limits for FlareBase Room (server-authoritative multiplayer state chan
 |-------|---------|:---:|-------|
 | Auth timeout | **5,000 ms** | No | Connection closed if no auth message |
 | Action handler timeout | **5,000 ms** | No | Per `handlers.actions` execution |
-| Reconnect grace period | **30,000 ms** (30s) | Yes | `rooms.*.reconnectTimeout` (0 = immediate `onLeave`) |
+| Reconnect grace period | **30,000 ms** (30s) | Yes | `room.reconnectTimeout` (0 = immediate `onLeave`) |
 | Delta batch window | **50 ms** | No | State changes are buffered before broadcast |
 | Room idle timeout | **300 seconds** | No | Empty room hibernation delay |
 
@@ -32,15 +32,15 @@ Technical limits for FlareBase Room (server-authoritative multiplayer state chan
 
 | Limit | Default | Configurable | Notes |
 |-------|---------|:---:|-------|
-| State save interval | **60 seconds** | Yes | `rooms.*.stateSaveInterval` |
-| State TTL | **24 hours** | Yes | `rooms.*.stateTTL` — safety net for orphaned storage |
+| State save interval | **60 seconds** | Yes | `room.stateSaveInterval` |
+| State TTL | **24 hours** | Yes | `room.stateTTL` — safety net for orphaned storage |
 
 ## Rate Limiting
 
 | Limit | Default | Configurable | Notes |
 |-------|---------|:---:|-------|
-| Action rate limit | **10 actions/sec** | Yes | `rooms.*.rateLimit.actions` (token bucket, min 1) |
-| Signal/admin rate limit | **falls back to actions** | Yes | `rooms.*.rateLimit.signals`, `admin` override their own room WebSocket buckets |
+| Action rate limit | **10 actions/sec** | Yes | `room.rateLimit.actions` (token bucket, min 1) |
+| Signal/admin rate limit | **falls back to actions** | Yes | `room.rateLimit.signals`, `admin` override their own room WebSocket buckets |
 | Pending connections per IP | **5** | No | WebSocket DDoS gate |
 | Pending connection TTL | **60 seconds** | No | Auto-expires; no cleanup needed |
 

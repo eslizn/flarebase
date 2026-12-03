@@ -76,7 +76,7 @@ const unsubscribeAuth = client.auth.onAuthStateChange((nextUser) => {
 });
 ```
 
-### Query data from a single-instance block
+### Query a table
 
 ```ts
 type Post = {
@@ -86,7 +86,6 @@ type Post = {
 };
 
 const posts = await client
-  .db('app')
   .table<Post>('posts')
   .where('published', '==', true)
   .orderBy('title', 'asc')
@@ -94,20 +93,10 @@ const posts = await client
   .getList();
 ```
 
-### Query data from an instance database
-
-```ts
-const docs = await client
-  .db('workspace', 'ws-1')
-  .table('docs')
-  .getList();
-```
-
 ### Subscribe to live updates
 
 ```ts
 const unsubscribe = client
-  .db('app')
   .table('posts')
   .onSnapshot((snapshot) => {
     console.log(snapshot.items);
@@ -139,7 +128,7 @@ const result = await client.functions.post('contact/send', {
 ### Join a room
 
 ```ts
-const room = client.room('game', 'lobby-1');
+const room = client.room('lobby-1');
 
 await room.join();
 
@@ -152,7 +141,6 @@ room.leave();
 import { deleteField, increment } from '@flarebase/web';
 
 await client
-  .db('app')
   .table('posts')
   .update('post-1', {
     views: increment(1),
@@ -164,7 +152,6 @@ await client
 
 - `client.auth.currentUser` is a property, not a method
 - `client.auth.onAuthStateChange()` callback receives `(user)`, not `(event, user)`
-- `client.db(namespace, id?)` uses a positional instance id, not a named object
 - database block names like `app`, `shared`, and `workspace` are examples, not reserved keywords
 - `table.getOne(id)` or `table.doc(id).get()` returns a single document
 - write operations require an authenticated user
@@ -207,9 +194,9 @@ await client.auth.resetPassword(token, 'newPass123')
 // Change password — field is currentPassword, NOT oldPassword
 await client.auth.changePassword({ currentPassword: 'old', newPassword: 'new' })
 
-// DB access — instanceId is positional, NOT named
-const posts = client.db('shared').table('posts')
-const docs = client.db('workspace', 'ws-1').table('docs')
+// DB access — tables are selected by name
+const posts = client.table('posts')
+const docs = client.table('docs')
 
 // Read
 const list = await posts.getList()      // { items, total, page, perPage, hasMore, cursor }
@@ -305,7 +292,7 @@ client.auth.passkeysDelete(credentialId)    → Promise<unknown>
 ### Database
 
 ```
-client.db(namespace: 'shared' | 'workspace' | 'user' | string, instanceId?: string)
+client.table(name: string)
   .table(name)                              → TableRef
 ```
 
@@ -340,8 +327,6 @@ table.insert(data)                          → Promise<record>
 table.insertMany(items[])                   → Promise<record[]>     auto-chunks at 500
 table.update(id, data)                      → Promise<record>       supports increment(), deleteField()
 table.delete(id)                            → Promise<void>
-table.upsert(data, {conflictTarget?}?)      → Promise<record & {action: 'inserted'|'updated'}>
-table.upsertMany(items[], {conflictTarget?}?) → Promise<record[]>
 table.where(...).updateMany(data)           → Promise<{totalProcessed, totalSucceeded, errors}>
 table.where(...).deleteMany()               → Promise<{totalProcessed, totalSucceeded, errors}>
 ```
@@ -413,7 +398,7 @@ client.storage.getUrl(bucketName, key)                      → string
 ### Room
 
 ```
-const room = client.room(namespace, roomId, {autoReconnect?, maxReconnectAttempts?, reconnectBaseDelay?, sendTimeout?}?)
+const room = client.room(roomId, {autoReconnect?, maxReconnectAttempts?, reconnectBaseDelay?, sendTimeout?}?)
 room.join()                                                 → Promise<void>
 room.leave()                                                → void
 ```
@@ -461,11 +446,11 @@ room.admin.setRole(memberId, role)          → Promise<void>
 
 ```
 room.meta.get()                             → Promise<Record<string, unknown>>
-room.meta.summary()                         → Promise<{namespace, roomId, metadata, occupancy, updatedAt}>
-room.getSummary()                           → Promise<{namespace, roomId, metadata, occupancy, updatedAt}>
-room.checkConnection()                      → Promise<{ok, type, category, message, namespace?, roomId?, runtime?}>
-client.getRoomSummary(namespace, roomId)    → Promise<{namespace, roomId, metadata, occupancy, updatedAt}>
-client.checkRoomConnection(namespace, roomId) → Promise<{ok, type, category, message, namespace?, roomId?, runtime?}>
+room.meta.summary()                         → Promise<{roomId, metadata, occupancy, updatedAt}>
+room.getSummary()                           → Promise<{roomId, metadata, occupancy, updatedAt}>
+room.checkConnection()                      → Promise<{ok, type, category, message, roomId?, runtime?}>
+client.getRoomSummary(roomId)    → Promise<{roomId, metadata, occupancy, updatedAt}>
+client.checkRoomConnection(roomId) → Promise<{ok, type, category, message, roomId?, runtime?}>
 ```
 
 #### Session
@@ -528,7 +513,5 @@ FlareBaseError extends Error {
 ```
 client.setLocale(locale: string | undefined)
 client.getLocale()                          → string | undefined
-client.setContext(ctx)                      → void
-client.getContext()                         → ContextValue
-client.getRoomMetadata(namespace, roomId)   → Promise<Record<string, unknown>>
+client.getRoomMetadata(roomId)   → Promise<Record<string, unknown>>
 ```

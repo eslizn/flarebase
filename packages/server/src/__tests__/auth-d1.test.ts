@@ -12,12 +12,13 @@
  *   Admin CRUD — create, getByEmail, getById, adminExists
  *   Admin sessions — create, get, delete
  *   User listing — listUserMappings, searchUserMappingsByEmail, countUsers
- *   KV token helpers — lookupTokenShard, deleteTokenMapping
  *   Passkey index — lookup, register, delete, deleteByUser
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
+  AUTH_META_TABLE,
+  AUTH_D1_SCHEMA,
   ensureAuthSchema,
   resetSchemaInit,
   lookupEmail,
@@ -54,14 +55,13 @@ import {
   deletePhonePending,
   deletePhone,
   deletePhoneForUser,
-  lookupTokenShard,
-  deleteTokenMapping,
   lookupPasskey,
   registerPasskey,
   deletePasskey,
   deletePasskeysByUser,
-} from '../lib/auth-d1.js';
-import type { AuthDb } from '../lib/auth-db-adapter.js';
+  upsertUserPublic,
+} from '@flarebase/adapter-sql/auth-indexes';
+import type { AuthPersistencePort as AuthDb } from '@flarebase/ports';
 
 // ─── Mock AuthDb ─────────────────────────────────────────────────────────────
 
@@ -82,7 +82,6 @@ function createMockAuthDb(options: {
   let batchCalls = 0;
 
   const db: any = {
-    dialect: 'sqlite' as const,
 
     async first(sql: string, params?: unknown[]) {
       const call: MockCall = { sql, bindings: params ?? [], method: 'first' };
@@ -139,16 +138,6 @@ function createMockAuthDb(options: {
 
 // ─── Mock KV ─────────────────────────────────────────────────────────────────
 
-function createMockKV(store: Record<string, string> = {}): KVNamespace {
-  return {
-    get: async (key: string) => store[key] ?? null,
-    put: async (key: string, value: string) => { store[key] = value; },
-    delete: async (key: string) => { delete store[key]; },
-    list: async () => ({ keys: [], list_complete: true, cacheStatus: null }),
-    getWithMetadata: async () => ({ value: null, metadata: null, cacheStatus: null }),
-  } as any;
-}
-
 // ─── Tests ───────────────────────────────────────────────────────────────────
 
 // ─── ensureAuthSchema / resetSchemaInit ─────────────────────────────────────
@@ -156,6 +145,16 @@ function createMockKV(store: Record<string, string> = {}): KVNamespace {
 describe('ensureAuthSchema', () => {
   beforeEach(() => {
     resetSchemaInit();
+  });
+
+  it('reserves auth metadata and creates the current columns in the fresh schema', () => {
+    expect(AUTH_META_TABLE).toBe('_auth_meta');
+    expect(AUTH_D1_SCHEMA).toContain('CREATE TABLE IF NOT EXISTS _auth_meta (');
+    expect(AUTH_D1_SCHEMA).not.toContain('CREATE TABLE IF NOT EXISTS _meta (');
+    expect(AUTH_D1_SCHEMA).toContain('authRevision INTEGER NOT NULL DEFAULT 0');
+    expect(AUTH_D1_SCHEMA).toContain('authMutationId TEXT');
+    expect(AUTH_D1_SCHEMA).toContain('lastSignedInAt TEXT');
+    expect(AUTH_D1_SCHEMA).toContain('reservationId TEXT');
   });
 
   it('calls db.batch with CREATE TABLE statements', async () => {
@@ -187,6 +186,38 @@ describe('ensureAuthSchema', () => {
     await ensureAuthSchema(db);
     expect(db._batchCalls).toBe(batchCount1 + 1);
   });
+
+  it('deduplicates concurrent initialization only within the same binding', async () => {
+    const storageIdentity = {};
+    const db = createMockAuthDb();
+    const first = { ...db, storageIdentity };
+    const second = { ...db, storageIdentity };
+    const independent = createMockAuthDb();
+    await Promise.all([ensureAuthSchema(first), ensureAuthSchema(second), ensureAuthSchema(independent)]);
+    expect(db._batchCalls).toBe(1);
+    expect(independent._batchCalls).toBe(1);
+  });
+
+  it('retries a failed initialization for the same binding', async () => {
+    const db = createMockAuthDb();
+    const batch = vi.spyOn(db, 'batch').mockRejectedValueOnce(new Error('unavailable'));
+    await expect(ensureAuthSchema(db)).rejects.toThrow('unavailable');
+    await expect(ensureAuthSchema(db)).resolves.toBeUndefined();
+    expect(batch).toHaveBeenCalledTimes(2);
+  });
+});
+
+it('writes the public auth profile using the same SQLite binding and no provider translation', async () => {
+  const db = createMockAuthDb();
+  await upsertUserPublic(db, 'u1', {
+    email: 'public@example.test', displayName: 'Display', avatarUrl: null,
+    role: 'user', isAnonymous: true, createdAt: '2026-12-01', updatedAt: '2026-12-02',
+  });
+  expect(db._calls).toEqual([{
+    sql: expect.stringContaining('INSERT OR REPLACE INTO _users_public'),
+    method: 'run',
+    bindings: ['u1', 'public@example.test', 'Display', null, 'user', 1, '2026-12-01', '2026-12-02'],
+  }]);
 });
 
 // ─── Email Index ─────────────────────────────────────────────────────────────
@@ -776,43 +807,6 @@ describe('countUsers', () => {
   it('returns 0 when result is null', async () => {
     const db = createMockAuthDb({ firstResult: null });
     expect(await countUsers(db)).toBe(0);
-  });
-});
-
-// ─── KV Token Helpers ────────────────────────────────────────────────────────
-
-describe('lookupTokenShard', () => {
-  it('returns null when token not found', async () => {
-    const kv = createMockKV();
-    const result = await lookupTokenShard(kv, 'missing-token');
-    expect(result).toBeNull();
-  });
-
-  it('returns shardId when found', async () => {
-    const kv = createMockKV({
-      'email-token:valid-token': JSON.stringify({ shardId: 7 }),
-    });
-    const result = await lookupTokenShard(kv, 'valid-token');
-    expect(result).toBe(7);
-  });
-
-  it('returns null for invalid JSON', async () => {
-    const kv = createMockKV({
-      'email-token:bad-token': 'not-json',
-    });
-    const result = await lookupTokenShard(kv, 'bad-token');
-    expect(result).toBeNull();
-  });
-});
-
-describe('deleteTokenMapping', () => {
-  it('deletes token from KV', async () => {
-    const store: Record<string, string> = {
-      'email-token:tok-1': JSON.stringify({ shardId: 1 }),
-    };
-    const kv = createMockKV(store);
-    await deleteTokenMapping(kv, 'tok-1');
-    expect(store['email-token:tok-1']).toBeUndefined();
   });
 });
 

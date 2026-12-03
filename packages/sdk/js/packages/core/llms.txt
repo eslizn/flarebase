@@ -27,27 +27,24 @@ Prefer:
 ### Create a low-level HTTP client
 
 ```ts
-import { ContextManager, HttpClient } from '@flarebase/core';
+import { HttpClient } from '@flarebase/core';
 
 const http = new HttpClient({
   baseUrl: 'https://your-project.flarebase.example',
-  contextManager: new ContextManager(),
 });
 ```
 
-### Query data through DbRef and TableRef
+### Query data through TableRef
 
 ```ts
-import { ContextManager, DbRef, HttpClient } from '@flarebase/core';
+import { DefaultDbApi, HttpClient, HttpClientAdapter, TableRef } from '@flarebase/core';
 
 const http = new HttpClient({
   baseUrl: 'https://your-project.flarebase.example',
-  contextManager: new ContextManager(),
 });
 
-const db = new DbRef('app', undefined, http);
-const rows = await db
-  .table('posts')
+const api = new DefaultDbApi(new HttpClientAdapter(http));
+const rows = await new TableRef(api, 'posts')
   .where('published', '==', true)
   .limit(20)
   .getList();
@@ -56,11 +53,10 @@ const rows = await db
 ### Use storage directly
 
 ```ts
-import { ContextManager, HttpClient, StorageClient } from '@flarebase/core';
+import { HttpClient, StorageClient } from '@flarebase/core';
 
 const http = new HttpClient({
   baseUrl: 'https://your-project.flarebase.example',
-  contextManager: new ContextManager(),
 });
 
 const storage = new StorageClient(http);
@@ -71,11 +67,10 @@ const url = bucket.getUrl('me.jpg');
 ### Call a function
 
 ```ts
-import { ContextManager, FunctionsClient, HttpClient } from '@flarebase/core';
+import { FunctionsClient, HttpClient } from '@flarebase/core';
 
 const http = new HttpClient({
   baseUrl: 'https://your-project.flarebase.example',
-  contextManager: new ContextManager(),
 });
 
 const functions = new FunctionsClient(http);
@@ -96,8 +91,7 @@ const patch = {
 ## Hard Rules
 
 - do not assume `@flarebase/core` exposes `createClient()` or `createAdminClient()`
-- use `HttpClient` plus `DbRef` or `TableRef` when working directly at the low level
-- `DbRef` takes `(namespace, instanceId, httpClient)` with positional instance id
+- wrap `HttpClient` with `HttpClientAdapter` and `DefaultDbApi`, then pass that API to `TableRef`
 - `TableRef.getList()` returns list results, not a single document
 - use `DocRef` or `getOne(id)` for single-record access
 - `StorageClient` is a shared primitive, not a browser-specific wrapper
@@ -108,15 +102,12 @@ const patch = {
 - do not import browser-only auth helpers from this package
 - do not import admin-only SQL helpers from this package
 - do not guess method names from `@flarebase/web` or `@flarebase/admin` when the low-level primitive already exists
-- do not assume `ContextManager` is optional when constructing `HttpClient`
-- do not pass named objects for database instance selection when the API expects positional args
 
 ## Quick Reference
 
 ```text
-new HttpClient({ baseUrl, contextManager, tokenManager?, serviceKey? }) -> HttpClient
-new DbRef(namespace, instanceId, httpClient)                            -> DbRef
-db.table(name)                                                          -> TableRef
+new HttpClient({ baseUrl, tokenManager?, serviceKey? }) -> HttpClient
+new TableRef(api, name)                                                 -> TableRef
 table.getList()                                                          -> Promise<ListResult<T>>
 table.getOne(id) / table.doc(id).get()                                  -> Promise<T>
 new StorageClient(httpClient)                                           -> StorageClient

@@ -1,4 +1,6 @@
 import { FlareBaseError } from '@flarebase/shared';
+import type { ResponseCursorStore } from '@flarebase/ports';
+export type { ResponseCursorRecord, ResponseCursorStore } from '@flarebase/ports';
 
 export const MIN_MAX_RESPONSE_BYTES = 512;
 export const RESPONSE_CURSOR_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -11,23 +13,6 @@ const textEncoder = new TextEncoder();
 const responseCursorPattern = new RegExp(
   `^${RESPONSE_CURSOR_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[A-Za-z0-9_-]{32}$`,
 );
-
-export interface ResponseCursorRecord {
-  token: string;
-  tableName: string;
-  recordId: string;
-  expiresAt: number;
-}
-
-export interface ResponseCursorStore {
-  ensureReady(): Promise<void>;
-  findByToken(token: string): Promise<ResponseCursorRecord | null>;
-  findByRecord(tableName: string, recordId: string): Promise<ResponseCursorRecord | null>;
-  create(record: ResponseCursorRecord): Promise<'inserted' | 'token-conflict' | 'record-conflict'>;
-  touch(token: string, expiresAt: number): Promise<void>;
-  deleteByToken(token: string): Promise<void>;
-  deleteExpired(now: number, limit: number): Promise<number>;
-}
 
 export interface BoundedPageResponseOptions<T extends Record<string, unknown>> {
   maxResponseBytes: number;

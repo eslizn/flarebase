@@ -6,7 +6,7 @@
  * const admin = createAdminClient('https://my-app.flarebase.example', {
  *   serviceKey: process.env.FLAREBASE_SERVICE_KEY,
  * });
- * const post = await admin.db('shared').table('posts').insert({ title: 'Hello' });
+ * const post = await admin.table('posts').insert({ title: 'Hello' });
  *
  * @example App Functions (auto-detects url + serviceKey from env):
  * import { createAdminClient } from '@flarebase/admin';
@@ -14,8 +14,7 @@
  */
 
 import { HttpClient } from '@flarebase/core';
-import { ContextManager } from '@flarebase/core';
-import { DbRef } from '@flarebase/core';
+import { TableRef } from '@flarebase/core';
 import type { FlareBaseTableMap } from '@flarebase/core';
 import { StorageClient } from '@flarebase/core';
 import { FunctionsClient } from '@flarebase/core';
@@ -23,7 +22,6 @@ import { DefaultDbApi, HttpClientAdapter } from '@flarebase/core';
 import { DefaultAdminApi } from './generated/admin-api-core.js';
 import { AdminAuthClient } from './admin-auth.js';
 import { KvClient } from './kv.js';
-import { D1Client } from './d1.js';
 import { VectorizeClient } from './vectorize.js';
 import { PushClient } from './push.js';
 import { AnalyticsClient } from './analytics.js';
@@ -47,12 +45,11 @@ export interface JuneAdminClientOptions<Schema extends FlareBaseTableMap = Flare
 
 /**
  * Admin-side FlareBase SDK.
- * Exposes: auth, db, storage, sql, kv, d1, vector, broadcast, destroy.
+ * Exposes: auth, db, storage, kv, vector, broadcast, destroy.
  * Does NOT expose: auth, database-live, presence, channel (client-only).
  *
  * @example
- * const posts = await admin.db('shared').table('posts').getList();
- * const docs = await admin.db('workspace', 'ws-456').table('documents').getList();
+ * const posts = await admin.table('posts').getList();
  */
 export class AdminFlareBase<Schema extends FlareBaseTableMap = FlareBaseTableMap> {
   /** Admin user management. */
@@ -63,18 +60,15 @@ export class AdminFlareBase<Schema extends FlareBaseTableMap = FlareBaseTableMap
   readonly functions: FunctionsClient;
 
   private httpClient: HttpClient;
-  private contextManager: ContextManager;
   private baseUrl: string;
   private core: DefaultDbApi;
   private adminCore: DefaultAdminApi;
 
   constructor(url: string, options: JuneAdminClientOptions<Schema>) {
     this.baseUrl = url.replace(/\/$/, '');
-    this.contextManager = new ContextManager();
     this.httpClient = new HttpClient({
       baseUrl: this.baseUrl,
       serviceKey: options.serviceKey,
-      contextManager: this.contextManager,
       requestTimeoutMs: options.requestTimeoutMs,
     });
     const adapter = new HttpClientAdapter(this.httpClient);
@@ -88,64 +82,11 @@ export class AdminFlareBase<Schema extends FlareBaseTableMap = FlareBaseTableMap
     this.functions = new FunctionsClient(this.httpClient);
   }
 
-  /**
-   * Access a DB block by namespace + optional instance ID. (§2)
-   *
-   * @example
-   * // Static shared DB (id omitted)
-   * const posts = await admin.db('shared').table('posts').getList();
-   *
-   * // Dynamic workspace DB
-   * const docs = await admin.db('workspace', 'ws-456').table('documents').getList();
-   *
-   * // Per-user DB
-   * const notes = await admin.db('user', 'user-123').table('notes').getList();
-   */
-  db(namespace: string, id?: string): DbRef<Schema> {
-    return new DbRef<Schema>(this.core, namespace, id, undefined, undefined, this.httpClient);
-  }
-
-  /**
-   * Execute raw SQL on a DB table's DO.
-   *
-   * @param namespace DB namespace ('shared' | 'workspace' | ...)
-   * @param id        DB instance ID for dynamic DOs. Omit for static DBs.
-   * @param query     SQL query string (use '?' for bind params)
-   * @param params    Bind parameters matching '?' placeholders
-   */
-  async sql(namespace: string, id: string | undefined, query: string, params?: unknown[]): Promise<unknown[]>;
-  /**
-   * Simple form: sql(query) — executes against default 'shared' namespace.
-   */
-  async sql(query: string): Promise<unknown[]>;
-  async sql(
-    namespaceOrTable: string,
-    idOrQuery?: string | undefined,
-    queryOrParams?: string | unknown[],
-    params?: unknown[],
-  ): Promise<unknown[]> {
-    // Detect overload: if 3rd arg is string it's the new (namespace, id, query, params) form
-    if (typeof queryOrParams === 'string') {
-      // New form: sql(namespace, id, sql, params)
-      const res = await this.adminCore.executeSql({
-        namespace: namespaceOrTable,
-        id: idOrQuery,
-        sql: queryOrParams,
-        params: params ?? [],
-      }) as { items?: unknown[] };
-      return res.items ?? [];
-    }
-    if (idOrQuery === undefined) {
-      // Simple form: sql(query)
-      const res = await this.adminCore.executeSql({
-        namespace: 'shared',
-        id: undefined,
-        sql: namespaceOrTable,
-        params: [],
-      }) as { items?: unknown[] };
-      return res.items ?? [];
-    }
-    throw new Error('Invalid sql() signature. Use sql(namespace, id, query, params) or sql(query).');
+  /** Open a configured table in the primary database. */
+  table<Name extends Extract<keyof Schema, string>>(name: Name): TableRef<Schema[Name]>;
+  table<T = Record<string, unknown>>(name: string): TableRef<T>;
+  table<T = Record<string, unknown>>(name: string): TableRef<T> {
+    return new TableRef<T>(this.core, name);
   }
 
   /**
@@ -157,10 +98,6 @@ export class AdminFlareBase<Schema extends FlareBaseTableMap = FlareBaseTableMap
 
   kv(namespace: string): KvClient {
     return new KvClient(this.httpClient, namespace);
-  }
-
-  d1(database: string): D1Client {
-    return new D1Client(this.httpClient, database);
   }
 
   vector(index: string): VectorizeClient {

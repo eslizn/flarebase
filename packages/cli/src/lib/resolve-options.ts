@@ -3,7 +3,7 @@
  * - Service Key (--service-key / FLAREBASE_SERVICE_KEY / .flarebase/secrets.json)
  * - Server URL (--url / FLAREBASE_URL)
  *
- * Eliminates duplication across backup, export, admin, seed commands.
+ * Eliminates duplication across admin and seed commands.
  */
 
 import { existsSync, readFileSync } from 'node:fs';
@@ -32,7 +32,7 @@ export function resolveServiceKey(options: { serviceKey?: string }): string {
       label: 'Provide service key flag',
       value: 'service-key',
       args: ['--service-key', '<key>'],
-      hint: 'Use an admin Service Key with backup/export/admin commands.',
+      hint: 'Use an admin Service Key with seed and admin commands.',
     }],
   });
 }

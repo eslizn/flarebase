@@ -1,7 +1,7 @@
 /**
  * query.test.ts — 120개 (query engine pure unit tests)
  *
- * 테스트 대상: src/lib/query-engine.ts
+ * 테스트 대상: SQL adapter의 query engine 및 REST query parser
  *   buildListQuery, buildCountQuery, buildGetQuery,
  *   buildSearchQuery, parseQueryParams
  *
@@ -14,8 +14,8 @@ import {
   buildCountQuery,
   buildGetQuery,
   buildSearchQuery,
-  parseQueryParams,
-} from '../../src/lib/query-engine.js';
+} from '@flarebase/adapter-sql/query-engine';
+import { parseQueryParams } from '../../src/lib/query-engine.js';
 
 // ─── 1. buildListQuery — 기본 ─────────────────────────────────────────────────
 

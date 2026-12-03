@@ -111,16 +111,14 @@ describe('typegen command', () => {
 import { defineConfig } from '@flarebase/shared';
 
 export default defineConfig({
-  databases: {
-    shared: {
-      tables: {
-        posts: {
-          schema: {
-            title: { type: 'string', required: true },
-          },
-          rules: {
-            read: () => true,
-          },
+  database: {
+    tables: {
+      posts: {
+        schema: {
+          title: { type: 'string', required: true },
+        },
+        rules: {
+          read: () => true,
         },
       },
     },
@@ -139,7 +137,7 @@ export default defineConfig({
         status: 'error',
         code: 'typegen_config_parse_failed',
         message: expect.stringContaining(
-          'Legacy config syntax is no longer supported at databases.shared.tables.posts.rules',
+          'Legacy config syntax is no longer supported at database.tables.posts.rules',
         ),
         hint: 'Make sure flarebase.config.ts exports a valid config object.',
       }),
@@ -147,7 +145,7 @@ export default defineConfig({
     expect(existsSync(join(testDir, 'flarebase.d.ts'))).toBe(false);
     expect(mockFail).toHaveBeenCalledWith(
       expect.stringContaining(
-        'Legacy config syntax is no longer supported at databases.shared.tables.posts.rules',
+        'Legacy config syntax is no longer supported at database.tables.posts.rules',
       ),
     );
   });
@@ -159,14 +157,12 @@ export default defineConfig({
 import { defineConfig } from '@flarebase/shared';
 
 export default defineConfig({
-  databases: {
-    shared: {
-      tables: {
-        posts: {
-          schema: {
-            title: { type: 'string', required: true },
-            authorId: { type: 'string', references: 'users' },
-          },
+  database: {
+    tables: {
+      posts: {
+        schema: {
+          title: { type: 'string', required: true },
+          authorId: { type: 'string', references: 'users' },
         },
       },
     },
@@ -185,5 +181,20 @@ export default defineConfig({
     expect(generated).toContain('export interface Post {');
     expect(generated).toContain('title: string;');
     expect(generated).toContain('authorId?: string; // references → users');
+  });
+
+  it('does not replace an existing output when the project uses a retired DB block', async () => {
+    writeFileSync(join(testDir, 'flarebase.config.ts'), 'export default { databases: { shared: { tables: { posts: {} } } } };');
+    const output = join(testDir, 'flarebase.d.ts');
+    writeFileSync(output, '// prior output\n');
+    const { typegenCommand } = await import('../src/commands/typegen.js');
+
+    await expect(typegenCommand.parseAsync(['-o', output], { from: 'user' })).rejects.toMatchObject({
+      payload: expect.objectContaining({
+        code: 'typegen_config_parse_failed',
+        message: expect.stringContaining('config.databases has been removed'),
+      }),
+    });
+    expect(readFileSync(output, 'utf8')).toBe('// prior output\n');
   });
 });

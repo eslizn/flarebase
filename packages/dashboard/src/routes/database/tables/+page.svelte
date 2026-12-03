@@ -8,18 +8,11 @@
 <div class="tables-welcome">
 	<EmptyState
 		title="Select a table"
-		description="Choose a table from the sidebar to inspect schema, browse records, or run queries against the current database target."
+		description="Choose a table from the sidebar to browse its records, inspect its schema, or test its access rules."
 	/>
 
 	<div class="tables-hint">
 		{#if $devInfoStore.devMode}
-			<a href="{base}/database/new" class="hint-link">
-				<svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-					<path d="M3 4.5C3 3.67157 3.67157 3 4.5 3H11.5C12.3284 3 13 3.67157 13 4.5V11.5C13 12.3284 12.3284 13 11.5 13H4.5C3.67157 13 3 12.3284 3 11.5V4.5Z" stroke="currentColor" stroke-width="1.5"/>
-					<path d="M8 5.5V10.5M5.5 8H10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-				</svg>
-				Create Database
-			</a>
 			<a href="{base}/database/tables/new" class="hint-link hint-link--primary">
 				<svg width="16" height="16" viewBox="0 0 16 16" fill="none">
 					<path d="M8 3V13M3 8H13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
@@ -28,7 +21,7 @@
 			</a>
 		{:else}
 			<span class="hint-note">
-				Create DB, create table, schema edits, and upgrades require dev mode. Start <code>pnpm dev</code>.
+				Table creation and schema edits require dev mode. Start <code>pnpm dev</code>.
 			</span>
 		{/if}
 

@@ -823,237 +823,15 @@ describe('Smoke: client', () => {
     expect(status).toBeLessThan(500);
   });
 
-  it('dbSingleCountRecords: GET /api/db/{namespace}/tables/{table}/count → not 5xx', async () => {
-    const { status, data } = await api('GET', '/api/db/test/tables/posts/count', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('dbSingleSearchRecords: GET /api/db/{namespace}/tables/{table}/search → not 5xx', async () => {
-    const { status, data } = await api('GET', '/api/db/test/tables/posts/search', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('dbSingleGetRecord: GET /api/db/{namespace}/tables/{table}/{id} → not 5xx', async () => {
-    const { status, data } = await api('GET', '/api/db/test/tables/posts/smoke-test-id-000', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('dbSingleUpdateRecord: PATCH /api/db/{namespace}/tables/{table}/{id} → not 5xx', async () => {
-    const { status, data } = await api('PATCH', '/api/db/test/tables/posts/smoke-test-id-000', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: {},
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('dbSingleUpdateRecord: bad input → 400', async () => {
-    const { status } = await api('PATCH', '/api/db/test/tables/posts/smoke-test-id-000', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
-    });
-    expect(status).toBeGreaterThanOrEqual(400);
-    expect(status).toBeLessThan(500);
-  });
-
-  it('dbSingleDeleteRecord: DELETE /api/db/{namespace}/tables/{table}/{id} → not 5xx', async () => {
-    const { status, data } = await api('DELETE', '/api/db/test/tables/posts/smoke-test-id-000', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('dbSingleListRecords: GET /api/db/{namespace}/tables/{table} → not 5xx', async () => {
-    const { status, data } = await api('GET', '/api/db/test/tables/posts', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('dbSingleInsertRecord: POST /api/db/{namespace}/tables/{table} → not 5xx', async () => {
-    const { status, data } = await api('POST', '/api/db/test/tables/posts', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: {},
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('dbSingleInsertRecord: bad input → 400', async () => {
-    const { status } = await api('POST', '/api/db/test/tables/posts', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
-    });
-    expect(status).toBeGreaterThanOrEqual(400);
-    expect(status).toBeLessThan(500);
-  });
-
-  it('dbSingleBatchRecords: POST /api/db/{namespace}/tables/{table}/batch → not 5xx', async () => {
-    const { status, data } = await api('POST', '/api/db/test/tables/posts/batch', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { records: [{ title: "smoke-batch" }] },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('dbSingleBatchByFilter: POST /api/db/{namespace}/tables/{table}/batch-by-filter → not 5xx', async () => {
-    const { status, data } = await api('POST', '/api/db/test/tables/posts/batch-by-filter', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { filter: [["title", "==", "smoke"]], data: { views: 0 } },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('dbSingleBatchByFilter: bad input → 400', async () => {
-    const { status } = await api('POST', '/api/db/test/tables/posts/batch-by-filter', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
-    });
-    expect(status).toBeGreaterThanOrEqual(400);
-    expect(status).toBeLessThan(500);
-  });
-
-  it('dbCountRecords: GET /api/db/{namespace}/{instanceId}/tables/{table}/count → not 5xx', async () => {
-    const { status, data } = await api('GET', '/api/db/test/default/tables/posts/count', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('dbSearchRecords: GET /api/db/{namespace}/{instanceId}/tables/{table}/search → not 5xx', async () => {
-    const { status, data } = await api('GET', '/api/db/test/default/tables/posts/search', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('dbGetRecord: GET /api/db/{namespace}/{instanceId}/tables/{table}/{id} → not 5xx', async () => {
-    const { status, data } = await api('GET', '/api/db/test/default/tables/posts/smoke-test-id-000', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('dbUpdateRecord: PATCH /api/db/{namespace}/{instanceId}/tables/{table}/{id} → not 5xx', async () => {
-    const { status, data } = await api('PATCH', '/api/db/test/default/tables/posts/smoke-test-id-000', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: {},
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('dbUpdateRecord: bad input → 400', async () => {
-    const { status } = await api('PATCH', '/api/db/test/default/tables/posts/smoke-test-id-000', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
-    });
-    expect(status).toBeGreaterThanOrEqual(400);
-    expect(status).toBeLessThan(500);
-  });
-
-  it('dbDeleteRecord: DELETE /api/db/{namespace}/{instanceId}/tables/{table}/{id} → not 5xx', async () => {
-    const { status, data } = await api('DELETE', '/api/db/test/default/tables/posts/smoke-test-id-000', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('dbListRecords: GET /api/db/{namespace}/{instanceId}/tables/{table} → not 5xx', async () => {
-    const { status, data } = await api('GET', '/api/db/test/default/tables/posts', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('dbInsertRecord: POST /api/db/{namespace}/{instanceId}/tables/{table} → not 5xx', async () => {
-    const { status, data } = await api('POST', '/api/db/test/default/tables/posts', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: {},
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('dbInsertRecord: bad input → 400', async () => {
-    const { status } = await api('POST', '/api/db/test/default/tables/posts', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
-    });
-    expect(status).toBeGreaterThanOrEqual(400);
-    expect(status).toBeLessThan(500);
-  });
-
-  it('dbBatchRecords: POST /api/db/{namespace}/{instanceId}/tables/{table}/batch → not 5xx', async () => {
-    const { status, data } = await api('POST', '/api/db/test/default/tables/posts/batch', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { records: [{ title: "smoke-batch" }] },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('dbBatchByFilter: POST /api/db/{namespace}/{instanceId}/tables/{table}/batch-by-filter → not 5xx', async () => {
-    const { status, data } = await api('POST', '/api/db/test/default/tables/posts/batch-by-filter', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { filter: [["title", "==", "smoke"]], data: { views: 0 } },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('dbBatchByFilter: bad input → 400', async () => {
-    const { status } = await api('POST', '/api/db/test/default/tables/posts/batch-by-filter', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
-    });
-    expect(status).toBeGreaterThanOrEqual(400);
-    expect(status).toBeLessThan(500);
-  });
-
-  it('dbSingleTransact: POST /api/db/{namespace}/transact → not 5xx', async () => {
-    const { status, data } = await api('POST', '/api/db/test/transact', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: {},
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('dbSingleTransact: bad input → 400', async () => {
-    const { status } = await api('POST', '/api/db/test/transact', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
-    });
-    expect(status).toBeGreaterThanOrEqual(400);
-    expect(status).toBeLessThan(500);
-  });
-
-  it('dbTransact: POST /api/db/{namespace}/{instanceId}/transact → not 5xx', async () => {
-    const { status, data } = await api('POST', '/api/db/test/default/transact', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: {},
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('dbTransact: bad input → 400', async () => {
-    const { status } = await api('POST', '/api/db/test/default/transact', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
-    });
-    expect(status).toBeGreaterThanOrEqual(400);
-    expect(status).toBeLessThan(500);
-  });
-
   it('checkDatabaseSubscriptionConnection: GET /api/db/connect-check → not 5xx', async () => {
-    const { status, data } = await api('GET', '/api/db/connect-check?namespace=test&table=posts', {
+    const { status, data } = await api('GET', '/api/db/connect-check?channel=dblive%3A%24broadcast%3Asmoke', {
       headers: { 'X-FlareBase-Service-Key': SK },
     });
     expect(status).toBeLessThan(500);
   });
 
   it('connectDatabaseSubscription: GET /api/db/subscribe → not 5xx', async () => {
-    const { status } = await wsConnect('/api/db/subscribe?namespace=shared&table=posts');
+    const { status } = await wsConnect('/api/db/subscribe?channel=dblive%3A%24broadcast%3Asmoke');
     expect(status).toBe(101);
   });
 
@@ -1437,19 +1215,19 @@ describe('Smoke: client', () => {
   });
 
   it('checkRoomConnection: GET /api/room/connect-check → not 5xx', async () => {
-    const { status, data } = await api('GET', '/api/room/connect-check?namespace=test-game&id=smoke-room', {
+    const { status, data } = await api('GET', '/api/room/connect-check?id=smoke-room', {
       headers: { 'X-FlareBase-Service-Key': SK },
     });
     expect(status).toBeLessThan(500);
   });
 
   it('connectRoom: GET /api/room → not 5xx', async () => {
-    const { status } = await wsConnect('/api/room?namespace=test-game&id=smoke-room');
+    const { status } = await wsConnect('/api/room?id=smoke-room');
     expect(status).toBe(101);
   });
 
   it('getRoomMetadata: GET /api/room/metadata → not 5xx', async () => {
-    const { status, data } = await api('GET', '/api/room/metadata?namespace=test-metadata&id=smoke-room', {
+    const { status, data } = await api('GET', '/api/room/metadata?id=smoke-room', {
       headers: { 'X-FlareBase-Service-Key': SK },
     });
     expect(status).toBeLessThan(500);
@@ -1489,6 +1267,100 @@ describe('Smoke: client', () => {
 
   it('trackEvents: bad input → 400', async () => {
     const { status } = await api('POST', '/api/analytics/track', {
+      headers: { 'X-FlareBase-Service-Key': SK },
+      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+    });
+    expect(status).toBeGreaterThanOrEqual(400);
+    expect(status).toBeLessThan(500);
+  });
+
+  it('dbListRecords: GET /api/db/tables/{table} → not 5xx', async () => {
+    const { status, data } = await api('GET', '/api/db/tables/posts', {
+      headers: { 'X-FlareBase-Service-Key': SK },
+    });
+    expect(status).toBeLessThan(500);
+  });
+
+  it('dbInsertRecord: POST /api/db/tables/{table} → not 5xx', async () => {
+    const { status, data } = await api('POST', '/api/db/tables/posts', {
+      headers: { 'X-FlareBase-Service-Key': SK },
+      body: {},
+    });
+    expect(status).toBeLessThan(500);
+  });
+
+  it('dbInsertRecord: bad input → 400', async () => {
+    const { status } = await api('POST', '/api/db/tables/posts', {
+      headers: { 'X-FlareBase-Service-Key': SK },
+      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+    });
+    expect(status).toBeGreaterThanOrEqual(400);
+    expect(status).toBeLessThan(500);
+  });
+
+  it('dbGetRecord: GET /api/db/tables/{table}/{id} → not 5xx', async () => {
+    const { status, data } = await api('GET', '/api/db/tables/posts/smoke-test-id-000', {
+      headers: { 'X-FlareBase-Service-Key': SK },
+    });
+    expect(status).toBeLessThan(500);
+  });
+
+  it('dbUpdateRecord: PATCH /api/db/tables/{table}/{id} → not 5xx', async () => {
+    const { status, data } = await api('PATCH', '/api/db/tables/posts/smoke-test-id-000', {
+      headers: { 'X-FlareBase-Service-Key': SK },
+      body: {},
+    });
+    expect(status).toBeLessThan(500);
+  });
+
+  it('dbUpdateRecord: bad input → 400', async () => {
+    const { status } = await api('PATCH', '/api/db/tables/posts/smoke-test-id-000', {
+      headers: { 'X-FlareBase-Service-Key': SK },
+      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+    });
+    expect(status).toBeGreaterThanOrEqual(400);
+    expect(status).toBeLessThan(500);
+  });
+
+  it('dbDeleteRecord: DELETE /api/db/tables/{table}/{id} → not 5xx', async () => {
+    const { status, data } = await api('DELETE', '/api/db/tables/posts/smoke-test-id-000', {
+      headers: { 'X-FlareBase-Service-Key': SK },
+    });
+    expect(status).toBeLessThan(500);
+  });
+
+  it('dbCountRecords: GET /api/db/tables/{table}/count → not 5xx', async () => {
+    const { status, data } = await api('GET', '/api/db/tables/posts/count', {
+      headers: { 'X-FlareBase-Service-Key': SK },
+    });
+    expect(status).toBeLessThan(500);
+  });
+
+  it('dbSearchRecords: GET /api/db/tables/{table}/search → not 5xx', async () => {
+    const { status, data } = await api('GET', '/api/db/tables/posts/search', {
+      headers: { 'X-FlareBase-Service-Key': SK },
+    });
+    expect(status).toBeLessThan(500);
+  });
+
+  it('dbBatchRecords: POST /api/db/tables/{table}/batch → not 5xx', async () => {
+    const { status, data } = await api('POST', '/api/db/tables/posts/batch', {
+      headers: { 'X-FlareBase-Service-Key': SK },
+      body: { records: [{ title: "smoke-batch" }] },
+    });
+    expect(status).toBeLessThan(500);
+  });
+
+  it('dbBatchByFilter: POST /api/db/tables/{table}/batch-by-filter → not 5xx', async () => {
+    const { status, data } = await api('POST', '/api/db/tables/posts/batch-by-filter', {
+      headers: { 'X-FlareBase-Service-Key': SK },
+      body: { filter: [["title", "==", "smoke"]], data: { views: 0 } },
+    });
+    expect(status).toBeLessThan(500);
+  });
+
+  it('dbBatchByFilter: bad input → 400', async () => {
+    const { status } = await api('POST', '/api/db/tables/posts/batch-by-filter', {
       headers: { 'X-FlareBase-Service-Key': SK },
       body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
     });

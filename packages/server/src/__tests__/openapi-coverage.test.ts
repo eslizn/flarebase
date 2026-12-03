@@ -28,6 +28,8 @@ const ALLOWED_NON_OPENAPI = new Set([
   // Authenticated loopback-only self-host control plane; these are not public API routes.
   'self-host-control.ts:selfHostControlRoute.get(',
   'self-host-control.ts:selfHostControlRoute.post(',
+  // Signed local development sidecar command, not a public admin operation.
+  "admin.ts:api.post('/dev/rename-table'",
 ]);
 
 // ─── Detect .get/.post/.put/.delete/.patch/.all route registrations ──────────
@@ -118,7 +120,7 @@ describe('OpenAPI route coverage', () => {
     const spec: OpenApiSpec = {
       paths: {
         '/api/auth/me': { get: {} },
-        '/api/sql': { post: {} },
+        '/api/db/broadcast': { post: {} },
         '/admin/api/setup': { get: {} },
         '/admin/api/data/users': { get: {} },
       },
@@ -135,7 +137,7 @@ describe('OpenAPI route coverage', () => {
     expect(schemes).toHaveProperty('serviceKeyAuth');
     expect((normalized.paths?.['/api/auth/me'] as Record<string, { security?: unknown }>).get.security)
       .toEqual([{ userBearerAuth: [] }]);
-    expect((normalized.paths?.['/api/sql'] as Record<string, { security?: unknown }>).post.security)
+    expect((normalized.paths?.['/api/db/broadcast'] as Record<string, { security?: unknown }>).post.security)
       .toEqual([{ serviceKeyAuth: [] }]);
     expect((normalized.paths?.['/admin/api/setup'] as Record<string, { security?: unknown }>).get.security)
       .toBeUndefined();

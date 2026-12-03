@@ -1,16 +1,14 @@
+import { getInternalKvPort, requireRequestBackground } from '../lib/request-ports.js';
 import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
 import { FlareBaseError } from '@flarebase/shared';
 import { zodDefaultHook, jsonResponseSchema, errorResponseSchema } from '../lib/schemas.js';
 import { validateKey, buildConstraintCtx, extractBearerToken, resolveServiceKeyCandidate } from '../lib/service-key.js';
 import { parsePagination } from '../lib/pagination.js';
 import { generateId } from '../lib/uuid.js';
-import {
-  ensureAuthSchema,
-} from '../lib/auth-d1.js';
-import { parseConfig } from '../lib/do-router.js';
+import { parseConfig } from '../lib/runtime-config.js';
 import { getWorkerUrl } from '../lib/functions.js';
 import { executeAuthHook } from './auth.js';
-import * as authService from '../lib/auth-d1-service.js';
+import * as authView from '../lib/auth-view.js';
 import { hashPassword } from '../lib/password.js';
 import { resolveAuthDb, type AuthDb } from '../lib/auth-db-adapter.js';
 import {
@@ -21,7 +19,7 @@ import {
   updateManagedAdminUser,
 } from '../lib/admin-user-management.js';
 
-/** Resolve AuthDb from Hono context. Defaults to D1 (AUTH_DB binding). */
+/** Resolve AuthDb from Hono context. Defaults to D1 (DB binding). */
 function getAuthDb(c: { env: unknown }): AuthDb {
   return resolveAuthDb(c.env as Record<string, unknown>);
 }
@@ -70,7 +68,7 @@ adminAuthRoute.use('*', async (c, next) => {
   if (result === 'invalid') {
     throw new FlareBaseError(401, 'Invalid X-FlareBase-Service-Key for admin auth operations.');
   }
-  await ensureAuthSchema(getAuthDb(c));
+  await getAuthDb(c).ensureAuthSchema();
   await next();
 });
 
@@ -91,9 +89,9 @@ const getAdminUser = createRoute({
 
 adminAuthRoute.openapi(getAdminUser, async (c) => {
   const userId = c.req.param('id')!;
-  const user = await authService.getUserById(getAuthDb(c), userId);
+  const user = await getAuthDb(c).getUserById(userId);
   if (!user) throw new FlareBaseError(404, 'User not found.');
-  return c.json({ user: authService.sanitizeUser(user, { includeAppMetadata: true }) });
+  return c.json({ user: authView.sanitizeUser(user, { includeAppMetadata: true }) });
 });
 
 const listAdminUsers = createRoute({
@@ -116,8 +114,8 @@ const listAdminUsers = createRoute({
 
 adminAuthRoute.openapi(listAdminUsers, async (c) => {
   const { limit, offset } = parsePagination(c.req.query('limit'), c.req.query('cursor'));
-  const { users, total } = await authService.listUsers(getAuthDb(c), limit, offset);
-  const sanitized = users.map((u) => authService.sanitizeUser(u, { includeAppMetadata: true }));
+  const { users, total } = await getAuthDb(c).listUsers(limit, offset);
+  const sanitized = users.map((u) => authView.sanitizeUser(u, { includeAppMetadata: true }));
   const hasMore = total > offset + limit;
   return c.json({ users: sanitized, cursor: hasMore ? String(offset + limit) : null });
 });
@@ -155,7 +153,7 @@ adminAuthRoute.openapi(createAdminUser, async (c) => {
   body.role = normalizeOptionalRole(body.role);
   if (body.displayName && body.displayName.length > 200) throw new FlareBaseError(400, 'Display name must not exceed 200 characters.');
 
-  await ensureAuthSchema(getAuthDb(c));
+  await getAuthDb(c).ensureAuthSchema();
 
   const user = await createManagedAdminUser(
     getAuthDb(c),
@@ -168,12 +166,12 @@ adminAuthRoute.openapi(createAdminUser, async (c) => {
       verified: true,
     },
     {
-      executionCtx: c.executionCtx,
-      kv: c.env.KV,
+      executionCtx: requireRequestBackground(c),
+      kv: getInternalKvPort(c.env),
     },
   );
 
-  return c.json({ user: authService.sanitizeUser(user, { includeAppMetadata: true }) }, 201);
+  return c.json({ user: authView.sanitizeUser(user, { includeAppMetadata: true }) }, 201);
 });
 
 const updateAdminUser = createRoute({
@@ -197,11 +195,11 @@ adminAuthRoute.openapi(updateAdminUser, async (c) => {
   const body = await c.req.json<Record<string, unknown>>();
   const normalized = await normalizeAdminUserUpdates(body);
   const user = await updateManagedAdminUser(getAuthDb(c), userId, normalized as Record<string, unknown>, {
-    executionCtx: c.executionCtx,
-    kv: c.env.KV,
+    executionCtx: requireRequestBackground(c),
+    kv: getInternalKvPort(c.env),
   });
   if (!user) throw new FlareBaseError(404, 'User not found.');
-  return c.json({ user: authService.sanitizeUser(user, { includeAppMetadata: true }) });
+  return c.json({ user: authView.sanitizeUser(user, { includeAppMetadata: true }) });
 });
 
 const deleteAdminUserMfa = createRoute({
@@ -221,7 +219,7 @@ const deleteAdminUserMfa = createRoute({
 
 adminAuthRoute.openapi(deleteAdminUserMfa, async (c) => {
   const userId = c.req.param('id')!;
-  await authService.disableMfa(getAuthDb(c), userId);
+  await getAuthDb(c).disableMfa(userId);
   return c.json({ ok: true, message: 'MFA disabled.' });
 });
 
@@ -244,14 +242,14 @@ const deleteAdminUser = createRoute({
 adminAuthRoute.openapi(deleteAdminUser, async (c) => {
   const userId = c.req.param('id')!;
   const deleted = await deleteManagedAdminUser(getAuthDb(c), userId, {
-    executionCtx: c.executionCtx,
-    kv: c.env.KV,
+    executionCtx: requireRequestBackground(c),
+    kv: getInternalKvPort(c.env),
   });
   if (!deleted) {
     return c.json({ code: 404, message: 'User not found.' }, 404);
   }
-  c.executionCtx.waitUntil(
-    executeAuthHook(c.env, c.executionCtx, 'onDeleteAccount', { userId }, { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
+  requireRequestBackground(c).waitUntil(
+    executeAuthHook(c.env, requireRequestBackground(c), 'onDeleteAccount', { userId }, { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
   );
   return c.json({ ok: true });
 });
@@ -282,11 +280,11 @@ adminAuthRoute.openapi(setAdminClaims, async (c) => {
     throw new FlareBaseError(400, 'Custom claims must not exceed 4KB when serialized.');
   }
 
-  const user = await authService.updateUser(getAuthDb(c), userId, {
+  const user = await getAuthDb(c).updateUser(userId, {
     customClaims: claimsJson,
   });
   if (!user) throw new FlareBaseError(404, 'User not found.');
-  return c.json({ user: authService.sanitizeUser(user, { includeAppMetadata: true }) });
+  return c.json({ user: authView.sanitizeUser(user, { includeAppMetadata: true }) });
 });
 
 const revokeAdminUserSessions = createRoute({
@@ -306,7 +304,7 @@ const revokeAdminUserSessions = createRoute({
 
 adminAuthRoute.openapi(revokeAdminUserSessions, async (c) => {
   const userId = c.req.param('id')!;
-  await authService.deleteAllUserSessions(getAuthDb(c), userId);
+  await getAuthDb(c).deleteAllUserSessions(userId);
   return c.json({ ok: true, message: 'All sessions revoked.' });
 });
 
@@ -361,7 +359,7 @@ adminAuthRoute.openapi(importAdminUsers, async (c) => {
     throw new FlareBaseError(400, 'Maximum 1000 users per import batch.');
   }
 
-  await ensureAuthSchema(getAuthDb(c));
+  await getAuthDb(c).ensureAuthSchema();
 
   const results: Array<{ id: string; email: string; status: 'created' | 'skipped' | 'error'; error?: string }> = [];
 
@@ -419,8 +417,8 @@ adminAuthRoute.openapi(importAdminUsers, async (c) => {
           appMetadata: u.appMetadata,
         },
         {
-          executionCtx: c.executionCtx,
-          kv: c.env.KV,
+          executionCtx: requireRequestBackground(c),
+          kv: getInternalKvPort(c.env),
         },
       );
       results.push({ id: u.id, email: u.email, status: 'created' });

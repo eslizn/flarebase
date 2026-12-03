@@ -983,8 +983,6 @@ function generateKotlin(tag: string, methods: MethodDef[]): string {
     const path = stripPrefix(m.path); // Kotlin auto-prepends /api/
     const ktParams = ktBuildParams(m);
     const ktPath = ktBuildPath(m, path);
-    // dbSingle* methods are `open` in core so subclass adapter can override them.
-    const ktMethodMod = tag === 'core' && name.startsWith('dbSingle') ? 'open ' : '';
 
     lines.push(``);
     lines.push(`    /** ${m.summary} — ${m.method} ${m.path} */`);
@@ -1001,12 +999,12 @@ function generateKotlin(tag: string, methods: MethodDef[]): string {
     }
 
     if (m.isHead) {
-      lines.push(`    ${ktMethodMod}suspend fun ${name}(${ktParams}): Boolean =`);
+      lines.push(`    suspend fun ${name}(${ktParams}): Boolean =`);
       lines.push(`        http.head(${ktPath})`);
     } else {
       const verb = httpVerb(m.method);
       lines.push(`    @Suppress("UNCHECKED_CAST")`);
-      lines.push(`    ${ktMethodMod}suspend fun ${name}(${ktParams}): Any? =`);
+      lines.push(`    suspend fun ${name}(${ktParams}): Any? =`);
       if (m.hasBody && m.hasQuery) {
         lines.push(`        http.${verb}WithQuery(${ktPath}, body, query)`);
       } else if (m.hasBody) {
@@ -1394,21 +1392,19 @@ function generateCppHeader(tag: string, methods: MethodDef[]): string {
   for (const m of methods) {
     const name = toSnakeCase(m.operationId);
     const cppParams = cppBuildHeaderParams(m);
-    // dbSingle* methods are virtual in core so subclass adapter can override them.
-    const cppVirtual = tag === 'core' && m.operationId.startsWith('dbSingle') ? 'virtual ' : '';
 
     lines.push(`  /// ${m.summary} — ${m.method} ${m.path}`);
     if (m.preserveInputlessCall) {
       const legacyParams = m.params
         .map((param) => `const std::string& ${cppParam(toSnakeCase(param))}`)
         .join(', ');
-      lines.push(`  ${cppVirtual}Result ${name}(${legacyParams}) const;`);
+      lines.push(`  Result ${name}(${legacyParams}) const;`);
       lines.push(`  /// ${m.summary} with optional request input.`);
     }
     if (m.isHead) {
-      lines.push(`  ${cppVirtual}bool ${name}(${cppParams}) const;`);
+      lines.push(`  bool ${name}(${cppParams}) const;`);
     } else {
-      lines.push(`  ${cppVirtual}Result ${name}(${cppParams}) const;`);
+      lines.push(`  Result ${name}(${cppParams}) const;`);
     }
   }
 

@@ -24,7 +24,7 @@ This page lists the FlareBase CLI surface by command family. For task-oriented w
 Use `--json --non-interactive` when another tool or agent is orchestrating the CLI.
 
 - `needs_input` means the CLI needs an explicit flag value instead of opening a prompt
-- `needs_user_action` means a human step is required, such as a browser-based Cloudflare or Neon login
+- `needs_user_action` means a human step is required, such as a browser-based Cloudflare login
 - `error` means the command cannot continue and includes a stable `code` plus optional `hint` and `details`
 - successful commands continue to return their normal JSON payloads with `status: "success"`
 
@@ -42,7 +42,7 @@ To introspect the live command surface, use:
 ```bash
 flarebase --json describe
 flarebase --json describe --command "deploy"
-flarebase --json describe --command "backup restore"
+flarebase --json describe --command destroy
 ```
 
 Long-running commands still treat `Ctrl+C` as an immediate cancellation. If a user interrupts the process, the CLI may exit with code `130` instead of emitting a final JSON payload.
@@ -56,18 +56,16 @@ Long-running commands still treat `Ctrl+C` as an immediate cancellation. If a us
 | `logs` | `l` |
 | `upgrade` | `up` |
 | `migration` | `mg` |
-| `backup` | `bk` |
 | `typegen` | `tg` |
 
 ## Common Environment Variables
 
 | Variable | Used by |
 | --- | --- |
-| `FLAREBASE_URL` | Remote commands such as `migrate`, `backup`, `export`, `admin`, and `plugins cleanup` |
+| `FLAREBASE_URL` | Remote commands such as `admin` and `seed` |
 | `FLAREBASE_SERVICE_KEY` | Remote admin commands that authenticate with the root Service Key |
 | `CLOUDFLARE_API_TOKEN` | Non-interactive Cloudflare deploy/destroy and operations that touch account-level resources |
-| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare operations that need account scoping, especially backup and plugin cleanup flows |
-| `NEON_API_KEY` | Optional `flarebase neon setup` helper when you want non-interactive Neon provisioning |
+| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare operations that need account scoping |
 | `FLAREBASE_PROXY_MODE` | Docker/pack forwarding mode, `cidr` by default or `fly` for Fly Proxy HTTP ingress |
 | `FLAREBASE_TRUSTED_PROXY_CIDRS` | Comma-separated trusted proxy hop addresses or CIDRs in `cidr` mode |
 | `LOCAL_PROTOCOL`, `HTTPS_CERT_PATH`, `HTTPS_KEY_PATH` | Explicit TLS termination at the generated Docker/pack gateway |
@@ -117,10 +115,18 @@ npm run flarebase -- dev
 npm run flarebase -- dev --port 8787
 npm run flarebase -- dev --host 0.0.0.0
 npm run flarebase -- dev --isolated
+npm run flarebase -- dev --isolated qa-session --reset-local-db
 npm run flarebase -- dev --open
 ```
 
 Boot the local runtime with config and function hot reload. The default local surface includes the REST API plus the database subscription WebSocket endpoint at `/api/db/subscribe`.
+
+`dev --reset-local-db` moves the selected slot's primary D1 directory aside
+and exits without starting a Worker. It includes local users, administrators,
+and application records, but leaves KV, R2 and Durable Objects alone. Use the
+same `--isolated` slot and port as for normal development; `--auto-port` is not
+supported for a reset. FlareBase refuses to reset state it cannot verify or a
+slot held by a running dev process. See the [local reset and recovery steps](/docs/cli/workflows#1-scaffold-and-run-locally).
 
 If `flarebase.config.ts` defines `frontend.directory`, `dev` also serves that prebuilt bundle from the same local origin. Build the frontend before starting the runtime.
 
@@ -143,8 +149,6 @@ npm run flarebase -- deploy
 npm run flarebase -- deploy --dry-run
 npm run flarebase -- deploy --bootstrap-admin-url https://api.example.com
 npm run flarebase -- deploy --if-destructive reject
-npm run flarebase -- deploy --allow-worker-rename
-npm run flarebase -- deploy --allow-account-change
 ```
 
 Validate config, upload release secrets when `.env.release` exists, provision managed Cloudflare resources, and deploy the Worker.
@@ -153,33 +157,63 @@ Validate config, upload release secrets when `.env.release` exists, provision ma
 
 `deploy` also writes `.flarebase/cloudflare-deploy-manifest.json`, which later destroy and cleanup flows use to target the same project-scoped Cloudflare resources.
 
-Managed KV, D1, default R2, Vectorize, and Hyperdrive resources use
-deterministic Worker-scoped names, so newly provisioned resources for separate
-Workers in one Cloudflare account do not collide on matching logical bindings.
-Legacy account-global or truncation-only names are reused only
-when the previous deploy manifest belongs to the current Cloudflare account
-and proves the same binding/resource. Keep that
-manifest when upgrading an existing legacy deployment.
-If the file exists but is malformed or structurally invalid, deploy and
-destroy stop instead of treating it as a first deployment. Restore a valid
-backup; remove it only when you intentionally accept losing all local proof of
-the prior Worker and managed-resource identities.
+On first deployment the CLI reserves a new Worker through Cloudflare before
+uploading code and records its immutable ID in
+`.flarebase/cloudflare-worker.pending.json`. Keep this and the other pending
+ownership files if deployment fails. A retry after upload verifies the same
+Worker ID and previously recorded storage identities, then publishes on that
+Worker without opening a new database or rotating its managed secrets. A
+same-name Worker is never evidence of ownership; a lost reservation response
+can only be recovered by matching the reservation tag stored before creation.
 
-If the manifest records a different Worker name, deploy stops before any
-remote mutation because a renamed Worker receives separate Durable Object
-storage. Migrate or intentionally retire the old Worker first. Use
-`--allow-worker-rename` only to acknowledge that the new name is a separate
-Worker identity; the flag does not move data.
+On first deployment, the CLI creates the primary D1 for the selected Worker and
+Cloudflare account. Leave the generated `DB` binding at `database_id = "local"`
+in your source config. An existing D1, even if empty, cannot be adopted by name
+or ID. A different Worker or account requires a separate project and deploy
+state; older deployments are not upgraded in place.
 
-Deploy likewise stops when the authenticated Cloudflare account differs from
-the account recorded by the manifest. A different account has separate Worker,
-Durable Object, and managed-resource storage. Use `--allow-account-change`
-only after intentionally migrating or retiring the prior account; the flag
-does not move data or resources.
+The CLI writes `.flarebase/cloudflare-primary-d1.pending.json` before it starts
+creation and records the returned ID before provisioning other resources. Keep
+this file on a failed deployment. A retry can reuse the D1 only when it verifies
+the recorded account, Worker, ID, and database name. If creation succeeded but
+its result could not be recorded, the CLI stops for manual investigation rather
+than adopting a similarly named database. A pending D1 record never proves
+Worker ownership on its own.
 
-Resource provisioning is fail-closed: list/auth/timeout/parse errors, missing
-PostgreSQL connection strings, create failures, and missing returned IDs abort
-before `wrangler deploy` instead of publishing an incomplete runtime.
+The CLI manages the internal `KV` binding and any `config.kv` binding without
+an explicit remote ID. It saves creation intent and returned IDs in per-binding
+`.flarebase/cloudflare-kv-*.pending.json` records. Keep these on failed deploys.
+To bind a pre-provisioned KV, give its non-reserved binding a real namespace ID
+in a root `[[kv_namespaces]]` block of `wrangler.toml`. The CLI verifies the ID in
+the selected account but never includes the external namespace in its managed
+deletion set. An explicit remote ID for the internal `KV` binding is rejected.
+
+For Vectorize, a root Wrangler `[[vectorize]]` binding with an explicit
+`index_name` is external: deploy verifies that the index exists in the selected
+account and binds it without provisioning or deleting it. For other
+`config.vectorize` entries, the CLI creates a managed index and saves its
+creation time and ownership tag under `.flarebase/cloudflare-vectorize-*.pending.json`.
+Keep these records on a failed deployment. An index replaced under the same
+name does not match the old deployment's record.
+
+R2 buckets in root `[[r2_buckets]]` blocks are CLI-managed. Deploy records
+their account, binding, jurisdiction and exact Cloudflare creation time.
+Keep `.flarebase/cloudflare-r2-*.pending.json` after a failed deployment.
+A bucket with the same name but a different creation time is not the same
+resource, nor is a bucket in a different jurisdiction.
+
+For managed CAPTCHA (`captcha: true`), Turnstile is recorded by site key,
+creation time and the immutable Worker ID. Keep
+`.flarebase/cloudflare-turnstile.pending.json` after a failed deploy. If creation
+was not confirmed, inspect the account before retrying; an existing widget is
+never taken over by name or inferred from the live Worker. The existing
+hostname transition still stages old and new domains under the D1 lease, then
+narrows the list only once the new Worker version serves 100% of traffic.
+Manual CAPTCHA credentials remain external and are never deleted by FlareBase.
+
+Keep the completed manifest with the deployment. If it is missing or invalid,
+restore the recorded deployment state rather than using an old manifest or
+attempting to infer ownership from `wrangler.toml`.
 
 Values from `.env.release` are applied through Wrangler's temporary,
 version-bound secrets file. Deploy and deploy dry-run do not copy those
@@ -216,7 +250,7 @@ or ambient shell value with either selector name never grants authority.
 
 Deployment/control credentials are not application secrets. `.env.release`
 and existing Worker-secret preflight reject Cloudflare account/API tokens,
-Neon, npm, and GitHub tokens. Supply them only to the CLI process. The sole
+npm and GitHub tokens. Supply them only to the CLI process. The sole
 exception is the explicit self-destruct opt-in, which maps the selected scoped
 token to `CF_API_TOKEN`/`CF_ACCOUNT_ID`; the original credential name is never
 uploaded.
@@ -246,7 +280,12 @@ Before invoking Wrangler, `deploy` now builds a fresh app bundle under `.flareba
 
 If `frontend.directory` is configured, `deploy` packages that prebuilt static bundle into the Worker assets upload. Reserved routes such as `/api/*`, `/admin/*`, and `/openapi.json` still win before the frontend bundle.
 
-In `--json --non-interactive` mode, interactive deploy branches surface as structured issues instead of opening prompts. Destructive schema confirmations return `needs_input`, and Cloudflare auth can return `needs_user_action` with browser-login instructions.
+Both deployment and dry run reject destructive schema changes not covered by an
+explicit migration. `--if-destructive reject` is the only supported policy and
+is already the default. The structured issue is
+`destructive_schema_migration_required`; no reset or confirmation is offered.
+In `--json --non-interactive` mode, Cloudflare auth can return
+`needs_user_action` with browser-login instructions.
 
 After deploy, verify both a public function route and a service-key-backed admin path before treating the release as healthy.
 
@@ -255,35 +294,29 @@ After deploy, verify both a public function route and a service-key-backed admin
 ```bash
 npm run flarebase -- destroy --dry-run
 npm run flarebase -- destroy --yes
-npm run flarebase -- destroy --dry-run --allow-untracked-resources --account-id <32-hex-id>
+npm run flarebase -- destroy --dry-run --purge-storage
 ```
 
-Remove only project-scoped resources whose managed ownership is recorded in the
-deploy manifest. A missing, malformed, oversized, symbolic-link, directory, or
-otherwise non-regular manifest fails closed; restore the regular file instead
-of treating damaged state as a first deployment.
+A completed Lean Core manifest is mandatory. The CLI verifies the Worker name
+and immutable ID in the recorded account before deleting any resource; it then
+deletes the Worker by ID without forcing deletion through external references.
+The Dashboard self-destruct flow also verifies the ID. Neither legacy records
+nor Wrangler configuration can authorize deletion, even if the names match.
+Restore the completed manifest if it is missing or damaged.
 
-Legacy v1 manifests prove the account and Worker identity but did not prove
-resource ownership, so their resources remain unmanaged by default. Recovery
-from a missing/v1 manifest or `wrangler.toml`-only state requires
-`--allow-untracked-resources` plus an exact 32-hex account proof from
-`--account-id` or the top-level `account_id` in `wrangler.toml`. A non-dry-run
-destroy also checks that proof against the authenticated Cloudflare account
-before deleting anything.
+By default, `destroy` leaves non-empty R2 buckets untouched and stops before
+removing other resource types. To erase objects, stop writes and explicitly
+pass `--purge-storage`. Cleanup uses the recorded Cloudflare bucket directly,
+not a Worker URL or Service Key. If a background emptying job is still
+running, wait for it to finish before retrying. Any configured event
+notification rules or active multipart uploads must be removed before
+Cloudflare can delete the bucket.
 
-The manifest Worker URL is authoritative for the optional pre-delete Storage
-wipe. `FLAREBASE_URL` is deliberately ignored by `destroy`. A custom or otherwise
-unproven `--url` requires `--allow-worker-url-override` after independent target
-verification; a mismatched manifest URL is rejected without that acknowledgement.
 
 | Flag | Description |
 | --- | --- |
 | `--dry-run` | Validate identity and print the plan without remote deletion |
-| `--allow-untracked-resources` | Explicitly authorize legacy recovery inferred from `wrangler.toml` |
-| `--account-id <id>` | Exact 32-hex Cloudflare account proof for untracked recovery |
-| `--url <url>` | Exact HTTPS Worker origin for the optional Storage wipe |
-| `--allow-worker-url-override` | Acknowledge an explicit URL not proven by the manifest |
-| `--service-key <key>` | Service Key for the optional Storage wipe |
+| `--purge-storage` | Erase objects from verified R2 buckets before deleting them |
 | `--yes` | Confirm the validated deletion plan non-interactively |
 
 ### `logs`
@@ -321,56 +354,19 @@ npm run flarebase -- migration create add-post-slug --table posts
 
 Generate migration snippets to paste back into `flarebase.config.ts`.
 
-### `migrate`
-
-```bash
-npm run flarebase -- migrate
-npm run flarebase -- migrate --scope auth
-npm run flarebase -- migrate --scope data
-npm run flarebase -- migrate --namespace shared
-```
-
-Run provider migration flows when auth or data move between D1 and PostgreSQL/Neon.
-
 ### `seed`
 
 ```bash
 npm run flarebase -- seed
 npm run flarebase -- seed --file flarebase.seed.json
-npm run flarebase -- seed --namespace workspace --id demo-tenant
 npm run flarebase -- seed --reset
 ```
 
-Load fixture data into local or remote namespaces.
+Load fixture data into business tables in the target project’s primary database. Use `--url` for an explicit server.
 
-### `backup`
+With `--reset`, each table deletes at most 100 visible records atomically before inserting fixtures. If a table exceeds the limit or the reset is rejected, seeding stops; earlier tables may already have changed.
 
-```bash
-npm run flarebase -- backup create --url https://my-worker.workers.dev --service-key <service-key>
-npm run flarebase -- backup create --include-secrets --include-storage
-npm run flarebase -- backup restore --from ./backup/backup.tar.gz --dry-run
-npm run flarebase -- backup restore --from ./backup/backup.json --url https://my-worker.workers.dev --service-key <service-key> --yes
-```
-
-Create and restore portable backups across DO, D1, R2, and secrets. The config
-snapshot retains namespaces, tables, schemas, and feature settings, but always
-redacts embedded provider credentials, connection strings, tokens, private
-keys, and plugin-config credentials. `--include-secrets` controls the separate
-explicit secrets payload; it never makes the config endpoint return plaintext
-credentials.
-
-Docker discovers dynamic Durable Objects through the control database. After upgrading an older deployment, access each existing dynamic instance before creating its first backup so the Worker can register it for enumeration.
-
-`backup restore --dry-run` checks the archive and target and lists the planned changes without applying them. Applying a restore runs the same preflight. Upgrade the target Worker if the CLI reports that it lacks preflight support. In `--non-interactive` mode, pass `--yes` to apply the restore or handle the returned `needs_input` response.
-
-### `export`
-
-```bash
-npm run flarebase -- export --table posts --url https://my-worker.workers.dev --service-key <service-key>
-npm run flarebase -- export --table posts --output artifacts/posts.json
-```
-
-Export a single table to JSON. For dynamic DB blocks, the CLI discovers namespaces and merges the data into one JSON array.
+See [Deployment data recovery](/docs/guides/backup-restore) for operator responsibilities.
 
 ### `typegen`
 
@@ -382,17 +378,6 @@ npm run flarebase -- typegen --output src/flarebase.d.ts
 Generate TypeScript types from the current schema.
 
 `typegen` fully evaluates `flarebase.config.ts`. Invalid or legacy config syntax fails fast instead of silently falling back to partial regex parsing.
-
-### `neon`
-
-```bash
-npm run flarebase -- neon setup --namespace shared
-npm run flarebase -- neon setup --auth
-```
-
-Provision or connect Neon PostgreSQL for auth or a data namespace.
-
-This is an optional helper. The runtime-facing config model stays `provider: 'postgres'` plus a connection-string env key in `flarebase.config.ts`; the Neon command just writes those env values for you.
 
 ## Security And Admin
 
@@ -444,7 +429,7 @@ Bootstrap the first admin account, then recover or rotate admin access credentia
 
 ```bash
 npm run flarebase -- --json describe
-npm run flarebase -- --json describe --command "backup restore"
+npm run flarebase -- --json describe --command destroy
 ```
 
 Emit a machine-readable description of the CLI command tree, including aliases, arguments, options, and subcommands.
@@ -453,10 +438,9 @@ Emit a machine-readable description of the CLI command tree, including aliases, 
 
 ```bash
 npm run flarebase -- plugins list
-npm run flarebase -- plugins cleanup @myorg/plugin-prefix --url https://my-worker.workers.dev --service-key <service-key> -y
 ```
 
-Inspect configured plugins or remove namespaced data for a plugin that has been removed from config.
+Inspect configured plugins. Removing a plugin does not delete its stored data.
 
 ### `create-plugin`
 

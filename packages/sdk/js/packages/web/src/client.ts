@@ -5,13 +5,12 @@
  * import { createClient } from '@flarebase/web';
  * const client = createClient('https://my-app.flarebase.example');
  * await client.auth.signUp({ email: 'user@test.com', password: 'pass123' });
- * const posts = await client.db('shared').table('posts').where('status', '==', 'published').getList();
+ * const posts = await client.table('posts').where('status', '==', 'published').getList();
  */
 
 import { HttpClient, FlareBaseError } from '@flarebase/core';
-import { ContextManager } from '@flarebase/core';
-import type { ContextValue, FlareBaseTableMap } from '@flarebase/core';
-import { DbRef } from '@flarebase/core';
+import type { FlareBaseTableMap } from '@flarebase/core';
+import { TableRef } from '@flarebase/core';
 import { StorageClient } from '@flarebase/core';
 import { FunctionsClient } from '@flarebase/core';
 import { DefaultDbApi, HttpClientAdapter, PublicHttpClientAdapter } from '@flarebase/core';
@@ -81,7 +80,7 @@ export interface JuneClientOptions<Schema extends FlareBaseTableMap = FlareBaseT
  *
  * @example
  * const client = createClient('https://my-app.flarebase.example');
- * const posts = await client.db('shared').table('posts').where('status', '==', 'published').getList();
+ * const posts = await client.table('posts').where('status', '==', 'published').getList();
  */
 export class ClientFlareBase<Schema extends FlareBaseTableMap = FlareBaseTableMap> {
   readonly auth: AuthClient;
@@ -124,7 +123,6 @@ export class ClientFlareBase<Schema extends FlareBaseTableMap = FlareBaseTableMa
 
   private tokenManager: TokenManager;
   private httpClient: HttpClient;
-  private contextManager: ContextManager;
   private core: DefaultDbApi;
   private swMessageHandler: ((event: MessageEvent) => void) | null = null;
 
@@ -137,18 +135,16 @@ export class ClientFlareBase<Schema extends FlareBaseTableMap = FlareBaseTableMa
       authNamespace: options?.authNamespace,
       refreshTokenTransport: options?.refreshTokenTransport,
     });
-    this.contextManager = new ContextManager();
     this.httpClient = new HttpClient({
       baseUrl,
       tokenManager: this.tokenManager,
-      contextManager: this.contextManager,
       refreshTokenTransport: options?.refreshTokenTransport,
       requestTimeoutMs: options?.requestTimeoutMs,
     });
     this.core = new DefaultDbApi(new HttpClientAdapter(this.httpClient));
     const corePublic = new DefaultDbApi(new PublicHttpClientAdapter(this.httpClient));
     this.auth = new AuthClient(this.httpClient, this.tokenManager, this.core, corePublic);
-    this.databaseLive = new DatabaseLiveClient(baseUrl, this.tokenManager, options?.databaseLive, this.contextManager);
+    this.databaseLive = new DatabaseLiveClient(baseUrl, this.tokenManager, options?.databaseLive);
     this.storage = new StorageClient(this.httpClient, this.core);
     this.functions = new FunctionsClient(this.httpClient);
     this.analytics = new ClientAnalytics(this.httpClient, baseUrl, this.core);
@@ -355,72 +351,60 @@ export class ClientFlareBase<Schema extends FlareBaseTableMap = FlareBaseTableMa
     };
   }
 
-  /**
-   * Access a DB block by namespace + optional instance ID. (§2)
-   *
-   * @example
-   * // Static shared DB (id omitted)
-   * const posts = await client.db('shared').table('posts').getList();
-   *
-   * // Dynamic workspace DB
-   * const docs = await client.db('workspace', 'ws-456').table('documents').getList();
-   *
-   * // Per-user DB
-   * const notes = await client.db('user', userId).table('notes').getList();
-   */
-  db(namespace: string, id?: string): DbRef<Schema> {
-    return new DbRef<Schema>(this.core, namespace, id, this.databaseLive, matchesFilter);
+  /** Open a configured table in the primary database. */
+  table<Name extends Extract<keyof Schema, string>>(name: Name): TableRef<Schema[Name]>;
+  table<T = Record<string, unknown>>(name: string): TableRef<T>;
+  table<T = Record<string, unknown>>(name: string): TableRef<T> {
+    return new TableRef<T>(this.core, name, this.databaseLive, matchesFilter);
   }
 
   /**
-   * Create a RoomClient for a specific namespace and room ID.
+   * Create a RoomClient for a specific room ID.
    *
-   * @param namespace - The room namespace (e.g. 'game', 'chat')
-   * @param roomId - The room instance ID within the namespace
+   * @param roomId - The room instance ID within the project
    * @param options - Connection options
    *
    * @example
-   * const room = client.room('game', 'room-123');
+   * const room = client.room('room-123');
    * await room.join();
    * const result = await room.send('SET_SCORE', { score: 42 });
    */
-  room(namespace: string, roomId: string, options?: RoomOptions): RoomClient {
-    return new RoomClient(this.baseUrl, namespace, roomId, this.tokenManager, options);
+  room(roomId: string, options?: RoomOptions): RoomClient {
+    return new RoomClient(this.baseUrl, roomId, this.tokenManager, options);
   }
 
   /**
    * Get room metadata without joining (HTTP GET). No WebSocket connection needed.
    * Useful for lobby screens where you need room info before joining.
    *
-   * @param namespace - The room namespace (e.g. 'game')
    * @param roomId - The room instance ID
    * @returns Developer-defined metadata set by room.setMetadata() on the server
    */
-  async getRoomMetadata(namespace: string, roomId: string): Promise<Record<string, unknown>> {
-    return RoomClient.getMetadata(this.baseUrl, namespace, roomId);
+  async getRoomMetadata(roomId: string): Promise<Record<string, unknown>> {
+    return RoomClient.getMetadata(this.baseUrl, roomId);
   }
 
   /**
    * Get room summary without joining (HTTP GET). Includes metadata plus current occupancy.
    * Useful for lobby cards and room-list UIs.
    */
-  async getRoomSummary(namespace: string, roomId: string): Promise<RoomSummary> {
-    return RoomClient.getSummary(this.baseUrl, namespace, roomId);
+  async getRoomSummary(roomId: string): Promise<RoomSummary> {
+    return RoomClient.getSummary(this.baseUrl, roomId);
   }
 
   /**
    * Get summaries for multiple rooms without joining. Useful for room-list and lobby-grid UIs.
    */
-  async getRoomSummaries(namespace: string, roomIds: string[]): Promise<RoomSummaryCollection> {
-    return RoomClient.getSummaries(this.baseUrl, namespace, roomIds);
+  async getRoomSummaries(roomIds: string[]): Promise<RoomSummaryCollection> {
+    return RoomClient.getSummaries(this.baseUrl, roomIds);
   }
 
   /**
    * Run the room connect-check preflight without opening a WebSocket connection.
    * Useful for showing setup/readiness hints before calling room.join().
    */
-  async checkRoomConnection(namespace: string, roomId: string): Promise<RoomConnectDiagnostic> {
-    return RoomClient.checkConnection(this.baseUrl, namespace, roomId);
+  async checkRoomConnection(roomId: string): Promise<RoomConnectDiagnostic> {
+    return RoomClient.checkConnection(this.baseUrl, roomId);
   }
 
   /**
@@ -443,15 +427,7 @@ export class ClientFlareBase<Schema extends FlareBaseTableMap = FlareBaseTableMa
     return this.httpClient.getLocale();
   }
 
-  /** Set legacy isolateBy context state. HTTP DB routing uses db(namespace, id). */
-  setContext(context: ContextValue): void {
-    this.contextManager.setContext(context);
-  }
 
-  /** Get the currently configured legacy isolateBy context state. */
-  getContext(): ContextValue {
-    return this.contextManager.getContext();
-  }
 
   destroy(): void {
     this.analytics.destroy();

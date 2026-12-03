@@ -30,34 +30,15 @@ export default defineConfig({
 
 This declares two KV namespaces, `cache` and `sessions`, each with an explicit Wrangler binding name.
 
-## Access Rules
+## HTTP Authorization
 
-KV namespaces support optional `read` and `write` rules for access control:
+The KV HTTP API accepts only configured application namespaces. It requires a
+Service Key with the namespace's read scope for `get` and `list`, or write scope
+for `set` and `delete`. See [Service Keys](/docs/server/service-keys) for scopes
+such as `kv:namespace:cache:read` and `kv:namespace:cache:write`.
 
-```typescript title="flarebase.config.ts"
-export default defineConfig({
-  kv: {
-    cache: {
-      binding: 'CACHE_KV',
-      rules: {
-        read(auth) {
-          return auth !== null
-        },
-        write(auth) {
-          return auth !== null && auth.role === 'admin'
-        },
-      },
-    },
-  },
-});
-```
-
-| Rule | Operations | Signature |
-|------|-----------|-----------|
-| `read` | `get`, `list` | `(auth: AuthContext \| null) => boolean` |
-| `write` | `set`, `delete` | `(auth: AuthContext \| null) => boolean` |
-
-Without rules defined, KV access falls back to Service Key validation only. See [Service Keys](/docs/server/service-keys) for scoped access such as `kv:namespace:cache:read` and `kv:namespace:cache:write`.
+The internal `KV` binding is not available through this API, even if a project
+gives it an alias. Use a separate binding for application data.
 
 ## Next Steps
 

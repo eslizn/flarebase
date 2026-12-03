@@ -424,6 +424,18 @@ function resolveInstalledPackageVersion(packageName: string): string {
 }
 
 describe('pack command', () => {
+  it('rejects a retired database block without publishing a runnable artifact', { timeout: 60_000 }, async () => {
+    const projectDir = createTempProject('retired-db');
+    const configPath = join(projectDir, 'flarebase.config.ts');
+    const legacy = 'export default { databases: { shared: { provider: "d1", tables: {} } } };\n';
+    writeFileSync(configPath, legacy);
+    const result = await runPack(projectDir, 'packed');
+    expect(result.status).toBe(1);
+    expect(result.stdout + result.stderr).toContain('config.databases has been removed');
+    expect(existsSync(join(projectDir, 'packed'))).toBe(false);
+    expect(readFileSync(configPath, 'utf8')).toBe(legacy);
+  });
+
   it('creates a backend-only directory artifact from a self-contained app bundle', { timeout: 90_000 }, async () => {
     const projectDir = createTempProject('backend');
     const packSecretSentinel = 'pack-release-secret-sentinel-52a0c6d1';
@@ -435,11 +447,9 @@ describe('pack command', () => {
       `import { defineConfig } from '@flarebase/shared';
 
 export default defineConfig({
-  databases: {
-    shared: {
-      tables: {
-        posts: { schema: { title: { type: 'string' } } },
-      },
+  database: {
+    tables: {
+      posts: { schema: { title: { type: 'string' } } },
     },
   },
 });
@@ -458,11 +468,6 @@ export default defineConfig({
       join(projectDir, 'wrangler.toml'),
       [
         'name = "pack-worker"',
-        '',
-        '[[d1_databases]]',
-        'binding = "DB_D1_SHARED"',
-        'database_name = "shared"',
-        'database_id = "local"',
         '',
         '[assets]',
         'directory = ".flarebase/runtime/server/admin-build"',
@@ -603,9 +608,9 @@ export default defineConfig({
     expect(readBundledPackageVersion(runtimeNodeModulesDir, '@asteasolutions/zod-to-openapi')).toBe(
       resolveInstalledPackageVersion('@asteasolutions/zod-to-openapi'),
     );
-    expect(readBundledPackageVersion(runtimeNodeModulesDir, 'pg-protocol')).toBe(
-      resolveInstalledPackageVersion('pg-protocol'),
-    );
+    for (const retiredPgPackage of ['pg', 'pg-protocol', 'pg-cloudflare']) {
+      expect(readBundledPackageVersion(runtimeNodeModulesDir, retiredPgPackage)).toBeNull();
+    }
     expect(readBundledPackageVersion(runtimeNodeModulesDir, 'wrangler')).toBe(
       resolveInstalledPackageVersion('wrangler'),
     );
@@ -627,7 +632,9 @@ export default defineConfig({
     expect(existsSync(join(projectDir, 'packed', '.flarebase', 'runtime', 'server', 'app-assets', 'index.html'))).toBe(false);
     expect(existsSync(join(projectDir, 'packed', 'wrangler.toml'))).toBe(true);
     expect(existsSync(join(projectDir, 'packed', '.dev.vars'))).toBe(false);
-    expect(readFileSync(join(projectDir, 'packed', 'wrangler.toml'), 'utf-8')).toContain('binding = "DB_D1_SHARED"');
+    const packedWrangler = readFileSync(join(projectDir, 'packed', 'wrangler.toml'), 'utf-8');
+    expect(packedWrangler).toContain('binding = "DB"');
+    expect(packedWrangler).not.toContain('binding = "DB_D1_SHARED"');
     expect(readFileSync(join(projectDir, 'packed', 'wrangler.toml'), 'utf-8')).toContain('directory = ".flarebase/runtime/server/app-assets"');
     expect(readFileSync(join(projectDir, 'packed', 'wrangler.toml'), 'utf-8')).not.toContain('directory = ".flarebase/runtime/server/admin-build"');
     expect(readFileSync(join(projectDir, 'packed', 'wrangler.toml'), 'utf-8')).toContain('FLAREBASE_RUNTIME_MODE = "self-hosted"');
@@ -640,9 +647,7 @@ export default defineConfig({
     expect(readFileSync(join(projectDir, 'packed', 'wrangler.toml'), 'utf-8')).toContain(
       'compatibility_flags = ["nodejs_compat", "nodejs_compat_populate_process_env"]',
     );
-    const packedWrangler = readFileSync(join(projectDir, 'packed', 'wrangler.toml'), 'utf-8');
     for (const [binding, className] of [
-      ['DATABASE', 'DatabaseDO'],
       ['AUTH', 'AuthDO'],
       ['DATABASE_LIVE', 'DatabaseLiveDO'],
       ['ROOMS', 'RoomsDO'],
@@ -796,7 +801,7 @@ export default defineConfig({
         },
       });
       const databaseLive = await observeDatabaseLiveUpgrade(
-        `ws://127.0.0.1:${liveGatewayPort}/api/db/subscribe?namespace=shared&table=posts`,
+        `ws://127.0.0.1:${liveGatewayPort}/api/db/subscribe?table=posts`,
       );
       expect.soft(databaseLive).toEqual({ opened: true, error: null });
       try {
@@ -1108,11 +1113,7 @@ export default defineConfig({
       `import { defineConfig } from '@flarebase/shared';
 
 export default defineConfig({
-  databases: {
-    shared: {
-      tables: {},
-    },
-  },
+  database: { tables: {} },
 });
 `,
     );
@@ -1275,11 +1276,7 @@ export default defineConfig({
       `import { defineConfig } from '@flarebase/shared';
 
 export default defineConfig({
-  databases: {
-    shared: {
-      tables: {},
-    },
-  },
+  database: { tables: {} },
   frontend: {
     directory: './web/dist',
     mountPath: '/app',
@@ -1373,11 +1370,7 @@ export default defineConfig({
       `import { defineConfig } from '@flarebase/shared';
 
 export default defineConfig({
-  databases: {
-    shared: {
-      tables: {},
-    },
-  },
+  database: { tables: {} },
 });
 `,
     );
@@ -1665,11 +1658,7 @@ export default defineConfig({
       `import { defineConfig } from '@flarebase/shared';
 
 export default defineConfig({
-  databases: {
-    shared: {
-      tables: {},
-    },
-  },
+  database: { tables: {} },
 });
 `,
     );

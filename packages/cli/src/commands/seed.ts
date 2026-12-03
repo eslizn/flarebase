@@ -2,14 +2,13 @@ import { Command } from 'commander';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import chalk from 'chalk';
-import { raiseCliError, raiseNeedsInput } from '../lib/agent-contract.js';
+import { raiseCliError } from '../lib/agent-contract.js';
 import { isJson, isQuiet } from '../lib/cli-context.js';
 import { fetchWithTimeout } from '../lib/fetch-with-timeout.js';
 import { loadConfigSafe } from '../lib/load-config.js';
-import { extractDatabases } from '../lib/deploy-shared.js';
+import { assertSingleD1ProjectConfig } from '../lib/project-runtime.js';
 import { resolveOptionalServiceKey, resolveServerUrl } from '../lib/resolve-options.js';
 
-const FULL_CONFIG_EVAL = { allowRegexFallback: false } as const;
 
 interface SeedRecord {
   [key: string]: unknown;
@@ -19,17 +18,8 @@ interface SeedData {
   [tableName: string]: SeedRecord[];
 }
 
-interface SeedDbBlockMeta {
-  provider?: string;
-  instance?: boolean;
-  access?: { canCreate?: unknown; access?: unknown };
-  tables?: unknown;
-}
-
-export interface ResolvedSeedTarget {
-  namespace: string;
-  instanceId?: string;
-}
+// The public primary-D1 batch contract permits at most 100 atomic changes.
+const SEED_RESET_MAX_RECORDS = 100;
 
 function isRetryableSeedFailure(status: number, bodyText: string): boolean {
   if (status === 429 || status >= 500) return true;
@@ -71,146 +61,53 @@ async function createSeedRecord(
   return { ok: false, status: 500, body: 'Seed retry loop exhausted.' };
 }
 
-function isDynamicSeedDbBlock(dbBlock: SeedDbBlockMeta): boolean {
-  if (dbBlock.instance) return true;
-  if (dbBlock.access && typeof dbBlock.access === 'object') return true;
-  return false;
-}
-
-function getSeedDatabases(
-  config?: Record<string, unknown> | null,
-): Record<string, SeedDbBlockMeta> {
-  const databases = config ? extractDatabases(config) : null;
-  return (databases ?? {}) as Record<string, SeedDbBlockMeta>;
-}
-
-export function listSeedNamespaces(config?: Record<string, unknown> | null): string[] {
-  return Object.keys(getSeedDatabases(config));
-}
-
-export function inferDefaultSeedNamespace(config?: Record<string, unknown> | null): string | null {
-  const staticNamespaces = Object.entries(getSeedDatabases(config))
-    .filter(([, dbBlock]) => !isDynamicSeedDbBlock(dbBlock))
-    .map(([namespace]) => namespace);
-
-  return staticNamespaces.length === 1 ? staticNamespaces[0] : null;
-}
-
-export function buildSeedTableBasePath(namespace: string, instanceId?: string): string {
-  const encodedNamespace = encodeURIComponent(namespace);
-  if (instanceId) {
-    return `/api/db/${encodedNamespace}/${encodeURIComponent(instanceId)}/tables`;
-  }
-  return `/api/db/${encodedNamespace}/tables`;
-}
-
-function resolveSeedTarget(
-  options: { namespace?: string; id?: string },
-  config?: Record<string, unknown> | null,
-): ResolvedSeedTarget {
-  const databases = getSeedDatabases(config);
-  const availableNamespaces = Object.keys(databases);
-  let namespace = options.namespace;
-
-  if (options.id && !namespace) {
-    if (availableNamespaces.length === 1) {
-      namespace = availableNamespaces[0];
-    } else {
-      throw new Error('`--id` requires `--namespace` when more than one DB block exists.');
-    }
-  }
-
-  if (!namespace) {
-    const inferred = inferDefaultSeedNamespace(config);
-    if (inferred) {
-      namespace = inferred;
-    } else if (availableNamespaces.length > 0) {
-      throw new Error(
-        'Could not infer a single seed namespace from flarebase.config.ts. Use `--namespace <name>`.',
-      );
-    } else {
-      namespace = 'shared';
-    }
-  }
-
-  const dbBlock = databases[namespace];
-  if (dbBlock) {
-    const dynamic = isDynamicSeedDbBlock(dbBlock);
-    if (dynamic && !options.id) {
-      throw new Error(
-        `DB block '${namespace}' is dynamic and requires an instance id. Use \`--id <instanceId>\`.`,
-      );
-    }
-    if (!dynamic && options.id) {
-      throw new Error(
-        `DB block '${namespace}' is single-instance. Remove \`--id\` or choose a dynamic namespace.`,
-      );
-    }
-  }
-
-  return {
-    namespace,
-    instanceId: options.id,
-  };
-}
-
-function toSeedTargetIssue(
-  error: Error,
-  config?: Record<string, unknown> | null,
-): never {
-  const namespaces = listSeedNamespaces(config);
-
-  if (/Use `--namespace <name>`/.test(error.message) && namespaces.length > 0) {
-    raiseNeedsInput({
-      code: 'seed_namespace_required',
-      field: 'namespace',
-      message: error.message,
-      hint: 'Rerun with --namespace <name>.',
-      choices: namespaces.map((namespace) => ({
-        label: namespace,
-        value: namespace,
-        args: ['--namespace', namespace],
-      })),
-    });
-  }
-
-  if (/requires an instance id/.test(error.message)) {
-    raiseNeedsInput({
-      code: 'seed_instance_id_required',
-      field: 'id',
-      message: error.message,
-      hint: 'Rerun with --id <instanceId>.',
-    });
-  }
-
-  raiseCliError({
-    code: 'seed_target_resolution_failed',
-    message: error.message,
-    hint: 'Provide --namespace <name> and, for dynamic DB blocks, --id <instanceId>.',
+async function resetSeedTable(url: string, headers: Record<string, string>): Promise<void> {
+  // Preserve the normal read authorization boundary before sending explicit
+  // IDs to the atomic batch endpoint, which separately checks delete Rules.
+  const query = new URLSearchParams({
+    limit: String(SEED_RESET_MAX_RECORDS),
+    fields: 'id',
+    includeTotal: 'true',
   });
+  const response = await fetchWithTimeout(`${url}?${query}`, { headers });
+  if (!response.ok) throw new Error(`Could not list seed records (HTTP ${response.status}).`);
+  const listing: unknown = await response.json();
+  if (!listing || typeof listing !== 'object' || !('items' in listing) || !Array.isArray(listing.items)
+    || !('total' in listing) || typeof listing.total !== 'number' || !Number.isSafeInteger(listing.total)
+    || listing.total < 0) {
+    throw new Error('The primary table did not supply an exact visible record count.');
+  }
+  if (listing.total > SEED_RESET_MAX_RECORDS) {
+    throw new Error(`A seed reset accepts up to ${SEED_RESET_MAX_RECORDS} visible records per table; no reset was attempted for this table.`);
+  }
+  const ids = listing.items.map((record: unknown) =>
+    record && typeof record === 'object' && 'id' in record && typeof record.id === 'string' ? record.id : '');
+  if (ids.length !== listing.total || ids.some(id => !id) || new Set(ids).size !== ids.length) {
+    throw new Error('The primary table did not return a complete list of record IDs.');
+  }
+  if (ids.length === 0) return;
+  const deleted = await fetchWithTimeout(`${url}/batch`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ deletes: ids }),
+  });
+  if (!deleted.ok) throw new Error(`The atomic reset was rejected (HTTP ${deleted.status}).`);
+  const result: unknown = await deleted.json();
+  if (!result || typeof result !== 'object' || !('deleted' in result) || result.deleted !== ids.length) {
+    throw new Error('The reset response did not confirm deletion of all requested records.');
+  }
 }
-
-export const _internals = {
-  buildSeedTableBasePath,
-  inferDefaultSeedNamespace,
-  listSeedNamespaces,
-  resolveSeedTarget,
-};
 
 export const seedCommand = new Command('seed')
   .description('Load seed data into local dev server')
   .option('--file <path>', 'Path to seed data file', 'flarebase.seed.json')
   .option('--url <url>', 'Server URL (default: FLAREBASE_URL or http://localhost:8787)')
-  .option('--namespace <ns>', 'DB block namespace to seed')
-  .option('--id <instanceId>', 'Instance id for dynamic DB blocks')
-  .option('--reset', 'Delete existing data before seeding')
+  .option('--reset', 'Atomically delete visible existing records (up to 100 per table) before seeding')
   .option('--service-key <key>', 'Service Key for authenticated requests (auto-resolve when available)')
   .action(
     async (options: {
       file: string;
       url?: string;
-      namespace?: string;
-      id?: string;
       reset?: boolean;
       serviceKey?: string;
     }) => {
@@ -242,32 +139,21 @@ export const seedCommand = new Command('seed')
       process.on('SIGINT', sigintHandler);
 
       try {
-        let configJson: Record<string, unknown> | null = null;
-        const configPath = path.join(cwd, 'flarebase.config.ts');
-        if (fs.existsSync(configPath)) {
+        const configPath = ['flarebase.config.ts', 'flarebase.config.js']
+          .map(name => path.join(cwd, name)).find(candidate => fs.existsSync(candidate));
+        if (configPath) {
           try {
-            configJson = loadConfigSafe(configPath, cwd, FULL_CONFIG_EVAL);
+            assertSingleD1ProjectConfig(loadConfigSafe(configPath, cwd));
           } catch (err) {
-            if (!options.namespace) {
-              raiseCliError({
-                code: 'seed_config_load_failed',
-                message: `Failed to infer seed namespace: ${(err as Error).message}`,
-                hint: 'Pass --namespace <name> to seed without loading flarebase.config.ts.',
-              });
-            }
-            warnings.push(`Skipping config-based namespace inference: ${(err as Error).message}`);
+            raiseCliError({
+              code: 'seed_config_load_failed',
+              message: (err as Error).message,
+              hint: 'Fix flarebase.config.ts or use a project configured for the primary DB.',
+            });
           }
         }
 
-        let target: ResolvedSeedTarget;
-        try {
-          target = resolveSeedTarget(options, configJson);
-        } catch (err) {
-          toSeedTargetIssue(err as Error, configJson);
-        }
-
         const baseUrl = resolveServerUrl({ url: options.url }, false) || 'http://localhost:8787';
-        const tableBasePath = buildSeedTableBasePath(target.namespace, target.instanceId);
         const headers: Record<string, string> = {
           'Content-Type': 'application/json',
         };
@@ -290,7 +176,6 @@ export const seedCommand = new Command('seed')
         if (!isQuiet()) {
           console.log(`🌱 Seeding from: ${options.file}`);
           console.log(`   Server: ${baseUrl}`);
-          console.log(`   Namespace: ${target.namespace}${target.instanceId ? ` (${target.instanceId})` : ''}`);
           console.log('');
         }
 
@@ -308,32 +193,18 @@ export const seedCommand = new Command('seed')
             continue;
           }
 
+          const tableUrl = `${baseUrl}/api/db/tables/${encodeURIComponent(tableName)}`;
           if (options.reset) {
-            if (!isQuiet()) {
-              console.log(`   🗑️  Resetting "${tableName}"...`);
-            }
+            if (!isQuiet()) console.log(`   🗑️  Resetting "${tableName}"...`);
             try {
-              const listRes = await fetchWithTimeout(
-                `${baseUrl}${tableBasePath}/${encodeURIComponent(tableName)}?limit=1000`,
-                { headers },
-              );
-              if (listRes.ok) {
-                const data = (await listRes.json()) as {
-                  data: Array<{ id: string }>;
-                };
-                for (const item of data.data ?? []) {
-                  await fetchWithTimeout(
-                    `${baseUrl}${tableBasePath}/${encodeURIComponent(tableName)}/${encodeURIComponent(item.id)}`,
-                    { method: 'DELETE', headers },
-                  );
-                }
-              }
-            } catch {
-              const warning = `Reset failed for "${tableName}" - continuing`;
-              warnings.push(warning);
-              if (!isQuiet()) {
-                console.warn('  ', chalk.yellow('⚠'), warning);
-              }
+              await resetSeedTable(tableUrl, headers);
+            } catch (error) {
+              raiseCliError({
+                code: 'seed_reset_failed',
+                message: `Cannot seed "${tableName}" after a failed reset: ${(error as Error).message}`,
+                hint: 'Verify the target DB, table Rules and Service Key, then rerun after checking earlier tables.',
+                details: { table: tableName, created: totalCreated, failed: totalFailed, warnings, failures },
+              });
             }
           }
 
@@ -344,7 +215,7 @@ export const seedCommand = new Command('seed')
           for (const record of records) {
             try {
               const res = await createSeedRecord(
-                `${baseUrl}${tableBasePath}/${encodeURIComponent(tableName)}`,
+                tableUrl,
                 headers,
                 record,
               );
@@ -378,8 +249,6 @@ export const seedCommand = new Command('seed')
             details: {
               created: totalCreated,
               failed: totalFailed,
-              namespace: target.namespace,
-              instanceId: target.instanceId,
               warnings,
               failures,
             },
@@ -391,8 +260,6 @@ export const seedCommand = new Command('seed')
             status: 'success',
             file: seedPath,
             serverUrl: baseUrl,
-            namespace: target.namespace,
-            instanceId: target.instanceId,
             created: totalCreated,
             failed: totalFailed,
             warnings,

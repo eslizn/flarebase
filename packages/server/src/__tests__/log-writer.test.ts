@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { SQLiteLogWriter, type LogEntry } from '../lib/log-writer.js';
+import { CloudflareLogsQueue } from '@flarebase/platform-cloudflare';
+import type { AnalyticsLogEntry } from '@flarebase/ports';
 
-function makeEntry(index: number): LogEntry {
+function makeEntry(index: number): AnalyticsLogEntry {
   return {
     method: 'GET',
     path: `/logs/${index}`,
@@ -11,7 +12,7 @@ function makeEntry(index: number): LogEntry {
   };
 }
 
-describe('SQLiteLogWriter', () => {
+describe('CloudflareLogsQueue', () => {
   it('requeues durable object reset failures without noisy warnings', async () => {
     const firstError = Object.assign(new Error('reset'), { durableObjectReset: true });
     const fetchMock = vi
@@ -20,7 +21,7 @@ describe('SQLiteLogWriter', () => {
     const pending: Promise<unknown>[] = [];
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const writer = new SQLiteLogWriter(
+    const writer = new CloudflareLogsQueue(
       { fetch: fetchMock },
       { waitUntil(promise) { pending.push(promise); } },
     );

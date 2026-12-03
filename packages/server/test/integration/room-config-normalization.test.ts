@@ -16,46 +16,40 @@ describe('Room config normalization — legacy auto-migration', () => {
   it('handlers.actions migrates to state.actions', () => {
     const handler = () => ({ done: true });
     const config = materializeConfig({
-      rooms: {
-        game: {
-          public: true,
-          handlers: {
-            actions: { DO_THING: handler },
-          },
+      room: {
+        public: true,
+        handlers: {
+          actions: { DO_THING: handler },
         },
       },
     });
-    expect(config.rooms!.game.state!.actions!.DO_THING).toBe(handler);
+    expect(config.room!.state!.actions!.DO_THING).toBe(handler);
   });
 
   it('handlers.timers migrates to state.timers', () => {
     const handler = () => {};
     const config = materializeConfig({
-      rooms: {
-        game: {
-          public: true,
-          handlers: {
-            timers: { TICK: handler },
-          },
+      room: {
+        public: true,
+        handlers: {
+          timers: { TICK: handler },
         },
       },
     });
-    expect(config.rooms!.game.state!.timers!.TICK).toBe(handler);
+    expect(config.room!.state!.timers!.TICK).toBe(handler);
   });
 
   it('handlers.lifecycle migrates to hooks.lifecycle', () => {
     const handler = () => {};
     const config = materializeConfig({
-      rooms: {
-        game: {
-          public: true,
-          handlers: {
-            lifecycle: { onCreate: handler },
-          },
+      room: {
+        public: true,
+        handlers: {
+          lifecycle: { onCreate: handler },
         },
       },
     });
-    expect(config.rooms!.game.hooks!.lifecycle!.onCreate).toBe(handler);
+    expect(config.room!.hooks!.lifecycle!.onCreate).toBe(handler);
   });
 
   it('migrates all three handler groups at once', () => {
@@ -63,20 +57,18 @@ describe('Room config normalization — legacy auto-migration', () => {
     const timerHandler = () => {};
     const lifecycleHandler = () => {};
     const config = materializeConfig({
-      rooms: {
-        game: {
-          public: true,
-          handlers: {
-            actions: { MOVE: actionHandler },
-            timers: { TURN: timerHandler },
-            lifecycle: { onJoin: lifecycleHandler },
-          },
+      room: {
+        public: true,
+        handlers: {
+          actions: { MOVE: actionHandler },
+          timers: { TURN: timerHandler },
+          lifecycle: { onJoin: lifecycleHandler },
         },
       },
     });
-    expect(config.rooms!.game.state!.actions!.MOVE).toBe(actionHandler);
-    expect(config.rooms!.game.state!.timers!.TURN).toBe(timerHandler);
-    expect(config.rooms!.game.hooks!.lifecycle!.onJoin).toBe(lifecycleHandler);
+    expect(config.room!.state!.actions!.MOVE).toBe(actionHandler);
+    expect(config.room!.state!.timers!.TURN).toBe(timerHandler);
+    expect(config.room!.hooks!.lifecycle!.onJoin).toBe(lifecycleHandler);
   });
 });
 
@@ -86,27 +78,23 @@ describe('Room config normalization — canonical only', () => {
   it('state.actions without handlers passes through unchanged', () => {
     const handler = () => ({});
     const config = materializeConfig({
-      rooms: {
-        game: {
-          public: true,
-          state: { actions: { MOVE: handler } },
-        },
+      room: {
+        public: true,
+        state: { actions: { MOVE: handler } },
       },
     });
-    expect(config.rooms!.game.state!.actions!.MOVE).toBe(handler);
+    expect(config.room!.state!.actions!.MOVE).toBe(handler);
   });
 
   it('hooks.lifecycle without handlers passes through unchanged', () => {
     const handler = () => {};
     const config = materializeConfig({
-      rooms: {
-        game: {
-          public: true,
-          hooks: { lifecycle: { onCreate: handler } },
-        },
+      room: {
+        public: true,
+        hooks: { lifecycle: { onCreate: handler } },
       },
     });
-    expect(config.rooms!.game.hooks!.lifecycle!.onCreate).toBe(handler);
+    expect(config.room!.hooks!.lifecycle!.onCreate).toBe(handler);
   });
 });
 
@@ -116,12 +104,10 @@ describe('Room config normalization — conflict rejection', () => {
   it('throws when handlers.actions and state.actions differ', () => {
     expect(() =>
       materializeConfig({
-        rooms: {
-          game: {
-            public: true,
-            handlers: { actions: { A: () => ({}) } },
-            state: { actions: { B: () => ({}) } },
-          },
+        room: {
+          public: true,
+          handlers: { actions: { A: () => ({}) } },
+          state: { actions: { B: () => ({}) } },
         },
       }),
     ).toThrow('cannot define both handlers.actions and state.actions');
@@ -130,12 +116,10 @@ describe('Room config normalization — conflict rejection', () => {
   it('throws when handlers.timers and state.timers differ', () => {
     expect(() =>
       materializeConfig({
-        rooms: {
-          game: {
-            public: true,
-            handlers: { timers: { T1: () => {} } },
-            state: { timers: { T2: () => {} } },
-          },
+        room: {
+          public: true,
+          handlers: { timers: { T1: () => {} } },
+          state: { timers: { T2: () => {} } },
         },
       }),
     ).toThrow('cannot define both handlers.timers and state.timers');
@@ -144,12 +128,10 @@ describe('Room config normalization — conflict rejection', () => {
   it('throws when handlers.lifecycle and hooks.lifecycle differ', () => {
     expect(() =>
       materializeConfig({
-        rooms: {
-          game: {
-            public: true,
-            handlers: { lifecycle: { onCreate: () => {} } },
-            hooks: { lifecycle: { onJoin: () => {} } },
-          },
+        room: {
+          public: true,
+          handlers: { lifecycle: { onCreate: () => {} } },
+          hooks: { lifecycle: { onJoin: () => {} } },
         },
       }),
     ).toThrow('cannot define both handlers.lifecycle and hooks.lifecycle');
@@ -160,12 +142,10 @@ describe('Room config normalization — conflict rejection', () => {
     const actions = { MOVE: handler };
     expect(() =>
       materializeConfig({
-        rooms: {
-          game: {
-            public: true,
-            handlers: { actions },
-            state: { actions },
-          },
+        room: {
+          public: true,
+          handlers: { actions },
+          state: { actions },
         },
       }),
     ).not.toThrow();
@@ -175,66 +155,47 @@ describe('Room config normalization — conflict rejection', () => {
 // ─── 4. Legacy Alias Rejection ───
 
 describe('Room config normalization — legacy alias rejection', () => {
-  it('rejects top-level rooms.ns.onCreate', () => {
+  it('rejects top-level room.onCreate', () => {
     expect(() =>
       materializeConfig({
-        rooms: {
-          game: {
-            public: true,
-            onCreate: () => {},
-          } as any,
-        },
+        room: {
+          public: true,
+          onCreate: () => {},
+        } as any,
       }),
     ).toThrow('Legacy config syntax');
   });
 
-  it('rejects top-level rooms.ns.onJoin', () => {
+  it('rejects top-level room.onJoin', () => {
     expect(() =>
       materializeConfig({
-        rooms: {
-          game: {
-            public: true,
-            onJoin: () => {},
-          } as any,
-        },
+        room: {
+          public: true,
+          onJoin: () => {},
+        } as any,
       }),
     ).toThrow('Legacy config syntax');
   });
 
-  it('rejects top-level rooms.ns.mode', () => {
+  it('rejects top-level room.mode', () => {
     expect(() =>
       materializeConfig({
-        rooms: {
-          game: {
-            public: true,
-            mode: 'authoritative',
-          } as any,
-        },
+        room: {
+          public: true,
+          mode: 'authoritative',
+        } as any,
       }),
     ).toThrow('Legacy config syntax');
   });
 });
 
-// ─── 5. Multiple Namespace Isolation ───
+describe('Single room configuration', () => {
+  it('rejects the old namespace map, including when a new config is present', () => {
+    expect(() => materializeConfig({ rooms: { game: {} } } as never)).toThrow(/Legacy config syntax.+rooms.+configure one room/i);
+    expect(() => materializeConfig({ room: {}, rooms: { game: {} } } as never)).toThrow(/Legacy config syntax.+rooms/i);
+  });
 
-describe('Room config normalization — namespace isolation', () => {
-  it('normalizes each namespace independently', () => {
-    const actionA = () => ({});
-    const actionB = () => ({});
-    const config = materializeConfig({
-      rooms: {
-        alpha: {
-          public: true,
-          handlers: { actions: { A: actionA } },
-        },
-        beta: {
-          public: true,
-          state: { actions: { B: actionB } },
-        },
-      },
-    });
-    expect(config.rooms!.alpha.state!.actions!.A).toBe(actionA);
-    expect(config.rooms!.beta.state!.actions!.B).toBe(actionB);
-    expect(config.rooms!.alpha.state!.actions!.B).toBeUndefined();
+  it('rejects a non-object room configuration', () => {
+    expect(() => materializeConfig({ room: [] } as never)).toThrow('room must be a room configuration object');
   });
 });

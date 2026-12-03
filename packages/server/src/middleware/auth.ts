@@ -22,7 +22,7 @@ import {
   extractServiceKeyHeader,
   matchesConfiguredSecret,
 } from '../lib/service-key.js';
-import { parseConfig } from '../lib/do-router.js';
+import { parseConfig } from '../lib/runtime-config.js';
 import { usesCustomBearerAuth } from '../lib/functions.js';
 import {
   AuthSessionAuthorityUnavailableError,

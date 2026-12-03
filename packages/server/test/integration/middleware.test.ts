@@ -6,7 +6,7 @@
  *
  * routing.test.ts와 분리: middleware 조합/통합 시나리오 집중
  *   - Service Key + JWT 동시 사용
- *   - auth context.auth 주입 확인 (POST /api/db/shared/tables/posts로 검증)
+ *   - auth context.auth 주입 확인 (POST /api/db/tables/posts로 검증)
  *   - /internal/* 완전 차단 확인
  *   - Rate Limit 통합 테스트
  */
@@ -140,7 +140,7 @@ describe('1-02 middleware — CORS 응답 헤더', () => {
   });
 
   it('OPTIONS preflight → 204', async () => {
-    const res = await req('/api/db/shared/tables/posts', {
+    const res = await req('/api/db/tables/posts', {
       method: 'OPTIONS',
       headers: {
         'Origin': 'http://localhost:3000',
@@ -163,7 +163,7 @@ describe('1-02 middleware — 에러 포맷', () => {
   });
 
   it('401 응답 — 잘못된 JWT → { code: 401, error: string }', async () => {
-    const res = await req('/api/db/shared/tables/posts', {
+    const res = await req('/api/db/tables/posts', {
       headers: { 'Authorization': 'Bearer not-a-jwt' },
     });
     expect(res.status).toBe(401);
@@ -218,13 +218,13 @@ describe('1-02 middleware — unauthenticated public endpoint access', () => {
     expect(res.status).toBe(200);
   });
 
-  it('GET /api/db/shared/tables/posts → 200 (public list)', async () => {
-    const res = await req('/api/db/shared/tables/posts');
+  it('GET /api/db/tables/posts → 200 (public list)', async () => {
+    const res = await req('/api/db/tables/posts');
     expect(res.status).toBe(200);
   });
 
-  it('POST /api/db/shared/tables/posts → 인증없이도 공개 테이블은 생성 가능', async () => {
-    const res = await req('/api/db/shared/tables/posts', {
+  it('POST /api/db/tables/posts → 인증없이도 공개 테이블은 생성 가능', async () => {
+    const res = await req('/api/db/tables/posts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ title: 'MW Public Create Test' }),
@@ -233,7 +233,7 @@ describe('1-02 middleware — unauthenticated public endpoint access', () => {
     expect([200, 201].includes(res.status)).toBe(true);
     const data = await res.json() as any;
     if (data?.id) {
-      await req(`/api/db/shared/tables/posts/${data.id}`, {
+      await req(`/api/db/tables/posts/${data.id}`, {
         method: 'DELETE',
         headers: { 'X-FlareBase-Service-Key': SK },
       });
@@ -251,8 +251,8 @@ describe('1-02 middleware — unauthenticated public endpoint access', () => {
     expect(res.status).toBe(204);
   });
 
-  it('DELETE /api/db/shared/tables/posts/no-id → auth rule 차단 (auth=null)', async () => {
-    const res = await req('/api/db/shared/tables/posts/nonexistent-del', {
+  it('DELETE /api/db/tables/posts/no-id → auth rule 차단 (auth=null)', async () => {
+    const res = await req('/api/db/tables/posts/nonexistent-del', {
       method: 'DELETE',
     });
     // delete rule requires auth !== null
@@ -265,7 +265,7 @@ describe('1-02 middleware — unauthenticated public endpoint access', () => {
 describe('1-02 middleware — SK+JWT 세부 시나리오', () => {
   it('유효 SK + 유효 JWT → 200 (두 인증 모두 유효)', async () => {
     const token = await userToken('skjwt-user-001');
-    const res = await req('/api/db/shared/tables/posts', {
+    const res = await req('/api/db/tables/posts', {
       headers: {
         'X-FlareBase-Service-Key': SK,
         'Authorization': `Bearer ${token}`,
@@ -275,7 +275,7 @@ describe('1-02 middleware — SK+JWT 세부 시나리오', () => {
   });
 
   it('유효 SK + 만료 JWT → SK가 보호 (200)', async () => {
-    const res = await req('/api/db/shared/tables/posts', {
+    const res = await req('/api/db/tables/posts', {
       headers: {
         'X-FlareBase-Service-Key': SK,
         'Authorization': 'Bearer expired.token.here',
@@ -287,7 +287,7 @@ describe('1-02 middleware — SK+JWT 세부 시나리오', () => {
 
   it('잘못된 SK + 유효 JWT → JWT로 인증 통과', async () => {
     const token = await userToken('skjwt-user-002');
-    const res = await req('/api/db/shared/tables/posts', {
+    const res = await req('/api/db/tables/posts', {
       headers: {
         'X-FlareBase-Service-Key': 'wrong-service-key',
         'Authorization': `Bearer ${token}`,

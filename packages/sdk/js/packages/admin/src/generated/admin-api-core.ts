@@ -1,7 +1,7 @@
 /**
  * Auto-generated admin API Core — DO NOT EDIT.
  * Regenerate: npx tsx tools/sdk-codegen/generate.ts
- * Source: openapi.json (0.5.0)
+ * Source: openapi.json (1.0.0)
  */
 
 // ─── Interface ─────────────────────────────────────────────────────────────
@@ -25,14 +25,10 @@ export interface GeneratedAdminApi {
   adminAuthRevokeUserSessions(id: string): Promise<unknown>;
   /** Batch import users — POST /api/auth/admin/users/import */
   adminAuthImportUsers(body: unknown): Promise<unknown>;
-  /** Broadcast to database live channel — POST /api/db/broadcast */
+  /** Broadcast to a custom Live channel — POST /api/db/broadcast */
   databaseLiveBroadcast(body: unknown): Promise<unknown>;
-  /** Execute provider-aware raw SQL — POST /api/sql */
-  executeSql(body: unknown): Promise<unknown>;
   /** Execute KV operation — POST /api/kv/{namespace} */
   kvOperation(namespace: string, body: unknown): Promise<unknown>;
-  /** Execute raw SQL on D1 database — POST /api/d1/{database} */
-  executeD1Query(database: string, body: unknown): Promise<unknown>;
   /** Execute Vectorize operation — POST /api/vectorize/{index} */
   vectorizeOperation(index: string, body: unknown): Promise<unknown>;
   /** Send push notification to user — POST /api/push/send */
@@ -72,7 +68,7 @@ export interface GeneratedAdminApi {
   /** List all tables from config — GET /admin/api/data/tables */
   adminListTables(): Promise<unknown>;
   /** List table records with pagination — GET /admin/api/data/tables/{name}/records */
-  adminGetTableRecords(name: string): Promise<unknown>;
+  adminGetTableRecords(name: string, query: Record<string, string>): Promise<unknown>;
   /** Create a table record — POST /admin/api/data/tables/{name}/records */
   adminCreateTableRecord(name: string, body: unknown): Promise<unknown>;
   /** Update a table record — PUT /admin/api/data/tables/{name}/records/{id} */
@@ -109,10 +105,6 @@ export interface GeneratedAdminApi {
   adminCreateSignedUrl(name: string, body: unknown): Promise<unknown>;
   /** Get full schema structure from config — GET /admin/api/data/schema */
   adminGetSchema(): Promise<unknown>;
-  /** List instance suggestions for a dynamic namespace — GET /admin/api/data/namespaces/{namespace}/instances */
-  adminListNamespaceInstances(namespace: string, query: Record<string, string>): Promise<unknown>;
-  /** Export table data as JSON — GET /admin/api/data/tables/{name}/export */
-  adminExportTable(name: string): Promise<unknown>;
   /** Get request logs — GET /admin/api/data/logs */
   adminGetLogs(): Promise<unknown>;
   /** Get live monitoring stats — GET /admin/api/data/monitoring */
@@ -125,8 +117,6 @@ export interface GeneratedAdminApi {
   adminGetOverview(query: Record<string, string>): Promise<unknown>;
   /** Get dev mode status and sidecar port — GET /admin/api/data/dev-info */
   adminGetDevInfo(): Promise<unknown>;
-  /** Execute raw SQL query — POST /admin/api/data/sql */
-  adminExecuteSql(body: unknown): Promise<unknown>;
   /** Batch import records into a table — POST /admin/api/data/tables/{name}/import */
   adminImportTable(name: string, body: unknown): Promise<unknown>;
   /** Evaluate access rules with simulated auth context — POST /admin/api/data/rules-test */
@@ -153,22 +143,6 @@ export interface GeneratedAdminApi {
   adminGetPushLogs(): Promise<unknown>;
   /** Test send push notification — POST /admin/api/data/push/test-send */
   adminTestPushSend(body: unknown): Promise<unknown>;
-  /** List Durable Objects for backup — POST /admin/api/data/backup/list-dos */
-  adminBackupListDOs(): Promise<unknown>;
-  /** Dump a Durable Object for backup — POST /admin/api/data/backup/dump-do */
-  adminBackupDumpDO(body: unknown): Promise<unknown>;
-  /** Restore a Durable Object from backup — POST /admin/api/data/backup/restore-do */
-  adminBackupRestoreDO(body: unknown): Promise<unknown>;
-  /** Dump D1 database for backup — POST /admin/api/data/backup/dump-d1 */
-  adminBackupDumpD1(): Promise<unknown>;
-  /** Restore D1 database from backup — POST /admin/api/data/backup/restore-d1 */
-  adminBackupRestoreD1(body: unknown): Promise<unknown>;
-  /** Dump data namespace tables for admin-side migrations — POST /admin/api/data/backup/dump-data */
-  adminBackupDumpData(body: unknown): Promise<unknown>;
-  /** Restore data namespace tables for admin-side migrations — POST /admin/api/data/backup/restore-data */
-  adminBackupRestoreData(body: unknown): Promise<unknown>;
-  /** Get backup config — GET /admin/api/data/backup/config */
-  adminBackupGetConfig(): Promise<unknown>;
   /** List admin accounts — GET /admin/api/data/admins */
   adminListAdmins(): Promise<unknown>;
   /** Create an admin account — POST /admin/api/data/admins */
@@ -179,40 +153,6 @@ export interface GeneratedAdminApi {
   adminChangePassword(id: string, body: unknown): Promise<unknown>;
   /** Delete all Cloudflare resources and the Worker itself (self-destruct) — POST /admin/api/data/destroy-app */
   adminDestroyApp(body: unknown): Promise<unknown>;
-  /** Check restore targets without applying changes — POST /admin/api/backup/restore-preflight */
-  backupRestorePreflight(body: unknown): Promise<unknown>;
-  /** List all DO instances — POST /admin/api/backup/list-dos */
-  backupListDOs(body: unknown): Promise<unknown>;
-  /** Return parsed config snapshot — GET /admin/api/backup/config */
-  backupGetConfig(): Promise<unknown>;
-  /** Remove plugin-prefixed tables and migration metadata — POST /admin/api/backup/cleanup-plugin */
-  backupCleanupPlugin(body: unknown): Promise<unknown>;
-  /** Wipe a specific DO's data — POST /admin/api/backup/wipe-do */
-  backupWipeDO(body: unknown): Promise<unknown>;
-  /** Dump a specific DO's data — POST /admin/api/backup/dump-do */
-  backupDumpDO(body: unknown): Promise<unknown>;
-  /** Restore a specific DO's data — POST /admin/api/backup/restore-do */
-  backupRestoreDO(body: unknown): Promise<unknown>;
-  /** Dump auth database tables — POST /admin/api/backup/dump-d1 */
-  backupDumpD1(): Promise<unknown>;
-  /** Restore auth database tables — POST /admin/api/backup/restore-d1 */
-  backupRestoreD1(body: unknown): Promise<unknown>;
-  /** Dump control-plane D1 tables — POST /admin/api/backup/dump-control-d1 */
-  backupDumpControlD1(): Promise<unknown>;
-  /** Restore control-plane D1 tables — POST /admin/api/backup/restore-control-d1 */
-  backupRestoreControlD1(body: unknown): Promise<unknown>;
-  /** Dump all tables from a data namespace — POST /admin/api/backup/dump-data */
-  backupDumpData(body: unknown): Promise<unknown>;
-  /** Restore all tables into a data namespace — POST /admin/api/backup/restore-data */
-  backupRestoreData(body: unknown): Promise<unknown>;
-  /** Dump R2 storage (list or download) — POST /admin/api/backup/dump-storage */
-  backupDumpStorage(query: Record<string, string>): Promise<unknown>;
-  /** Restore R2 storage (wipe or upload) — POST /admin/api/backup/restore-storage */
-  backupRestoreStorage(query: Record<string, string>): Promise<unknown>;
-  /** Resync _users_public from _users in AUTH_DB D1 — POST /admin/api/backup/resync-users-public */
-  backupResyncUsersPublic(): Promise<unknown>;
-  /** Export a single table as JSON — GET /admin/api/backup/export/{name} */
-  backupExportTable(name: string, query: Record<string, string>): Promise<unknown>;
 }
 
 // ─── Implementation ────────────────────────────────────────────────────────
@@ -267,16 +207,8 @@ export class DefaultAdminApi implements GeneratedAdminApi {
     return this.transport.request('POST', '/api/db/broadcast', { body });
   }
 
-  async executeSql(body: unknown): Promise<unknown> {
-    return this.transport.request('POST', '/api/sql', { body });
-  }
-
   async kvOperation(namespace: string, body: unknown): Promise<unknown> {
     return this.transport.request('POST', `/api/kv/${namespace}`, { body });
-  }
-
-  async executeD1Query(database: string, body: unknown): Promise<unknown> {
-    return this.transport.request('POST', `/api/d1/${database}`, { body });
   }
 
   async vectorizeOperation(index: string, body: unknown): Promise<unknown> {
@@ -355,8 +287,8 @@ export class DefaultAdminApi implements GeneratedAdminApi {
     return this.transport.request('GET', '/admin/api/data/tables');
   }
 
-  async adminGetTableRecords(name: string): Promise<unknown> {
-    return this.transport.request('GET', `/admin/api/data/tables/${name}/records`);
+  async adminGetTableRecords(name: string, query: Record<string, string>): Promise<unknown> {
+    return this.transport.request('GET', `/admin/api/data/tables/${name}/records`, { query });
   }
 
   async adminCreateTableRecord(name: string, body: unknown): Promise<unknown> {
@@ -431,14 +363,6 @@ export class DefaultAdminApi implements GeneratedAdminApi {
     return this.transport.request('GET', '/admin/api/data/schema');
   }
 
-  async adminListNamespaceInstances(namespace: string, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('GET', `/admin/api/data/namespaces/${namespace}/instances`, { query });
-  }
-
-  async adminExportTable(name: string): Promise<unknown> {
-    return this.transport.request('GET', `/admin/api/data/tables/${name}/export`);
-  }
-
   async adminGetLogs(): Promise<unknown> {
     return this.transport.request('GET', '/admin/api/data/logs');
   }
@@ -461,10 +385,6 @@ export class DefaultAdminApi implements GeneratedAdminApi {
 
   async adminGetDevInfo(): Promise<unknown> {
     return this.transport.request('GET', '/admin/api/data/dev-info');
-  }
-
-  async adminExecuteSql(body: unknown): Promise<unknown> {
-    return this.transport.request('POST', '/admin/api/data/sql', { body });
   }
 
   async adminImportTable(name: string, body: unknown): Promise<unknown> {
@@ -519,38 +439,6 @@ export class DefaultAdminApi implements GeneratedAdminApi {
     return this.transport.request('POST', '/admin/api/data/push/test-send', { body });
   }
 
-  async adminBackupListDOs(): Promise<unknown> {
-    return this.transport.request('POST', '/admin/api/data/backup/list-dos');
-  }
-
-  async adminBackupDumpDO(body: unknown): Promise<unknown> {
-    return this.transport.request('POST', '/admin/api/data/backup/dump-do', { body });
-  }
-
-  async adminBackupRestoreDO(body: unknown): Promise<unknown> {
-    return this.transport.request('POST', '/admin/api/data/backup/restore-do', { body });
-  }
-
-  async adminBackupDumpD1(): Promise<unknown> {
-    return this.transport.request('POST', '/admin/api/data/backup/dump-d1');
-  }
-
-  async adminBackupRestoreD1(body: unknown): Promise<unknown> {
-    return this.transport.request('POST', '/admin/api/data/backup/restore-d1', { body });
-  }
-
-  async adminBackupDumpData(body: unknown): Promise<unknown> {
-    return this.transport.request('POST', '/admin/api/data/backup/dump-data', { body });
-  }
-
-  async adminBackupRestoreData(body: unknown): Promise<unknown> {
-    return this.transport.request('POST', '/admin/api/data/backup/restore-data', { body });
-  }
-
-  async adminBackupGetConfig(): Promise<unknown> {
-    return this.transport.request('GET', '/admin/api/data/backup/config');
-  }
-
   async adminListAdmins(): Promise<unknown> {
     return this.transport.request('GET', '/admin/api/data/admins');
   }
@@ -569,74 +457,6 @@ export class DefaultAdminApi implements GeneratedAdminApi {
 
   async adminDestroyApp(body: unknown): Promise<unknown> {
     return this.transport.request('POST', '/admin/api/data/destroy-app', { body });
-  }
-
-  async backupRestorePreflight(body: unknown): Promise<unknown> {
-    return this.transport.request('POST', '/admin/api/backup/restore-preflight', { body });
-  }
-
-  async backupListDOs(body: unknown): Promise<unknown> {
-    return this.transport.request('POST', '/admin/api/backup/list-dos', { body });
-  }
-
-  async backupGetConfig(): Promise<unknown> {
-    return this.transport.request('GET', '/admin/api/backup/config');
-  }
-
-  async backupCleanupPlugin(body: unknown): Promise<unknown> {
-    return this.transport.request('POST', '/admin/api/backup/cleanup-plugin', { body });
-  }
-
-  async backupWipeDO(body: unknown): Promise<unknown> {
-    return this.transport.request('POST', '/admin/api/backup/wipe-do', { body });
-  }
-
-  async backupDumpDO(body: unknown): Promise<unknown> {
-    return this.transport.request('POST', '/admin/api/backup/dump-do', { body });
-  }
-
-  async backupRestoreDO(body: unknown): Promise<unknown> {
-    return this.transport.request('POST', '/admin/api/backup/restore-do', { body });
-  }
-
-  async backupDumpD1(): Promise<unknown> {
-    return this.transport.request('POST', '/admin/api/backup/dump-d1');
-  }
-
-  async backupRestoreD1(body: unknown): Promise<unknown> {
-    return this.transport.request('POST', '/admin/api/backup/restore-d1', { body });
-  }
-
-  async backupDumpControlD1(): Promise<unknown> {
-    return this.transport.request('POST', '/admin/api/backup/dump-control-d1');
-  }
-
-  async backupRestoreControlD1(body: unknown): Promise<unknown> {
-    return this.transport.request('POST', '/admin/api/backup/restore-control-d1', { body });
-  }
-
-  async backupDumpData(body: unknown): Promise<unknown> {
-    return this.transport.request('POST', '/admin/api/backup/dump-data', { body });
-  }
-
-  async backupRestoreData(body: unknown): Promise<unknown> {
-    return this.transport.request('POST', '/admin/api/backup/restore-data', { body });
-  }
-
-  async backupDumpStorage(query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('POST', '/admin/api/backup/dump-storage', { query });
-  }
-
-  async backupRestoreStorage(query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('POST', '/admin/api/backup/restore-storage', { query });
-  }
-
-  async backupResyncUsersPublic(): Promise<unknown> {
-    return this.transport.request('POST', '/admin/api/backup/resync-users-public');
-  }
-
-  async backupExportTable(name: string, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('GET', `/admin/api/backup/export/${name}`, { query });
   }
 
 }

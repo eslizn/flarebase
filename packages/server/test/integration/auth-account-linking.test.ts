@@ -1,11 +1,11 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { fetchMock } from 'cloudflare:test';
-import { setConfig } from '../../src/lib/do-router.js';
+import { setConfig } from '../../src/lib/runtime-config.js';
 import testConfig from '../../flarebase.test.config.ts';
 import { getRedirectFragmentParams } from './redirect-fragment.js';
 import { createSessionAndTokens } from '../../src/routes/auth.js';
-import { D1AuthDb } from '../../src/lib/auth-db-adapter.js';
-import { getEmailLinkUpgradeCompletion } from '../../src/lib/auth-d1-service.js';
+import { createD1AuthPersistence } from '@flarebase/adapter-sql/auth-storage';
+import { getEmailLinkUpgradeCompletion } from '@flarebase/adapter-sql/auth-records';
 
 const BASE = 'https://localhost';
 const APP_CALLBACK = 'https://app.example.com/auth/callback';
@@ -233,7 +233,7 @@ describe('auth-account-linking', () => {
       retry.data.accessToken,
     );
     expect(replacementSession.status).toBe(200);
-    const dbBinding = (globalThis as any).env.AUTH_DB as D1Database;
+    const dbBinding = (globalThis as any).env.DB as D1Database;
     const sessions = await dbBinding.prepare(
       `SELECT id, refreshToken FROM _sessions WHERE userId = ?`,
     ).bind(userId).all<{ id: string; refreshToken: string }>();
@@ -242,7 +242,7 @@ describe('auth-account-linking', () => {
       refreshToken: first.data.refreshToken,
     }]);
 
-    const authDb = new D1AuthDb(dbBinding);
+    const authDb = createD1AuthPersistence(dbBinding);
     const checkpoint = await getEmailLinkUpgradeCompletion(authDb, userId, email);
     expect(checkpoint).toMatchObject({
       kind: 'email-link-completion',
@@ -303,7 +303,7 @@ describe('auth-account-linking', () => {
     expect(second.data.sessionId).toBe(first.data.sessionId);
     expect(second.data.accessToken).toBe(first.data.accessToken);
     expect(second.data.refreshToken).toBe(first.data.refreshToken);
-    const count = await ((globalThis as any).env.AUTH_DB as D1Database).prepare(
+    const count = await ((globalThis as any).env.DB as D1Database).prepare(
       `SELECT COUNT(*) AS count FROM _sessions WHERE userId = ?`,
     ).bind(anon.data.user.id).first<{ count: number }>();
     expect(count?.count).toBe(1);
@@ -332,7 +332,7 @@ describe('auth-account-linking', () => {
     expect(passwordResult.status).toBe(400);
     expect(passwordResult.data).toMatchObject({ slug: 'password-too-long' });
 
-    const db = (globalThis as any).env.AUTH_DB as D1Database;
+    const db = (globalThis as any).env.DB as D1Database;
     await expect(db.prepare(
       `SELECT email, isAnonymous FROM _users WHERE id = ?`,
     ).bind(anon.data.user.id).first()).resolves.toMatchObject({
@@ -465,7 +465,7 @@ describe('auth-account-linking', () => {
     expect(redirectParams.get('access_token')).toBeNull();
     const ticket = redirectParams.get('oauth_link_ticket');
     expect(ticket).toMatch(/^[0-9a-f]{64}$/);
-    const db = (globalThis as any).env.AUTH_DB as D1Database;
+    const db = (globalThis as any).env.DB as D1Database;
     await db.exec('DROP TRIGGER IF EXISTS fail_oauth_completion_session_once;');
     await db.prepare(`CREATE TRIGGER fail_oauth_completion_session_once
       BEFORE INSERT ON _sessions
@@ -527,7 +527,7 @@ describe('auth-account-linking', () => {
       providerUserId,
       randomEmail('revoked-link'),
     );
-    const db = (globalThis as any).env.AUTH_DB as D1Database;
+    const db = (globalThis as any).env.DB as D1Database;
     await db.prepare('DELETE FROM _sessions WHERE id = ?').bind(anon.data.sessionId).run();
 
     const complete = await fetchJson(
@@ -548,7 +548,7 @@ describe('auth-account-linking', () => {
     const anon = await fetchJson('POST', '/api/auth/signin/anonymous');
     expect([200, 201]).toContain(anon.status);
     const providerUserId = `prelinked-${crypto.randomUUID()}`;
-    const db = (globalThis as any).env.AUTH_DB as D1Database;
+    const db = (globalThis as any).env.DB as D1Database;
     await db.prepare(`INSERT INTO _oauth_accounts
       (id, userId, provider, providerUserId, createdAt)
       VALUES (?, ?, 'google', ?, ?)`)

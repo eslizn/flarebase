@@ -1,6 +1,6 @@
 import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
 import { resolveCaptchaConfig } from '../middleware/captcha-verify.js';
-import { parseConfig } from '../lib/do-router.js';
+import { parseConfig } from '../lib/runtime-config.js';
 import { getTrustedClientIp } from '../lib/client-ip.js';
 
 const ALLOWED_ACTIONS = new Set([

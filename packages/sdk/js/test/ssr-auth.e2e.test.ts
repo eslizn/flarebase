@@ -1,7 +1,7 @@
 // @vitest-environment node
 
 import { afterAll, describe, expect, it } from 'vitest';
-import { ContextManager, HttpClient } from '../packages/core/src/index.js';
+import { HttpClient } from '../packages/core/src/index.js';
 import { CookieTokenManager, createServerClient } from '../packages/ssr/src/index.js';
 
 function resolveBaseUrl() {
@@ -106,7 +106,6 @@ describe('js-ssr:auth — cookie session lifecycle', () => {
     const http = new HttpClient({
       baseUrl: SERVER,
       tokenManager,
-      contextManager: new ContextManager(),
     });
 
     tokenManager.setTokens({

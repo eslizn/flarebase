@@ -36,7 +36,7 @@ beforeAll(() => {
 
 afterAll(async () => {
   for (const id of createdIds) {
-    try { await admin.db('shared').table('posts').delete(id); } catch {}
+    try { await admin.table('posts').delete(id); } catch {}
   }
   admin.destroy();
 });
@@ -277,63 +277,63 @@ describe('RN E2E — Auth', () => {
 
 describe('RN E2E — DB CRUD', () => {
   it('insert → id 반환', async () => {
-    const r = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-rn-insert` });
+    const r = await admin.table('posts').insert({ title: `${PREFIX}-rn-insert` });
     expect((r as any).id).toBeTruthy();
     createdIds.push((r as any).id);
   });
 
   it('getOne → 레코드 반환', async () => {
-    const r = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-rn-getOne` });
+    const r = await admin.table('posts').insert({ title: `${PREFIX}-rn-getOne` });
     const id = (r as any).id;
     createdIds.push(id);
-    const fetched = await admin.db('shared').table('posts').getOne(id);
+    const fetched = await admin.table('posts').getOne(id);
     expect((fetched as any).id).toBe(id);
   });
 
   it('update → 변경 반영', async () => {
-    const r = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-rn-upd` });
+    const r = await admin.table('posts').insert({ title: `${PREFIX}-rn-upd` });
     const id = (r as any).id;
     createdIds.push(id);
-    const updated = await admin.db('shared').table('posts').update(id, { title: `${PREFIX}-rn-upd-done` });
+    const updated = await admin.table('posts').update(id, { title: `${PREFIX}-rn-upd-done` });
     expect((updated as any).title).toBe(`${PREFIX}-rn-upd-done`);
   });
 
   it('delete → getOne 에러', async () => {
-    const r = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-rn-del` });
+    const r = await admin.table('posts').insert({ title: `${PREFIX}-rn-del` });
     const id = (r as any).id;
-    await admin.db('shared').table('posts').delete(id);
-    await expect(admin.db('shared').table('posts').getOne(id)).rejects.toThrow();
+    await admin.table('posts').delete(id);
+    await expect(admin.table('posts').getOne(id)).rejects.toThrow();
   });
 
   it('insert+get+update+delete full chain', async () => {
     // insert
-    const created = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-rn-full-chain` });
+    const created = await admin.table('posts').insert({ title: `${PREFIX}-rn-full-chain` });
     const id = (created as any).id;
     expect(id).toBeTruthy();
     // get
-    const fetched = await admin.db('shared').table('posts').getOne(id);
+    const fetched = await admin.table('posts').getOne(id);
     expect((fetched as any).title).toBe(`${PREFIX}-rn-full-chain`);
     // update
-    const updated = await admin.db('shared').table('posts').update(id, { title: `${PREFIX}-rn-full-chain-updated` });
+    const updated = await admin.table('posts').update(id, { title: `${PREFIX}-rn-full-chain-updated` });
     expect((updated as any).title).toBe(`${PREFIX}-rn-full-chain-updated`);
     // verify update
-    const verified = await admin.db('shared').table('posts').getOne(id);
+    const verified = await admin.table('posts').getOne(id);
     expect((verified as any).title).toBe(`${PREFIX}-rn-full-chain-updated`);
     // delete
-    await admin.db('shared').table('posts').delete(id);
-    await expect(admin.db('shared').table('posts').getOne(id)).rejects.toThrow();
+    await admin.table('posts').delete(id);
+    await expect(admin.table('posts').getOne(id)).rejects.toThrow();
   });
 
   it('insert → createdAt 필드 존재', async () => {
-    const r = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-rn-timestamps` });
+    const r = await admin.table('posts').insert({ title: `${PREFIX}-rn-timestamps` });
     createdIds.push((r as any).id);
     expect((r as any).createdAt).toBeTruthy();
   });
 
   it('update → updatedAt 필드 변경', async () => {
-    const r = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-rn-ts-upd` });
+    const r = await admin.table('posts').insert({ title: `${PREFIX}-rn-ts-upd` });
     createdIds.push((r as any).id);
-    const updated = await admin.db('shared').table('posts').update((r as any).id, { title: `${PREFIX}-rn-ts-upd-v2` });
+    const updated = await admin.table('posts').update((r as any).id, { title: `${PREFIX}-rn-ts-upd-v2` });
     expect((updated as any).updatedAt).toBeTruthy();
   });
 });
@@ -345,27 +345,27 @@ describe('RN E2E — DB CRUD', () => {
 describe('RN E2E — Filter', () => {
   it('where == 필터', async () => {
     const unique = `${PREFIX}-rn-filter-${crypto.randomUUID().slice(0, 6)}`;
-    const r = await admin.db('shared').table('posts').insert({ title: unique });
+    const r = await admin.table('posts').insert({ title: unique });
     createdIds.push((r as any).id);
-    const list = await admin.db('shared').table('posts').where('title', '==', unique).getList();
+    const list = await admin.table('posts').where('title', '==', unique).getList();
     expect(list.items.length).toBeGreaterThanOrEqual(1);
   });
 
   it('orderBy + limit ≤ N', async () => {
-    const list = await admin.db('shared').table('posts').orderBy('createdAt', 'desc').limit(3).getList();
+    const list = await admin.table('posts').orderBy('createdAt', 'desc').limit(3).getList();
     expect(list.items.length).toBeLessThanOrEqual(3);
   });
 
   it('count() → 숫자', async () => {
-    const count = await admin.db('shared').table('posts').count();
+    const count = await admin.table('posts').count();
     expect(typeof count).toBe('number');
   });
 
   it('where + orderBy + limit 조합', async () => {
     const tag = `${PREFIX}-rn-combo-${Date.now()}`;
-    await admin.db('shared').table('posts').insert({ title: `${tag}-1` });
-    await admin.db('shared').table('posts').insert({ title: `${tag}-2` });
-    const list = await admin.db('shared').table('posts')
+    await admin.table('posts').insert({ title: `${tag}-1` });
+    await admin.table('posts').insert({ title: `${tag}-2` });
+    const list = await admin.table('posts')
       .where('title', 'contains', tag)
       .orderBy('createdAt', 'desc')
       .limit(1)
@@ -376,9 +376,9 @@ describe('RN E2E — Filter', () => {
 
   it('where != 필터', async () => {
     const unique = `${PREFIX}-rn-ne-${Date.now()}`;
-    const r = await admin.db('shared').table('posts').insert({ title: unique });
+    const r = await admin.table('posts').insert({ title: unique });
     createdIds.push((r as any).id);
-    const list = await admin.db('shared').table('posts')
+    const list = await admin.table('posts')
       .where('title', '!=', 'nonexistent-value-xyz')
       .limit(5)
       .getList();
@@ -387,16 +387,16 @@ describe('RN E2E — Filter', () => {
 
   it('where contains 필터', async () => {
     const tag = `${PREFIX}-rn-contains-${Date.now()}`;
-    const r = await admin.db('shared').table('posts').insert({ title: `hello-${tag}-world` });
+    const r = await admin.table('posts').insert({ title: `hello-${tag}-world` });
     createdIds.push((r as any).id);
-    const list = await admin.db('shared').table('posts')
+    const list = await admin.table('posts')
       .where('title', 'contains', tag)
       .getList();
     expect(list.items.length).toBeGreaterThanOrEqual(1);
   });
 
   it('offset pagination', async () => {
-    const list = await admin.db('shared').table('posts')
+    const list = await admin.table('posts')
       .orderBy('createdAt', 'desc')
       .limit(2)
       .offset(0)
@@ -406,23 +406,23 @@ describe('RN E2E — Filter', () => {
 
   it('count with filter', async () => {
     const tag = `${PREFIX}-rn-cnt-filter-${Date.now()}`;
-    await admin.db('shared').table('posts').insert({ title: tag });
-    const r2 = await admin.db('shared').table('posts').insert({ title: tag });
+    await admin.table('posts').insert({ title: tag });
+    const r2 = await admin.table('posts').insert({ title: tag });
     createdIds.push((r2 as any).id);
-    const count = await admin.db('shared').table('posts').where('title', '==', tag).count();
+    const count = await admin.table('posts').where('title', '==', tag).count();
     expect(count).toBeGreaterThanOrEqual(1);
     // cleanup first
-    const list = await admin.db('shared').table('posts').where('title', '==', tag).getList();
+    const list = await admin.table('posts').where('title', '==', tag).getList();
     for (const item of list.items) createdIds.push((item as any).id);
   });
 
   it('or() 필터', async () => {
     const tag1 = `${PREFIX}-rn-or-a-${Date.now()}`;
     const tag2 = `${PREFIX}-rn-or-b-${Date.now()}`;
-    const r1 = await admin.db('shared').table('posts').insert({ title: tag1 });
-    const r2 = await admin.db('shared').table('posts').insert({ title: tag2 });
+    const r1 = await admin.table('posts').insert({ title: tag1 });
+    const r2 = await admin.table('posts').insert({ title: tag2 });
     createdIds.push((r1 as any).id, (r2 as any).id);
-    const list = await admin.db('shared').table('posts')
+    const list = await admin.table('posts')
       .or(q => q.where('title', '==', tag1).where('title', '==', tag2))
       .getList();
     expect(list.items.length).toBeGreaterThanOrEqual(2);
@@ -433,18 +433,18 @@ describe('RN E2E — Filter', () => {
     const tag = `${PREFIX}-rn-cursor-${Date.now()}`;
     const items: any[] = [];
     for (let i = 0; i < 3; i++) {
-      const r = await admin.db('shared').table('posts').insert({ title: `${tag}-${i}` });
+      const r = await admin.table('posts').insert({ title: `${tag}-${i}` });
       items.push(r);
       createdIds.push((r as any).id);
     }
     // First page
-    const page1 = await admin.db('shared').table('posts')
+    const page1 = await admin.table('posts')
       .where('title', 'contains', tag)
       .limit(2)
       .getList();
     expect(page1.items.length).toBeLessThanOrEqual(2);
     if (page1.cursor) {
-      const page2 = await admin.db('shared').table('posts')
+      const page2 = await admin.table('posts')
         .where('title', 'contains', tag)
         .limit(2)
         .after(page1.cursor)
@@ -455,11 +455,11 @@ describe('RN E2E — Filter', () => {
 
   it('search (FTS)', async () => {
     const unique = `${PREFIX}-rn-search-${Date.now()}`;
-    const r = await admin.db('shared').table('posts').insert({ title: unique });
+    const r = await admin.table('posts').insert({ title: unique });
     createdIds.push((r as any).id);
     // FTS may need a moment to index
     await new Promise(resolve => setTimeout(resolve, 200));
-    const list = await admin.db('shared').table('posts')
+    const list = await admin.table('posts')
       .search(unique)
       .getList();
     // FTS might not find it immediately in all backends; assert structure
@@ -484,14 +484,14 @@ describe('RN E2E — Golden Query', () => {
       { title: `${gqPrefix}-E`, views: 5 },
     ];
     for (const rec of records) {
-      const r = await admin.db('shared').table('posts').insert(rec);
+      const r = await admin.table('posts').insert(rec);
       gqIds.push((r as any).id);
       createdIds.push((r as any).id);
     }
   });
 
   it('filter>=10 + sort:desc + limit=3 → [40,30,20]', async () => {
-    const list = await admin.db('shared').table('posts')
+    const list = await admin.table('posts')
       .where('title', 'contains', gqPrefix)
       .where('views', '>=', 10)
       .orderBy('views', 'desc')
@@ -502,14 +502,14 @@ describe('RN E2E — Golden Query', () => {
   });
 
   it('cursor pagination with filter → no overlap', async () => {
-    const p1 = await admin.db('shared').table('posts')
+    const p1 = await admin.table('posts')
       .where('title', 'contains', gqPrefix)
       .limit(2)
       .getList();
     expect(p1.items.length).toBe(2);
     expect(p1.cursor).toBeTruthy();
 
-    const p2 = await admin.db('shared').table('posts')
+    const p2 = await admin.table('posts')
       .where('title', 'contains', gqPrefix)
       .limit(2)
       .after(p1.cursor!)
@@ -524,26 +524,26 @@ describe('RN E2E — Golden Query', () => {
     const crudTitle = `${gqPrefix}-CRUD-${Date.now()}`;
 
     // Create
-    const created = await admin.db('shared').table('posts').insert({
+    const created = await admin.table('posts').insert({
       title: crudTitle, views: 111, isPublished: true,
     });
     expect((created as any).id).toBeTruthy();
 
     // Read
-    const read = await admin.db('shared').table('posts').getOne((created as any).id);
+    const read = await admin.table('posts').getOne((created as any).id);
     expect((read as any).title).toBe(crudTitle);
     expect((read as any).views).toBe(111);
 
     // Update
-    const updated = await admin.db('shared').table('posts').update((created as any).id, { views: 222 });
+    const updated = await admin.table('posts').update((created as any).id, { views: 222 });
     expect((updated as any).views).toBe(222);
 
     // Delete
-    await admin.db('shared').table('posts').delete((created as any).id);
+    await admin.table('posts').delete((created as any).id);
 
     // Verify 404
     try {
-      await admin.db('shared').table('posts').getOne((created as any).id);
+      await admin.table('posts').getOne((created as any).id);
       expect.unreachable('should have thrown after delete');
     } catch (e: any) {
       expect(e.status).toBe(404);
@@ -624,7 +624,7 @@ describe('RN E2E — Batch', () => {
       { title: `${PREFIX}-rn-batch-1` },
       { title: `${PREFIX}-rn-batch-2` },
     ];
-    const result = await admin.db('shared').table('posts').insertMany(items);
+    const result = await admin.table('posts').insertMany(items);
     expect(result.length).toBe(2);
     for (const r of result) createdIds.push((r as any).id);
   });
@@ -635,7 +635,7 @@ describe('RN E2E — Batch', () => {
       { title: `${PREFIX}-rn-batch-id-2` },
       { title: `${PREFIX}-rn-batch-id-3` },
     ];
-    const result = await admin.db('shared').table('posts').insertMany(items);
+    const result = await admin.table('posts').insertMany(items);
     expect(result.length).toBe(3);
     for (const r of result) {
       expect((r as any).id).toBeTruthy();
@@ -644,7 +644,7 @@ describe('RN E2E — Batch', () => {
   });
 
   it('insertMany → 빈 배열 → 빈 결과', async () => {
-    const result = await admin.db('shared').table('posts').insertMany([]);
+    const result = await admin.table('posts').insertMany([]);
     expect(result.length).toBe(0);
   });
 
@@ -654,9 +654,9 @@ describe('RN E2E — Batch', () => {
       { title: tag, status: 'draft' },
       { title: tag, status: 'draft' },
     ];
-    const created = await admin.db('shared').table('posts').insertMany(items);
+    const created = await admin.table('posts').insertMany(items);
     for (const r of created) createdIds.push((r as any).id);
-    const result = await admin.db('shared').table('posts')
+    const result = await admin.table('posts')
       .where('title', '==', tag)
       .updateMany({ status: 'published' });
     expect(result.totalSucceeded).toBeGreaterThanOrEqual(1);
@@ -668,9 +668,9 @@ describe('RN E2E — Batch', () => {
       { title: tag },
       { title: tag },
     ];
-    const created = await admin.db('shared').table('posts').insertMany(items);
+    const created = await admin.table('posts').insertMany(items);
     // no need to add to createdIds since we're deleting
-    const result = await admin.db('shared').table('posts')
+    const result = await admin.table('posts')
       .where('title', '==', tag)
       .deleteMany();
     expect(result.totalSucceeded).toBeGreaterThanOrEqual(1);
@@ -681,20 +681,28 @@ describe('RN E2E — Batch', () => {
 // 6. Upsert E2E
 // ═══════════════════════════════════════════════════════════════════════════════
 
-describe('RN E2E — Upsert', () => {
-  it('upsert 신규 → action === "inserted"', async () => {
-    const r = await admin.db('shared').table('posts').upsert({ title: `${PREFIX}-rn-upsert` });
-    expect((r as any).action).toBe('inserted');
-    createdIds.push((r as any).id);
+describe('RN E2E — Trusted Upsert', () => {
+  it('denies a mobile caller without a table-write key', async () => {
+    const id = crypto.randomUUID();
+    const { createClient } = await import('../../src/client');
+    const mobile = createClient(BASE_URL, { storage: mockStorage, allowInsecureAuthStorageForDevelopment: true });
+    try {
+      await expect(mobile.table('posts').upsert({ id, title: `${PREFIX}-rn-upsert` })).rejects.toMatchObject({ status: 403 });
+      await expect(admin.table('posts').getOne(id)).rejects.toMatchObject({ status: 404 });
+    } finally {
+      mobile.destroy();
+    }
   });
 
-  it('upsert 기존 → action === "updated"', async () => {
-    const created = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-rn-upsert-exist` });
-    const id = (created as any).id;
-    createdIds.push(id);
-    const r = await admin.db('shared').table('posts').upsert({ id, title: `${PREFIX}-rn-upsert-exist-v2` });
-    expect((r as any).action).toBe('updated');
-    expect((r as any).title).toBe(`${PREFIX}-rn-upsert-exist-v2`);
+  it('returns atomically upserted rows in input order for a Service Key', async () => {
+    const posts = admin.table('posts');
+    const title = `${PREFIX}-rn-upsert-exist`;
+    const { id } = await posts.insert({ title });
+    const nextId = crypto.randomUUID();
+    createdIds.push(String(id), nextId);
+    const items = await posts.upsertMany([{ id: nextId, title }, { id, title: `${title}-v2` }]);
+    expect(items.map(item => item.id)).toEqual([nextId, id]);
+    await expect(posts.getOne(String(id))).resolves.toMatchObject({ title: `${title}-v2` });
   });
 });
 
@@ -705,28 +713,28 @@ describe('RN E2E — Upsert', () => {
 describe('RN E2E — FieldOps', () => {
   it('increment → 숫자 필드 증가', async () => {
     const { increment } = await import('@flarebase/core');
-    const r = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-rn-inc`, viewCount: 10 });
+    const r = await admin.table('posts').insert({ title: `${PREFIX}-rn-inc`, viewCount: 10 });
     const id = (r as any).id;
     createdIds.push(id);
-    const updated = await admin.db('shared').table('posts').update(id, { viewCount: increment(5) } as any);
+    const updated = await admin.table('posts').update(id, { viewCount: increment(5) } as any);
     expect((updated as any).viewCount).toBe(15);
   });
 
   it('increment 음수 → 감소', async () => {
     const { increment } = await import('@flarebase/core');
-    const r = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-rn-dec`, viewCount: 20 });
+    const r = await admin.table('posts').insert({ title: `${PREFIX}-rn-dec`, viewCount: 20 });
     const id = (r as any).id;
     createdIds.push(id);
-    const updated = await admin.db('shared').table('posts').update(id, { viewCount: increment(-3) } as any);
+    const updated = await admin.table('posts').update(id, { viewCount: increment(-3) } as any);
     expect((updated as any).viewCount).toBe(17);
   });
 
   it('deleteField → 필드 null/삭제', async () => {
     const { deleteField } = await import('@flarebase/core');
-    const r = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-rn-delfld`, extra: 'temp' });
+    const r = await admin.table('posts').insert({ title: `${PREFIX}-rn-delfld`, extra: 'temp' });
     const id = (r as any).id;
     createdIds.push(id);
-    const updated = await admin.db('shared').table('posts').update(id, { extra: deleteField() } as any);
+    const updated = await admin.table('posts').update(id, { extra: deleteField() } as any);
     expect((updated as any).extra).toBeNull();
   });
 });
@@ -737,26 +745,26 @@ describe('RN E2E — FieldOps', () => {
 
 describe('RN E2E — Error', () => {
   it('getOne 없는 id → 에러', async () => {
-    await expect(admin.db('shared').table('posts').getOne('nonexistent-rn-99999')).rejects.toThrow();
+    await expect(admin.table('posts').getOne('nonexistent-rn-99999')).rejects.toThrow();
   });
 
   it('update 없는 id → 에러', async () => {
-    await expect(admin.db('shared').table('posts').update('nonexistent-rn-upd', { title: 'X' })).rejects.toThrow();
+    await expect(admin.table('posts').update('nonexistent-rn-upd', { title: 'X' })).rejects.toThrow();
   });
 
   it('delete 없는 id → 에러', async () => {
-    await expect(admin.db('shared').table('posts').delete('nonexistent-rn-del')).rejects.toThrow();
+    await expect(admin.table('posts').delete('nonexistent-rn-del')).rejects.toThrow();
   });
 
   it('updateMany without where → 에러', async () => {
     await expect(
-      admin.db('shared').table('posts').updateMany({ title: 'X' })
+      admin.table('posts').updateMany({ title: 'X' })
     ).rejects.toThrow();
   });
 
   it('deleteMany without where → 에러', async () => {
     await expect(
-      admin.db('shared').table('posts').deleteMany()
+      admin.table('posts').deleteMany()
     ).rejects.toThrow();
   });
 });
@@ -839,7 +847,6 @@ describe('RN E2E — DatabaseLive', () => {
     const { accessToken, refreshToken, user } = await signupRes.json() as any;
     const { TokenManager } = await import('../../src/token-manager');
     const { DatabaseLiveClient } = await import('../../src/database-live');
-    const { ContextManager } = await import('@flarebase/core');
 
     const storage = (() => {
       const store = new Map<string, string>();
@@ -854,9 +861,8 @@ describe('RN E2E — DatabaseLive', () => {
     await tm.ready();
     await tm.setTokens({ accessToken, refreshToken });
 
-    const cm = new ContextManager();
-    const live = new DatabaseLiveClient(BASE_URL, tm, { reconnectBaseDelay: 20 }, cm);
-    const channel = 'dblive:shared:posts';
+    const live = new DatabaseLiveClient(BASE_URL, tm, { reconnectBaseDelay: 20 });
+    const channel = 'dblive:posts';
     const sockets: WebSocket[] = [];
     let acknowledgements = 0;
     const NativeWebSocket = globalThis.WebSocket;
@@ -876,7 +882,7 @@ describe('RN E2E — DatabaseLive', () => {
     try {
       await vi.waitFor(() => expect(acknowledgements).toBeGreaterThanOrEqual(1), { timeout: 5000 });
       const title = `${PREFIX}-socket-${crypto.randomUUID()}`;
-      const table = admin.db('shared').table('posts');
+      const table = admin.table('posts');
       const row = await table.insert({ title });
       createdIds.push(row.id as string);
       await vi.waitFor(() => expect(changes).toContainEqual(expect.objectContaining({
@@ -930,7 +936,7 @@ describe('RN E2E — Room', () => {
     await tm.ready();
     await tm.setTokens({ accessToken, refreshToken });
 
-    const room = new RoomClient(BASE_URL, 'game', `rn-test-room-${crypto.randomUUID()}`, tm, {
+    const room = new RoomClient(BASE_URL, `rn-test-room-${crypto.randomUUID()}`, tm, {
       connectionTimeout: 5000, autoReconnect: false,
     });
     try {
@@ -958,7 +964,7 @@ describe('RN E2E — Room', () => {
     })();
     const tm = new TokenManager(BASE_URL, storage);
     await tm.ready();
-    const room = new RoomClient(BASE_URL, 'default', `rn-leave-test-${Date.now()}`, tm);
+    const room = new RoomClient(BASE_URL, `rn-leave-test-${Date.now()}`, tm);
     room.leave();
     expect(room.getSharedState()).toEqual({});
     expect(room.getPlayerState()).toEqual({});
@@ -1159,7 +1165,7 @@ describe('RN E2E — createClient 통합', () => {
     await client.auth.signUp({ email, password: 'RnCrud1234!' });
 
     // Create
-    const table = client.db('shared').table('posts');
+    const table = client.table('posts');
     const created = await table.insert({ title: `${PREFIX}-rn-client-crud` }) as any;
     expect(created.id).toBeTruthy();
     createdIds.push(created.id);
@@ -1235,27 +1241,27 @@ describe('RN E2E — Lifecycle (시뮬레이션)', () => {
 
 describe('RN E2E — DocRef', () => {
   it('doc(id).get() → 레코드 반환', async () => {
-    const r = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-rn-docref-get` });
+    const r = await admin.table('posts').insert({ title: `${PREFIX}-rn-docref-get` });
     const id = (r as any).id;
     createdIds.push(id);
-    const fetched = await admin.db('shared').table('posts').doc(id).get();
+    const fetched = await admin.table('posts').doc(id).get();
     expect((fetched as any).id).toBe(id);
     expect((fetched as any).title).toBe(`${PREFIX}-rn-docref-get`);
   });
 
   it('doc(id).update() → 변경 반영', async () => {
-    const r = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-rn-docref-upd` });
+    const r = await admin.table('posts').insert({ title: `${PREFIX}-rn-docref-upd` });
     const id = (r as any).id;
     createdIds.push(id);
-    const updated = await admin.db('shared').table('posts').doc(id).update({ title: `${PREFIX}-rn-docref-upd-v2` });
+    const updated = await admin.table('posts').doc(id).update({ title: `${PREFIX}-rn-docref-upd-v2` });
     expect((updated as any).title).toBe(`${PREFIX}-rn-docref-upd-v2`);
   });
 
   it('doc(id).delete() → getOne 에러', async () => {
-    const r = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-rn-docref-del` });
+    const r = await admin.table('posts').insert({ title: `${PREFIX}-rn-docref-del` });
     const id = (r as any).id;
-    await admin.db('shared').table('posts').doc(id).delete();
-    await expect(admin.db('shared').table('posts').getOne(id)).rejects.toThrow();
+    await admin.table('posts').doc(id).delete();
+    await expect(admin.table('posts').getOne(id)).rejects.toThrow();
   });
 });
 
@@ -1265,12 +1271,12 @@ describe('RN E2E — DocRef', () => {
 
 describe('RN E2E — ListResult 구조', () => {
   it('getList() → items 배열 포함', async () => {
-    const list = await admin.db('shared').table('posts').limit(1).getList();
+    const list = await admin.table('posts').limit(1).getList();
     expect(Array.isArray(list.items)).toBe(true);
   });
 
   it('getList() → total/page/perPage 또는 hasMore/cursor 존재', async () => {
-    const list = await admin.db('shared').table('posts').limit(1).getList();
+    const list = await admin.table('posts').limit(1).getList();
     // Offset pagination: total, page, perPage
     // Cursor pagination: hasMore, cursor
     const hasOffset = list.total !== null || list.page !== null;
@@ -1280,7 +1286,7 @@ describe('RN E2E — ListResult 구조', () => {
 
   it('빈 결과 → items === []', async () => {
     const unique = `nonexistent-${Date.now()}-${Math.random()}`;
-    const list = await admin.db('shared').table('posts').where('title', '==', unique).getList();
+    const list = await admin.table('posts').where('title', '==', unique).getList();
     expect(list.items).toEqual([]);
   });
 });

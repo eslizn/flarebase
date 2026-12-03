@@ -36,8 +36,15 @@ test.describe.serial('live admin smoke', () => {
 		diagnostics.assertNoUnexpectedErrors();
 	});
 
-	test('signs back in, runs a table query, and loads real storage buckets', async ({ page }) => {
-		const diagnostics = monitorBrowserDiagnostics(page);
+	test('creates a primary table through the Schema Editor and loads real storage buckets', async ({ page }) => {
+		let waitingForSchemaReload = false;
+		const diagnostics = monitorBrowserDiagnostics(page, {
+			// The CLI rebuilds the Worker after saving config. Only the schema
+			// readiness poll may briefly fail; it must recover before navigation.
+			expectConnectionRefused: url => waitingForSchemaReload
+				&& url.origin === new URL(page.url()).origin
+				&& url.pathname === '/admin/api/data/schema',
+		});
 
 		await ensureAdminSession(page);
 
@@ -46,9 +53,19 @@ test.describe.serial('live admin smoke', () => {
 
 		await page.locator('a[href="/admin/database/tables/posts"]').click();
 		await expect(page).toHaveURL(/\/admin\/database\/tables\/posts$/);
-		await page.getByRole('button', { name: 'Query' }).click();
-		await page.getByRole('button', { name: 'Execute' }).click();
-		await expect(page.getByText(/\d+ rows? · \d+ms/).first()).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Records', exact: true })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Query', exact: true })).toHaveCount(0);
+
+		await page.getByRole('link', { name: '+ Table', exact: true }).click();
+		await expect(page).toHaveURL(/\/admin\/database\/tables\/new$/);
+		await page.getByLabel('Table Name').fill('dashboard_notes');
+		const createRequest = page.waitForResponse(response => response.url().endsWith('/schema/tables') && response.request().method() === 'POST');
+		waitingForSchemaReload = true;
+		await page.getByRole('button', { name: 'Create Table' }).click();
+		expect((await createRequest).status()).toBe(201);
+		await expect(page).toHaveURL(/\/admin\/database\/tables\/dashboard_notes$/);
+		await expect(page.getByRole('heading', { name: 'dashboard_notes' })).toBeVisible();
+		waitingForSchemaReload = false;
 
 		await page.locator('.sidebar').getByRole('link', { name: 'Files' }).click();
 		await expect(page).toHaveURL(/\/admin\/storage$/);

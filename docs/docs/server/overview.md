@@ -21,14 +21,12 @@ import { defineConfig } from 'flarebase';
 
 export default defineConfig({
   release: false,           // Set true for production (deny-by-default)
-  databases: {
-    app: {
-      tables: { /* schema + access + handlers */ },
-    },
+  database: {
+    tables: { /* schema + access + handlers */ },
   },
   auth: { /* providers, hooks */ },
   storage: { /* buckets + access + handlers */ },
-  rooms: { /* multiplayer rooms */ },
+  room: { /* multiplayer room configuration */ },
 });
 ```
 
@@ -42,8 +40,7 @@ export default defineConfig({
 | **Rate Limiting** | 2-tier defense: software counters + Cloudflare Binding ceilings |
 | **Email** | Transactional email for verification, password reset, invitations |
 | **[Plugins](/docs/plugins)** | Extend FlareBase with community or custom plugins (see dedicated section) |
-| **Raw SQL** | Direct SQLite access via Admin SDK |
-| **Direct Control** | Access Cloudflare KV, D1, and Vectorize bindings directly |
+| **Direct Control** | Access Cloudflare KV and Vectorize bindings directly |
 
 ## Next Steps
 
@@ -55,5 +52,4 @@ export default defineConfig({
 | [Rate Limiting](/docs/server/rate-limiting) | DDoS protection and abuse prevention |
 | [Email](/docs/server/email) | Email providers and templates |
 | [Plugins](/docs/plugins) | Build-time plugin system |
-| [Raw SQL](/docs/server/raw-sql) | Direct SQL queries from Admin SDK |
-| [Direct Control](/docs/server/native-resources) | KV, D1, and Vectorize bindings |
+| [Direct Control](/docs/server/native-resources) | KV and Vectorize bindings |

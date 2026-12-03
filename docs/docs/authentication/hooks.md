@@ -73,7 +73,7 @@ export default defineFunction({
     const user = data?.after;
     if (!user?.id) return;
 
-    await admin.db('app').table('profiles').insert({
+    await admin.table('profiles').insert({
       userId: String(user.id),
       displayName: String(user.displayName ?? 'New User'),
     });
@@ -94,7 +94,7 @@ export default defineFunction({
     const userId = String(data?.after?.id ?? '');
     if (!userId) return;
 
-    const { items } = await admin.db('app').table('subscriptions').list({
+    const { items } = await admin.table('subscriptions').list({
       limit: 1,
       filter: [['userId', '==', userId]],
     });

@@ -55,4 +55,21 @@ describe('loggerMiddleware', () => {
       status: 204,
     }));
   });
+
+  it('uses the preset region and registers the deferred log with the execution context', async () => {
+    const { loggerMiddleware } = await import('../middleware/logger.js');
+    const raw = new Request('https://fixture.test/api/tables', { headers: { 'cf-ray': 'trace-SJC' } });
+    const tasks: Promise<unknown>[] = [];
+    const ctx = {
+      req: { url: raw.url, method: 'GET', header: (name: string) => raw.headers.get(name) ?? undefined, raw },
+      res: new Response(null, { status: 204 }),
+      get: () => undefined,
+      env: { FLAREBASE_RUNTIME_MODE: 'cloudflare' },
+      executionCtx: { waitUntil: (task: Promise<unknown>) => { tasks.push(task); } },
+    } as any;
+    await loggerMiddleware(ctx, async () => {});
+    expect(tasks).toHaveLength(1);
+    await Promise.all(tasks);
+    expect(writeMock).toHaveBeenCalledWith(expect.objectContaining({ region: 'SJC' }));
+  });
 });

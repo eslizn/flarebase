@@ -115,7 +115,7 @@ const client = await createFlareBaseServer();
 const user = client.getUser();
 
 if (user) {
-  const posts = await client.db('app').table('posts').getList();
+  const posts = await client.table('posts').getList();
   console.log(posts.items);
 }
 ```
@@ -126,7 +126,7 @@ if (user) {
 | --- | --- |
 | Cookie-backed session tokens | Yes |
 | Request-bound user context | Yes |
-| `db(namespace, id?)` | Yes |
+| `table(name)` | Yes |
 | `storage` and `functions` | Yes |
 | Client-side sign-in UI | No |
 | Database live subscriptions | No |

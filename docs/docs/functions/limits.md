@@ -60,7 +60,7 @@ and nesting limits inside the function.
 | `insert` | Async (`ctx.waitUntil()`) | Never blocks API response |
 | `update` | Async (`ctx.waitUntil()`) | |
 | `delete` | Async (`ctx.waitUntil()`) | |
-| Batch/transaction concurrency | **8 rows** | One registry snapshot and one `waitUntil()` owner per committed source mutation; matching functions for each row keep registration order |
+| Batch trigger concurrency | **8 rows** | One registry snapshot and one `waitUntil()` owner per committed source mutation; matching functions for each row keep registration order |
 | Trigger error | Logged only | Best-effort; does not roll back the CUD operation |
 
 ## Authentication Triggers

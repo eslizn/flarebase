@@ -1,12 +1,13 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetchMock } from 'cloudflare:test';
-import { setConfig } from '../../src/lib/do-router.js';
+import { setConfig } from '../../src/lib/runtime-config.js';
 import testConfig, {
   getAuthSignInHookContexts,
   getOAuthLifecycleEventCounts,
   resetOAuthLifecycleEventCounts,
 } from '../../flarebase.test.config.ts';
 import { getRedirectFragmentParams } from './redirect-fragment.js';
+import { oauthStateFixture, readOAuthStateFixture } from './oauth-state-fixture.js';
 
 const BASE = 'https://localhost';
 const APP_CALLBACK = 'https://app.example.com/auth/callback';
@@ -196,7 +197,7 @@ describe('auth-oauth redirect flow', () => {
     installInsecureOIDCConfig();
     const state = 'cd'.repeat(32);
     const generation = 'ef'.repeat(32);
-    await (globalThis as any).env.KV.put(
+    await oauthStateFixture().put(
       `oauth:state:oidc:insecure:${state}`,
       JSON.stringify({
         provider: 'oidc:insecure',
@@ -205,7 +206,7 @@ describe('auth-oauth redirect flow', () => {
         authTransport: 'body',
         browserGeneration: generation,
       }),
-      { expirationTtl: 300 },
+      300,
     );
     const response = await (globalThis as any).SELF.fetch(
       `${BASE}/api/auth/oauth/oidc:insecure/callback?code=must-not-fetch&state=${state}`,
@@ -223,8 +224,34 @@ describe('auth-oauth redirect flow', () => {
     expect(await response.json()).toMatchObject({
       message: 'OAuth flow failed unexpectedly. Check the worker logs for the original exception.',
     });
-    expect(await (globalThis as any).env.KV.get(`oauth:state:oidc:insecure:${state}`))
+    expect(await readOAuthStateFixture(`oauth:state:oidc:insecure:${state}`))
       .not.toBeNull();
+  });
+
+  it('does not revive consumed coordinator state even when KV holds the former browser state', async () => {
+    const start = await (globalThis as any).SELF.fetch(
+      `${BASE}/api/auth/oauth/google?redirect_url=${encodeURIComponent(APP_CALLBACK)}`,
+      { redirect: 'manual' },
+    );
+    expect(start.status).toBe(302);
+    const state = new URL(start.headers.get('location')!).searchParams.get('state')!;
+    expect(state).toBeTruthy();
+    const key = `oauth:state:google:${state}`;
+    const prior = await oauthStateFixture().consume(key);
+    expect(prior).toEqual(expect.any(String));
+    const kv = (globalThis as any).env.KV;
+    await kv.put(key, prior!, { expirationTtl: 300 });
+    try {
+      const response = await (globalThis as any).SELF.fetch(
+        `${BASE}/api/auth/oauth/google/callback?code=must-not-exchange&state=${state}`,
+        { redirect: 'manual', headers: { Cookie: cookieHeader(start) } },
+      );
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ message: 'Invalid or expired OAuth state.' });
+      await expect(kv.get(key)).resolves.toBe(prior);
+    } finally {
+      await kv.delete(key);
+    }
   });
 
   it('OAuth sign-in completion is concurrent-safe and replayable after response loss', async () => {
@@ -296,10 +323,10 @@ describe('auth-oauth redirect flow', () => {
     });
     expect(rejected.status).toBe(403);
     expect(rejected.data).toMatchObject({ slug: 'hook-rejected' });
-    const pendingOAuth = await (globalThis as any).env.AUTH_DB.prepare(
+    const pendingOAuth = await (globalThis as any).env.DB.prepare(
       `SELECT status FROM _oauth_index WHERE provider = ? AND providerUserId = ?`,
     ).bind('google', providerUserId).first();
-    const pendingEmail = await (globalThis as any).env.AUTH_DB.prepare(
+    const pendingEmail = await (globalThis as any).env.DB.prepare(
       `SELECT status FROM _email_index WHERE email = ?`,
     ).bind(email).first();
     expect(pendingOAuth).toBeNull();
@@ -311,7 +338,7 @@ describe('auth-oauth redirect flow', () => {
     });
     expect(retry.status).toBe(201);
     expect(retry.data.user.email).toBe(email);
-    const publicUser = await (globalThis as any).env.AUTH_DB.prepare(
+    const publicUser = await (globalThis as any).env.DB.prepare(
       `SELECT id FROM _users_public WHERE id = ?`,
     ).bind(retry.data.user.id).first<{ id: string }>();
     expect(publicUser?.id).toBe(retry.data.user.id);
@@ -335,7 +362,7 @@ describe('auth-oauth redirect flow', () => {
     });
     expect(rejected.status).toBe(403);
     expect(rejected.data).toMatchObject({ slug: 'hook-rejected' });
-    const pendingOAuth = await (globalThis as any).env.AUTH_DB.prepare(
+    const pendingOAuth = await (globalThis as any).env.DB.prepare(
       `SELECT status FROM _oauth_index WHERE provider = ? AND providerUserId = ?`,
     ).bind('google', providerUserId).first();
     expect(pendingOAuth).toBeNull();
@@ -346,7 +373,7 @@ describe('auth-oauth redirect flow', () => {
     });
     expect(retry.status).toBe(200);
     expect(retry.data.user.id).toBe(existingUserId);
-    const oauthAccount = await (globalThis as any).env.AUTH_DB.prepare(
+    const oauthAccount = await (globalThis as any).env.DB.prepare(
       `SELECT userId FROM _oauth_accounts WHERE provider = ? AND providerUserId = ?`,
     ).bind('google', providerUserId).first<{ userId: string }>();
     expect(oauthAccount?.userId).toBe(existingUserId);
@@ -539,7 +566,7 @@ describe('auth-oauth redirect flow', () => {
     expect(state).toBeTruthy();
     const cookies = cookieHeader(start);
 
-    await (globalThis as any).env.AUTH_DB.prepare(`
+    await (globalThis as any).env.DB.prepare(`
       INSERT OR REPLACE INTO _oauth_index (provider, providerUserId, userId, shardId, status, createdAt)
       VALUES (?, ?, ?, ?, 'pending', ?)
     `)
@@ -566,7 +593,7 @@ describe('auth-oauth redirect flow', () => {
     });
     expect([200, 201]).toContain(exchange.status);
 
-    const oauthIndex = await (globalThis as any).env.AUTH_DB.prepare(
+    const oauthIndex = await (globalThis as any).env.DB.prepare(
       `SELECT userId, status FROM _oauth_index WHERE provider = ? AND providerUserId = ?`,
     )
       .bind('google', 'google-user-retry')
@@ -589,7 +616,7 @@ describe('auth-oauth redirect flow', () => {
     const cookies = cookieHeader(start);
     expect(state).toMatch(/^[0-9a-f]{64}$/);
 
-    await (globalThis as any).env.AUTH_DB.prepare(`
+    await (globalThis as any).env.DB.prepare(`
       INSERT OR REPLACE INTO _oauth_index
         (provider, providerUserId, userId, shardId, status, reservationId, createdAt)
       VALUES (?, ?, ?, ?, 'pending', ?, ?)
@@ -611,7 +638,7 @@ describe('auth-oauth redirect flow', () => {
     });
     expect(exchange.status).toBe(409);
 
-    const pending = await (globalThis as any).env.AUTH_DB.prepare(
+    const pending = await (globalThis as any).env.DB.prepare(
       `SELECT userId, status, reservationId FROM _oauth_index WHERE provider = ? AND providerUserId = ?`,
     )
       .bind('google', providerUserId)
@@ -629,7 +656,7 @@ describe('auth-oauth redirect flow', () => {
     expect([200, 201]).toContain(signup.status);
     const existingUserId = signup.data.user.id as string;
 
-    await (globalThis as any).env.AUTH_DB.prepare(
+    await (globalThis as any).env.DB.prepare(
       `DELETE FROM _email_index WHERE email = ?`,
     )
       .bind(existingEmail)
@@ -658,7 +685,7 @@ describe('auth-oauth redirect flow', () => {
       .get('oauth_exchange_ticket');
     const exchange = await fetchJson('POST', '/api/auth/oauth/exchange', { ticket });
     expect([200, 201]).toContain(exchange.status);
-    const oauthAccount = await (globalThis as any).env.AUTH_DB.prepare(
+    const oauthAccount = await (globalThis as any).env.DB.prepare(
       `SELECT userId FROM _oauth_accounts WHERE provider = ? AND providerUserId = ?`,
     )
       .bind('google', 'google-user-existing')
@@ -666,7 +693,7 @@ describe('auth-oauth redirect flow', () => {
 
     expect(oauthAccount?.userId).toBe(existingUserId);
 
-    const healedEmailIndex = await (globalThis as any).env.AUTH_DB.prepare(
+    const healedEmailIndex = await (globalThis as any).env.DB.prepare(
       `SELECT userId, status FROM _email_index WHERE email = ?`,
     )
       .bind(existingEmail)

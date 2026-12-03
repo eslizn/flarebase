@@ -9,13 +9,13 @@ How FlareBase handles sign-up, sign-in, sessions, and token lifecycle — with z
 ## Design Goals
 
 Traditional BaaS platforms often charge a per-MAU product fee. FlareBase stores
-durable auth data in **D1 (AUTH_DB)** and does not add a per-MAU license fee;
+durable auth data in **D1 (DB)** and does not add a per-MAU license fee;
 normal Cloudflare or self-hosted infrastructure usage still applies.
 
 ## D1-First Auth Architecture With Atomic OAuth Coordination
 
 ```
-Client → Worker → D1 (AUTH_DB)
+Client → Worker → D1 (DB)
                     │
                     ├─ _users            (credentials, profiles)
                     ├─ _sessions         (refresh tokens, metadata)
@@ -28,14 +28,19 @@ Client → Worker → D1 (AUTH_DB)
                     └─ _phone_index      (phone uniqueness)
 ```
 
-Durable user, identity, and session records go directly to D1 through the auth
-service. Short-lived OAuth state and account-link continuations use a
-key-sharded `AUTH` Durable Object so callback authority can be atomically
-consumed exactly once.
+The Worker calls typed authentication operations for user, identity, session,
+administrator, email-token, MFA, and Passkey records. The Cloudflare preset
+binds those operations to the primary D1 database; the SQL adapter owns the
+queries, uniqueness reservations, and atomic writes. The application table
+API cannot enumerate or query the internal auth tables.
+
+Short-lived OAuth state and account-link continuations use a key-sharded
+`AUTH` Durable Object. It consumes callback state once and holds completion
+tickets for a properly bound retry. KV is not a fallback for OAuth state.
 
 | Layer | Storage | Responsibility |
 |---|---|---|
-| **AUTH_DB (D1)** | Cloudflare D1 | All auth data: users, sessions, OAuth, email tokens, MFA, passkeys, public profiles, uniqueness indexes |
+| **DB (D1)** | Cloudflare D1 | All auth data: users, sessions, OAuth, email tokens, MFA, passkeys, public profiles, uniqueness indexes |
 | **AUTH Durable Objects** | Durable Object storage | Five-minute OAuth state, one-minute account-link continuations, atomic consume/replay prevention |
 
 ### Why D1?
@@ -47,14 +52,14 @@ consumed exactly once.
   key-sharded coordinator.
 - **Simple durable data model**: User, identity, and session records remain in
   one transactional database; OAuth coordination stores no durable user data.
-- **Seamless scale-up**: If your platform outgrows D1 limits on Workers Paid (10 GB per database, 50M writes/month), switch the auth provider to **Neon PostgreSQL** with a single config change — zero code modifications. Storage and throughput limits are effectively removed.
+- **Single binding**: Auth and business data use the same primary D1 binding. Auth tables are reserved and not exposed as business tables.
 
 ## Request Flow
 
 ### Sign-Up and Sign-In
 
 ```
-Client → Worker → D1 (AUTH_DB)
+Client → Worker → D1 (DB)
                     │
                     ├─ Check email uniqueness (_email_index)
                     ├─ db.batch() atomic transaction:
@@ -74,12 +79,14 @@ Routes:
 
 ### Session Operations
 
-All session operations query D1 directly using the `userId` from the JWT:
+The Worker verifies session-bound tokens and uses typed session operations
+against D1. Rotation updates the session only if the old credential is still
+current; issuing a capped session and pruning excess sessions is atomic.
 
 ```
 Client → Worker → JWT extract userId
                     │
-                    └─→ D1 (AUTH_DB) direct query
+                    └─→ D1 (DB) direct query
 ```
 
 Routes:

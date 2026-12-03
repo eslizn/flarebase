@@ -203,7 +203,7 @@ Deltas are buffered for **50 milliseconds** and throttled to **10 messages/secon
 Room includes built-in member tracking via `room.members`. This replaces the standalone presence system — all presence is now scoped to rooms.
 
 ```typescript
-const room = client.room('game', 'lobby');
+const room = client.room('lobby');
 await room.connect();
 room.members.setState({ status: 'online', name: 'Alice' });
 

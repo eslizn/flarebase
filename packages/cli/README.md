@@ -13,7 +13,7 @@ Use `npm run flarebase -- <command>` for type generation, database and provider 
 
 ```bash
 npm run flarebase -- pack --format portable
-npm run flarebase -- upgrade v0.5.0 --check
+npm run flarebase -- upgrade v1.0.0 --check
 ```
 
 Use `npm run flarebase -- <command>` from the source workspace after building the CLI. The source workspace maintains the CLI as an internal package.

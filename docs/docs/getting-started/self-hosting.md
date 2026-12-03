@@ -42,15 +42,14 @@ SQLite runs in the same thread as the application, so single-query latency is si
 # Build image
 npm run flarebase -- docker build
 
-# Run container (background) — auto-generates .env.release with JWT secrets
+# Run container (background) — configures .env.release on first use
 npm run flarebase -- docker run -d
 
 ```
 
-For a project with an existing Dockerfile, update its Wrangler install to
-`npm install -g --ignore-scripts wrangler@3.114.17` before rebuilding.
+Rebuild with the generated 1.0 Dockerfile before using the 1.0 CLI. Existing 0.5 data volumes cannot be reused.
 
-On first run, `npm run flarebase -- docker run` automatically creates `.env.release` with secure random `JWT_USER_SECRET` and `JWT_ADMIN_SECRET` values. See the [Environment Variables](#environment-variables) section below for details.
+On first run, `npm run flarebase -- docker run` generates any missing runtime credentials and a `FLAREBASE_DOCKER_DEPLOYMENT_ID` in the selected environment file (default `.env.release`). Keep that file and the same named volume when recreating a deployment. A new deployment needs its own environment file and empty named volume. A populated, unmarked, malformed, or foreign volume is rejected before the runtime starts; there is no automatic migration. With `--replace`, the CLI verifies the existing container's volume before removing the container.
 
 If your project defines `frontend.directory` in `flarebase.config.ts`, `npm run flarebase -- docker build` also copies that prebuilt static bundle into the container image and serves it on the same origin as the API. Build the frontend before you run the Docker build so the bundle exists on disk.
 
@@ -63,13 +62,15 @@ overridden from that directory.
 If you provide a custom Dockerfile, its final stage must still execute the
 generated protected entrypoint. The CLI rejects shell-form or shadowed final
 commands, verifies the built image's effective JSON `Entrypoint`/`Cmd`, and
-checks that the referenced bundle files exist inside the image. Bypassing
+checks that the entrypoint supports read-only validation with `--verify-persistence`.
+Mount persistent data at `/data`. Bypassing
 `.flarebase/self-host/self-host-docker-entrypoint.mjs` is not a supported
 production configuration.
+If a custom image runs the Node entrypoint directly as a non-root user, its volume must already be writable by that user. The generated image prepares the volume after verifying its ownership. Run only one FlareBase container per data volume.
 
 ### Docker Compose
 
-Copy the [Compose example](https://github.com/eslizn/flarebase/blob/master/examples/docker-compose/compose.yaml) to `compose.yaml` in your initialized FlareBase project. Create `.env.release` there with `JWT_USER_SECRET`, `JWT_ADMIN_SECRET`, and `SERVICE_KEY`. Compose runs the local image built by the project command and uses its built-in health check. The example keeps its data in a named volume and binds the published port to loopback by default.
+Copy the [Compose example](https://github.com/eslizn/flarebase/blob/master/examples/docker-compose/compose.yaml) to `compose.yaml` in your initialized FlareBase project. Fill in the [environment variables](#environment-variables) before starting Compose. Compose runs the locally built image, keeps its data in a named volume, and binds the published port to loopback by default.
 
 ```bash
 npm run docker:build
@@ -81,17 +82,20 @@ Set `FLAREBASE_SERVICE_KEY` in the current shell to the service key from `.env.r
 
 ### Environment Variables
 
-Set the container environment through `.env.release`. The Cloudflare deploy command also reads this file to configure Worker secrets.
+Set the container environment through `.env.release`. For raw Docker or Compose, generate `FLAREBASE_DOCKER_DEPLOYMENT_ID` once with `openssl rand -hex 16`, enter the unquoted value, and keep it with the volume. This variable is for Docker only and is never sent to Cloudflare or passed to the application Worker.
 
 ```bash
 # .env.release
 JWT_USER_SECRET=your-secure-jwt-secret
 SERVICE_KEY=your-service-key
 JWT_ADMIN_SECRET=your-admin-jwt-secret
+# Replace with the one-time output of openssl rand -hex 16:
+FLAREBASE_DOCKER_DEPLOYMENT_ID=
 ```
 
 ```bash
-docker run --env-file .env.release -p 127.0.0.1:8787:8787 -v flarebase-data:/data flarebase:latest
+docker run --env-file .env.release -p 127.0.0.1:8787:8787 \
+  --mount type=volume,source=flarebase-data,target=/data,volume-nocopy flarebase:latest
 ```
 
 That `SERVICE_KEY` is the same credential consumed by all Admin SDKs.
@@ -100,10 +104,11 @@ bindings. Custom application variables are available to functions and runtime
 config. The entrypoint removes any bundled `.dev.vars` file.
 
 :::tip
-For local Docker development, use `.env.development` instead:
+For a separate Docker development deployment, use a different environment file with its own deployment ID and a different volume:
 
 ```bash
-docker run --env-file .env.development -p 8787:8787 -v flarebase-data:/data flarebase
+docker run --env-file .env.docker-development -p 127.0.0.1:8787:8787 \
+  --mount type=volume,source=flarebase-dev-data,target=/data,volume-nocopy flarebase:latest
 ```
 
 :::
@@ -155,13 +160,10 @@ All data is stored in the `/data` volume:
 
 | Data                      | Path           | Description                                                              |
 | ------------------------- | -------------- | ------------------------------------------------------------------------ |
-| DO SQLite                 | `/data/v3/do/` | Database/room state plus key-sharded atomic OAuth callback state         |
-| D1 Auth (`AUTH_DB`)       | `/data/v3/d1/` | Auth control plane (users, sessions, OAuth, MFA, admin data)             |
-| D1 Control (`CONTROL_DB`) | `/data/v3/d1/` | Internal operational metadata (plugin versions, cleanup/backup metadata) |
+| DO SQLite                 | `/data/v3/do/` | Rooms, realtime, logs, and atomic OAuth callback state |
+| Primary D1 (`DB`)         | `/data/v3/d1/` | Auth, business tables, and retained operational state |
 | R2 Files                  | `/data/v3/r2/` | Uploaded files                                                           |
-| KV Data                   | `/data/v3/kv/` | Ephemeral caches and best-effort legacy OAuth migration mirror           |
-
-`AUTH_DB` and `CONTROL_DB` are separate internal D1 databases that share the same persisted base directory. Keeping plugin/control-plane metadata in `CONTROL_DB` avoids mixing operational state into the auth hot path.
+| KV Data                   | `/data/v3/kv/` | Ephemeral caches and configured KV namespaces |
 
 ---
 
@@ -353,90 +355,7 @@ For SQLite, mount a Fly Volume at `/data` and run a single Machine.
 
 ## 4. Backups
 
-FlareBase provides two backup methods:
-
-| Method                  | Use Case                                                           | Speed    |
-| ----------------------- | ------------------------------------------------------------------ | -------- |
-| **Volume/data copy**    | Restore within the same environment (Docker→Docker, pack→pack) | Fast     |
-| **CLI Portable Backup** | Cross-environment migration (Edge↔Docker↔pack)                | Moderate |
-
-### 4.1 Volume Backup (Same Environment)
-
-The fastest method is to stop the launcher and copy its Docker volume or pack
-data directory as one coherent unit.
-
-#### Docker Volume Backup
-
-```bash
-# Backup volume (tar archive)
-docker run --rm -v flarebase-data:/data -v $(pwd):/backup \
-  alpine tar czf /backup/flarebase-backup-$(date +%Y%m%d).tar.gz /data
-
-# Restore volume
-docker run --rm -v flarebase-data:/data -v $(pwd):/backup \
-  alpine tar xzf /backup/flarebase-backup-20260213.tar.gz -C /
-```
-
-#### Pack Launcher Data Backup
-
-```bash
-# Launch with an explicit, easy-to-back-up data root
-node ./dist/my-app/launcher.mjs --data-dir ./flarebase-data
-
-# After stopping the launcher, back up that complete directory
-tar czf flarebase-backup-$(date +%Y%m%d).tar.gz flarebase-data/
-
-# Restore
-tar xzf flarebase-backup-20260213.tar.gz
-```
-
-:::warning
-Filesystem copies only work within the same runtime/storage environment. For
-cross-environment migration (for example Docker→Edge or pack→Docker), use the
-CLI portable backup below.
-:::
-
-### 4.2 CLI Portable Backup (Cross-Environment)
-
-```bash
-# DB only (default, fast)
-npm run flarebase -- backup create --url <URL> --service-key <KEY>
-
-# DB + secrets (for environment migration — preserves existing JWTs)
-npm run flarebase -- backup create --include-secrets
-
-# DB + R2 files (large, slow)
-npm run flarebase -- backup create --include-storage
-
-# Full backup (complete migration)
-npm run flarebase -- backup create --include-secrets --include-storage
-
-# Backup from Edge environment (enumerates DOs via CF API)
-npm run flarebase -- backup create --account-id <CF_ACCOUNT_ID> --api-token <CF_API_TOKEN>
-```
-
-Restore:
-
-```bash
-# Restore (Wipe & Restore — replaces all existing data)
-npm run flarebase -- backup restore --from backup.json --url <target-URL> --service-key <KEY>
-
-# Restore to Edge target
-npm run flarebase -- backup restore --from backup.json --account-id <ID> --api-token <TOKEN>
-```
-
-:::warning
-When using `--include-secrets`, the backup file contains sensitive information. File permissions are automatically set to 600.
-:::
-
-### 4.3 Automated Backup (Cron)
-
-```bash
-# Daily backup at 3 AM (Docker Volume)
-echo "0 3 * * * docker run --rm -v flarebase-data:/data -v /backups:/backup alpine tar czf /backup/flarebase-\$(date +\\%Y\\%m\\%d).tar.gz /data" | crontab -
-```
-
----
+Use operator-managed, consistent snapshots of persistent data. Stop writes before an offline volume snapshot, and keep configuration and secrets protected separately. See [Deployment data recovery](/docs/guides/backup-restore) for operator responsibilities.
 
 ## 5. Monitoring
 
@@ -448,7 +367,7 @@ curl http://localhost:8787/__flarebase/health
 
 # Check the FlareBase application runtime separately.
 curl http://localhost:8787/api/health
-# → {"status":"ok","version":"0.5.0"}
+# → {"status":"ok","version":"1.0.0"}
 ```
 
 The endpoint returns `200` for structurally ready `ready`, `running`, or
@@ -490,7 +409,7 @@ npm run flarebase -- admin bootstrap --url http://localhost:8787 --service-key <
 | Problem                       | Solution                                         |
 | ----------------------------- | ------------------------------------------------ |
 | Port conflict                 | Use `--port` to specify a different port         |
-| Data loss                     | Verify volume mount: `-v flarebase-data:/data`    |
+| Volume ownership error        | Restore the original deployment ID and named volume; use an empty volume for a new deployment |
 | WebSocket disconnects         | Check reverse proxy Upgrade header configuration |
 | Container not auto-restarting | Verify `--restart unless-stopped` flag           |
 | Out of memory                 | Set memory limit with `--memory 512m`            |

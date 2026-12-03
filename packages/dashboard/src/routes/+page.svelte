@@ -17,7 +17,6 @@
 		project: {
 			totalUsers: number;
 			totalTables: number;
-			databases: Array<{ name: string; tableCount: number }>;
 			storageBuckets: string[];
 			serviceKeyCount: number;
 			authProviders: string[];

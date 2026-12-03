@@ -77,23 +77,21 @@ Signals have their own control points:
 - `hooks.signals.onSend(event, payload, sender, room, ctx)` — side effects after delivery
 
 ```typescript
-rooms: {
-  game: {
-    access: {
-      signal: (auth, roomId, event) => auth !== null,
-    },
-    hooks: {
-      signals: {
-        beforeSend: async (event, payload, sender, room, ctx) => {
-          // Return false to reject
-          if (event === 'spam') return false;
-          // Return transformed payload
-          return { ...payload, timestamp: Date.now() };
-          // Return undefined to pass through unchanged
-        },
-        onSend: async (event, payload, sender, room, ctx) => {
-          console.log(`Signal ${event} from ${sender.userId}`);
-        },
+room: {
+  access: {
+    signal: (auth, roomId, event) => auth !== null,
+  },
+  hooks: {
+    signals: {
+      beforeSend: async (event, payload, sender, room, ctx) => {
+        // Return false to reject
+        if (event === 'spam') return false;
+        // Return transformed payload
+        return { ...payload, timestamp: Date.now() };
+        // Return undefined to pass through unchanged
+      },
+      onSend: async (event, payload, sender, room, ctx) => {
+        console.log(`Signal ${event} from ${sender.userId}`);
       },
     },
   },

@@ -27,7 +27,7 @@ FlareBase supports two filtering modes for database subscriptions. The Web and R
 ## Quick Start
 
 ```typescript
-const unsubscribe = client.db('app').table('posts')
+const unsubscribe = client.table('posts')
   .where('status', '==', 'published')
   .onSnapshot((snapshot) => {
     console.log('Published posts:', snapshot.items);
@@ -41,7 +41,7 @@ On JavaScript/TypeScript, any filtered table subscription created with `.where()
 If you intentionally want the old client-side behavior, opt out explicitly:
 
 ```typescript
-const unsubscribe = client.db('app').table('posts')
+const unsubscribe = client.table('posts')
   .where('status', '==', 'published')
   .onSnapshot(handler, { serverFilter: false });
 ```
@@ -52,7 +52,7 @@ AND filters require **all** conditions to match. Chain multiple `.where()` calls
 
 ```typescript
 // Both conditions must be true
-const unsubscribe = client.db('app').table('posts')
+const unsubscribe = client.table('posts')
   .where('status', '==', 'published')
   .where('authorId', '==', 'user-123')
   .onSnapshot(handler);
@@ -64,7 +64,7 @@ OR filters require **at least one** condition to match. Use `.whereOr()`:
 
 ```typescript
 // status is 'published' OR 'featured'
-const unsubscribe = client.db('app').table('posts')
+const unsubscribe = client.table('posts')
   .where('authorId', '==', 'user-123')
   .whereOr('status', '==', 'published')
   .whereOr('status', '==', 'featured')
@@ -93,13 +93,13 @@ Unsubscribe and create a new filtered subscription:
 
 ```typescript
 // Initially subscribe to published posts
-let unsubscribe = client.db('app').table('posts')
+let unsubscribe = client.table('posts')
   .where('status', '==', 'published')
   .onSnapshot(handler);
 
 // Later, switch to draft posts.
 unsubscribe();
-unsubscribe = client.db('app').table('posts')
+unsubscribe = client.table('posts')
   .where('status', '==', 'draft')
   .onSnapshot(handler);
 ```

@@ -1,3 +1,4 @@
+import type { RuntimeBackground } from '@flarebase/ports';
 import type { Context } from 'hono';
 import type { HonoEnv } from './hono.js';
 import type { Env } from '../types.js';
@@ -16,10 +17,11 @@ export function buildInternalHandlerContext(options: {
   env: Env;
   request: Request;
   body?: Record<string, unknown>;
-  executionCtx?: ExecutionContext;
+  executionCtx?: RuntimeBackground;
+  dbTriggerDepth?: number;
 }): Context<HonoEnv> {
   const fallbackExecutionCtx = options.executionCtx ??
-    ({ waitUntil() {} } as unknown as ExecutionContext);
+    { waitUntil() {} };
   const url = new URL(options.request.url);
 
   return {
@@ -41,6 +43,7 @@ export function buildInternalHandlerContext(options: {
         return options.request.headers.get('X-Is-Service-Key') === 'true';
       }
       if (key === 'isInternalRequest') return true;
+      if (key === 'dbTriggerDepth') return options.dbTriggerDepth ?? 0;
       return undefined;
     },
     json(payload: unknown, status = 200) {

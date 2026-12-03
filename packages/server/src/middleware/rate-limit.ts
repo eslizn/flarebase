@@ -1,3 +1,4 @@
+import { getRateLimitCeiling } from '../lib/request-ports.js';
 import type { MiddlewareHandler } from 'hono';
 import type { Env } from '../types.js';
 import type { FlareBaseConfig } from '@flarebase/shared';
@@ -8,12 +9,15 @@ import {
   validateConfiguredKey,
   type ConstraintContext,
 } from '../lib/service-key.js';
-import { parseConfig } from '../lib/do-router.js';
+import { parseConfig } from '../lib/runtime-config.js';
+import { counter } from '../lib/rate-limit-counter.js';
 import { getTrustedClientIp } from '../lib/client-ip.js';
 import { resolveFrontendAssetPath } from '../lib/frontend-assets.js';
 import { normalizeFrontendMountPath } from '../lib/frontend-config.js';
 import { usesCustomBearerAuth } from '../lib/functions.js';
 import { verifyAccessToken } from '../lib/jwt.js';
+
+export { counter, FixedWindowCounter } from '../lib/rate-limit-counter.js';
 
 type HonoEnv = { Bindings: Env };
 
@@ -85,82 +89,6 @@ export function parseWindow(window: string | number): number {
   }
 }
 
-// ─── Fixed Window Counter (per-isolate memory) ───
-
-interface Bucket {
-  count: number;
-  resetAt: number;
-}
-
-/**
- * Per-isolate in-memory Fixed Window Counter.
- * Provides config-driven rate limiting with automatic expiry cleanup.
- *
- * Accuracy:
- * - Self-hosting (single process): exact
- * - Cloudflare Edge (multiple isolates): approximate (each isolate has own counter)
- * - Binding ceiling provides absolute safety regardless of counter accuracy
- */
-export class FixedWindowCounter {
-  private buckets = new Map<string, Bucket>();
-  private lastCleanup = Date.now();
-  private static readonly CLEANUP_INTERVAL = 120_000; // 2 minutes
-
-  /**
-   * Check and increment counter. Returns true if within limit.
-   * @param key Unique key (e.g., 'db:1.2.3.4')
-   * @param limit Max requests per window
-   * @param windowSec Window size in seconds
-   */
-  check(key: string, limit: number, windowSec: number): boolean {
-    const now = Date.now();
-    this.maybeCleanup(now);
-
-    // limit=0 means "always blocked" (ban-mode) — never allow any request
-    if (limit <= 0) return false;
-
-    const windowMs = windowSec * 1000;
-    const bucket = this.buckets.get(key);
-
-    if (!bucket || now >= bucket.resetAt) {
-      this.buckets.set(key, { count: 1, resetAt: now + windowMs });
-      return true;
-    }
-
-    if (bucket.count >= limit) {
-      return false;
-    }
-
-    bucket.count++;
-    return true;
-  }
-
-  /** Get remaining seconds until reset for a key (for Retry-After header).
-   * Returns 0 if key has never been seen — no active rate-limit window exists. */
-  getRetryAfter(key: string): number {
-    const bucket = this.buckets.get(key);
-    if (!bucket) return 0;
-    return Math.max(1, Math.ceil((bucket.resetAt - Date.now()) / 1000));
-  }
-
-  /** Clear all buckets. Called when config changes to avoid stale limits blocking requests. */
-  reset(): void {
-    this.buckets.clear();
-  }
-
-  private maybeCleanup(now: number): void {
-    if (now - this.lastCleanup < FixedWindowCounter.CLEANUP_INTERVAL) return;
-    this.lastCleanup = now;
-    for (const [key, bucket] of this.buckets) {
-      if (now >= bucket.resetAt) this.buckets.delete(key);
-    }
-  }
-}
-
-// ─── Singleton counter (shared within isolate) ───
-
-export const counter = new FixedWindowCounter();
-
 // ─── Helpers ───
 
 /** Get config-based limit for a group, with fallback to defaults.
@@ -183,19 +111,6 @@ export function getLimit(
   const isDevMode = config?.release !== true;
   const defaults = isDevMode ? RATE_LIMIT_DEV_DEFAULTS : RATE_LIMIT_DEFAULTS;
   return defaults[group] ?? { requests: 10_000_000, windowSec: 60 };
-}
-
-/** Map group name to the corresponding env binding */
-function getBinding(env: Env, group: string): RateLimit | undefined {
-  if (!env) return undefined;
-  switch (group) {
-    case 'global':      return env.GLOBAL_RATE_LIMITER;
-    case 'db': return env.DB_RATE_LIMITER;
-    case 'storage':     return env.STORAGE_RATE_LIMITER;
-    case 'functions':   return env.FUNCTIONS_RATE_LIMITER;
-    case 'events':      return env.EVENTS_RATE_LIMITER;
-    default:            return undefined;
-  }
 }
 
 const RATE_LIMITED_CONTROL_PATHS = [
@@ -381,10 +296,9 @@ export const rateLimitMiddleware: MiddlewareHandler<HonoEnv> = async (c, next) =
   }
 
   // ── Layer 2: Binding ceiling ──
-  const limiter = getBinding(c.env, group);
+  const limiter = getRateLimitCeiling(c.env, group);
   if (limiter) {
-    const { success } = await limiter.limit({ key: identifier });
-    if (!success) {
+    if (!(await limiter.consume(identifier))) {
       c.header('Retry-After', '60');
       return c.json(
         { code: 429, message: 'Too many requests. Please try again later.', group },
@@ -407,10 +321,9 @@ export const rateLimitMiddleware: MiddlewareHandler<HonoEnv> = async (c, next) =
     }
 
     // Binding ceiling for global
-    const globalLimiter = getBinding(c.env, 'global');
+    const globalLimiter = getRateLimitCeiling(c.env, 'global');
     if (globalLimiter) {
-      const { success } = await globalLimiter.limit({ key: identifier });
-      if (!success) {
+      if (!(await globalLimiter.consume(identifier))) {
         c.header('Retry-After', '60');
         return c.json(
           { code: 429, message: 'Too many requests. Please try again later.', group: 'global' },

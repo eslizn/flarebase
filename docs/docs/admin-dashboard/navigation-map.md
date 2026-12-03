@@ -14,9 +14,8 @@ This page tracks the current Admin Dashboard route surface in the shipped app.
 | Auth       | Users           | `/admin/auth`                 | User list and account actions                     |
 | Auth       | Auth Settings   | `/admin/auth/settings`        | Auth provider and email configuration; editable in local dev |
 | Auth       | Email Templates | `/admin/auth/email-templates` | Template editing and preview                      |
-| Database   | Tables          | `/admin/database/tables`      | Schema explorer plus table-scoped records and query tools |
-| Database   | ERD             | `/admin/database/erd`         | Database-level relationship diagram grouped by DB block |
-| Database   | SQL             | `/admin/database/sql`         | Standalone SQL console with CodeMirror editor     |
+| Database   | Tables          | `/admin/database/tables`      | Primary database tables, schema, records, and access rules |
+| Database   | ERD             | `/admin/database/erd`         | Primary database relationship diagram with links to tables |
 | Storage    | Files           | `/admin/storage`              | Bucket and object browser                         |
 | Functions  | Functions       | `/admin/functions`            | Registered function list and execution UI         |
 | Push       | Notifications   | `/admin/push`                 | Push notification management                      |
@@ -29,7 +28,6 @@ This page tracks the current Admin Dashboard route surface in the shipped app.
 | Monitoring | Logs            | `/admin/logs`                 | Request and runtime logs                          |
 | Monitoring | Live            | `/admin/monitoring`           | Active room and database-live connections         |
 | System     | API Docs        | `/admin/docs`                 | Embedded docs viewer                              |
-| System     | Backup          | `/admin/backup`               | Backup and restore flows                          |
 | System     | Project Info    | `/admin/settings`             | Runtime and config overview                       |
 
 ## Supporting Routes
@@ -41,10 +39,8 @@ These routes exist in the dashboard codebase even when they are not shown as top
 | `/admin/login`                   | Admin sign-in screen                                                 |
 | `/admin/auth/[userId]`           | User detail page                                                     |
 | `/admin/database`                | Database landing route used by nested layouts                        |
-| `/admin/database/new`            | Dev-only database block creation flow with optional Neon connection helpers |
 | `/admin/database/tables/new`     | New table creation flow                                              |
-| `/admin/database/tables/[table]` | Table detail with target-aware records, Query tab, create-row drawer, schema tools, and D1 → Postgres upgrade flow |
-| `/admin/database/sql`            | SQL console (also in primary navigation above)                       |
+| `/admin/database/tables/[table]` | Table detail with target-aware records, create-row drawer, and schema tools |
 | `/admin/storage/[bucket]`        | Bucket-specific object browser                                       |
 
 ## Coverage Note

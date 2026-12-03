@@ -3,16 +3,12 @@ import type { FunctionDefinition } from '@flarebase/shared';
 import { DatabaseSync } from 'node:sqlite';
 import {
   D1ScheduledDeliveryStore,
-  MAX_COALESCED_SCHEDULE_IDENTITIES,
-  MAX_TRACKED_SCHEDULE_WAIT_UNTIL,
-  SCHEDULED_DELIVERY_DB_CHUNK_SIZE,
-  SCHEDULED_DELIVERY_HANDLER_CONCURRENCY,
   SCHEDULED_DELIVERY_PRUNE_LIMIT,
   SCHEDULED_DELIVERY_RETENTION_MS,
   SCHEDULED_DELIVERY_SCHEMA,
-  executeScheduledDeliveries,
-  executeWithTrackedWaitUntil,
-  resolveManagedScheduledTargets,
+} from '@flarebase/adapter-scheduler';
+import {
+  SCHEDULED_DELIVERY_CHUNK_SIZE,
   shouldRetryScheduledDelivery,
   type ScheduledDeliveryClaim,
   type ScheduledDeliveryClaimRequest,
@@ -20,6 +16,14 @@ import {
   type ScheduledDeliverySettlement,
   type ScheduledDeliveryState,
   type ScheduledDeliveryStore,
+} from '@flarebase/ports';
+import {
+  MAX_COALESCED_SCHEDULE_IDENTITIES,
+  MAX_TRACKED_SCHEDULE_WAIT_UNTIL,
+  SCHEDULED_DELIVERY_HANDLER_CONCURRENCY,
+  executeScheduledDeliveries,
+  executeWithTrackedWaitUntil,
+  resolveManagedScheduledTargets,
 } from '../lib/scheduled-delivery.js';
 
 function scheduleFunction(cron: string, handler = vi.fn().mockResolvedValue(undefined)): FunctionDefinition {
@@ -170,10 +174,10 @@ describe('managed scheduled target resolution', () => {
     const functions = [
       { name: 'hourly', definition: hourly },
       { name: 'nightly#compact', definition: nightly },
-      { name: 'audit-plugin/rotate', definition: plugin },
+      { name: 'rotate', definition: plugin },
     ];
     const pluginFunctions = new Map([
-      ['audit-plugin/rotate', { pluginName: 'audit-plugin', functionName: 'rotate' }],
+      ['rotate', { pluginName: 'audit-plugin', functionName: 'rotate' }],
     ]);
 
     expect(resolveManagedScheduledTargets({
@@ -202,7 +206,7 @@ describe('scheduled delivery execution', () => {
     expect({
       identityLimit: MAX_COALESCED_SCHEDULE_IDENTITIES,
       trackedWaitUntilLimit: MAX_TRACKED_SCHEDULE_WAIT_UNTIL,
-      dbChunkSize: SCHEDULED_DELIVERY_DB_CHUNK_SIZE,
+      dbChunkSize: SCHEDULED_DELIVERY_CHUNK_SIZE,
       handlerConcurrency: SCHEDULED_DELIVERY_HANDLER_CONCURRENCY,
       pruneLimit: SCHEDULED_DELIVERY_PRUNE_LIMIT,
       retentionMs: SCHEDULED_DELIVERY_RETENTION_MS,
@@ -265,7 +269,7 @@ describe('scheduled delivery execution', () => {
 
   it('drains every item through bounded claim and settlement chunks', async () => {
     const store = new MemoryScheduledDeliveryStore();
-    const handlers = Array.from({ length: SCHEDULED_DELIVERY_DB_CHUNK_SIZE * 2 + 2 }, (_, index) => ({
+    const handlers = Array.from({ length: SCHEDULED_DELIVERY_CHUNK_SIZE * 2 + 2 }, (_, index) => ({
       id: `app-function:job-${index}#default`,
       lane: 'app-function' as const,
       run: vi.fn().mockResolvedValue(undefined),

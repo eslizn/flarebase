@@ -1,257 +1,166 @@
-/**
- * D1 request handler for single-instance (non-multi-tenant) databases.
- *
- * Runs in Worker context (not DO) — handles:
- * - D1 binding resolution (dynamic per namespace)
- * - Lazy schema initialization (via d1-schema-init)
- * - CRUD operations (via query-engine SQLite dialect)
- * - Rules evaluation (Worker level)
- * - Hooks execution (Worker level)
- *
- * Database Live: After successful writes, emits events to DatabaseLiveDO
- * via fire-and-forget stub.fetch() — same pattern as database-do.ts.
- *
- * Mirrors postgres-handler.ts structurally but uses D1 API + SQLite dialect.
- */
+import { requireRequestBackground } from './request-ports.js';
+import type { RuntimeBackground } from '@flarebase/ports';
+/** Business-table operations on the primary D1 binding. */
+import { evaluatePrimaryTableRule, mayEvaluatePrimaryTableRule } from './primary-table-rules.js';
 import type { Context } from 'hono';
 import type { HonoEnv } from './hono.js';
 import type { Env } from '../types.js';
 import type {
   AuthContext,
   TableConfig,
-  TableRules,
   HookCtx,
   SchemaField,
-  DbBlock,
 } from '@flarebase/shared';
-import { FlareBaseError, getTableAccess, getTableHooks } from '@flarebase/shared';
-import { parseConfig, getD1BindingName } from './do-router.js';
-import { ensureD1Schema } from './d1-schema-init.js';
+import { FlareBaseError, getTableAccess, getTableHooks, resolveDatabaseTables } from '@flarebase/shared';
+import { cloudflare } from '@flarebase/platform-cloudflare';
 import {
-  buildListQuery, buildCountQuery, buildGetQuery, buildSearchQuery, buildSubstringSearchQuery,
-  buildSqliteFtsArtifactQuery, normalizeSQLiteBooleanQueryOptions, parseQueryParams,
-  sqliteFtsArtifactsAreHealthy, sqliteFtsNeedsSubstringFallback,
-  type FilterTuple,
-} from './query-engine.js';
+  DatabaseWriteConflict,
+  type DatabaseMutation, type DatabasePatch, type DatabasePort, type DatabaseQuery, type DatabaseRecord,
+} from '@flarebase/ports';
+import {
+  PRIMARY_BATCH_MAX_DATA_BYTES, PRIMARY_BATCH_MAX_RECORDS,
+  type PrimaryBatchInput, type PrimaryFilterBatchInput,
+} from './primary-batch-contract.js';
+import { parseConfig } from './runtime-config.js';
+import { parseQueryParams, type QueryOptions } from './query-engine.js';
 import { summarizeValidationErrors, validateInsert, validateUpdate } from './validation.js';
-import { buildEffectiveSchema } from './schema.js';
+import { buildEffectiveSchema } from '@flarebase/shared/database-schema';
 import {
   createSearchRelatedCursor,
   validateSearchRelatedInput,
   type SearchRelatedInput,
 } from './related-search-constraint.js';
 import { generateId } from './uuid.js';
-import { parseUpdateBody } from './op-parser.js';
-import { emitDbLiveEvent, emitDbLiveBatchEvent } from './database-live-emitter.js';
+import { emitFlatLiveChanges, type FlatLiveChange } from './database-live-emitter.js';
 import { isTrustedInternalContext } from './internal-request.js';
-import { executeDbTriggers } from './functions.js';
+import { executeDbTriggerBatch, type DbTriggerBatchItem } from './functions.js';
 import { forbiddenError, hookRejectedError, normalizeDatabaseError } from './errors.js';
 import { buildTableHookRuntimeServices } from './table-hook-runtime.js';
-import { createD1ResponseCursorStore } from './response-cursor-store.js';
+import { getTrustedClientIp } from './client-ip.js';
+import { resolveServiceKeyCandidate, validateKey } from './service-key.js';
 import {
   buildBoundedPageResponse,
   prepareBoundedQuery,
 } from './response-byte-limit.js';
-import {
-  MAX_TRANSACT_OPERATIONS,
-  compactTransactResult,
-  parseTransactResultMode,
-} from './transact-result.js';
 
 // ─── Types ───
 
-interface D1ResolvedDb {
-  db: D1Database;
-  dbBlock: DbBlock;
-  namespace: string;
+interface PrimaryD1ResolvedDb {
+  tables: Record<string, TableConfig>;
+  primary: DatabasePort;
 }
 
 // ─── Main Handler ───
 
-/**
- * Handle a request to a D1-backed database table.
- * Called from tables.ts when shouldRouteToD1() returns true.
- */
-export async function handleD1Request(
+type PrimaryTableOperation =
+  | { kind: 'get' | 'update' | 'delete'; id: string }
+  | { kind: 'insert' }
+  | { kind: 'list' | 'count' | 'search' }
+  | { kind: 'search-related'; input: unknown }
+  | { kind: 'batch'; input: PrimaryBatchInput }
+  | { kind: 'batch-by-filter'; input: PrimaryFilterBatchInput };
+
+export async function handlePrimaryD1Table(
   c: Context<HonoEnv>,
-  namespace: string,
   tableName: string,
-  doPath: string,
+  operation: PrimaryTableOperation,
 ): Promise<Response> {
-  // 1. Resolve D1 binding
-  const resolved = resolveD1Binding(c.env, namespace);
-
-  // Multi-table transact has no table path segment — handle before table validation.
-  if (doPath === '/transact' && c.req.raw.method === 'POST') {
-    await ensureD1Schema(resolved.db, namespace, resolved.dbBlock.tables ?? {});
-    return handleTransact(
-      c,
-      resolved,
-      (c.get('auth') as AuthContext | null | undefined) ?? null,
-      checkServiceKey(c),
-    );
+  const url = new URL(c.req.url);
+  if (url.searchParams.has('instance') || url.searchParams.has('dbKey')) {
+    return c.json({ code: 400, message: 'instance and dbKey are no longer supported.' }, 400);
   }
-
-  // 2. Validate table exists in config
-  const tableConfig = resolved.dbBlock.tables?.[tableName];
-  if (!tableConfig) {
-    return c.json({ code: 404, message: `Table '${tableName}' not found in database '${namespace}'.` }, 404);
+  const upsert = url.searchParams.get('upsert') === 'true';
+  if ((url.searchParams.has('upsert') || url.searchParams.has('conflictTarget'))
+    && (!upsert || (operation.kind !== 'insert' && operation.kind !== 'batch'))) {
+    return c.json({ code: 400, message: 'Use upsert=true on the insert or batch operation.' }, 400);
   }
-
-  // 3. Lazy schema init
-  await ensureD1Schema(
-    resolved.db,
-    namespace,
-    resolved.dbBlock.tables ?? {},
-  );
-
-  // 4. Check if this is a service key request
-  const isServiceKey = checkServiceKey(c);
-
-  // 5. Get auth context
-  const auth = c.get('auth') as AuthContext | null | undefined ?? null;
-
-  // 6. Parse operation from path + method
-  const method = c.req.raw.method;
-  const pathSuffix = doPath.replace(`/tables/${tableName}`, '');
-
-  // 7. Route to operation
-  if (method === 'GET') {
-    if (pathSuffix === '/count') {
-      return handleCount(c, resolved, tableName, tableConfig, auth, isServiceKey);
-    }
-    if (pathSuffix === '/search') {
-      return handleSearch(c, resolved, tableName, tableConfig, auth, isServiceKey);
-    }
-    if (pathSuffix && pathSuffix !== '/') {
-      const id = pathSuffix.slice(1);
-      return handleGet(c, resolved, tableName, tableConfig, id, auth, isServiceKey);
-    }
-    return handleList(c, resolved, tableName, tableConfig, auth, isServiceKey);
+  const config = parseConfig(c.env);
+  const tables = resolveDatabaseTables(config);
+  if (!Object.hasOwn(tables, tableName)) {
+    return c.json({ code: 404, message: `Table '${tableName}' not found.` }, 404);
   }
-
-  if (method === 'POST') {
-    if (pathSuffix === '/search-related') {
-      if (!isServiceKey) {
-        return c.json({
-          code: 403,
-          message: 'Related search is available only to trusted server code.',
-        }, 403);
-      }
-      let rawInput: unknown;
-      try {
-        rawInput = await c.req.json();
-      } catch {
-        return c.json({
-          code: 400,
-          message: invalidD1BodyMessage(`related search on table '${tableName}'`),
-        }, 400);
-      }
-      const input = validateSearchRelatedInput(
-        rawInput,
+  const table = tables[tableName];
+  const kind = operation.kind;
+  if (kind === 'search-related' && !isTrustedInternalContext(c)) {
+    return c.json({ code: 403, message: 'Related search is available only to trusted server code.' }, 403);
+  }
+  const batch = kind === 'batch' || kind === 'batch-by-filter';
+  const action = batch || kind === 'insert' || kind === 'update' || kind === 'delete' ? 'write' : 'read';
+  let privileged = isTrustedInternalContext(c);
+  let checkExpansionScope: ((target: string) => boolean) | undefined;
+  if (!privileged) {
+    const provided = resolveServiceKeyCandidate(c.req, c.get('serviceKeyToken') as string | null | undefined);
+    const constraints = { ip: getTrustedClientIp(c.env, c.req) };
+    const { result, keymap } = validateKey(provided, `db:table:${tableName}:${action}`, config, c.env, undefined, constraints);
+    if (provided !== undefined && result !== 'valid') {
+      return c.json({ code: 401, message: 'Invalid Service Key for this table operation.' }, 401);
+    }
+    privileged = result === 'valid';
+    if (privileged) {
+      checkExpansionScope = target => target === tableName
+        || validateKey(provided, `db:table:${target}:read`, config, c.env, keymap, constraints).result === 'valid';
+    }
+  }
+  if (upsert && !privileged) {
+    return c.json({ code: 403, message: 'Upsert requires trusted server code or a Service Key with table write permission.' }, 403);
+  }
+  const release = config.release === true;
+  const access = getTableAccess(table);
+  const rule = kind === 'insert' || kind === 'update' || kind === 'delete'
+    ? access?.[kind]
+    : access?.read;
+  if (!batch && !privileged && !mayEvaluatePrimaryTableRule(rule, release)) {
+    const ruleAction = kind === 'get' || kind === 'search-related' ? 'read' : kind;
+    return c.json({ code: 403, message: d1RuleRejectedMessage(tableName, ruleAction) }, 403);
+  }
+  const expand = url.searchParams.getAll('expand');
+  if (expand.length > 1 || (expand.length && kind !== 'get' && kind !== 'list' && kind !== 'search')) {
+    throw new FlareBaseError(400, 'Use a single expand parameter on get, list or search.');
+  }
+  const expansion = planPrimaryExpansion(expand[0], table, tables, { privileged, release, checkExpansionScope });
+  const db = c.env.DB;
+  if (!db) throw new FlareBaseError(500, 'DB D1 binding is not available in the environment.');
+  const { database } = cloudflare({ DB: db }, tables);
+  await database.schema.ensureReady();
+  const resolved: PrimaryD1ResolvedDb = { primary: database, tables };
+  const auth = c.get('auth') ?? null;
+  if (upsert && (kind === 'insert' || kind === 'batch')) {
+    return handlePrimaryUpsert(c, resolved, tableName, table, auth, operation,
+      url.searchParams.get('conflictTarget') ?? 'id');
+  }
+  switch (operation.kind) {
+    case 'get': return handleGet(c, resolved, tableName, table, operation.id, auth, privileged, release, expansion);
+    case 'insert': return handleInsert(c, resolved, tableName, table, auth, privileged, release);
+    case 'update':
+    case 'delete': return handlePrimaryExistingWrite(c, resolved, tableName, table, { kind: operation.kind, id: operation.id }, auth, privileged, release);
+    case 'batch':
+    case 'batch-by-filter': return handlePrimaryBatch(c, resolved, tableName, table, { auth, privileged, release }, operation);
+    case 'list':
+    case 'search': return handlePrimaryList(c, resolved, tableName, table, auth, privileged, operation.kind, expansion);
+    case 'search-related': return handleSearchRelated(c, resolved, tableName, table,
+      validateSearchRelatedInput(operation.input, tableName, tables));
+    case 'count': return c.json({
+      total: await countPrimaryRows(
+        resolved.primary,
         tableName,
-        resolved.dbBlock.tables ?? {},
-      );
-      return handleSearchRelated(c, resolved, tableName, tableConfig, input);
-    }
-    if (pathSuffix === '/batch') {
-      return handleBatch(c, resolved, tableName, tableConfig, auth, isServiceKey);
-    }
-    if (pathSuffix === '/batch-by-filter') {
-      return handleBatchByFilter(c, resolved, tableName, tableConfig, auth, isServiceKey);
-    }
-    return handleInsert(c, resolved, tableName, tableConfig, auth, isServiceKey);
+        table,
+        primaryReadRule(table, privileged),
+        auth,
+        parsePrimaryQuery(Object.fromEntries(url.searchParams)),
+      ),
+    });
   }
-
-  if (method === 'PATCH' || method === 'PUT') {
-    const id = pathSuffix.slice(1);
-    return handleUpdate(c, resolved, tableName, tableConfig, id, auth, isServiceKey);
-  }
-
-  if (method === 'DELETE') {
-    const id = pathSuffix.slice(1);
-    return handleDelete(c, resolved, tableName, tableConfig, id, auth, isServiceKey);
-  }
-
-  return c.json({ code: 405, message: 'Method not allowed' }, 405);
 }
 
 async function handleSearchRelated(
   c: Context<HonoEnv>,
-  resolved: D1ResolvedDb,
+  resolved: PrimaryD1ResolvedDb,
   tableName: string,
   tableConfig: TableConfig,
   input: SearchRelatedInput,
 ): Promise<Response> {
-  const configuredFtsFields = tableConfig.fts?.length ? tableConfig.fts : null;
-  const searchFields = configuredFtsFields ?? getTextFields(tableConfig);
-  const pagination = {
-    // Read one bounded overflow row so an exactly-full terminal page does not
-    // invent a continuation. The extra row is never returned to the caller.
-    limit: input.limit + 1,
-  };
-  const sort = input.order;
-  const needsSubstringFallback = [input.query, ...(input.queryVariants ?? [])]
-    .some(sqliteFtsNeedsSubstringFallback);
-
-  let ftsArtifactsHealthy = false;
-  if (configuredFtsFields) {
-    const artifactQuery = buildSqliteFtsArtifactQuery(tableName);
-    const artifacts = await executeD1Query(resolved.db, artifactQuery.sql, artifactQuery.params);
-    ftsArtifactsHealthy = sqliteFtsArtifactsAreHealthy(
-      tableName,
-      configuredFtsFields,
-      artifacts.rows,
-    );
-  }
-
-  if (configuredFtsFields && !needsSubstringFallback && !ftsArtifactsHealthy) {
-    throw new FlareBaseError(
-      503,
-      `Indexed search for table '${tableName}' is unavailable because its FTS artifacts are unhealthy.`,
-    );
-  }
-
-  const useIndexedFts = !!configuredFtsFields && !needsSubstringFallback;
-  const searchQuery = useIndexedFts
-    ? buildSearchQuery(tableName, input.query, {
-      pagination,
-      sort,
-      ftsFields: configuredFtsFields ?? undefined,
-      queryVariants: input.queryVariants,
-      searchRelatedKeyset: { order: input.order, after: input.after },
-      relatedSearch: input.relation,
-    }, 'sqlite')
-    : buildSubstringSearchQuery(tableName, input.query, {
-      pagination,
-      sort,
-      fields: searchFields,
-      queryVariants: input.queryVariants,
-      searchRelatedKeyset: { order: input.order, after: input.after },
-      relatedSearch: input.relation,
-    }, 'sqlite');
-
-  let sourceItems: Record<string, unknown>[];
-  try {
-    const result = await executeD1Query(resolved.db, searchQuery.sql, searchQuery.params);
-    sourceItems = result.rows.map((row) => normalizeRow(stripInternalFields(row), tableConfig));
-  } catch (error) {
-    if (!useIndexedFts) throw error;
-    throw new FlareBaseError(
-      503,
-      `Indexed search for table '${tableName}' failed; refusing an unindexed full-table fallback.`,
-    );
-  }
-
-  let total: number | null = null;
-  if (input.includeTotal && searchQuery.countSql) {
-    const countResult = await executeD1Query(
-      resolved.db,
-      searchQuery.countSql,
-      searchQuery.countParams ?? [],
-    );
-    total = Number(countResult.rows[0]?.total ?? sourceItems.length);
-  }
+  const { rows, total } = await normalizeD1Errors(() => resolved.primary.searchRelated(tableName, input));
+  const sourceItems = rows.map(row => normalizeRow(stripInternalFields(row), tableConfig));
   const hasMore = sourceItems.length > input.limit;
   const items = sourceItems.slice(0, input.limit);
   const cursor = hasMore && items.length > 0
@@ -283,54 +192,11 @@ function d1RuleRejectedMessage(
   return `Access denied. The '${action}' access rule for table '${tableName}' rejected this request.`;
 }
 
-// ─── D1 Binding Resolution ───
-
-function resolveD1Binding(env: Env, namespace: string): D1ResolvedDb {
-  const config = parseConfig(env);
-  const dbBlock = config.databases?.[namespace];
-  if (!dbBlock) {
-    throw new FlareBaseError(404, `Database '${namespace}' not found in config.`);
-  }
-
-  const bindingName = getD1BindingName(namespace);
-  const envRecord = env as unknown as Record<string, unknown>;
-  const db = envRecord[bindingName] as D1Database | undefined;
-
-  if (!db) {
-    throw new FlareBaseError(500,
-      `D1 binding '${bindingName}' not found for namespace '${namespace}'. ` +
-      `Run 'flarebase deploy' to auto-provision D1 databases, ` +
-      `or add [[d1_databases]] binding = "${bindingName}" to wrangler.toml for local dev.`,
-    );
-  }
-
-  return { db, dbBlock, namespace };
-}
-
-// ─── Service Key Check ───
-
-function checkServiceKey(c: Context<HonoEnv>): boolean {
-  if (isTrustedInternalContext(c)) return true;
-  // Public request paths must be validated upstream (rules middleware / admin route)
-  // so provider-backed handlers observe the same scoped + constrained bypass result.
-  return c.get('isServiceKey' as never) === true;
-}
-
 // ─── D1 Query Helpers ───
 
-async function executeD1Query(
-  db: D1Database,
-  sql: string,
-  params: unknown[],
-): Promise<{ rows: Record<string, unknown>[]; rowCount: number }> {
+async function normalizeD1Errors<T>(execute: () => Promise<T>): Promise<T> {
   try {
-    const stmt = db.prepare(sql);
-    const bound = params.length > 0 ? stmt.bind(...params) : stmt;
-    const result = await bound.all();
-    return {
-      rows: (result.results ?? []) as Record<string, unknown>[],
-      rowCount: result.meta?.changes ?? 0,
-    };
+    return await execute();
   } catch (error) {
     const normalized = normalizeDatabaseError(error);
     if (normalized) throw normalized;
@@ -338,91 +204,37 @@ async function executeD1Query(
   }
 }
 
-// ─── Rule Evaluation ───
-
-async function evalRowRule(
-  rule: TableRules['read'],
-  auth: AuthContext | null,
-  row: Record<string, unknown>,
-): Promise<boolean> {
-  if (rule === undefined || rule === null) return true;
-  if (typeof rule === 'boolean') return rule;
-  if (typeof rule === 'function') {
-    try {
-      const result = await Promise.race([
-        Promise.resolve(rule(auth, row)),
-        new Promise<boolean>((_, reject) => setTimeout(() => reject(new Error('Rule timeout')), 50)),
-      ]);
-      return result;
-    } catch {
-      return false; // fail-closed
-    }
-  }
-  return true;
-}
-
-async function evalInsertRule(
-  rule: TableRules['insert'],
-  auth: AuthContext | null,
-): Promise<boolean> {
-  if (rule === undefined || rule === null) return true;
-  if (typeof rule === 'boolean') return rule;
-  if (typeof rule === 'function') {
-    try {
-      const result = await Promise.race([
-        Promise.resolve((rule as (a: AuthContext | null) => boolean | Promise<boolean>)(auth)),
-        new Promise<boolean>((_, reject) => setTimeout(() => reject(new Error('Rule timeout')), 50)),
-      ]);
-      return result;
-    } catch {
-      return false;
-    }
-  }
-  return true;
-}
-
 // ─── Hook Context Builder ───
 
 function buildHookCtx(
-  db: D1Database,
+  store: DatabasePort,
   env: Env,
-  executionCtx?: ExecutionContext,
+  executionCtx: RuntimeBackground | undefined,
+  allowedTables: Record<string, TableConfig>,
 ): HookCtx {
   const runtimeServices = buildTableHookRuntimeServices(parseConfig(env), env);
+  const assertTable = (table: string): void => {
+    if (!Object.hasOwn(allowedTables, table)) {
+      throw new FlareBaseError(404, `Table '${table}' not found.`);
+    }
+  };
 
   return {
     db: {
       async get(table: string, id: string): Promise<Record<string, unknown> | null> {
-        const { sql, params } = buildGetQuery(table, id, undefined, 'sqlite');
-        const result = await executeD1Query(db, sql, params);
-        return result.rows.length > 0 ? stripInternalFields(result.rows[0]) : null;
+        assertTable(table);
+        const row = await normalizeD1Errors(() => store.readRecord(table, id));
+        return row ? stripInternalFields(row) : null;
       },
       async list(table: string, filter?: Record<string, unknown>): Promise<Array<Record<string, unknown>>> {
-        let sql = `SELECT * FROM "${table.replace(/"/g, '""')}"`;
-        const params: unknown[] = [];
-        if (filter && Object.keys(filter).length > 0) {
-          const conditions: string[] = [];
-          for (const [key, value] of Object.entries(filter)) {
-            conditions.push(`"${key.replace(/"/g, '""')}" = ?`);
-            params.push(value);
-          }
-          sql += ` WHERE ${conditions.join(' AND ')}`;
-        }
-        sql += ' LIMIT 100';
-        const result = await executeD1Query(db, sql, params);
-        return result.rows.map(r => stripInternalFields(r));
+        assertTable(table);
+        const rows = await normalizeD1Errors(() => store.readEqualRecords(table, filter ?? {}, 100));
+        return rows.map(stripInternalFields);
       },
       async exists(table: string, filter: Record<string, unknown>): Promise<boolean> {
-        const conditions: string[] = [];
-        const params: unknown[] = [];
-        for (const [key, value] of Object.entries(filter)) {
-          conditions.push(`"${key.replace(/"/g, '""')}" = ?`);
-          params.push(value);
-        }
-        const where = conditions.length > 0 ? ` WHERE ${conditions.join(' AND ')}` : '';
-        const sql = `SELECT 1 FROM "${table.replace(/"/g, '""')}"${where} LIMIT 1`;
-        const result = await executeD1Query(db, sql, params);
-        return result.rows.length > 0;
+        assertTable(table);
+        const rows = await normalizeD1Errors(() => store.readEqualRecords(table, filter, 1));
+        return rows.length > 0;
       },
     },
     ...runtimeServices,
@@ -435,7 +247,7 @@ function buildHookCtx(
 }
 
 function scheduleDbLive(
-  executionCtx: ExecutionContext,
+  executionCtx: RuntimeBackground,
   promise: Promise<void>,
   context: string,
 ): void {
@@ -447,10 +259,6 @@ function scheduleDbLive(
 }
 
 // ─── Utility ───
-
-function esc(name: string): string {
-  return `"${name.replace(/"/g, '""')}"`;
-}
 
 function stripInternalFields(row: Record<string, unknown>): Record<string, unknown> {
   const cleaned = { ...row };
@@ -523,379 +331,405 @@ function serializeJsonFields(
   }
 }
 
-function filterToSchemaColumns(
-  data: Record<string, unknown>,
-  effectiveSchema: Record<string, SchemaField>,
-): Record<string, unknown> {
-  const filtered: Record<string, unknown> = {};
-  for (const key of Object.keys(data)) {
-    if (key in effectiveSchema) {
-      filtered[key] = data[key];
-    }
-  }
-  return filtered;
-}
-
 // ═══════════════════════════════════════════════════════════════════════════
 // CRUD Operations
 // ═══════════════════════════════════════════════════════════════════════════
 
-// ─── LIST ───
+// ─── PRIMARY QUERIES ───
 
-async function handleList(
-  c: Context<HonoEnv>,
-  resolved: D1ResolvedDb,
-  tableName: string,
-  tableConfig: TableConfig,
-  auth: AuthContext | null,
-  isServiceKey: boolean,
-): Promise<Response> {
-  const tableAccess = getTableAccess(tableConfig);
-  if (!isServiceKey && tableAccess?.read === false) {
-    const error = forbiddenError(d1RuleRejectedMessage(tableName, 'list'));
-    return c.json(error.toJSON(), error.status as 403);
+function primaryReadRule(table: TableConfig, privileged: boolean) {
+  const read = getTableAccess(table)?.read;
+  return !privileged && typeof read === 'function' ? read : undefined;
+}
+
+type PrimaryReadRule = NonNullable<ReturnType<typeof primaryReadRule>>;
+
+function parsePrimaryQuery(
+  params: Record<string, string>,
+  mode: 'list' | 'count' | 'search' = 'count',
+): QueryOptions {
+  if (mode !== 'search' && params.search !== undefined) {
+    throw new FlareBaseError(400, 'The search parameter is not supported on this endpoint.');
   }
+  return parseQueryParams(params);
+}
 
-  const responseCursorStore = createD1ResponseCursorStore(resolved.db);
-  const boundedQuery = await prepareBoundedQuery(
-    Object.fromEntries(new URL(c.req.url).searchParams),
-    tableName,
-    responseCursorStore,
-  );
-  const queryOpts = normalizeSQLiteBooleanQueryOptions(
-    parseQueryParams(boundedQuery.params),
-    tableConfig.schema,
-  );
-  let query = buildListQuery(tableName, queryOpts, 'sqlite');
-  let result;
-  try {
-    result = await executeD1Query(resolved.db, query.sql, query.params);
-  } catch {
-    // FTS table may not exist — fall back to substring search
-    if (queryOpts.search) {
-      const searchFields = tableConfig.schema ? Object.keys(tableConfig.schema).filter(k => tableConfig.schema![k] !== false) : ['id'];
-      query = buildSubstringSearchQuery(tableName, queryOpts.search, {
-        pagination: queryOpts.pagination,
-        filters: queryOpts.filters,
-        orFilters: queryOpts.orFilters,
-        sort: queryOpts.sort,
-        fields: searchFields,
-      }, 'sqlite');
-      result = await executeD1Query(resolved.db, query.sql, query.params);
-    } else {
-      throw new Error('Query failed');
+const PRIMARY_POLICY_SCAN_CHUNK = 200;
+const PRIMARY_POLICY_SCAN_LIMIT = 4_000;
+const PRIMARY_POLICY_SCAN_TIME_MS = 5_000;
+
+/** Apply a JS row rule before counting or paging, without materializing the full result. */
+async function* authorizedPrimaryRows(
+  query: DatabaseQuery,
+  table: TableConfig,
+  auth: AuthContext | null,
+  rule: PrimaryReadRule,
+  options: QueryOptions,
+): AsyncGenerator<DatabaseRecord> {
+  const backward = options.pagination?.before !== undefined;
+  const sort = options.sort ?? [];
+  const forwardIdSort = sort.length === 1 && sort[0].field === 'id' && sort[0].direction.toLowerCase() === 'asc';
+  const keyset = backward || options.pagination?.after !== undefined || !sort.length || forwardIdSort;
+  let cursor = options.pagination?.before ?? options.pagination?.after;
+  let scanned = 0;
+  const deadline = Date.now() + PRIMARY_POLICY_SCAN_TIME_MS;
+  const budgetExceeded = () => new FlareBaseError(503, 'Could not evaluate every matching row within the read-rule budget. Narrow the filters and retry.');
+  for (;;) {
+    const pagination = keyset
+      ? { limit: PRIMARY_POLICY_SCAN_CHUNK, [backward ? 'before' : 'after']: cursor }
+      : { limit: PRIMARY_POLICY_SCAN_CHUNK, offset: scanned };
+    const rows = await normalizeD1Errors(() => query.read({ ...options, pagination }));
+    if (Date.now() >= deadline) throw budgetExceeded();
+    for (const raw of rows) {
+      if (++scanned > PRIMARY_POLICY_SCAN_LIMIT) throw budgetExceeded();
+      const row = normalizeRow(stripInternalFields(raw), table);
+      const allowed = await evaluatePrimaryTableRule(rule, true, 'read', auth, row);
+      if (Date.now() >= deadline) throw budgetExceeded();
+      if (allowed) yield row;
+    }
+    if (rows.length < PRIMARY_POLICY_SCAN_CHUNK) return;
+    if (keyset) {
+      const id = rows[rows.length - 1].id;
+      if (typeof id !== 'string' || !id || id === cursor) {
+        throw new FlareBaseError(500, 'Could not advance the read-rule scan.');
+      }
+      cursor = id;
     }
   }
-  const { countSql, countParams } = query;
+}
 
-  // Apply read rules per row + normalize booleans/JSON
-  const sourceItems = result.rows.map(r => normalizeRow(stripInternalFields(r), tableConfig));
-  const sourceCursorRecordId = sourceItems.length > 0
-    ? String(sourceItems[sourceItems.length - 1]!.id ?? '') || undefined
-    : undefined;
-  let entries = sourceItems.map((item) => ({ item, cursorId: String(item.id ?? '') }));
-  const tableHooks = getTableHooks(tableConfig);
-  if (!isServiceKey && tableAccess?.read !== undefined) {
-    const filtered: typeof entries = [];
-    for (const entry of entries) {
-      if (await evalRowRule(tableAccess.read, auth, entry.item)) {
-        filtered.push(entry);
+async function countPrimaryRows(
+  store: DatabasePort,
+  tableName: string,
+  table: TableConfig,
+  rule: PrimaryReadRule | undefined,
+  auth: AuthContext | null,
+  options: QueryOptions,
+): Promise<number> {
+  const query = await normalizeD1Errors(() => store.query(tableName));
+  if (!rule) return normalizeD1Errors(() => query.count(options));
+  let count = 0;
+  const filters = { filters: options.filters, orFilters: options.orFilters };
+  for await (const _row of authorizedPrimaryRows(query, table, auth, rule, filters)) count++;
+  return count;
+}
+
+function projectPrimaryRow(row: DatabaseRecord, fields: string[] | undefined): DatabaseRecord {
+  if (!fields?.length) return row;
+  const selected = new Set(fields);
+  return Object.fromEntries(Object.entries(row).filter(([field]) => selected.has(field)));
+}
+
+type PrimaryExpansion = {
+  field: string;
+  target?: { name: string; column: string; config: TableConfig; readRule?: PrimaryReadRule };
+};
+
+function planPrimaryExpansion(
+  parameter: string | undefined,
+  source: TableConfig,
+  tables: Record<string, TableConfig>,
+  authority: { privileged: boolean; release: boolean; checkExpansionScope?: (target: string) => boolean },
+): PrimaryExpansion[] {
+  if (!parameter?.trim()) return [];
+  const fields = [...new Set(parameter.split(',').map(field => field.trim()))];
+  if (parameter.length > 1_024 || fields.length > 5 || fields.some(field => !field)) {
+    throw new FlareBaseError(400, 'Expand accepts up to five declared reference fields.');
+  }
+  const schema = buildEffectiveSchema(source.schema);
+  const plans: PrimaryExpansion[] = [];
+  for (const field of fields) {
+    const reference = Object.hasOwn(schema, field) ? schema[field].references : undefined;
+    if (!reference) throw new FlareBaseError(400, 'Expand requires declared reference fields.');
+    const plan: PrimaryExpansion = { field };
+    plans.push(plan);
+    const stringTarget = typeof reference === 'string' ? /^([^()\s]+)(?:\(([^()\s]+)\))?$/.exec(reference.trim()) : undefined;
+    const name = typeof reference === 'string' ? stringTarget?.[1] : reference.table;
+    const column = (typeof reference === 'string' ? stringTarget?.[2] : reference.column) ?? 'id';
+    if (!name || !Object.hasOwn(tables, name) || authority.checkExpansionScope?.(name) === false) continue;
+
+    const config = tables[name];
+    const targetSchema = buildEffectiveSchema(config.schema);
+    if (!Object.hasOwn(targetSchema, column)) continue;
+    const targetField = targetSchema[column];
+    const sourceType = schema[field].type;
+    const targetType = targetField.type;
+    const text = (type: string) => type === 'string' || type === 'text';
+    if (sourceType === 'json' || (sourceType !== targetType && !(text(sourceType) && text(targetType)))) continue;
+    if (!targetField.unique && !targetField.primaryKey
+      && !config.indexes?.some(index => index.unique && index.fields.length === 1 && index.fields[0] === column)) continue;
+    const rule = getTableAccess(config)?.read;
+    if (!authority.privileged && !mayEvaluatePrimaryTableRule(rule, authority.release)) continue;
+    plan.target = { name, column, config, readRule: primaryReadRule(config, authority.privileged) };
+  }
+  return plans;
+}
+
+function expansionKey(value: unknown): string | number | undefined {
+  if (typeof value === 'boolean') return Number(value);
+  if (typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value))) return value;
+  return undefined;
+}
+
+/** Authorize each distinct related row before placing it in a response. Never follow nested references. */
+async function materializePrimaryExpansion(
+  store: DatabasePort,
+  rows: readonly DatabaseRecord[],
+  plans: readonly PrimaryExpansion[],
+  projection: string[] | undefined,
+  auth: AuthContext | null,
+): Promise<Map<string, Map<string | number, DatabaseRecord>>> {
+  const expanded = new Map<string, Map<string | number, DatabaseRecord>>();
+  const deadline = Date.now() + PRIMARY_POLICY_SCAN_TIME_MS;
+  const chunkSize = 100;
+  const checkBudget = () => {
+    if (Date.now() >= deadline) {
+      throw new FlareBaseError(503, 'Could not expand related rows within the read budget. Narrow the query or request fewer fields.');
+    }
+  };
+  for (const { field, target } of plans) {
+    if (projection?.length && !projection.includes(field)) continue;
+    const byKey = new Map<string | number, DatabaseRecord>();
+    expanded.set(field, byKey);
+    if (!target) continue;
+    const keys = [...new Set(rows.map(row => expansionKey(row[field])))].filter(key => key !== undefined);
+    for (let start = 0; start < keys.length; start += chunkSize) {
+      const chunk = keys.slice(start, start + chunkSize);
+      const found = await normalizeD1Errors(() => store.readRecordsByField(target.name, target.column, chunk));
+      checkBudget();
+      for (const stored of found) {
+        const candidate = normalizeRow(stripInternalFields(stored), target.config);
+        const key = expansionKey(candidate[target.column]);
+        if (key === undefined) continue;
+        const allowed = !target.readRule || await evaluatePrimaryTableRule(target.readRule, true, 'read', auth, candidate);
+        checkBudget();
+        if (allowed) byKey.set(key, candidate);
       }
     }
-    entries = filtered;
+  }
+  return expanded;
+}
+
+function expandedRelationFields(
+  source: DatabaseRecord,
+  expanded: Awaited<ReturnType<typeof materializePrimaryExpansion>>,
+): DatabaseRecord {
+  return Object.fromEntries(Array.from(expanded, ([field, byKey]) => {
+    const key = expansionKey(source[field]);
+    return [field, key === undefined ? null : byKey.get(key) ?? null];
+  }));
+}
+
+async function handlePrimaryList(
+  c: Context<HonoEnv>,
+  resolved: PrimaryD1ResolvedDb,
+  tableName: string,
+  table: TableConfig,
+  auth: AuthContext | null,
+  privileged: boolean,
+  mode: 'list' | 'search',
+  expansion: readonly PrimaryExpansion[],
+): Promise<Response> {
+  const cursorStore = resolved.primary.responseCursors;
+  const bounded = await prepareBoundedQuery(Object.fromEntries(new URL(c.req.url).searchParams), tableName, cursorStore, {
+    search: mode === 'search',
+  });
+  const options = parsePrimaryQuery(bounded.params, mode);
+  const search = options.search?.trim();
+  if (mode === 'search' && !search) throw new FlareBaseError(400, 'A non-empty search term is required.');
+  const query = await normalizeD1Errors(() => resolved.primary.query(tableName, search));
+  const pagination = options.pagination ?? {};
+  const keyset = pagination.after !== undefined || pagination.before !== undefined;
+  const direction = pagination.before !== undefined ? 'desc' : 'asc';
+  // Use record order for default search paging, not relevance over the full index.
+  if (mode === 'search' && !options.sort?.length) options.sort = [{ field: 'id', direction }];
+  const idOrder = !options.sort?.length || (options.sort.length === 1
+    && options.sort[0].field === 'id' && options.sort[0].direction.toLowerCase() === direction);
+  if (keyset && (!idOrder || (pagination.after !== undefined && pagination.before !== undefined))) {
+    throw new FlareBaseError(400, `Use one cursor with sort=id:${direction} for keyset pagination.`);
   }
 
-  // Apply onEnrich hook
-  if (tableHooks?.onEnrich) {
-    const hookCtx = buildHookCtx(resolved.db, c.env, c.executionCtx);
-    for (const entry of entries) {
+  const perPage = Math.min(pagination.limit ?? pagination.perPage ?? 100, 1_000);
+  const page = pagination.page ?? 1;
+  const offset = keyset ? 0 : pagination.offset ?? ((page - 1) * perPage);
+  if (!Number.isSafeInteger(page) || !Number.isSafeInteger(offset)) {
+    throw new FlareBaseError(400, 'Page and offset must be safe integers.');
+  }
+  const rule = primaryReadRule(table, privileged);
+  const includeTotal = options.includeTotal === true && !keyset;
+  let rows: DatabaseRecord[] = [];
+  let hasMore = false;
+  let total: number | null = null;
+  if (rule && (perPage || includeTotal)) {
+    let visibleCount = 0;
+    for await (const row of authorizedPrimaryRows(query, table, auth, rule, options)) {
+      const index = visibleCount++;
+      if (index < offset || perPage === 0) continue;
+      if (rows.length < perPage) {
+        rows.push(row);
+      } else if (!includeTotal) {
+        hasMore = true;
+        break;
+      }
+    }
+    if (includeTotal) total = visibleCount;
+  } else if (!rule) {
+    if (perPage) {
+      const candidates = await normalizeD1Errors(() => query.read(options));
+      rows = candidates.map(row => normalizeRow(stripInternalFields(row), table));
+      hasMore = rows.length === perPage;
+    }
+    if (includeTotal) total = await normalizeD1Errors(() => query.count(options));
+  }
+
+  if (total !== null) hasMore = offset + rows.length < total && perPage > 0;
+  const ids = rows.map(row => String(row.id ?? ''));
+  const enrich = getTableHooks(table)?.onEnrich;
+  const hookCtx = enrich ? buildHookCtx(resolved.primary, c.env, requireRequestBackground(c), resolved.tables) : undefined;
+  const expanded = await materializePrimaryExpansion(resolved.primary, rows, expansion, options.fields, auth);
+  const items: DatabaseRecord[] = [];
+  for (const row of rows) {
+    const relations = expanded.size ? expandedRelationFields(row, expanded) : undefined;
+    let output = row;
+    if (enrich && hookCtx) {
       try {
-        const enriched = await tableHooks.onEnrich(auth, entry.item, hookCtx);
-        if (enriched && typeof enriched === 'object') entry.item = { ...entry.item, ...enriched };
+        const extra = await enrich(auth, row, hookCtx);
+        if (extra && typeof extra === 'object') output = { ...row, ...extra };
       } catch (err) {
         console.error(`[FlareBase] onEnrich hook error for table "${tableName}":`, err);
       }
     }
-  }
-  const items = entries.map(({ item }) => item);
-  const cursorRecordIds = entries.map(({ cursorId }) => cursorId);
-
-  // Exact totals are opt-in; omission/false stays null.
-  let total: number | null = null;
-  const includeTotal = queryOpts.includeTotal === true;
-  if (includeTotal && countSql && countParams) {
-    const countResult = await executeD1Query(resolved.db, countSql, countParams);
-    total = Number(countResult.rows[0]?.total ?? 0);
+    items.push(projectPrimaryRow(relations ? { ...output, ...relations } : output, options.fields));
   }
 
-  const perPage = queryOpts.pagination?.limit ?? queryOpts.pagination?.perPage ?? 100;
-  const page = queryOpts.pagination?.page ?? 1;
-  // Always include cursor/hasMore like DO does — clients can start cursor pagination from any page
-  const hasMore = items.length === perPage;
-  const cursor = hasMore && items.length > 0
-    ? String((items[items.length - 1]).id ?? '')
-    : null;
-
-  if (boundedQuery.maxResponseBytes !== undefined) {
+  if (bounded.maxResponseBytes !== undefined) {
     return buildBoundedPageResponse({
-      maxResponseBytes: boundedQuery.maxResponseBytes,
+      maxResponseBytes: bounded.maxResponseBytes,
       tableName,
       items,
-      cursorRecordIds,
-      sourceCursorRecordId,
+      cursorRecordIds: ids,
       total,
       perPage,
-      sourceHasMore: sourceItems.length === perPage,
-      cursorStore: responseCursorStore,
+      sourceHasMore: hasMore,
+      cursorStore,
     });
   }
-
-  return c.json({ items, total, hasMore, cursor, page, perPage });
-}
-
-// ─── COUNT ───
-
-async function handleCount(
-  c: Context<HonoEnv>,
-  resolved: D1ResolvedDb,
-  tableName: string,
-  tableConfig: TableConfig,
-  _auth: AuthContext | null,
-  isServiceKey: boolean,
-): Promise<Response> {
-  const tableAccess = getTableAccess(tableConfig);
-  if (!isServiceKey && tableAccess?.read === false) {
-    const error = forbiddenError(d1RuleRejectedMessage(tableName, 'count'));
-    return c.json(error.toJSON(), error.status as 403);
-  }
-
-  const queryOpts = normalizeSQLiteBooleanQueryOptions(
-    parseQueryParams(Object.fromEntries(new URL(c.req.url).searchParams)),
-    tableConfig.schema,
-  );
-  const { sql, params } = buildCountQuery(tableName, queryOpts.filters, queryOpts.orFilters, 'sqlite');
-  const result = await executeD1Query(resolved.db, sql, params);
-  const total = result.rows[0]?.total ?? 0;
-  return c.json({ total });
-}
-
-// ─── SEARCH ───
-
-async function handleSearch(
-  c: Context<HonoEnv>,
-  resolved: D1ResolvedDb,
-  tableName: string,
-  tableConfig: TableConfig,
-  auth: AuthContext | null,
-  isServiceKey: boolean,
-): Promise<Response> {
-  const tableAccess = getTableAccess(tableConfig);
-  if (!isServiceKey && tableAccess?.read === false) {
-    const error = forbiddenError(d1RuleRejectedMessage(tableName, 'search'));
-    return c.json(error.toJSON(), error.status as 403);
-  }
-
-  const responseCursorStore = createD1ResponseCursorStore(resolved.db);
-  const boundedQuery = await prepareBoundedQuery(
-    Object.fromEntries(new URL(c.req.url).searchParams),
-    tableName,
-    responseCursorStore,
-    { search: true },
-  );
-  const queryOpts = normalizeSQLiteBooleanQueryOptions(
-    parseQueryParams(boundedQuery.params),
-    tableConfig.schema,
-  );
-  const searchTerm = queryOpts.search || '';
-  if (!searchTerm) {
-    if (boundedQuery.maxResponseBytes !== undefined) {
-      return buildBoundedPageResponse({
-        maxResponseBytes: boundedQuery.maxResponseBytes,
-        tableName,
-        items: [],
-        cursorRecordIds: [],
-        total: queryOpts.includeTotal === true ? 0 : null,
-        perPage: queryOpts.pagination?.limit ?? queryOpts.pagination?.perPage ?? 100,
-        sourceHasMore: false,
-        cursorStore: responseCursorStore,
-      });
-    }
-    return c.json({ items: [] });
-  }
-
-  const configuredFtsFields = tableConfig.fts?.length ? tableConfig.fts : null;
-  const searchFields = configuredFtsFields ?? getTextFields(tableConfig);
-
-  let sourceItems: Record<string, unknown>[];
-  let total: number | null = null;
-  const includeTotal = queryOpts.includeTotal === true;
-  const limit = queryOpts.pagination?.limit ?? queryOpts.pagination?.perPage ?? 100;
-  const offset = queryOpts.pagination?.offset ?? ((queryOpts.pagination?.page ?? 1) - 1) * limit;
-  const buildIndexedQuery = () => buildSearchQuery(tableName, searchTerm, {
-    pagination: queryOpts.pagination,
-    filters: queryOpts.filters,
-    orFilters: queryOpts.orFilters,
-    sort: queryOpts.sort,
-    ftsFields: configuredFtsFields ?? undefined,
-  }, 'sqlite');
-  const buildFallbackQuery = () => buildSubstringSearchQuery(tableName, searchTerm, {
-    pagination: queryOpts.pagination,
-    filters: queryOpts.filters,
-    orFilters: queryOpts.orFilters,
-    sort: queryOpts.sort,
-    fields: searchFields,
-  }, 'sqlite');
-
-  let ftsArtifactsHealthy = false;
-  if (configuredFtsFields) {
-    const artifactQuery = buildSqliteFtsArtifactQuery(tableName);
-    const artifacts = await executeD1Query(resolved.db, artifactQuery.sql, artifactQuery.params);
-    ftsArtifactsHealthy = sqliteFtsArtifactsAreHealthy(
-      tableName,
-      configuredFtsFields,
-      artifacts.rows,
-    );
-  }
-
-  const needsSubstringFallback = sqliteFtsNeedsSubstringFallback(searchTerm);
-  if (configuredFtsFields && !needsSubstringFallback && !ftsArtifactsHealthy) {
-    throw new FlareBaseError(
-      503,
-      `Indexed search for table '${tableName}' is unavailable because its FTS artifacts are unhealthy.`,
-    );
-  }
-  const useIndexedFts = !!configuredFtsFields && !needsSubstringFallback;
-  const effectiveSearchQuery = useIndexedFts ? buildIndexedQuery() : buildFallbackQuery();
-  try {
-    const result = await executeD1Query(
-      resolved.db,
-      effectiveSearchQuery.sql,
-      effectiveSearchQuery.params,
-    );
-    sourceItems = result.rows.map(r => normalizeRow(stripInternalFields(r), tableConfig));
-  } catch (error) {
-    if (!useIndexedFts) throw error;
-    throw new FlareBaseError(
-      503,
-      `Indexed search for table '${tableName}' failed; refusing an unindexed full-table fallback.`,
-    );
-  }
-
-  if (includeTotal && effectiveSearchQuery.countSql) {
-    const countResult = await executeD1Query(
-      resolved.db,
-      effectiveSearchQuery.countSql,
-      effectiveSearchQuery.countParams ?? [],
-    );
-    total = Number(countResult.rows[0]?.total ?? sourceItems.length);
-  }
-
-  // Apply read rules
-  const sourceCursorRecordId = sourceItems.length > 0
-    ? String(sourceItems[sourceItems.length - 1]!.id ?? '') || undefined
-    : undefined;
-  let entries = sourceItems.map((item) => ({ item, cursorId: String(item.id ?? '') }));
-  if (!isServiceKey && tableAccess?.read !== undefined) {
-    const filtered: typeof entries = [];
-    for (const entry of entries) {
-      if (await evalRowRule(tableAccess.read, auth, entry.item)) {
-        filtered.push(entry);
-      }
-    }
-    entries = filtered;
-  }
-
-  if (boundedQuery.maxResponseBytes !== undefined) {
-    const tableHooks = getTableHooks(tableConfig);
-    if (tableHooks?.onEnrich) {
-      const hookCtx = buildHookCtx(resolved.db, c.env, c.executionCtx);
-      for (const entry of entries) {
-        try {
-          const enriched = await tableHooks.onEnrich(auth, entry.item, hookCtx);
-          if (enriched && typeof enriched === 'object') entry.item = { ...entry.item, ...enriched };
-        } catch (err) {
-          console.error(`[FlareBase] onEnrich hook error for table "${tableName}":`, err);
-        }
-      }
-    }
-    return buildBoundedPageResponse({
-      maxResponseBytes: boundedQuery.maxResponseBytes,
-      tableName,
-      items: entries.map(({ item }) => item),
-      cursorRecordIds: entries.map(({ cursorId }) => cursorId),
-      sourceCursorRecordId,
-      total,
-      perPage: limit,
-      sourceHasMore: sourceItems.length === limit,
-      cursorStore: responseCursorStore,
-    });
-  }
-
-  const items = entries.map(({ item }) => item);
-
-  // Without COUNT, a full page is conservatively probeable; exact-N drains
-  // terminate on the next empty page instead of scanning to count.
-  const hasMore = total !== null
-    ? total > offset + sourceItems.length
-    : sourceItems.length === limit;
-  return c.json({ items, total, hasMore, cursor: null, page: null, perPage: limit });
+  return c.json({ items, total, hasMore, cursor: hasMore && idOrder ? ids.at(-1) ?? null : null, page, perPage });
 }
 
 // ─── GET ───
 
 async function handleGet(
   c: Context<HonoEnv>,
-  resolved: D1ResolvedDb,
+  resolved: PrimaryD1ResolvedDb,
   tableName: string,
   tableConfig: TableConfig,
   id: string,
   auth: AuthContext | null,
   isServiceKey: boolean,
+  release: boolean,
+  expansion: readonly PrimaryExpansion[],
 ): Promise<Response> {
   const fieldsParam = new URL(c.req.url).searchParams.get('fields');
   const fields = fieldsParam ? fieldsParam.split(',').map(f => f.trim()) : undefined;
 
-  const { sql, params } = buildGetQuery(tableName, id, fields, 'sqlite');
-  const result = await executeD1Query(resolved.db, sql, params);
-
-  if (result.rows.length === 0) {
+  const stored = await normalizeD1Errors(() => resolved.primary.readRecord(tableName, id));
+  if (!stored) {
     return c.json({ code: 404, message: `Record '${id}' not found in '${tableName}'.` }, 404);
   }
 
-  const row = normalizeRow(stripInternalFields(result.rows[0]), tableConfig);
+  const row = normalizeRow(stripInternalFields(stored), tableConfig);
 
   // Check read rule
   const tableAccess = getTableAccess(tableConfig);
   const tableHooks = getTableHooks(tableConfig);
-  if (!isServiceKey && tableAccess?.read !== undefined) {
-    if (!(await evalRowRule(tableAccess.read, auth, row))) {
+  if (!isServiceKey) {
+    const rule = tableAccess?.read;
+    if (!(await evaluatePrimaryTableRule(rule, release, 'read', auth, row))) {
       return c.json({ code: 403, message: d1RuleRejectedMessage(tableName, 'read', id) }, 403);
     }
   }
 
-  // Apply onEnrich hook
+  // Primary reads authorize the entire row, even when projecting fewer fields.
+  const expanded = await materializePrimaryExpansion(resolved.primary, [row], expansion, fields, auth);
+  const relations = expanded.size ? expandedRelationFields(row, expanded) : undefined;
+  const respond = (output: Record<string, unknown>) => c.json(
+    projectPrimaryRow(relations ? { ...output, ...relations } : output, fields),
+  );
   if (tableHooks?.onEnrich) {
-    const hookCtx = buildHookCtx(resolved.db, c.env, c.executionCtx);
+    const hookCtx = buildHookCtx(resolved.primary, c.env, requireRequestBackground(c), resolved.tables);
     try {
       const enriched = await tableHooks.onEnrich(auth, row, hookCtx);
-      if (enriched && typeof enriched === 'object') return c.json({ ...row, ...enriched });
+      if (enriched && typeof enriched === 'object') return respond({ ...row, ...enriched });
     } catch (err) {
       console.error(`[FlareBase] onEnrich hook error for table "${tableName}":`, err);
     }
   }
 
-  return c.json(row);
+  return respond(row);
 }
 
 // ─── INSERT ───
 
+function validatePrimaryRecordId(id: unknown): void {
+  if (id === 'count' || id === 'search') {
+    throw new FlareBaseError(400, 'Record IDs "count" and "search" are reserved.');
+  }
+  if (typeof id === 'string' && id.includes(':')) {
+    throw new FlareBaseError(400, 'Record IDs cannot contain a colon.');
+  }
+}
+
+async function preparePrimaryInsert(
+  table: TableConfig,
+  auth: AuthContext | null,
+  request: DatabaseRecord,
+  hookCtx: HookCtx,
+): Promise<DatabaseRecord> {
+  const validate = (values: DatabaseRecord) => {
+    const result = validateInsert(values, table.schema);
+    if (!result.valid) throw new FlareBaseError(400, summarizeValidationErrors(result.errors));
+    if (values.id !== undefined && (typeof values.id !== 'string' || !values.id)) {
+      throw new FlareBaseError(400, 'Record IDs must be non-empty strings.');
+    }
+    validatePrimaryRecordId(values.id);
+  };
+  validate(request);
+  const schema = buildEffectiveSchema(table.schema);
+  const now = new Date().toISOString();
+  let body = { ...request, id: request.id ?? generateId() };
+  const defaults = Object.entries(schema)
+    .filter(([field, definition]) => !Object.hasOwn(body, field) && definition.default !== undefined)
+    .map(([field, definition]) => [field, definition.default]);
+  body = {
+    ...Object.fromEntries(defaults),
+    ...body,
+    ...(schema.createdAt ? { createdAt: now } : {}),
+    ...(schema.updatedAt ? { updatedAt: now } : {}),
+  };
+  try {
+    const transformed = await getTableHooks(table)?.beforeInsert?.(auth, body, hookCtx);
+    if (transformed) body = { ...body, ...transformed };
+  } catch (error) {
+    throw hookRejectedError(error, 'Insert rejected by beforeInsert hook.');
+  }
+  validate(body);
+  if (typeof body.id !== 'string' || !Object.hasOwn(schema, 'id')) {
+    throw new FlareBaseError(400, 'The table must have a string record ID.');
+  }
+  const data = Object.fromEntries(Object.entries(body).filter(([key]) => Object.hasOwn(schema, key)));
+  serializeJsonFields(data, schema);
+  return data;
+}
+
 async function handleInsert(
   c: Context<HonoEnv>,
-  resolved: D1ResolvedDb,
+  resolved: PrimaryD1ResolvedDb,
   tableName: string,
   tableConfig: TableConfig,
   auth: AuthContext | null,
   isServiceKey: boolean,
+  release: boolean,
 ): Promise<Response> {
   let body: Record<string, unknown>;
   try {
@@ -907,1228 +741,517 @@ async function handleInsert(
   // Check insert rule
   const tableAccess = getTableAccess(tableConfig);
   const tableHooks = getTableHooks(tableConfig);
-  if (!isServiceKey && tableAccess?.insert !== undefined) {
-    if (!(await evalInsertRule(tableAccess.insert, auth))) {
+  if (!isServiceKey) {
+    const rule = tableAccess?.insert;
+    if (!(await evaluatePrimaryTableRule(rule, release, 'insert', auth))) {
       return c.json({ code: 403, message: d1RuleRejectedMessage(tableName, 'insert') }, 403);
     }
   }
-
-  // Validate against schema
-  const validation = validateInsert(body, tableConfig.schema);
-  if (!validation.valid) {
-    return c.json({
-      code: 400,
-      message: summarizeValidationErrors(validation.errors),
-      data: Object.fromEntries(Object.entries(validation.errors).map(([k, v]) => [k, { code: 'invalid', message: v }])),
-    }, 400);
-  }
-
-  // Build effective schema
-  const effectiveSchema = buildEffectiveSchema(tableConfig.schema);
-
-  // Auto-fields
-  if (!body.id) body.id = generateId();
-  const now = new Date().toISOString();
-  if (effectiveSchema.createdAt) body.createdAt = now;
-  if (effectiveSchema.updatedAt) body.updatedAt = now;
-
-  // Apply defaults for missing fields
-  for (const [name, field] of Object.entries(effectiveSchema)) {
-    if (body[name] === undefined && field.default !== undefined) {
-      body[name] = field.default;
-    }
-  }
-
-  // Run beforeInsert hook
-  const hookCtx = buildHookCtx(resolved.db, c.env, c.executionCtx);
-  if (tableHooks?.beforeInsert) {
-    try {
-      const transformed = await tableHooks.beforeInsert(auth, body, hookCtx);
-      if (transformed && typeof transformed === 'object') {
-        body = { ...body, ...transformed };
-      }
-    } catch (err) {
-      const hookError = hookRejectedError(err, 'Insert rejected by beforeInsert hook.');
-      return c.json(hookError.toJSON(), hookError.status as 400);
-    }
-  }
-
-  // Filter to schema columns + serialize JSON
-  const data = filterToSchemaColumns(body, effectiveSchema);
-  serializeJsonFields(data, effectiveSchema);
-
-  // Check upsert mode
-  const url = new URL(c.req.url);
-  const isUpsert = url.searchParams.get('upsert') === 'true';
-  const conflictTarget = url.searchParams.get('conflictTarget') || 'id';
-
-  // Validate conflictTarget for upserts
-  if (isUpsert) {
-    // Check field exists in schema
-    if (!effectiveSchema[conflictTarget]) {
-      return c.json({ code: 400, message: `conflictTarget '${conflictTarget}' does not exist in schema.` }, 400);
-    }
-    // Check field is unique (or 'id')
-    if (conflictTarget !== 'id') {
-      const fieldDef = tableConfig.schema?.[conflictTarget];
-      if (!fieldDef || !(fieldDef as SchemaField).unique) {
-        return c.json({ code: 400, message: `conflictTarget '${conflictTarget}' must be a unique field.` }, 400);
-      }
-    }
-  }
-
-  // For upsert: check if record already exists to determine action
-  let isUpdate = false;
-  let upsertBeforeRow: Record<string, unknown> | null = null;
-  if (isUpsert && data[conflictTarget] !== undefined) {
-    const checkSql = `SELECT * FROM ${esc(tableName)} WHERE ${esc(conflictTarget)} = ? LIMIT 1`;
-    const checkResult = await executeD1Query(resolved.db, checkSql, [data[conflictTarget]]);
-    isUpdate = checkResult.rows.length > 0;
-    upsertBeforeRow = isUpdate ? stripInternalFields(checkResult.rows[0]) : null;
-  }
-
-  // Build INSERT SQL (SQLite uses ? params)
-  const columns = Object.keys(data);
-  const values = columns.map(col => data[col] ?? null);
-  const placeholders = columns.map(() => '?').join(', ');
-
-  let sql: string;
-  if (isUpsert) {
-    const setClauses = columns
-      .filter(col => col !== 'id' && col !== conflictTarget && col !== 'createdAt')
-      .map(col => `${esc(col)} = excluded.${esc(col)}`);
-    sql = `INSERT INTO ${esc(tableName)} (${columns.map(esc).join(', ')}) VALUES (${placeholders})` +
-      ` ON CONFLICT (${esc(conflictTarget)}) DO UPDATE SET ${setClauses.join(', ')}`;
-  } else {
-    sql = `INSERT INTO ${esc(tableName)} (${columns.map(esc).join(', ')}) VALUES (${placeholders})`;
-  }
-
-  await executeD1Query(resolved.db, sql, values);
-
-  // D1 doesn't support RETURNING * — re-fetch the inserted row using the stable conflict target.
-  const fetchField = isUpsert && conflictTarget !== 'id' ? conflictTarget : 'id';
-  const fetchValue = data[fetchField];
-  const fetchResult = await executeD1Query(
-    resolved.db,
-    `SELECT * FROM ${esc(tableName)} WHERE ${esc(String(fetchField))} = ? LIMIT 1`,
-    [fetchValue],
-  );
-  const rawRow = fetchResult.rows.length > 0 ? stripInternalFields(fetchResult.rows[0]) : data;
-  const inserted = normalizeRow(rawRow, tableConfig);
-
-  // Run afterInsert hook (fire-and-forget)
-  if (tableHooks?.afterInsert) {
-    const hook = tableHooks.afterInsert;
-    hookCtx.waitUntil(Promise.resolve(hook(inserted, hookCtx)).catch(() => {}));
-  }
-
-  // Emit database-live event in the background so writes stay fast.
-  const eventType = isUpsert && isUpdate ? 'modified' : 'added';
-  scheduleDbLive(
-    c.executionCtx,
-    emitDbLiveEvent(c.env, resolved.namespace, tableName, eventType, String(inserted.id ?? ''), inserted),
-    `emit ${eventType} ${resolved.namespace}.${tableName}`,
-  );
-  c.executionCtx.waitUntil(
-    executeDbTriggers(
-      tableName,
-      isUpsert && isUpdate ? 'update' : 'insert',
-      isUpsert && isUpdate ? { before: upsertBeforeRow ?? inserted, after: inserted } : { after: inserted },
-      {
-        databaseNamespace: c.env.DATABASE,
-        authNamespace: c.env.AUTH,
-        kvNamespace: c.env.KV,
-        config: parseConfig(c.env),
-        env: c.env as never,
-        executionCtx: c.executionCtx as never,
-      },
-      { namespace: resolved.namespace },
-    ),
-  );
-
-  // Upsert response includes action field
-  if (isUpsert) {
-    const statusCode = isUpdate ? 200 : 201;
-    const action = isUpdate ? 'updated' : 'inserted';
-    return c.json({ ...inserted, action }, statusCode as 200);
-  }
-
+  const store = resolved.primary;
+  const hookCtx = buildHookCtx(resolved.primary, c.env, requireRequestBackground(c), resolved.tables);
+  const data = await preparePrimaryInsert(tableConfig, auth, body, hookCtx);
+  const committed = await normalizeD1Errors(() => store.insertRecord(tableName, data));
+  const inserted = normalizeRow(stripInternalFields(committed), tableConfig);
+  const hook = tableHooks?.afterInsert;
+  if (hook) runPrimaryAfterWrite(hookCtx, tableName, () => hook(inserted, hookCtx));
+  schedulePrimaryWriteEffects(c, tableName, [{ type: 'added', docId: String(inserted.id), data: inserted }]);
   return c.json(inserted, 201);
 }
 
 // ─── UPDATE ───
 
-async function handleUpdate(
-  c: Context<HonoEnv>,
-  resolved: D1ResolvedDb,
-  tableName: string,
-  tableConfig: TableConfig,
-  id: string,
-  auth: AuthContext | null,
-  isServiceKey: boolean,
-): Promise<Response> {
-  let body: Record<string, unknown>;
-  try {
-    body = await c.req.json();
-  } catch {
-    return c.json({ code: 400, message: invalidD1BodyMessage(`updating table '${tableName}'`) }, 400);
-  }
-
-  // Validate against schema
-  const validation = validateUpdate(body, tableConfig.schema);
-  if (!validation.valid) {
-    return c.json({ code: 400, message: `Update payload for table '${tableName}' failed validation. See data for field-level errors.`, data: Object.fromEntries(Object.entries(validation.errors).map(([k, v]) => [k, { code: 'invalid', message: v }])) }, 400);
-  }
-
-  // Fetch existing record to check rules
-  const { sql: getSql, params: getParams } = buildGetQuery(tableName, id, undefined, 'sqlite');
-  const existing = await executeD1Query(resolved.db, getSql, getParams);
-  if (existing.rows.length === 0) {
-    return c.json({ code: 404, message: `Record '${id}' not found in '${tableName}'.` }, 404);
-  }
-  const existingRow = existing.rows[0];
-
-  // Check update rule
-  const tableAccess = getTableAccess(tableConfig);
-  const tableHooks = getTableHooks(tableConfig);
-  if (!isServiceKey && tableAccess?.update !== undefined) {
-    if (!(await evalRowRule(tableAccess.update, auth, existingRow))) {
-      return c.json({ code: 403, message: d1RuleRejectedMessage(tableName, 'update', id) }, 403);
-    }
-  }
-
-  // Build effective schema
-  const effectiveSchema = buildEffectiveSchema(tableConfig.schema);
-
-  // Auto-field: updatedAt
-  if (effectiveSchema.updatedAt) {
-    body.updatedAt = new Date().toISOString();
-  }
-
-  // Run beforeUpdate hook
-  const hookCtx = buildHookCtx(resolved.db, c.env, c.executionCtx);
-  if (tableHooks?.beforeUpdate) {
-    try {
-      const transformed = await tableHooks.beforeUpdate(auth, existingRow, body, hookCtx);
-      if (transformed && typeof transformed === 'object') {
-        body = { ...body, ...transformed };
-      }
-    } catch (err) {
-      const hookError = hookRejectedError(err, 'Update rejected by beforeUpdate hook.');
-      return c.json(hookError.toJSON(), hookError.status as 400);
-    }
-  }
-
-  // Filter to schema columns + serialize JSON (skip $op objects from serialization)
-  delete body.id;
-  delete body.createdAt;
-  const data = filterToSchemaColumns(body, effectiveSchema);
-  // Serialize JSON fields (but skip $op objects)
-  for (const [key, val] of Object.entries(data)) {
-    if (val && typeof val === 'object' && '$op' in (val as Record<string, unknown>)) continue;
-    const fieldDef = effectiveSchema[key];
-    if (fieldDef && typeof fieldDef === 'object' && fieldDef.type === 'json' && val !== null && val !== undefined) {
-      data[key] = JSON.stringify(val);
-    } else if (fieldDef && typeof fieldDef === 'object' && fieldDef.type === 'boolean' && val !== null && val !== undefined) {
-      data[key] = val === true || val === 'true' || val === 1 || val === '1'
-        ? 1
-        : 0;
-    }
-  }
-
-  // Use parseUpdateBody to handle both regular values and $op field operators
-  const { setClauses, params } = parseUpdateBody(data);
-
-  if (setClauses.length === 0) {
-    // Empty update body — return existing record as-is (same as DO handler)
-    return c.json(existingRow);
-  }
-
-  // Build UPDATE SQL with WHERE id = ?
-  params.push(id);
-  const sql = `UPDATE ${esc(tableName)} SET ${setClauses.join(', ')} WHERE "id" = ?`;
-  const updateResult = await executeD1Query(resolved.db, sql, params);
-
-  if (updateResult.rowCount === 0) {
-    return c.json({ code: 404, message: `Record '${id}' not found in '${tableName}'.` }, 404);
-  }
-
-  // Re-fetch updated row (D1 doesn't support RETURNING *)
-  const fetchResult = await executeD1Query(resolved.db, getSql, getParams);
-  const rawUpdated = fetchResult.rows.length > 0 ? stripInternalFields(fetchResult.rows[0]) : { id, ...data };
-  const updated = normalizeRow(rawUpdated, tableConfig);
-
-  // Run afterUpdate hook (fire-and-forget)
-  if (tableHooks?.afterUpdate) {
-    const hook = tableHooks.afterUpdate;
-    hookCtx.waitUntil(
-      Promise.resolve(hook(existingRow, updated, hookCtx)).catch(() => {}),
-    );
-  }
-
-  scheduleDbLive(
-    c.executionCtx,
-    emitDbLiveEvent(c.env, resolved.namespace, tableName, 'modified', id, updated),
-    `emit modified ${resolved.namespace}.${tableName}:${id}`,
-  );
-  c.executionCtx.waitUntil(
-    executeDbTriggers(
-      tableName,
-      'update',
-      {
-        before: existingRow as Record<string, unknown>,
-        after: updated,
-      },
-      {
-        databaseNamespace: c.env.DATABASE,
-        authNamespace: c.env.AUTH,
-        kvNamespace: c.env.KV,
-        config: parseConfig(c.env),
-        env: c.env as never,
-        executionCtx: c.executionCtx as never,
-      },
-      { namespace: resolved.namespace },
-    ),
-  );
-
-  return c.json(updated);
-}
-
-// ─── DELETE ───
-
-async function handleDelete(
-  c: Context<HonoEnv>,
-  resolved: D1ResolvedDb,
-  tableName: string,
-  tableConfig: TableConfig,
-  id: string,
-  auth: AuthContext | null,
-  isServiceKey: boolean,
-): Promise<Response> {
-  // Fetch existing record
-  const { sql: getSql, params: getParams } = buildGetQuery(tableName, id, undefined, 'sqlite');
-  const existing = await executeD1Query(resolved.db, getSql, getParams);
-  if (existing.rows.length === 0) {
-    return c.json({ code: 404, message: `Record '${id}' not found in '${tableName}'.` }, 404);
-  }
-  const existingRow = existing.rows[0];
-
-  // Check delete rule
-  const tableAccess = getTableAccess(tableConfig);
-  const tableHooks = getTableHooks(tableConfig);
-  if (!isServiceKey && tableAccess?.delete !== undefined) {
-    if (!(await evalRowRule(tableAccess.delete, auth, existingRow))) {
-      return c.json({ code: 403, message: d1RuleRejectedMessage(tableName, 'delete', id) }, 403);
-    }
-  }
-
-  // Run beforeDelete hook
-  const hookCtx = buildHookCtx(resolved.db, c.env, c.executionCtx);
-  if (tableHooks?.beforeDelete) {
-    try {
-      await tableHooks.beforeDelete(auth, existingRow, hookCtx);
-    } catch (err) {
-      const hookError = hookRejectedError(err, 'Delete rejected by beforeDelete hook.');
-      return c.json(hookError.toJSON(), hookError.status as 400);
-    }
-  }
-
-  // Execute DELETE
-  const sql = `DELETE FROM ${esc(tableName)} WHERE "id" = ?`;
-  await executeD1Query(resolved.db, sql, [id]);
-
-  // Run afterDelete hook (fire-and-forget)
-  if (tableHooks?.afterDelete) {
-    const hook = tableHooks.afterDelete;
-    hookCtx.waitUntil(
-      Promise.resolve(hook(existingRow, hookCtx)).catch(() => {}),
-    );
-  }
-
-  scheduleDbLive(
-    c.executionCtx,
-    emitDbLiveEvent(c.env, resolved.namespace, tableName, 'removed', id, stripInternalFields(existingRow)),
-    `emit removed ${resolved.namespace}.${tableName}:${id}`,
-  );
-  c.executionCtx.waitUntil(
-    executeDbTriggers(
-      tableName,
-      'delete',
-      { before: existingRow as Record<string, unknown> },
-      {
-        databaseNamespace: c.env.DATABASE,
-        authNamespace: c.env.AUTH,
-        kvNamespace: c.env.KV,
-        config: parseConfig(c.env),
-        env: c.env as never,
-        executionCtx: c.executionCtx as never,
-      },
-      { namespace: resolved.namespace },
-    ),
-  );
-
-  return c.json({ deleted: true });
-}
-
-// ─── BATCH ───
-
-async function handleBatch(
-  c: Context<HonoEnv>,
-  resolved: D1ResolvedDb,
-  tableName: string,
-  tableConfig: TableConfig,
-  auth: AuthContext | null,
-  isServiceKey: boolean,
-): Promise<Response> {
-  let body: {
-    inserts?: Record<string, unknown>[];
-    updates?: { id: string; data: Record<string, unknown> }[];
-    deletes?: string[];
-  };
-  try {
-    body = await c.req.json();
-  } catch {
-    return c.json({ code: 400, message: invalidD1BodyMessage(`batch operations on table '${tableName}'`) }, 400);
-  }
-
-  // Batch size limit: 500 total ops
-  const MAX_BATCH_SIZE = 500;
-  const totalOps = (body.inserts?.length ?? 0) + (body.updates?.length ?? 0) + (body.deletes?.length ?? 0);
-  if (totalOps > MAX_BATCH_SIZE) {
-    return c.json({ code: 400, message: `Batch limit exceeded: ${totalOps} operations (max ${MAX_BATCH_SIZE}).` }, 400);
-  }
-
-  // Check insert rule (table-level, once)
-  const tableAccess = getTableAccess(tableConfig);
-  if (!isServiceKey && body.inserts?.length && tableAccess?.insert !== undefined) {
-    if (!(await evalInsertRule(tableAccess.insert, auth))) {
-      return c.json({ code: 403, message: d1RuleRejectedMessage(tableName, 'insert') }, 403);
-    }
-  }
-
-  // Upsert mode support
-  const upsertMode = c.req.query('upsert') === 'true';
-  const conflictTarget = c.req.query('conflictTarget') || 'id';
-
-  if (upsertMode && conflictTarget !== 'id') {
-    const eff = buildEffectiveSchema(tableConfig.schema);
-    const targetField = eff[conflictTarget];
-    if (!targetField) {
-      return c.json({ code: 400, message: `conflictTarget '${conflictTarget}' does not exist in schema.` }, 400);
-    }
-    if (!targetField.unique) {
-      return c.json({ code: 400, message: `conflictTarget '${conflictTarget}' must be a unique field.` }, 400);
-    }
-  }
-
-  // ── Pre-validate ALL operations before executing any (ensures atomicity) ──
-  const effectiveSchema = buildEffectiveSchema(tableConfig.schema);
-  const now = new Date().toISOString();
-
-  // Validate all inserts
-  if (body.inserts?.length) {
-    for (const item of body.inserts) {
-      const validation = validateInsert(item, tableConfig.schema);
-      if (!validation.valid) {
-        return c.json({ code: 400, message: `Batch insert payload for table '${tableName}' failed validation. See data for field-level errors.`, data: Object.fromEntries(Object.entries(validation.errors).map(([k, v]) => [k, { code: 'invalid', message: v }])) }, 400);
-      }
-    }
-  }
-
-  // Validate all updates
-  if (body.updates?.length) {
-    for (const entry of body.updates) {
-      if (!entry.id) {
-        return c.json({ code: 400, message: `Each batch update entry for table '${tableName}' must include an id.` }, 400);
-      }
-      if (!entry.data || typeof entry.data !== 'object') {
-        return c.json({ code: 400, message: `Each batch update entry for table '${tableName}' must include a data object.` }, 400);
-      }
-      const validation = validateUpdate(entry.data, tableConfig.schema);
-      if (!validation.valid) {
-        return c.json({ code: 400, message: `Batch update payload for table '${tableName}' failed validation. See data for field-level errors.`, data: Object.fromEntries(Object.entries(validation.errors).map(([k, v]) => [k, { code: 'invalid', message: v }])) }, 400);
-      }
-    }
-  }
-
-  // Per-row update rule evaluation on pre-read rows (mirrors this file's
-  // transact path and DO's canonical batch behavior, database-do.ts).
-  // D1 cannot evaluate JS rules inside the SQL batch, so rules run on the
-  // pre-read row state before any operation executes — all-or-nothing.
-  if (!isServiceKey && body.updates?.length && tableAccess?.update !== undefined) {
-    for (const entry of body.updates) {
-      const current = await executeD1Query(resolved.db, `SELECT * FROM ${esc(tableName)} WHERE "id" = ?`, [entry.id]);
-      if (current.rows.length === 0) continue; // missing rows are no-ops (DO parity)
-      const row = normalizeRow(stripInternalFields(current.rows[0]), tableConfig);
-      if (!(await evalRowRule(tableAccess.update, auth, row))) {
-        return c.json({ code: 403, message: d1RuleRejectedMessage(tableName, 'update', entry.id) }, 403);
-      }
-    }
-  }
-
-  // Per-row delete rule evaluation on pre-read rows (DO parity; previously
-  // evaluated once against an empty row, which broke row-dependent rules).
-  if (!isServiceKey && body.deletes?.length && tableAccess?.delete !== undefined) {
-    for (const id of body.deletes) {
-      const current = await executeD1Query(resolved.db, `SELECT * FROM ${esc(tableName)} WHERE "id" = ?`, [id]);
-      if (current.rows.length === 0) continue; // missing rows are no-ops (DO parity)
-      const row = normalizeRow(stripInternalFields(current.rows[0]), tableConfig);
-      if (!(await evalRowRule(tableAccess.delete, auth, row))) {
-        return c.json({ code: 403, message: d1RuleRejectedMessage(tableName, 'delete', id) }, 403);
-      }
-    }
-  }
-
-  // ── All validation passed — now execute ──
-  const results: Record<string, unknown> = {};
-  const allChanges: Array<{ type: 'added' | 'modified' | 'removed'; docId: string; data: Record<string, unknown> | null }> = [];
-
-  // ── Inserts ──
-  if (body.inserts) results.inserted = [];
-  if (body.inserts?.length) {
-    const stmts: D1PreparedStatement[] = [];
-    const insertedRecords: Record<string, unknown>[] = [];
-
-    for (const item of body.inserts) {
-      const id = (item.id as string) || generateId();
-      const record: Record<string, unknown> = { ...item, id };
-      if (effectiveSchema.createdAt) record.createdAt = now;
-      if (effectiveSchema.updatedAt) record.updatedAt = now;
-
-      for (const [fname, field] of Object.entries(effectiveSchema)) {
-        if (record[fname] === undefined && field.default !== undefined) {
-          record[fname] = field.default;
-        }
-      }
-
-      const data = filterToSchemaColumns(record, effectiveSchema);
-      serializeJsonFields(data, effectiveSchema);
-
-      const columns = Object.keys(data);
-      const values = columns.map(col => data[col] ?? null);
-      const placeholders = columns.map(() => '?').join(', ');
-      const colStr = columns.map(esc).join(', ');
-
-      let sql: string;
-      if (upsertMode) {
-        const updateCols = columns.filter(k => k !== 'id' && k !== 'createdAt' && k !== conflictTarget);
-        const updateSet = updateCols.map(k => `${esc(k)} = excluded.${esc(k)}`).join(', ');
-        sql = updateSet
-          ? `INSERT INTO ${esc(tableName)} (${colStr}) VALUES (${placeholders}) ON CONFLICT(${esc(conflictTarget)}) DO UPDATE SET ${updateSet}`
-          : `INSERT INTO ${esc(tableName)} (${colStr}) VALUES (${placeholders}) ON CONFLICT(${esc(conflictTarget)}) DO NOTHING`;
+function buildPrimaryPatch(body: DatabaseRecord, table: TableConfig): DatabasePatch {
+  const schema = buildEffectiveSchema(table.schema);
+  const patch: DatabasePatch = Object.create(null);
+  for (const [key, value] of Object.entries(body)) {
+    if (key === 'id' || key === 'createdAt' || key === 'updatedAt' || !Object.hasOwn(schema, key)) continue;
+    const field = schema[key];
+    if (value && typeof value === 'object' && '$op' in value) {
+      if (value.$op === 'deleteField') {
+        patch[key] = { kind: 'unset' };
+      } else if (value.$op === 'increment' && field.type === 'number'
+        && 'value' in value && typeof value.value === 'number' && Number.isFinite(value.value)) {
+        patch[key] = { kind: 'increment', value: value.value };
       } else {
-        sql = `INSERT INTO ${esc(tableName)} (${colStr}) VALUES (${placeholders})`;
+        throw new FlareBaseError(400, `Invalid field operator for '${key}'.`);
       }
-
-      const stmt = resolved.db.prepare(sql);
-      stmts.push(values.length > 0 ? stmt.bind(...values) : stmt);
-      insertedRecords.push(data);
-    }
-
-    // Execute all inserts atomically via db.batch()
-    await resolved.db.batch(stmts);
-
-    // Re-fetch all inserted rows
-    const inserted = results.inserted as Record<string, unknown>[];
-    for (const rec of insertedRecords) {
-      const fetchField = upsertMode && conflictTarget !== 'id' ? conflictTarget : 'id';
-      const fetchValue = rec[fetchField];
-      const fetchResult = await executeD1Query(resolved.db, `SELECT * FROM ${esc(tableName)} WHERE ${esc(String(fetchField))} = ?`, [fetchValue]);
-      if (fetchResult.rows.length > 0) {
-        const row = normalizeRow(stripInternalFields(fetchResult.rows[0]), tableConfig);
-        inserted.push(row);
-        allChanges.push({ type: 'added', docId: String(row.id ?? ''), data: row });
-      }
-    }
-  }
-
-  // ── Updates ──
-  if (body.updates) results.updated = [];
-  if (body.updates?.length) {
-    const updated = results.updated as Record<string, unknown>[];
-    for (const entry of body.updates) {
-      const updateData = { ...entry.data };
-      delete updateData.id;
-      delete updateData.createdAt;
-      if (effectiveSchema.updatedAt?.onUpdate === 'now') {
-        updateData.updatedAt = now;
-      }
-
-      // Serialize json-type fields
-      for (const [key, value] of Object.entries(updateData)) {
-        if (effectiveSchema[key]?.type === 'json' && value !== null && value !== undefined && typeof value === 'object' && !('$op' in (value as Record<string, unknown>))) {
-          updateData[key] = JSON.stringify(value);
-        } else if (effectiveSchema[key]?.type === 'boolean' && value !== null && value !== undefined && (typeof value !== 'object' || !('$op' in value))) {
-          updateData[key] = value === true || value === 'true' || value === 1 || value === '1'
-            ? 1
-            : 0;
-        }
-      }
-
-      const { setClauses, params } = parseUpdateBody(updateData);
-      if (setClauses.length > 0) {
-        params.push(entry.id);
-        await executeD1Query(resolved.db, `UPDATE ${esc(tableName)} SET ${setClauses.join(', ')} WHERE "id" = ?`, params);
-      }
-
-      // Re-fetch the updated row
-      const fetchResult = await executeD1Query(resolved.db, `SELECT * FROM ${esc(tableName)} WHERE "id" = ?`, [entry.id]);
-      const row = fetchResult.rows.length > 0
-        ? normalizeRow(stripInternalFields(fetchResult.rows[0]), tableConfig)
-        : { id: entry.id, ...entry.data };
-      updated.push(row);
-      allChanges.push({ type: 'modified', docId: String(row.id ?? entry.id), data: row });
-    }
-  }
-
-  // ── Deletes ──
-  if (body.deletes) results.deleted = 0;
-  if (body.deletes?.length) {
-    for (const id of body.deletes) {
-      await executeD1Query(resolved.db, `DELETE FROM ${esc(tableName)} WHERE "id" = ?`, [id]);
-    }
-    results.deleted = body.deletes.length;
-    for (const id of body.deletes) {
-      allChanges.push({ type: 'removed', docId: id, data: null });
-    }
-  }
-
-  // Emit database-live events
-  if (allChanges.length > 0) {
-    if (allChanges.length >= 10) {
-      scheduleDbLive(
-        c.executionCtx,
-        emitDbLiveBatchEvent(c.env, resolved.namespace, tableName, allChanges),
-        `emit batch ${resolved.namespace}.${tableName} (${allChanges.length} changes)`,
-      );
     } else {
-      scheduleDbLive(
-        c.executionCtx,
-        Promise.all(
-          allChanges.map((ch) =>
-            emitDbLiveEvent(c.env, resolved.namespace, tableName, ch.type, ch.docId, ch.data),
-          ),
-        ).then(() => undefined),
-        `emit fan-out ${resolved.namespace}.${tableName} (${allChanges.length} changes)`,
-      );
+      if (typeof value === 'number' && !Number.isFinite(value)) {
+        throw new FlareBaseError(400, `Field '${key}' requires a finite number.`);
+      }
+      patch[key] = { kind: 'set', value: field.type === 'json' && value != null ? JSON.stringify(value)
+        : field.type === 'boolean' && typeof value === 'boolean' ? Number(value)
+          : value };
     }
   }
-
-  return c.json(results);
+  if (Object.keys(patch).length && schema.updatedAt) {
+    patch.updatedAt = { kind: 'set', value: new Date().toISOString() };
+  }
+  // Updates reserve two bindings for the row ID and the single snapshot parameter.
+  if (Object.values(patch).filter(change => change.kind !== 'unset').length > 98) {
+    throw new FlareBaseError(400, 'Update changes too many fields in a single record.');
+  }
+  return patch;
 }
 
-// ─── TRANSACT (multi-table atomic writes) ───
-
-/**
- * Guard table backing `expect` assertions. Each expect op becomes an
- * `INSERT INTO _flarebase_tx_guard(id) SELECT NULL WHERE <unmet>` statement:
- * when the expectation is unmet the SELECT yields a row, the NOT NULL primary
- * key rejects it, and the whole db.batch() transaction rolls back — enforcing
- * the assertion at commit time, not merely at pre-read time.
- */
-const TX_GUARD_TABLE = '_flarebase_tx_guard';
-// Compact Database Live rows are compatible post-commit reads. Keep each D1
-// query bounded while draining all pending ids without another collection wait.
-const D1_COMPACT_POST_FETCH_CHUNK_SIZE = 100;
-
-interface D1TransactOp {
-  table?: unknown;
-  op?: unknown;
-  id?: unknown;
-  data?: unknown;
-  where?: unknown;
-  exists?: unknown;
+function assertPrimaryUpdate(data: DatabaseRecord, table: TableConfig): void {
+  const validation = validateUpdate(data, table.schema);
+  if (!validation.valid) throw new FlareBaseError(400, summarizeValidationErrors(validation.errors));
 }
 
-async function handleTransact(
-  c: Context<HonoEnv>,
-  resolved: D1ResolvedDb,
+type ExistingPrimaryMutation = Exclude<DatabaseMutation, { kind: 'insert' }>;
+
+async function preparePrimaryExistingMutation(
+  table: TableConfig,
   auth: AuthContext | null,
-  isServiceKey: boolean,
-): Promise<Response> {
-  let body: { operations?: D1TransactOp[]; resultMode?: unknown };
+  operation: 'update' | 'delete',
+  id: string,
+  expected: DatabaseRecord,
+  before: DatabaseRecord,
+  body: DatabaseRecord,
+  hookCtx: HookCtx,
+): Promise<ExistingPrimaryMutation> {
+  const hooks = getTableHooks(table);
   try {
-    body = await c.req.json();
-  } catch {
-    return c.json({ code: 400, message: invalidD1BodyMessage('transact operations') }, 400);
+    if (operation === 'update') {
+      const change = await hooks?.beforeUpdate?.(auth, before, body, hookCtx);
+      if (change) body = { ...body, ...change };
+    } else {
+      await hooks?.beforeDelete?.(auth, before, hookCtx);
+    }
+  } catch (error) {
+    throw hookRejectedError(error, `${operation} rejected by table hook.`);
   }
-  const resultMode = parseTransactResultMode(body.resultMode);
-  if (resultMode === null) {
-    return c.json({
-      code: 400,
-      slug: 'invalid-transact-result-mode',
-      message: "transact resultMode must be 'full' or 'compact'.",
-    }, 400);
-  }
-  const operations = body.operations;
-  if (!Array.isArray(operations) || operations.length === 0) {
-    return c.json({ code: 400, message: 'transact requires a non-empty operations array.' }, 400);
-  }
-  if (operations.length > MAX_TRANSACT_OPERATIONS) {
-    return c.json({ code: 400, message: `Transact limit exceeded: ${operations.length} operations (max ${MAX_TRANSACT_OPERATIONS}).` }, 400);
-  }
-
-  const tables = resolved.dbBlock.tables ?? {};
-  interface TxTable {
-    tableConfig: TableConfig;
-    effective: ReturnType<typeof buildEffectiveSchema>;
-  }
-  const tableCtx = new Map<string, TxTable>();
-  for (const op of operations) {
-    if (typeof op?.table !== 'string' || !op.table) {
-      return c.json({ code: 400, message: 'Each transact operation must name a table.' }, 400);
-    }
-    if (op.op !== 'insert' && op.op !== 'update' && op.op !== 'delete' && op.op !== 'expect') {
-      return c.json({ code: 400, message: `Unknown transact op '${String(op.op)}'. Expected insert | update | delete | expect.` }, 400);
-    }
-    if (op.op === 'insert' && (!op.data || typeof op.data !== 'object')) {
-      return c.json({ code: 400, message: 'transact insert requires a data object.' }, 400);
-    }
-    if (op.op === 'update' && (typeof op.id !== 'string' || !op.id || !op.data || typeof op.data !== 'object')) {
-      return c.json({ code: 400, message: 'transact update requires an id and a data object.' }, 400);
-    }
-    if (op.op === 'delete' && (typeof op.id !== 'string' || !op.id)) {
-      return c.json({ code: 400, message: 'transact delete requires an id.' }, 400);
-    }
-    if (op.op === 'expect') {
-      const hasId = typeof op.id === 'string' && op.id.length > 0;
-      const hasWhere = Array.isArray(op.where) && op.where.length > 0;
-      if (!hasId && !hasWhere) {
-        return c.json({ code: 400, message: 'transact expect requires an id and/or where conditions.' }, 400);
-      }
-      if (typeof op.exists !== 'boolean') {
-        return c.json({ code: 400, message: 'transact expect requires a boolean exists.' }, 400);
-      }
-    }
-    if (!tableCtx.has(op.table)) {
-      const tableConfig = tables[op.table];
-      if (!tableConfig) {
-        return c.json({ code: 400, message: `Table '${op.table}' not found in database '${resolved.namespace}'.` }, 400);
-      }
-      tableCtx.set(op.table, {
-        tableConfig,
-        effective: buildEffectiveSchema(tableConfig.schema),
-      });
-    }
-  }
-
-  // Table-level insert rules (matches handleBatch semantics).
-  if (!isServiceKey) {
-    const checkedInsert = new Set<string>();
-    for (const op of operations) {
-      if (op.op !== 'insert' || checkedInsert.has(op.table as string)) continue;
-      checkedInsert.add(op.table as string);
-      const access = getTableAccess(tableCtx.get(op.table as string)!.tableConfig);
-      if (access?.insert !== undefined && !(await evalInsertRule(access.insert, auth))) {
-        return c.json({ code: 403, message: d1RuleRejectedMessage(op.table as string, 'insert') }, 403);
-      }
-    }
-  }
-
-  const now = new Date().toISOString();
-  const hasDbLiveConsumer = Boolean(c.env.DATABASE_LIVE);
-  const stmts: D1PreparedStatement[] = [];
-  // Post-commit result builders aligned with op order.
-  const resultBuilders: Array<() => Promise<Record<string, unknown>>> = [];
-  const allChanges: Array<{
-    table: string;
-    type: 'added' | 'modified' | 'removed';
-    docId: string;
-    data: Record<string, unknown> | null;
-  }> = [];
-  const postFetchChanges: Array<{
-    table: string;
-    id: string;
-    type: 'added' | 'modified';
-    resultIndex?: number;
-  }> = [];
-
-  const escapeCondField = (field: string) => esc(field);
-
-  for (const op of operations) {
-    const name = op.table as string;
-    const { tableConfig, effective } = tableCtx.get(name)!;
-
-    if (op.op === 'expect') {
-      const clauses: string[] = [];
-      const params: unknown[] = [];
-      if (typeof op.id === 'string' && op.id) {
-        clauses.push('"id" = ?');
-        params.push(op.id);
-      }
-      for (const cond of (op.where as unknown[]) ?? []) {
-        if (!Array.isArray(cond) || cond.length !== 3) {
-          return c.json({ code: 400, message: 'transact expect where entries must be [field, "==", value].' }, 400);
-        }
-        const [field, cmp, value] = cond as [unknown, unknown, unknown];
-        if (typeof field !== 'string' || !field) {
-          return c.json({ code: 400, message: 'transact expect where field must be a string.' }, 400);
-        }
-        if (cmp !== '==') {
-          return c.json({ code: 400, message: `transact expect only supports '==' conditions (got '${String(cmp)}').` }, 400);
-        }
-        if (value === null) {
-          clauses.push(`${escapeCondField(field)} IS NULL`);
-          continue;
-        }
-        if (typeof value === 'object') {
-          return c.json({ code: 400, message: 'transact expect cannot compare object values.' }, 400);
-        }
-        clauses.push(`${escapeCondField(field)} = ?`);
-        params.push(
-          effective[field]?.type === 'boolean'
-            ? (value === true || value === 'true' || value === 1 || value === '1' ? 1 : 0)
-            : value,
-        );
-      }
-      const condition = `SELECT 1 FROM ${esc(name)} WHERE ${clauses.join(' AND ')}`;
-
-      // Read rule on the probed row (worker-side, like other D1 read paths).
-      if (!isServiceKey) {
-        const access = getTableAccess(tableConfig);
-        if (access?.read !== undefined) {
-          const probe = await executeD1Query(resolved.db, `SELECT * FROM ${esc(name)} WHERE ${clauses.join(' AND ')} LIMIT 1`, params);
-          if (probe.rows.length > 0) {
-            const row = normalizeRow(stripInternalFields(probe.rows[0]), tableConfig);
-            if (!(await evalRowRule(access.read, auth, row))) {
-              return c.json({ code: 403, message: d1RuleRejectedMessage(name, 'read') }, 403);
-            }
-          }
-        }
-      }
-
-      const guardCondition = op.exists === true
-        ? `NOT EXISTS (${condition})`
-        : `EXISTS (${condition})`;
-      const guard = resolved.db.prepare(
-        `INSERT INTO ${esc(TX_GUARD_TABLE)} ("id") SELECT NULL WHERE ${guardCondition}`,
-      );
-      stmts.push(params.length > 0 ? guard.bind(...params) : guard);
-      if (resultMode === 'full') {
-        resultBuilders.push(async () => ({ expected: true }));
-      }
-      continue;
-    }
-
-    if (op.op === 'insert') {
-      const item = op.data as Record<string, unknown>;
-      const validation = validateInsert(item, tableConfig.schema);
-      if (!validation.valid) {
-        return c.json({
-          code: 400,
-          message: `Transact insert on '${name}' failed validation. See data for field-level errors.`,
-          data: Object.fromEntries(Object.entries(validation.errors).map(([k, v]) => [k, { code: 'invalid', message: v }])),
-        }, 400);
-      }
-      const id = (item.id as string) || generateId();
-      const record: Record<string, unknown> = { ...item, id };
-      if (effective.createdAt) record.createdAt = now;
-      if (effective.updatedAt) record.updatedAt = now;
-      for (const [fname, field] of Object.entries(effective)) {
-        if (record[fname] === undefined && field.default !== undefined) {
-          record[fname] = field.default;
-        }
-      }
-      const data = filterToSchemaColumns(record, effective);
-      serializeJsonFields(data, effective);
-      const columns = Object.keys(data);
-      const values = columns.map((col) => data[col] ?? null);
-      const placeholders = columns.map(() => '?').join(', ');
-      const colStr = columns.map(esc).join(', ');
-      const stmt = resolved.db.prepare(`INSERT INTO ${esc(name)} (${colStr}) VALUES (${placeholders})`);
-      stmts.push(values.length > 0 ? stmt.bind(...values) : stmt);
-      if (resultMode === 'full') {
-        postFetchChanges.push({ table: name, id, type: 'added', resultIndex: resultBuilders.length });
-        resultBuilders.push(async () => {
-          const fetched = await executeD1Query(resolved.db, `SELECT * FROM ${esc(name)} WHERE "id" = ?`, [id]);
-          const row = fetched.rows.length > 0
-            ? normalizeRow(stripInternalFields(fetched.rows[0]), tableConfig)
-            : { id, ...record };
-          return { inserted: row };
-        });
-      } else if (hasDbLiveConsumer) {
-        postFetchChanges.push({ table: name, id, type: 'added' });
-      }
-      continue;
-    }
-
-    if (op.op === 'update') {
-      const id = op.id as string;
-      const input = op.data as Record<string, unknown>;
-      const validation = validateUpdate(input, tableConfig.schema);
-      if (!validation.valid) {
-        return c.json({
-          code: 400,
-          message: `Transact update on '${name}' failed validation. See data for field-level errors.`,
-          data: Object.fromEntries(Object.entries(validation.errors).map(([k, v]) => [k, { code: 'invalid', message: v }])),
-        }, 400);
-      }
-      // Per-row update rule on the current row (stricter than handleBatch,
-      // which skips update rules entirely on D1).
-      if (!isServiceKey) {
-        const access = getTableAccess(tableConfig);
-        if (access?.update !== undefined) {
-          const current = await executeD1Query(resolved.db, `SELECT * FROM ${esc(name)} WHERE "id" = ?`, [id]);
-          const row = current.rows.length > 0
-            ? normalizeRow(stripInternalFields(current.rows[0]), tableConfig)
-            : {};
-          if (!(await evalRowRule(access.update, auth, row))) {
-            return c.json({ code: 403, message: d1RuleRejectedMessage(name, 'update') }, 403);
-          }
-        }
-      }
-      const updateData = { ...input };
-      delete updateData.id;
-      delete updateData.createdAt;
-      if (effective.updatedAt?.onUpdate === 'now') {
-        updateData.updatedAt = now;
-      }
-      for (const [key, value] of Object.entries(updateData)) {
-        if (effective[key]?.type === 'json' && value !== null && value !== undefined && typeof value === 'object' && !('$op' in (value as Record<string, unknown>))) {
-          updateData[key] = JSON.stringify(value);
-        } else if (effective[key]?.type === 'boolean' && value !== null && value !== undefined && (typeof value !== 'object' || !('$op' in value))) {
-          updateData[key] = value === true || value === 'true' || value === 1 || value === '1' ? 1 : 0;
-        }
-      }
-      const { setClauses, params } = parseUpdateBody(updateData);
-      if (setClauses.length > 0) {
-        const stmt = resolved.db.prepare(`UPDATE ${esc(name)} SET ${setClauses.join(', ')} WHERE "id" = ?`);
-        stmts.push(stmt.bind(...params, id));
-      }
-      if (resultMode === 'full') {
-        postFetchChanges.push({ table: name, id, type: 'modified', resultIndex: resultBuilders.length });
-        resultBuilders.push(async () => {
-          const fetched = await executeD1Query(resolved.db, `SELECT * FROM ${esc(name)} WHERE "id" = ?`, [id]);
-          const row = fetched.rows.length > 0
-            ? normalizeRow(stripInternalFields(fetched.rows[0]), tableConfig)
-            : { id, ...(op.data as Record<string, unknown>) };
-          return { updated: row };
-        });
-      } else if (hasDbLiveConsumer) {
-        postFetchChanges.push({ table: name, id, type: 'modified' });
-      }
-      continue;
-    }
-
-    // delete
-    const id = op.id as string;
-    if (!isServiceKey) {
-      const access = getTableAccess(tableConfig);
-      if (access?.delete !== undefined) {
-        const current = await executeD1Query(resolved.db, `SELECT * FROM ${esc(name)} WHERE "id" = ?`, [id]);
-        const row = current.rows.length > 0
-          ? normalizeRow(stripInternalFields(current.rows[0]), tableConfig)
-          : {};
-        if (!(await evalRowRule(access.delete, auth, row))) {
-          return c.json({ code: 403, message: d1RuleRejectedMessage(name, 'delete') }, 403);
-        }
-      }
-    }
-    const stmt = resolved.db.prepare(`DELETE FROM ${esc(name)} WHERE "id" = ?`);
-    stmts.push(stmt.bind(id));
-    if (resultMode === 'full' || hasDbLiveConsumer) {
-      allChanges.push({ table: name, type: 'removed', docId: id, data: null });
-    }
-    if (resultMode === 'full') {
-      resultBuilders.push(async () => ({ deleted: true, id }));
-    }
-  }
-
-  // Lazy guard table, then apply the whole transaction in ONE db.batch().
-  // NOT NULL is explicit: SQLite TEXT PRIMARY KEY alone still allows NULLs.
-  await executeD1Query(resolved.db, `CREATE TABLE IF NOT EXISTS ${esc(TX_GUARD_TABLE)} ("id" TEXT NOT NULL PRIMARY KEY)`, []);
-  try {
-    if (stmts.length > 0) await resolved.db.batch(stmts);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    if (message.includes(TX_GUARD_TABLE)) {
-      return c.json({ code: 409, message: 'Transaction expectation failed; no operations were applied.' }, 409);
-    }
-    throw err;
-  }
-
-  const materializePostFetchChanges = async () => {
-    const changes = [...allChanges];
-    const idsByTable = new Map<string, Set<string>>();
-    for (const change of postFetchChanges) {
-      const ids = idsByTable.get(change.table) ?? new Set<string>();
-      ids.add(change.id);
-      idsByTable.set(change.table, ids);
-    }
-    const rowsByTable = new Map<string, Map<string, Record<string, unknown>>>();
-    for (const [table, idSet] of idsByTable) {
-      const ids = [...idSet];
-      const rowsById = new Map<string, Record<string, unknown>>();
-      const tableConfig = tableCtx.get(table)!.tableConfig;
-      for (let offset = 0; offset < ids.length; offset += D1_COMPACT_POST_FETCH_CHUNK_SIZE) {
-        const chunk = ids.slice(offset, offset + D1_COMPACT_POST_FETCH_CHUNK_SIZE);
-        const fetched = await executeD1Query(
-          resolved.db,
-          `SELECT * FROM ${esc(table)} WHERE "id" IN (${chunk.map(() => '?').join(', ')})`,
-          chunk,
-        );
-        for (const rawRow of fetched.rows) {
-          const row = normalizeRow(stripInternalFields(rawRow), tableConfig);
-          rowsById.set(String(row.id ?? ''), row);
-        }
-      }
-      rowsByTable.set(table, rowsById);
-    }
-    for (const change of postFetchChanges) {
-      const row = rowsByTable.get(change.table)?.get(change.id) ?? null;
-      changes.push({
-        table: change.table,
-        type: change.type,
-        docId: change.id,
-        data: row,
-      });
-    }
-    return changes;
-  };
-
-  const emitChanges = async (changes: typeof allChanges) => {
-    const changesByTable = new Map<string, typeof allChanges>();
-    for (const change of changes) {
-      const list = changesByTable.get(change.table) ?? [];
-      list.push(change);
-      changesByTable.set(change.table, list);
-    }
-    await Promise.all([...changesByTable].map(([tableName, tableChanges]) =>
-      tableChanges.length >= 10
-        ? emitDbLiveBatchEvent(
-          c.env,
-          resolved.namespace,
-          tableName,
-          tableChanges.map(({ type, docId, data }) => ({ type, docId, data })),
-        )
-        : Promise.all(
-          tableChanges.map((change) =>
-            emitDbLiveEvent(
-              c.env,
-              resolved.namespace,
-              tableName,
-              change.type,
-              change.docId,
-              change.data,
-            ),
-          ),
-        ).then(() => undefined),
-    ));
-  };
-
-  if (resultMode === 'compact') {
-    // Full post-commit row fetches are response work in full mode. Compact mode
-    // skips them entirely when Database Live is absent; when it is present,
-    // the rows are consumed only by background event delivery and cannot turn
-    // a committed mutation into a failed HTTP response.
-    if (hasDbLiveConsumer) {
-      scheduleDbLive(
-        c.executionCtx,
-        materializePostFetchChanges().then(emitChanges),
-        `emit compact transact changes ${resolved.namespace} (${operations.length})`,
-      );
-    }
-    return c.json(compactTransactResult(operations.length));
-  }
-
-  const results: Record<string, unknown>[] = [];
-  for (const build of resultBuilders) {
-    results.push(await build());
-  }
-  for (const change of postFetchChanges) {
-    if (change.resultIndex === undefined) continue;
-    const built = results[change.resultIndex];
-    const row = built ? (((built.inserted ?? built.updated) as Record<string, unknown>) ?? null) : null;
-    allChanges.push({ table: change.table, type: change.type, docId: change.id, data: row });
-  }
-
-  scheduleDbLive(
-    c.executionCtx,
-    emitChanges(allChanges),
-    `emit transact changes ${resolved.namespace} (${operations.length})`,
-  );
-
-  return c.json({ results });
+  if (operation === 'delete') return { kind: 'delete', id, expected };
+  assertPrimaryUpdate(body, table);
+  return { kind: 'update', id, expected, patch: buildPrimaryPatch(body, table) };
 }
 
-// ─── BATCH BY FILTER ───
-
-async function handleBatchByFilter(
+async function handlePrimaryExistingWrite(
   c: Context<HonoEnv>,
-  resolved: D1ResolvedDb,
+  resolved: PrimaryD1ResolvedDb,
   tableName: string,
-  tableConfig: TableConfig,
+  table: TableConfig,
+  { kind: operation, id }: { kind: 'update' | 'delete'; id: string },
   auth: AuthContext | null,
-  isServiceKey: boolean,
+  privileged: boolean,
+  release: boolean,
 ): Promise<Response> {
-  let body: {
-    action?: string;
-    filter?: FilterTuple[];
-    orFilter?: FilterTuple[];
-    update?: Record<string, unknown>;
-    limit?: number;
+  const store = resolved.primary;
+  validatePrimaryRecordId(id);
+  let body: DatabaseRecord = {};
+  if (operation === 'update') {
+    const message = invalidD1BodyMessage(`updating table '${tableName}'`);
+    let request: unknown;
+    try {
+      request = await c.req.json();
+    } catch {
+      throw new FlareBaseError(400, message);
+    }
+    if (!request || typeof request !== 'object' || Array.isArray(request)) {
+      throw new FlareBaseError(400, message);
+    }
+    body = request as DatabaseRecord;
+    assertPrimaryUpdate(body, table);
+  }
+
+  const expected = await normalizeD1Errors(() => store.readRecord(tableName, id));
+  if (!expected) return c.json({ code: 404, message: `Record '${id}' not found in '${tableName}'.` }, 404);
+  const before = normalizeRow(stripInternalFields(expected), table);
+  const rule = getTableAccess(table)?.[operation];
+  if (!privileged && !(await evaluatePrimaryTableRule(rule, release, operation, auth, before))) {
+    return c.json({ code: 403, message: d1RuleRejectedMessage(tableName, operation, id) }, 403);
+  }
+  const hooks = getTableHooks(table);
+  const hookCtx = buildHookCtx(store, c.env, requireRequestBackground(c), resolved.tables);
+  const command = await preparePrimaryExistingMutation(table, auth, operation, id, expected, before, body, hookCtx);
+
+  const conflict = () => new FlareBaseError(409, 'Record changed after authorization. Read again and retry.');
+  if (command.kind === 'delete') {
+    const deleted = await normalizeD1Errors(() => store.deleteRecord(tableName, id, expected));
+    if (!deleted) throw conflict();
+    const hook = hooks?.afterDelete;
+    if (hook) runPrimaryAfterWrite(hookCtx, tableName, () => hook(before, hookCtx));
+    schedulePrimaryWriteEffects(c, tableName, [{ type: 'removed', docId: id, data: normalizeRow(stripInternalFields(deleted), table) }]);
+    return c.json({ deleted: true });
+  }
+
+  const { patch } = command;
+  const updated = await normalizeD1Errors(() => store.updateRecord(tableName, id, expected, patch));
+  if (!updated) throw conflict();
+  const after = normalizeRow(stripInternalFields(updated), table);
+  const hook = hooks?.afterUpdate;
+  if (Object.keys(patch).length) {
+    if (hook) runPrimaryAfterWrite(hookCtx, tableName, () => hook(before, after, hookCtx));
+    schedulePrimaryWriteEffects(c, tableName, [{
+      type: 'modified', docId: id, data: after, before: normalizeRow(stripInternalFields(expected), table),
+    }]);
+  }
+  return c.json(after);
+}
+
+function runPrimaryAfterWrite(ctx: HookCtx, table: string, run: () => void | Promise<void>): void {
+  ctx.waitUntil(Promise.resolve().then(run).catch((error) => {
+    console.error(`[FlareBase] Post-commit hook failed for table "${table}":`, error);
+  }));
+}
+
+type PrimaryCommittedChange = FlatLiveChange & { before?: DatabaseRecord };
+
+function schedulePrimaryWriteEffects(
+  c: Context<HonoEnv>,
+  table: string,
+  changes: readonly PrimaryCommittedChange[],
+  batch = false,
+): void {
+  if (!changes.length) return;
+  if (c.env.DATABASE_LIVE) {
+    const notifications = changes.map(({ type, docId, data }) => ({ type, docId, data }));
+    scheduleDbLive(requireRequestBackground(c), emitFlatLiveChanges(c.env, table, notifications, batch), `emit DB changes for "${table}"`);
+  }
+  const depth = (c.get('dbTriggerDepth' as never) as number | undefined) ?? 0;
+  if (depth >= 8) {
+    console.warn(`[FlareBase] DB trigger depth exceeded for table "${table}".`);
+    return;
+  }
+  const items = changes.map((change): DbTriggerBatchItem => {
+    switch (change.type) {
+      case 'added': return { table, event: 'insert', data: { after: change.data } };
+      case 'modified': return { table, event: 'update', data: { before: change.before, after: change.data } };
+      case 'removed': return { table, event: 'delete', data: { before: change.data } };
+    }
+  });
+  requireRequestBackground(c).waitUntil(executeDbTriggerBatch(items, {
+
+    config: parseConfig(c.env),
+
+    env: c.env,
+    executionCtx: requireRequestBackground(c),
+    dbTriggerDepth: depth + 1,
+  }));
+}
+
+async function handlePrimaryUpsert(
+  c: Context<HonoEnv>,
+  resolved: PrimaryD1ResolvedDb,
+  tableName: string,
+  table: TableConfig,
+  auth: AuthContext | null,
+  operation: Extract<PrimaryTableOperation, { kind: 'insert' | 'batch' }>,
+  target: string,
+): Promise<Response> {
+  const field = Object.hasOwn(table.schema ?? {}, target) ? table.schema![target] : undefined;
+  if (target !== 'id' && (!field || !field.unique || field.type === 'json' || target === 'createdAt' || target === 'updatedAt')) {
+    throw new FlareBaseError(400, 'The conflict target must be id or a unique scalar field.');
+  }
+  let inputs: unknown[];
+  if (operation.kind === 'batch') {
+    const { inserts, updates, deletes } = operation.input;
+    if (!inserts?.length || updates !== undefined || deletes !== undefined || inserts.length > PRIMARY_BATCH_MAX_RECORDS) {
+      throw new FlareBaseError(400, 'Upsert batches require only inserts, with 1 to 100 records.');
+    }
+    inputs = inserts;
+  } else {
+    try {
+      inputs = [await c.req.json()];
+    } catch {
+      throw new FlareBaseError(400, 'A record object is required for upsert.');
+    }
+  }
+  const store = resolved.primary;
+  const hooks = getTableHooks(table);
+  const ctx = buildHookCtx(store, c.env, requireRequestBackground(c), resolved.tables);
+  const keys = new Set<string | number>();
+  const ids = new Set<string>();
+  const prepared: PreparedPrimaryMutation[] = [];
+  const bytes = new TextEncoder();
+  let dataBytes = 0;
+  for (const input of inputs) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      throw new FlareBaseError(400, 'A record object is required for upsert.');
+    }
+    const body = input as DatabaseRecord;
+    if (body.id !== undefined && (typeof body.id !== 'string' || !body.id)) {
+      throw new FlareBaseError(400, 'Record IDs must be non-empty strings.');
+    }
+    validatePrimaryRecordId(body.id);
+    const value = Object.hasOwn(body, target) ? body[target] : undefined;
+    const key = typeof value === 'boolean' ? Number(value) : value;
+    if (target !== 'id') {
+      if (typeof key !== 'string' && (typeof key !== 'number' || !Number.isFinite(key))) {
+        throw new FlareBaseError(400, 'Upsert requires a non-null scalar conflict target value.');
+      }
+      assertPrimaryUpdate({ [target]: value }, table);
+    }
+    if (typeof key === 'string' || typeof key === 'number') {
+      if (keys.has(key)) throw new FlareBaseError(400, 'Conflict target values cannot repeat within a batch.');
+      keys.add(key);
+    }
+    const expected = target === 'id'
+      ? typeof value === 'string' ? await normalizeD1Errors(() => store.readRecord(tableName, value)) : null
+      : (await normalizeD1Errors(() => store.readEqualRecords(tableName, { [target]: key }, 1)))[0] ?? null;
+    let entry: PreparedPrimaryMutation;
+    if (expected) {
+      const id = expected.id;
+      if (typeof id !== 'string') throw new FlareBaseError(500, 'Upsert requires string record IDs.');
+      validatePrimaryRecordId(id);
+      if (body.id !== undefined && body.id !== id) {
+        throw new FlareBaseError(409, 'The supplied ID does not match the existing record.');
+      }
+      const data = { ...body };
+      delete data.id;
+      delete data[target];
+      assertPrimaryUpdate(data, table);
+      const before = normalizeRow(stripInternalFields(expected), table);
+      const op = await preparePrimaryExistingMutation(table, auth, 'update', id, expected, before, data, ctx);
+      if (op.kind !== 'update' || Object.hasOwn(op.patch, target)) {
+        throw new FlareBaseError(400, 'An upsert hook cannot modify the conflict target.');
+      }
+      entry = { op, before };
+    } else {
+      const values = await preparePrimaryInsert(table, auth, body, ctx);
+      if (value !== undefined && values[target] !== value) {
+        throw new FlareBaseError(400, 'An upsert hook cannot modify the conflict target.');
+      }
+      entry = { op: { kind: 'insert', values } };
+    }
+    const id = entry.op.kind === 'insert' ? String(entry.op.values.id) : entry.op.id;
+    if (ids.has(id)) throw new FlareBaseError(400, 'Record IDs cannot repeat within a batch.');
+    ids.add(id);
+    if (operation.kind === 'batch') {
+      dataBytes += bytes.encode(JSON.stringify(entry.op)).byteLength;
+      if (dataBytes > PRIMARY_BATCH_MAX_DATA_BYTES) {
+        throw new FlareBaseError(400, 'Batch data exceeds 8 MiB. Reduce the batch size.');
+      }
+    }
+    prepared.push(entry);
+  }
+  // A race on an absent key fails on the unique constraint. Existing rows are
+  // guarded by their pre-write snapshots. Neither case switches hook branches.
+  const committed = await normalizeD1Errors(async () => {
+    try {
+      return await store.commitBatch(tableName, prepared.map(({ op }) => op));
+    } catch (error) {
+      if (error instanceof DatabaseWriteConflict) {
+        throw new FlareBaseError(409, 'A record changed during upsert. No upsert changes were committed.');
+      }
+      throw error;
+    }
+  });
+  const changes: PrimaryCommittedChange[] = [];
+  const results = prepared.map(({ op, before }, index) => {
+    const item = normalizeRow(stripInternalFields(committed[index]), table);
+    if (op.kind === 'insert') {
+      if (hooks?.afterInsert) runPrimaryAfterWrite(ctx, tableName, () => hooks.afterInsert!(item, ctx));
+      changes.push({ type: 'added', docId: String(item.id), data: item });
+      return { item, action: 'inserted' as const };
+    }
+    if (op.kind === 'update' && Object.keys(op.patch).length) {
+      if (hooks?.afterUpdate) runPrimaryAfterWrite(ctx, tableName, () => hooks.afterUpdate!(before!, item, ctx));
+      changes.push({ type: 'modified', docId: op.id, before: normalizeRow(stripInternalFields(op.expected), table), data: item });
+    }
+    return { item, action: 'updated' as const };
+  });
+  schedulePrimaryWriteEffects(c, tableName, changes, operation.kind === 'batch');
+  return operation.kind === 'batch' ? c.json({ results })
+    : c.json(results[0], results[0].action === 'inserted' ? 201 : 200);
+}
+
+const PRIMARY_BATCH_READ_WINDOW = 16;
+
+type PreparedPrimaryMutation = { op: DatabaseMutation; before?: DatabaseRecord };
+type PrimaryWriteAuthority = { auth: AuthContext | null; privileged: boolean; release: boolean };
+
+async function* filterBatchCandidates(
+  store: DatabasePort,
+  tableName: string,
+  input: PrimaryFilterBatchInput,
+): AsyncGenerator<DatabaseRecord> {
+  const options = parseQueryParams({
+    filter: JSON.stringify(input.filter),
+    ...(input.orFilter ? { orFilter: JSON.stringify(input.orFilter) } : {}),
+  });
+  const query = await normalizeD1Errors(() => store.query(tableName));
+  let after: string | undefined;
+  for (;;) {
+    const rows = await normalizeD1Errors(() => query.read({ ...options, pagination: { limit: PRIMARY_BATCH_READ_WINDOW, after } }));
+    yield* rows;
+    if (rows.length < PRIMARY_BATCH_READ_WINDOW) return;
+    const id = rows.at(-1)?.id;
+    if (typeof id !== 'string' || !id || id === after) {
+      throw new FlareBaseError(500, 'Could not advance filtered mutation scan.');
+    }
+    after = id;
+  }
+}
+
+async function handlePrimaryBatch(
+  c: Context<HonoEnv>,
+  resolved: PrimaryD1ResolvedDb,
+  tableName: string,
+  table: TableConfig,
+  { auth, privileged, release }: PrimaryWriteAuthority,
+  operation: Extract<PrimaryTableOperation, { kind: 'batch' | 'batch-by-filter' }>,
+): Promise<Response> {
+  const store = resolved.primary;
+  const access = getTableAccess(table);
+  const hooks = getTableHooks(table);
+  const ctx = buildHookCtx(resolved.primary, c.env, requireRequestBackground(c), resolved.tables);
+  const prepared: PreparedPrimaryMutation[] = [];
+  const bytes = new TextEncoder();
+  let dataBytes = 0;
+  const measure = (value: unknown) => bytes.encode(JSON.stringify(value)).byteLength;
+  const bound = (size: number) => {
+    if (size > PRIMARY_BATCH_MAX_DATA_BYTES) {
+      throw new FlareBaseError(400, 'Batch data exceeds 8 MiB. Narrow the filters or reduce the batch size.');
+    }
   };
-  try {
-    body = await c.req.json();
-  } catch {
-    return c.json({ code: 400, message: invalidD1BodyMessage(`batch-by-filter on table '${tableName}'`) }, 400);
+  function append(value: PreparedPrimaryMutation) {
+    dataBytes += measure(value.op);
+    bound(dataBytes);
+    prepared.push(value);
+  }
+  async function allows(kind: 'update' | 'delete', row: DatabaseRecord) {
+    const rule = access?.[kind];
+    return privileged || evaluatePrimaryTableRule(rule, release, kind, auth, row);
   }
 
-  if (!body.action || !['delete', 'update'].includes(body.action)) {
-    return c.json({ code: 400, message: "batch-by-filter requires 'action' to be 'delete' or 'update'." }, 400);
-  }
-  if (!body.filter || !Array.isArray(body.filter)) {
-    return c.json({ code: 400, message: "batch-by-filter requires 'filter' to be a non-empty array." }, 400);
-  }
-  if (body.action === 'update' && !body.update) {
-    return c.json({ code: 400, message: "batch-by-filter with action 'update' requires 'update' data." }, 400);
-  }
-
-  // Row-level access rules (DO parity, database-do.ts batch-by-filter):
-  // table-level pre-check with an empty row (sufficient for boolean/auth-only
-  // rules), then per-row function-rule filtering of matched rows below.
-  // Service keys bypass rules, matching the single-record paths.
-  const tableAccess = getTableAccess(tableConfig);
-  const bfRule = body.action === 'delete' ? tableAccess?.delete : tableAccess?.update;
-  if (!isServiceKey && bfRule !== undefined) {
-    if (!(await evalRowRule(bfRule, auth, {}))) {
-      return c.json({ code: 403, message: d1RuleRejectedMessage(tableName, body.action as 'update' | 'delete') }, 403);
+  if (operation.kind === 'batch-by-filter') {
+    const { input: filterInput } = operation;
+    const { action } = filterInput;
+    const body = action === 'update' ? filterInput.update : {};
+    if (action === 'update') assertPrimaryUpdate(body, table);
+    if (!privileged && !mayEvaluatePrimaryTableRule(access?.[action], release)) return c.json({ processed: 0, succeeded: 0 });
+    const allowed: Array<{ expected: DatabaseRecord; before: DatabaseRecord; id: string }> = [];
+    let snapshotBytes = 0;
+    for await (const expected of filterBatchCandidates(store, tableName, filterInput)) {
+      const before = normalizeRow(stripInternalFields(expected), table);
+      if (!(await allows(action, before))) continue;
+      if (allowed.length === PRIMARY_BATCH_MAX_RECORDS) {
+        throw new FlareBaseError(400, `More than ${PRIMARY_BATCH_MAX_RECORDS} authorized records match. Narrow the filters and retry.`);
+      }
+      const id = expected.id;
+      if (typeof id !== 'string') throw new FlareBaseError(500, 'Filtered mutation requires string record IDs.');
+      validatePrimaryRecordId(id);
+      snapshotBytes += measure(expected);
+      bound(snapshotBytes);
+      allowed.push({ expected, before, id });
     }
-  }
-
-  const limit = Math.min(body.limit ?? 500, 500);
-
-  // Find matching records using buildListQuery
-  const batchQueryOptions = normalizeSQLiteBooleanQueryOptions({
-    filters: body.filter,
-    orFilters: body.orFilter,
-    pagination: { limit },
-  }, tableConfig.schema);
-  const { sql: selectSql, params: selectParams } = buildListQuery(
-    tableName,
-    batchQueryOptions,
-    'sqlite',
-  );
-  const selectResult = await executeD1Query(resolved.db, selectSql, selectParams);
-  const allRows = selectResult.rows;
-  const processed = allRows.length;
-
-  if (allRows.length === 0) {
-    return c.json({ processed: 0, succeeded: 0 });
-  }
-
-  // Per-row rule evaluation: keep only rows the rule allows (DO parity).
-  let rows = allRows;
-  if (!isServiceKey && typeof bfRule === 'function') {
-    const allowed: Record<string, unknown>[] = [];
-    for (const row of rows) {
-      if (await evalRowRule(bfRule, auth, normalizeRow(stripInternalFields(row), tableConfig))) {
-        allowed.push(row);
+    for (const { id, expected, before } of allowed) {
+      const op = await preparePrimaryExistingMutation(table, auth, action, id, expected, before, structuredClone(body), ctx);
+      append({ op, before });
+    }
+  } else {
+    const { inserts = [], updates = [], deletes = [] } = operation.input;
+    if (inserts.length + updates.length + deletes.length > PRIMARY_BATCH_MAX_RECORDS) {
+      throw new FlareBaseError(400, `A batch accepts at most ${PRIMARY_BATCH_MAX_RECORDS} changes.`);
+    }
+    const inputIds = new Set<string>();
+    const recordIdOnce = (id: string) => {
+      validatePrimaryRecordId(id);
+      if (inputIds.has(id)) throw new FlareBaseError(400, 'Record IDs cannot repeat within a batch.');
+      inputIds.add(id);
+    };
+    const existing = [
+      ...updates.map(({ id, data }) => ({ kind: 'update' as const, id, data })),
+      ...deletes.map(id => ({ kind: 'delete' as const, id, data: {} })),
+    ];
+    for (const { id, kind, data } of existing) {
+      recordIdOnce(id);
+      if (kind === 'update') assertPrimaryUpdate(data, table);
+      if (!privileged && !mayEvaluatePrimaryTableRule(access?.[kind], release)) {
+        throw forbiddenError(d1RuleRejectedMessage(tableName, kind));
       }
     }
-    if (allowed.length === 0) {
-      return c.json({ code: 403, message: d1RuleRejectedMessage(tableName, body.action as 'update' | 'delete') }, 403);
+    for (const values of inserts) {
+      if (typeof values.id === 'string') recordIdOnce(values.id);
     }
-    rows = allowed;
-  }
-
-  const ids = rows.map(r => r.id as string);
-  const placeholders = ids.map(() => '?').join(', ');
-  let succeeded = 0;
-
-  if (body.action === 'delete') {
-    await executeD1Query(resolved.db, `DELETE FROM ${esc(tableName)} WHERE "id" IN (${placeholders})`, ids);
-    succeeded = ids.length;
-  } else if (body.action === 'update' && body.update) {
-    const effectiveSchema = buildEffectiveSchema(tableConfig.schema);
-    const updateData = { ...body.update };
-    if (effectiveSchema.updatedAt?.onUpdate === 'now') {
-      updateData.updatedAt = new Date().toISOString();
+    if (inserts.length && !privileged && !(await evaluatePrimaryTableRule(access?.insert, release, 'insert', auth))) {
+      throw forbiddenError(d1RuleRejectedMessage(tableName, 'insert'));
     }
-
-    // Serialize json-type fields
-    for (const [key, value] of Object.entries(updateData)) {
-      if (effectiveSchema[key]?.type === 'json' && value !== null && value !== undefined && typeof value === 'object' && !('$op' in (value as Record<string, unknown>))) {
-        updateData[key] = JSON.stringify(value);
-      } else if (effectiveSchema[key]?.type === 'boolean' && value !== null && value !== undefined && (typeof value !== 'object' || !('$op' in value))) {
-        updateData[key] = value === true || value === 'true' || value === 1 || value === '1'
-          ? 1
-          : 0;
+    // Hook-transformed/generated IDs must also not collide with any other requested write.
+    inputIds.clear();
+    for (const { id } of existing) inputIds.add(id);
+    for (const values of inserts) {
+      const data = await preparePrimaryInsert(table, auth, values, ctx);
+      recordIdOnce(data.id as string);
+      append({ op: { kind: 'insert', values: data } });
+    }
+    for (let start = 0; start < existing.length; start += PRIMARY_BATCH_READ_WINDOW) {
+      const group = existing.slice(start, start + PRIMARY_BATCH_READ_WINDOW);
+      const found = await normalizeD1Errors(() => store.readRecords(tableName, group.map(item => item.id)));
+      const records = new Map(found.map(row => [row.id, row]));
+      for (const { id, kind, data } of group) {
+        const expected = records.get(id);
+        if (!expected) throw new FlareBaseError(404, `Record '${id}' not found in '${tableName}'.`);
+        const before = normalizeRow(stripInternalFields(expected), table);
+        if (!(await allows(kind, before))) throw forbiddenError(d1RuleRejectedMessage(tableName, kind, id));
+        const op = await preparePrimaryExistingMutation(table, auth, kind, id, expected, before, data, ctx);
+        append({ op, before });
       }
     }
+  }
 
-    const { setClauses, params } = parseUpdateBody(updateData);
-    if (setClauses.length > 0) {
-      await executeD1Query(
-        resolved.db,
-        `UPDATE ${esc(tableName)} SET ${setClauses.join(', ')} WHERE "id" IN (${placeholders})`,
-        [...params, ...ids],
-      );
+  const committed = prepared.length ? await normalizeD1Errors(async () => {
+    try {
+      return await store.commitBatch(tableName, prepared.map(({ op }) => op));
+    } catch (error) {
+      if (error instanceof DatabaseWriteConflict) {
+        throw new FlareBaseError(409, 'A record changed after authorization. No batch changes were committed.');
+      }
+      throw error;
     }
-    succeeded = ids.length;
-  }
-
-  // Emit database-live events
-  if (succeeded > 0) {
-    const eventType = body.action === 'delete' ? 'removed' : 'modified';
-    scheduleDbLive(
-      c.executionCtx,
-      emitDbLiveEvent(
-        c.env,
-        resolved.namespace,
-        tableName,
-        eventType as 'modified' | 'removed',
-        '_bulk',
-        { action: body.action, count: succeeded },
-      ),
-      `emit bulk ${resolved.namespace}.${tableName} (${body.action})`,
-    );
-  }
-
-  return c.json({ processed, succeeded });
-}
-
-// ─── Helpers ───
-
-function getTextFields(config: TableConfig): string[] {
-  if (!config.schema) return ['id'];
-  const fields: string[] = [];
-  for (const [name, field] of Object.entries(config.schema)) {
-    if (field === false) continue;
-    if (field.type === 'string' || field.type === 'text') {
-      fields.push(name);
+  }) : [];
+  const inserted: DatabaseRecord[] = [];
+  const updated: DatabaseRecord[] = [];
+  const changes: PrimaryCommittedChange[] = [];
+  let deleted = 0;
+  for (const [index, { op, before }] of prepared.entries()) {
+    const after = normalizeRow(stripInternalFields(committed[index]), table);
+    if (op.kind === 'insert') {
+      inserted.push(after);
+      changes.push({ type: 'added', docId: String(after.id), data: after });
+      if (hooks?.afterInsert) runPrimaryAfterWrite(ctx, tableName, () => hooks.afterInsert!(after, ctx));
+    } else if (op.kind === 'update') {
+      updated.push(after);
+      if (Object.keys(op.patch).length) {
+        changes.push({ type: 'modified', docId: op.id, data: after, before: normalizeRow(stripInternalFields(op.expected), table) });
+        if (hooks?.afterUpdate) runPrimaryAfterWrite(ctx, tableName, () => hooks.afterUpdate!(before!, after, ctx));
+      }
+    } else {
+      deleted++;
+      changes.push({ type: 'removed', docId: op.id, data: after });
+      if (hooks?.afterDelete) runPrimaryAfterWrite(ctx, tableName, () => hooks.afterDelete!(after, ctx));
     }
   }
-  return fields.length > 0 ? fields : ['id'];
+  schedulePrimaryWriteEffects(c, tableName, changes, true);
+  return operation.kind === 'batch-by-filter'
+    ? c.json({ processed: committed.length, succeeded: committed.length })
+    : c.json({ inserted, updated, deleted });
 }
 
-// ─── Exported batch import for admin routes ───
+// ─── Catalog-scoped bulk import for authenticated admins ───
 
-/**
- * Batch import records into D1 directly (bypasses rules, for admin use).
- * Returns { imported, errors }.
- */
-export async function d1BatchImport(
+export async function importPrimaryD1Records(
   env: Env,
-  namespace: string,
   tableName: string,
   records: Record<string, unknown>[],
-  options?: { upsert?: boolean; conflictTarget?: string },
+  upsertMode: boolean,
 ): Promise<{ imported: number; errors: Array<{ row: number; message: string }> }> {
-  const resolved = resolveD1Binding(env, namespace);
-  const tableConfig = resolved.dbBlock.tables?.[tableName];
-  if (!tableConfig) {
-    throw new FlareBaseError(404, `Table '${tableName}' not found in database '${namespace}'.`);
+  const tables = resolveDatabaseTables(parseConfig(env));
+  if (!Object.hasOwn(tables, tableName)) {
+    throw new FlareBaseError(404, `Table '${tableName}' not found.`);
   }
 
-  await ensureD1Schema(resolved.db, namespace, resolved.dbBlock.tables ?? {});
-
+  const db = env.DB;
+  if (!db) throw new FlareBaseError(500, 'DB D1 binding is not available in the environment.');
+  const { database } = cloudflare({ DB: db }, tables);
+  await database.schema.ensureReady();
+  const tableConfig = tables[tableName];
   const effectiveSchema = buildEffectiveSchema(tableConfig.schema);
   const now = new Date().toISOString();
-  const upsertMode = options?.upsert ?? false;
-  const conflictTarget = options?.conflictTarget ?? 'id';
 
-  const stmts: D1PreparedStatement[] = [];
+  const values: DatabaseRecord[] = [];
   const errors: Array<{ row: number; message: string }> = [];
 
   for (let i = 0; i < records.length; i++) {
@@ -2139,7 +1262,15 @@ export async function d1BatchImport(
       continue;
     }
 
-    const id = (item.id as string) || generateId();
+    const id = item.id === undefined ? generateId() : item.id;
+    try {
+      if (typeof id !== 'string' || !id) throw new FlareBaseError(400, 'Record IDs must be non-empty strings.');
+      validatePrimaryRecordId(id);
+    } catch (error) {
+      if (!(error instanceof FlareBaseError)) throw error;
+      errors.push({ row: i, message: error.message });
+      continue;
+    }
     const record: Record<string, unknown> = { ...item, id };
     if (effectiveSchema.createdAt) record.createdAt = now;
     if (effectiveSchema.updatedAt) record.updatedAt = now;
@@ -2150,37 +1281,20 @@ export async function d1BatchImport(
       }
     }
 
-    const data = filterToSchemaColumns(record, effectiveSchema);
+    const data = Object.fromEntries(Object.entries(record).filter(([name]) => Object.hasOwn(effectiveSchema, name)));
     serializeJsonFields(data, effectiveSchema);
 
-    const columns = Object.keys(data);
-    const values = columns.map(col => data[col] ?? null);
-    const placeholders = columns.map(() => '?').join(', ');
-    const colStr = columns.map(esc).join(', ');
-
-    let sql: string;
-    if (upsertMode) {
-      const updateCols = columns.filter(k => k !== 'id' && k !== 'createdAt' && k !== conflictTarget);
-      const updateSet = updateCols.map(k => `${esc(k)} = excluded.${esc(k)}`).join(', ');
-      sql = updateSet
-        ? `INSERT INTO ${esc(tableName)} (${colStr}) VALUES (${placeholders}) ON CONFLICT(${esc(conflictTarget)}) DO UPDATE SET ${updateSet}`
-        : `INSERT INTO ${esc(tableName)} (${colStr}) VALUES (${placeholders}) ON CONFLICT(${esc(conflictTarget)}) DO NOTHING`;
-    } else {
-      sql = `INSERT INTO ${esc(tableName)} (${colStr}) VALUES (${placeholders})`;
-    }
-
-    const stmt = resolved.db.prepare(sql);
-    stmts.push(values.length > 0 ? stmt.bind(...values) : stmt);
+    values.push(data);
   }
 
-  if (stmts.length === 0) {
-    return { imported: 0, errors };
-  }
-
+  if (!values.length) return { imported: 0, errors };
   try {
-    await resolved.db.batch(stmts);
-    return { imported: stmts.length, errors };
-  } catch (err) {
-    return { imported: 0, errors: [{ row: 0, message: err instanceof Error ? err.message : 'Batch insert failed' }] };
+    await normalizeD1Errors(() => database.importRecords(tableName, values, upsertMode));
+    return { imported: values.length, errors };
+  } catch (error) {
+    if (error instanceof FlareBaseError && error.status < 500) {
+      return { imported: 0, errors: [...errors, { row: -1, message: 'The import violated a table constraint; no records were written.' }] };
+    }
+    throw error;
   }
 }

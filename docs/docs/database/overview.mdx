@@ -12,23 +12,23 @@ This feature is in **beta**. Core behavior is stable and ready to try, but some 
 
 <OverviewHero
   title="Database"
-  tagline="FlareBase Database defaults to SQLite on D1 and Durable Objects, but single-instance DB blocks can also switch to Neon or PostgreSQL through Hyperdrive-backed bindings. You get CRUD, queries, full-text search, access rules, schema validation, and automatic migrations without managing a separate data layer by hand."
+  tagline="Business tables use one Cloudflare D1 database. The API includes CRUD, atomic single-table batches, queries, full-text search, access rules, schema validation, and migrations."
   platforms={["JavaScript", "React Native"]}
 />
 
 ---
 
 :::info Control Surface
-- **Access Rules**: [Database Access Rules](/docs/database/access-rules) gate table reads, writes, deletes, and DB block access.
+- **Access Rules**: [Database Access Rules](/docs/database/access-rules) gate table reads, writes, and deletes.
 - **Hooks**: [Table Hooks](/docs/database/hooks) validate writes, enrich reads, and run inline side effects.
 - **Triggers**: [Database Triggers](/docs/database/triggers) run App Function handlers after insert, update, or delete events.
-- **Handlers**: Inline database behavior lives under `databases[namespace].tables[name].handlers.hooks` in `flarebase.config.ts`.
+- **Handlers**: Inline database behavior lives under `database.tables[name].handlers.hooks` in `flarebase.config.ts`.
 :::
 
 ## Key Features
 
 <FeatureGrid features={[
-  { icon: "📝", title: "CRUD + Batch", description: "Insert, update, delete, upsert — single or batch" },
+  { icon: "📝", title: "CRUD + Batch", description: "Insert, update, and delete — single or atomic batch" },
   { icon: "🔍", title: "Queries", description: "Filter (where), sort (orderBy), paginate (offset or cursor-based), OR conditions" },
   { icon: "✅", title: "Schema Validation", description: "Declarative schema with type checking, required fields, min/max constraints" },
   { icon: "🔎", title: "Full-Text Search", description: "FTS5 with trigram tokenizer — works with CJK and all languages" },
@@ -37,28 +37,17 @@ This feature is in **beta**. Core behavior is stable and ready to try, but some 
   { icon: "🪝", title: "Table Hooks", description: "Validate writes, enrich reads, and run inline side effects inside the active DB backend" },
   { icon: "⚙️", title: "Database Triggers", description: "Run server-side code automatically on insert, update, or delete" },
   { icon: "🔄", title: "Migrations", description: "Lazy migration engine — automatic for additions, explicit SQL for destructive changes" },
-  { icon: "🏢", title: "Multi-Tenancy", description: "DB blocks — single-instance or dynamic (per-ID isolation) with any name you choose" },
 ]} />
 
-## DB Blocks
+## Configured Business Tables
 
-FlareBase uses **DB blocks** to route SQLite storage. There are two types — **single-instance** (one DB, no instance ID) and **dynamic** (`instance: true`, one DB per ID). The block name is a config key you choose freely; the examples below use `app`, `user`, and `workspace`, but any name works:
-
-```typescript
-client.db('app')                       // One single-instance DB block (D1 by default)
-client.db('user', userId)              // Per-user isolated DB block
-client.db('workspace', 'ws-456')       // Per-workspace isolated DB block
-```
-
-Each DB block is its own backing database. Tables inside the same block can `JOIN` each other because they share one storage engine. Single-instance blocks default to **D1** for globally shared data, can explicitly use **Durable Objects** for single-instance SQLite, or can switch to **Neon/PostgreSQL** when you want centralized PostgreSQL semantics. Dynamic blocks scale out on **Durable Objects** — one isolated SQLite per instance ID.
-
-If you're working locally, you can create the DB block from the Admin Dashboard at `Database -> Tables -> + DB`, or define it manually in config. See [Create Database](/docs/database/create-database), [Defining Tables](/docs/database/defining-tables), and [Admin Dashboard Schema Editor](/docs/admin-dashboard/schema-editor).
+Define business tables under `database.tables`. The table API and SDK expose only those business tables, plus tables provided by enabled plugins. Authentication and system metadata live in the same D1 database but are not exposed by the table API.
 
 ## Quick Example
 
 ```typescript
-// Define schema
-app: {
+// In flarebase.config.ts
+database: {
   tables: {
     posts: {
       schema: {
@@ -81,14 +70,14 @@ app: {
 Assume `client` is already initialized with your platform SDK.
 
 ```typescript
-const post = await client.db('app').table('posts').insert({
+const post = await client.table('posts').insert({
   title: 'Hello World',
   content: 'My first post.',
 });
 ```
 
 :::info Admin SDK Coverage
-Server-side database operations, raw SQL, and DB block access are available across all Admin SDKs.
+Admin SDKs provide trusted server-side record operations.
 :::
 
 ## Next Steps

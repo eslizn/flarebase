@@ -1,10 +1,9 @@
+import { TableRef } from '@flarebase/core';
+import type { AuthRecordsPort } from '@flarebase/ports';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildFunctionContext, buildFunctionStorageProxy, getWorkerUrl } from '../lib/functions.js';
 import type { Env } from '../types.js';
-
-function makeTaggedTemplateStrings(parts: string[]): TemplateStringsArray {
-  return Object.assign([...parts], { raw: [...parts] }) as unknown as TemplateStringsArray;
-}
+import { getStoragePort } from '../lib/storage-port.js';
 
 describe('buildFunctionStorageProxy object identity', () => {
   it('exposes the R2 etag from both get and head', async () => {
@@ -21,7 +20,7 @@ describe('buildFunctionStorageProxy object identity', () => {
       get: vi.fn().mockResolvedValue(object),
       head: vi.fn().mockResolvedValue(object),
     } as unknown as R2Bucket;
-    const storage = buildFunctionStorageProxy(r2, 'uploads', {} as Env);
+    const storage = buildFunctionStorageProxy(getStoragePort({ STORAGE: r2 }), 'uploads', {} as Env);
 
     await expect(storage.get('report.pdf')).resolves.toMatchObject({
       body,
@@ -54,7 +53,7 @@ describe('buildFunctionStorageProxy object identity', () => {
       createMultipartUpload: vi.fn().mockResolvedValue({ uploadId: 'r2-upload-1' }),
       resumeMultipartUpload: vi.fn(() => ({ uploadPart, complete, abort })),
     } as unknown as R2Bucket;
-    const storage = buildFunctionStorageProxy(r2, 'files', {} as Env);
+    const storage = buildFunctionStorageProxy(getStoragePort({ STORAGE: r2 }), 'files', {} as Env);
 
     await expect(storage.createMultipartUpload('workspaces/ws1/upload.bin', {
       contentType: 'application/octet-stream',
@@ -86,7 +85,7 @@ describe('buildFunctionStorageProxy object identity', () => {
     const r2 = {
       head: vi.fn().mockResolvedValue(null),
     } as unknown as R2Bucket;
-    const storage = buildFunctionStorageProxy(r2, 'uploads', {
+    const storage = buildFunctionStorageProxy(getStoragePort({ STORAGE: r2 }), 'uploads', {
       JWT_USER_SECRET: 'signed-url-secret',
     } as Env);
 
@@ -117,8 +116,6 @@ describe('buildFunctionStorageProxy object identity', () => {
         },
       }),
       auth: null,
-      databaseNamespace: {} as DurableObjectNamespace,
-      authNamespace: {} as DurableObjectNamespace,
       config: { trustSelfHostedProxy: true },
       env,
     });
@@ -130,7 +127,7 @@ describe('buildFunctionStorageProxy object identity', () => {
   });
 });
 
-describe('buildFunctionContext admin.db', () => {
+describe('buildFunctionContext', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -144,11 +141,8 @@ describe('buildFunctionContext admin.db', () => {
     const ctx = buildFunctionContext({
       request: new Request('http://localhost/api/functions/feed-summary'),
       auth: null,
-      databaseNamespace: {} as DurableObjectNamespace,
-      authNamespace: {} as DurableObjectNamespace,
-      d1Database: {} as D1Database,
       config: {
-        databases: {},
+        database: { tables: {} },
       },
       env: env as never,
     });
@@ -162,9 +156,7 @@ describe('buildFunctionContext admin.db', () => {
     const ctx = buildFunctionContext({
       request: new Request('http://localhost/api/functions/background-job'),
       auth: null,
-      databaseNamespace: {} as DurableObjectNamespace,
-      authNamespace: {} as DurableObjectNamespace,
-      config: { databases: {} },
+      config: { database: { tables: {} } },
       executionCtx: { waitUntil } as unknown as ExecutionContext,
     });
     const task = Promise.resolve('done');
@@ -175,198 +167,28 @@ describe('buildFunctionContext admin.db', () => {
     expect(waitUntil).toHaveBeenCalledWith(task);
   });
 
-  it('routes table proxy calls through the worker when workerUrl is available', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ items: [{ id: 'p1' }] }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    );
-    vi.stubGlobal('fetch', fetchMock);
-
+  it('has no namespaced database surface or HTTP/DO fallback', async () => {
+    const fetch = vi.fn();
+    const idFromName = vi.fn();
+    vi.stubGlobal('fetch', fetch);
     const ctx = buildFunctionContext({
-      request: new Request('http://localhost/api/functions/feed-summary'),
+      request: new Request('http://localhost/api/functions/primary'),
       auth: null,
-      databaseNamespace: {} as DurableObjectNamespace,
-      authNamespace: {} as DurableObjectNamespace,
-      d1Database: {} as D1Database,
-      config: {
-        databases: {
-          shared: {
-            tables: {
-              posts: { schema: { title: { type: 'string' } } },
-            },
-          },
-        },
-      },
-      workerUrl: 'http://localhost:8787',
+      config: { database: { tables: { posts: {} } } },
+      env: { DATABASE: { idFromName } } as never,
+      workerUrl: 'http://internal',
+      serviceKey: 'test-only',
     });
-
-    const result = await ctx.admin
-      .db('shared')
-      .table('posts')
-      .select('id')
-      .limit(5)
-      .includeTotal(false)
-      .maxResponseBytes(4096)
-      .getList();
-
-    expect(result.items).toHaveLength(1);
-    expect(fetchMock).toHaveBeenCalledWith(
-      'http://localhost:8787/api/db/shared/tables/posts?fields=id&limit=5&includeTotal=false&maxResponseBytes=4096',
-      expect.objectContaining({
-        method: 'GET',
-        headers: expect.objectContaining({
-          'Content-Type': 'application/json',
-          'X-FlareBase-Internal': 'true',
-        }),
-      }),
-    );
-  });
-
-  it('preserves significant whitespace in dynamic admin.db instance ids', async () => {
-    const databaseFetch = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ items: [{ id: 'm1' }] }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    );
-    const databaseNamespace = {
-      idFromName: vi.fn(() => 'workspace-id'),
-      get: vi.fn(() => ({ fetch: databaseFetch })),
-    } as unknown as DurableObjectNamespace;
-
-    const ctx = buildFunctionContext({
-      request: new Request('http://localhost/api/functions/feed-summary'),
-      auth: null,
-      databaseNamespace,
-      authNamespace: {} as DurableObjectNamespace,
-      d1Database: {} as D1Database,
-      config: {
-        databases: {
-          workspace: {
-            instance: true,
-            tables: {
-              members: { schema: { role: { type: 'string' } } },
-            },
-          },
-        },
-      },
+    expect(ctx).not.toHaveProperty('db');
+    expect(ctx.admin).not.toHaveProperty('db');
+    expect(ctx.admin.table('posts')).not.toHaveProperty('transact');
+    expect(TableRef.prototype).not.toHaveProperty('searchRelated');
+    await expect(ctx.admin.table('posts').getList()).rejects.toMatchObject({
+      status: 500,
+      message: expect.stringContaining('requires the DB binding'),
     });
-
-    await ctx.admin.db('workspace', ' ws-1 ').table('members').getList();
-
-    expect(databaseNamespace.idFromName).toHaveBeenCalledWith('workspace: ws-1 ');
-    expect(databaseFetch.mock.calls[0]?.[1]).toEqual(
-      expect.objectContaining({
-        headers: expect.objectContaining({
-          'X-DO-Name': 'workspace: ws-1 ',
-        }),
-      }),
-    );
-  });
-
-  it('routes upsert calls through the worker with upsert query params', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ id: 'p1', title: 'Upserted', action: 'inserted' }), {
-        status: 201,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    );
-    vi.stubGlobal('fetch', fetchMock);
-
-    const ctx = buildFunctionContext({
-      request: new Request('http://localhost/api/functions/feed-summary'),
-      auth: null,
-      databaseNamespace: {} as DurableObjectNamespace,
-      authNamespace: {} as DurableObjectNamespace,
-      d1Database: {} as D1Database,
-      config: {
-        databases: {
-          shared: {
-            tables: {
-              posts: { schema: { title: { type: 'string' } } },
-            },
-          },
-        },
-      },
-      workerUrl: 'http://localhost:8787',
-    });
-
-    const result = await ctx.admin.db('shared').table('posts').upsert({
-      id: 'p1',
-      title: 'Upserted',
-    });
-
-    expect(result).toEqual({ id: 'p1', title: 'Upserted', action: 'inserted' });
-    expect(fetchMock).toHaveBeenCalledWith(
-      'http://localhost:8787/api/db/shared/tables/posts?upsert=true',
-      expect.objectContaining({
-        method: 'POST',
-        headers: expect.objectContaining({
-          'Content-Type': 'application/json',
-          'X-FlareBase-Internal': 'true',
-        }),
-        body: JSON.stringify({
-          id: 'p1',
-          title: 'Upserted',
-        }),
-      }),
-    );
-  });
-
-  it('normalizes admin.sqlProviderAware worker responses to row arrays', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          rows: [{ total: 2 }],
-          items: [{ total: 2 }],
-          results: [{ total: 2 }],
-        }),
-        {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        },
-      ),
-    );
-    vi.stubGlobal('fetch', fetchMock);
-
-    const ctx = buildFunctionContext({
-      request: new Request('http://localhost/api/functions/feed-summary'),
-      auth: null,
-      databaseNamespace: {} as DurableObjectNamespace,
-      authNamespace: {} as DurableObjectNamespace,
-      d1Database: {} as D1Database,
-      config: {
-        databases: {
-          shared: {
-            tables: {
-              posts: { schema: { title: { type: 'string' } } },
-            },
-          },
-        },
-      },
-      workerUrl: 'http://localhost:8787',
-      serviceKey: 'sk-test',
-    });
-
-    const rows = await ctx.admin.sqlProviderAware(
-      'shared',
-      undefined,
-      'SELECT COUNT(*) AS total FROM posts',
-    );
-
-    expect(rows).toEqual([{ total: 2 }]);
-    expect(fetchMock).toHaveBeenCalledWith(
-      'http://localhost:8787/api/sql',
-      expect.objectContaining({
-        method: 'POST',
-        headers: expect.objectContaining({
-          'Content-Type': 'application/json',
-          'X-FlareBase-Service-Key': 'sk-test',
-        }),
-      }),
-    );
+    expect(idFromName).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('exposes the configured email provider to app functions', async () => {
@@ -381,9 +203,6 @@ describe('buildFunctionContext admin.db', () => {
     const ctx = buildFunctionContext({
       request: new Request('http://localhost/api/functions/send-invite'),
       auth: null,
-      databaseNamespace: {} as DurableObjectNamespace,
-      authNamespace: {} as DurableObjectNamespace,
-      d1Database: {} as D1Database,
       config: {
         email: {
           provider: 'cloudflare',
@@ -438,9 +257,6 @@ describe('buildFunctionContext admin.db', () => {
     const ctx = buildFunctionContext({
       request: new Request('http://localhost/api/functions/send-invite'),
       auth: null,
-      databaseNamespace: {} as DurableObjectNamespace,
-      authNamespace: {} as DurableObjectNamespace,
-      d1Database: {} as D1Database,
       config: {
         email: { provider: 'resend', apiKey: 're_key', from: 'noreply@example.com' },
       },
@@ -460,667 +276,30 @@ describe('buildFunctionContext admin.db', () => {
     const ctx = buildFunctionContext({
       request: new Request('http://localhost/api/functions/no-email'),
       auth: null,
-      databaseNamespace: {} as DurableObjectNamespace,
-      authNamespace: {} as DurableObjectNamespace,
-      d1Database: {} as D1Database,
       config: {},
     });
 
     expect(ctx.email).toBeUndefined();
   });
 
-  it('rejects instance ids for single-instance admin.sqlProviderAware calls before touching direct backends', async () => {
+  it('uses typed auth records without a native D1 binding or an HTTP relay', async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
-
-    const databaseNamespace = {
-      idFromName: vi.fn(),
-      get: vi.fn(),
-    } as unknown as DurableObjectNamespace;
-
+    const ensureAuthSchema = vi.fn().mockResolvedValue(undefined);
+    const listUsers = vi.fn().mockResolvedValue({ users: [{ id: 'fixture-user' }], total: 2 });
     const ctx = buildFunctionContext({
-      request: new Request('http://localhost/api/functions/feed-summary'),
+      request: new Request('http://localhost/api/functions/list-users'),
       auth: null,
-      databaseNamespace,
-      authNamespace: {} as DurableObjectNamespace,
-      d1Database: {} as D1Database,
-      config: {
-        databases: {
-          shared: {
-            tables: {
-              posts: { schema: { title: { type: 'string' } } },
-            },
-          },
-        },
-      },
-      env: {
-        DB_D1_SHARED: {
-          prepare: vi.fn(),
-        },
-      } as never,
+      config: {},
+      authRecords: { ensureAuthSchema, listUsers } as unknown as AuthRecordsPort,
     });
-
-    await expect(
-      ctx.admin.sqlProviderAware('shared', 'shadow', 'SELECT COUNT(*) AS total FROM posts'),
-    ).rejects.toThrow("instanceId is not allowed for single-instance namespace 'shared'");
-    expect(
-      (databaseNamespace as unknown as { get: ReturnType<typeof vi.fn> }).get,
-    ).not.toHaveBeenCalled();
+    await expect(ctx.admin.auth.listUsers({ limit: 1 })).resolves.toMatchObject({
+      users: [{ id: 'fixture-user' }], cursor: '1',
+    });
+    expect(ensureAuthSchema).toHaveBeenCalledTimes(1);
+    expect(listUsers).toHaveBeenCalledWith(1, 0);
     expect(fetchMock).not.toHaveBeenCalled();
   });
-
-  it('routes admin.sqlWithDirectD1Access through the database DO when env is available', async () => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal('fetch', fetchMock);
-
-    const stub = {
-      fetch: vi
-        .fn()
-        .mockResolvedValueOnce(
-          new Response(
-            JSON.stringify({
-              needsCreate: true,
-              namespace: 'workspace',
-              id: 'ws-1',
-            }),
-            {
-              status: 201,
-              headers: { 'Content-Type': 'application/json' },
-            },
-          ),
-        )
-        .mockResolvedValueOnce(
-          new Response(
-            JSON.stringify({
-              rows: [{ total: 3 }],
-              items: [{ total: 3 }],
-              results: [{ total: 3 }],
-            }),
-            {
-              status: 200,
-              headers: { 'Content-Type': 'application/json' },
-            },
-          ),
-        ),
-    };
-    const databaseNamespace = {
-      idFromName: vi.fn().mockReturnValue('do-id'),
-      get: vi.fn().mockReturnValue(stub),
-    } as unknown as DurableObjectNamespace;
-
-    const ctx = buildFunctionContext({
-      request: new Request('http://localhost/api/functions/feed-summary'),
-      auth: null,
-      databaseNamespace,
-      authNamespace: {} as DurableObjectNamespace,
-      d1Database: {} as D1Database,
-      config: {
-        databases: {
-          workspace: {
-            instance: true,
-            tables: {
-              members: { schema: { userId: { type: 'string' } } },
-            },
-          },
-        },
-      },
-      env: {} as never,
-      workerUrl: 'http://localhost:8787',
-      serviceKey: 'sk-test',
-    });
-
-    const rows = await ctx.admin.sqlWithDirectD1Access(
-      'workspace',
-      'ws-1',
-      'SELECT COUNT(*) AS total FROM members',
-      [],
-    );
-
-    expect(rows).toEqual([{ total: 3 }]);
-    expect(stub.fetch).toHaveBeenCalledTimes(2);
-    const firstRequest = stub.fetch.mock.calls[0]?.[0] as Request;
-    const secondRequest = stub.fetch.mock.calls[1]?.[0] as Request;
-    expect(firstRequest.headers.get('X-DO-Name')).toBe('workspace:ws-1');
-    expect(firstRequest.headers.get('X-DO-Create-Authorized')).toBeNull();
-    await expect(firstRequest.json()).resolves.toEqual({
-      query: 'SELECT COUNT(*) AS total FROM members',
-      params: [],
-    });
-    expect(secondRequest.headers.get('X-DO-Name')).toBe('workspace:ws-1');
-    expect(secondRequest.headers.get('X-DO-Create-Authorized')).toBe('1');
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it('falls back to /api/sql for admin.db(...).table(...).sql tagged templates when only workerUrl is available', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          rows: [{ total: 2 }],
-          items: [{ total: 2 }],
-          results: [{ total: 2 }],
-        }),
-        {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        },
-      ),
-    );
-    vi.stubGlobal('fetch', fetchMock);
-
-    const ctx = buildFunctionContext({
-      request: new Request('http://localhost/api/functions/feed-summary'),
-      auth: null,
-      databaseNamespace: {} as DurableObjectNamespace,
-      authNamespace: {} as DurableObjectNamespace,
-      d1Database: {} as D1Database,
-      config: {
-        databases: {
-          shared: {
-            tables: {
-              posts: { schema: { title: { type: 'string' } } },
-            },
-          },
-        },
-      },
-      workerUrl: 'http://localhost:8787',
-      serviceKey: 'sk-test',
-    });
-
-    const rows = await ctx.admin.db('shared').table('posts').sql`
-      SELECT COUNT(*) AS total FROM posts WHERE status = ${'published'}
-    `;
-
-    expect(rows).toEqual([{ total: 2 }]);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith(
-      'http://localhost:8787/api/sql',
-      expect.objectContaining({ method: 'POST' }),
-    );
-  });
-
-  it('routes admin.db(...).table(...).sql tagged templates through the direct SQL executor when env is available', async () => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal('fetch', fetchMock);
-
-    const stub = {
-      fetch: vi
-        .fn()
-        .mockResolvedValueOnce(
-          new Response(
-            JSON.stringify({
-              needsCreate: true,
-              namespace: 'workspace',
-              id: 'ws-1',
-            }),
-            {
-              status: 201,
-              headers: { 'Content-Type': 'application/json' },
-            },
-          ),
-        )
-        .mockResolvedValueOnce(
-          new Response(
-            JSON.stringify({
-              rows: [{ total: 5 }],
-              items: [{ total: 5 }],
-              results: [{ total: 5 }],
-            }),
-            {
-              status: 200,
-              headers: { 'Content-Type': 'application/json' },
-            },
-          ),
-        ),
-    };
-    const databaseNamespace = {
-      idFromName: vi.fn().mockReturnValue('do-id'),
-      get: vi.fn().mockReturnValue(stub),
-    } as unknown as DurableObjectNamespace;
-
-    const ctx = buildFunctionContext({
-      request: new Request('http://localhost/api/functions/feed-summary'),
-      auth: null,
-      databaseNamespace,
-      authNamespace: {} as DurableObjectNamespace,
-      d1Database: {} as D1Database,
-      config: {
-        databases: {
-          workspace: {
-            instance: true,
-            tables: {
-              members: { schema: { userId: { type: 'string' } } },
-            },
-          },
-        },
-      },
-      env: {} as never,
-      workerUrl: 'http://localhost:8787',
-      serviceKey: 'sk-test',
-    });
-
-    const rows = await ctx.admin.db('workspace', 'ws-1').table('members').sql`
-      SELECT COUNT(*) AS total FROM members WHERE role = ${'owner'}
-    `;
-
-    expect(rows).toEqual([{ total: 5 }]);
-    expect(stub.fetch).toHaveBeenCalledTimes(2);
-    const firstRequest = stub.fetch.mock.calls[0]?.[0] as Request;
-    await expect(firstRequest.json()).resolves.toEqual({
-      query: 'SELECT COUNT(*) AS total FROM members WHERE role = ?',
-      params: ['owner'],
-    });
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it.each(['postgres', 'neon'] as const)(
-    'routes admin.db(...).table(...).sql tagged templates through the provider-aware direct SQL executor for %s',
-    async (provider) => {
-      const fetchMock = vi
-        .fn()
-        .mockResolvedValueOnce(new Response(null, { status: 200 }))
-        .mockResolvedValueOnce(
-          new Response(
-            JSON.stringify({
-              columns: ['literal', 'total'],
-              rows: [{ literal: '?', total: 5 }],
-              rowCount: 1,
-            }),
-            {
-              status: 200,
-              headers: { 'Content-Type': 'application/json' },
-            },
-          ),
-        );
-      vi.stubGlobal('fetch', fetchMock);
-
-      const databaseNamespace = {
-        idFromName: vi.fn().mockReturnValue('do-id'),
-        get: vi.fn(() => ({ fetch: vi.fn() })),
-      } as unknown as DurableObjectNamespace;
-
-      const ctx = buildFunctionContext({
-        request: new Request('http://localhost/api/functions/feed-summary'),
-        auth: null,
-        databaseNamespace,
-        authNamespace: {} as DurableObjectNamespace,
-        d1Database: {} as D1Database,
-        config: {
-          databases: {
-            shared: {
-              provider,
-              tables: {
-                posts: { schema: { title: { type: 'string' } } },
-              },
-            },
-          },
-        },
-        env: {
-          FLAREBASE_RUNTIME_MODE: 'local-development',
-          FLAREBASE_DEV_SIDECAR_PORT: '8788',
-          JWT_ADMIN_SECRET: 'jwt-secret',
-          DB_POSTGRES_SHARED_URL: 'postgres://flarebase:test@localhost/shared',
-        } as never,
-        workerUrl: 'http://localhost:8787',
-        serviceKey: 'sk-test',
-      });
-
-      const rows = await ctx.admin.db('shared').table('posts').sql`
-        SELECT '?' AS literal, COUNT(*) AS total FROM posts WHERE title = ${'owner'}
-      `;
-
-      expect(rows).toEqual([{ literal: '?', total: 5 }]);
-      expect(fetchMock).toHaveBeenCalledTimes(2);
-      expect(fetchMock.mock.calls[1]?.[0]).toBe('http://127.0.0.1:8788/postgres/query');
-      expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body ?? '{}'))).toEqual({
-        namespace: 'shared',
-        sql: "SELECT '?' AS literal, COUNT(*) AS total FROM posts WHERE title = $1",
-        params: ['owner'],
-      });
-      expect(
-        (databaseNamespace as unknown as { get: ReturnType<typeof vi.fn> }).get,
-      ).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each(['postgres', 'neon'] as const)(
-    'preserves PostgreSQL @? operators when admin.db(...).table(...).sql uses the provider-aware direct SQL executor for %s',
-    async (provider) => {
-      const fetchMock = vi
-        .fn()
-        .mockResolvedValueOnce(new Response(null, { status: 200 }))
-        .mockResolvedValueOnce(
-          new Response(
-            JSON.stringify({
-              columns: ['total'],
-              rows: [{ total: 4 }],
-              rowCount: 1,
-            }),
-            {
-              status: 200,
-              headers: { 'Content-Type': 'application/json' },
-            },
-          ),
-        );
-      vi.stubGlobal('fetch', fetchMock);
-
-      const databaseNamespace = {
-        idFromName: vi.fn().mockReturnValue('do-id'),
-        get: vi.fn(() => ({ fetch: vi.fn() })),
-      } as unknown as DurableObjectNamespace;
-
-      const ctx = buildFunctionContext({
-        request: new Request('http://localhost/api/functions/feed-summary'),
-        auth: null,
-        databaseNamespace,
-        authNamespace: {} as DurableObjectNamespace,
-        d1Database: {} as D1Database,
-        config: {
-          databases: {
-            shared: {
-              provider,
-              tables: {
-                posts: { schema: { title: { type: 'string' } } },
-              },
-            },
-          },
-        },
-        env: {
-          FLAREBASE_RUNTIME_MODE: 'local-development',
-          FLAREBASE_DEV_SIDECAR_PORT: '8788',
-          JWT_ADMIN_SECRET: 'jwt-secret',
-          DB_POSTGRES_SHARED_URL: 'postgres://flarebase:test@localhost/shared',
-        } as never,
-        workerUrl: 'http://localhost:8787',
-        serviceKey: 'sk-test',
-      });
-
-      const rows = await ctx.admin.db('shared').table('posts').sql`
-        SELECT COUNT(*) AS total
-        FROM posts
-        WHERE metadata @? '$.featured'
-          AND title = ${'owner'}
-      `;
-
-      expect(rows).toEqual([{ total: 4 }]);
-      expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body ?? '{}'))).toEqual({
-        namespace: 'shared',
-        sql: "SELECT COUNT(*) AS total\n        FROM posts\n        WHERE metadata @? '$.featured'\n          AND title = $1",
-        params: ['owner'],
-      });
-      expect(
-        (databaseNamespace as unknown as { get: ReturnType<typeof vi.fn> }).get,
-      ).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each(['postgres', 'neon'] as const)(
-    'unescapes PostgreSQL @\\? operators when admin.db(...).table(...).sql uses tagged-template markers for %s',
-    async (provider) => {
-      const fetchMock = vi
-        .fn()
-        .mockResolvedValueOnce(new Response(null, { status: 200 }))
-        .mockResolvedValueOnce(
-          new Response(
-            JSON.stringify({
-              columns: ['total'],
-              rows: [{ total: 9 }],
-              rowCount: 1,
-            }),
-            {
-              status: 200,
-              headers: { 'Content-Type': 'application/json' },
-            },
-          ),
-        );
-      vi.stubGlobal('fetch', fetchMock);
-
-      const databaseNamespace = {
-        idFromName: vi.fn().mockReturnValue('do-id'),
-        get: vi.fn(() => ({ fetch: vi.fn() })),
-      } as unknown as DurableObjectNamespace;
-
-      const ctx = buildFunctionContext({
-        request: new Request('http://localhost/api/functions/feed-summary'),
-        auth: null,
-        databaseNamespace,
-        authNamespace: {} as DurableObjectNamespace,
-        d1Database: {} as D1Database,
-        config: {
-          databases: {
-            shared: {
-              provider,
-              tables: {
-                posts: { schema: { title: { type: 'string' } } },
-              },
-            },
-          },
-        },
-        env: {
-          FLAREBASE_RUNTIME_MODE: 'local-development',
-          FLAREBASE_DEV_SIDECAR_PORT: '8788',
-          JWT_ADMIN_SECRET: 'jwt-secret',
-          DB_POSTGRES_SHARED_URL: 'postgres://flarebase:test@localhost/shared',
-        } as never,
-        workerUrl: 'http://localhost:8787',
-        serviceKey: 'sk-test',
-      });
-
-      const rows = await ctx.admin.db('shared').table('posts').sql(
-        makeTaggedTemplateStrings([
-          "SELECT COUNT(*) AS total FROM posts WHERE metadata @\\? '$.featured' AND title = ",
-          '',
-        ]),
-        'owner',
-      );
-
-      expect(rows).toEqual([{ total: 9 }]);
-      expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body ?? '{}'))).toEqual({
-        namespace: 'shared',
-        sql: "SELECT COUNT(*) AS total FROM posts WHERE metadata @? '$.featured' AND title = $1",
-        params: ['owner'],
-      });
-      expect(
-        (databaseNamespace as unknown as { get: ReturnType<typeof vi.fn> }).get,
-      ).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each(['postgres', 'neon'] as const)(
-    'rejects admin.db(...).table(...).sql tagged templates that mix interpolation with literal $n placeholders for %s',
-    async (provider) => {
-      const fetchMock = vi.fn();
-      vi.stubGlobal('fetch', fetchMock);
-
-      const databaseNamespace = {
-        idFromName: vi.fn().mockReturnValue('do-id'),
-        get: vi.fn(() => ({ fetch: vi.fn() })),
-      } as unknown as DurableObjectNamespace;
-
-      const ctx = buildFunctionContext({
-        request: new Request('http://localhost/api/functions/feed-summary'),
-        auth: null,
-        databaseNamespace,
-        authNamespace: {} as DurableObjectNamespace,
-        d1Database: {} as D1Database,
-        config: {
-          databases: {
-            shared: {
-              provider,
-              tables: {
-                posts: { schema: { title: { type: 'string' } } },
-              },
-            },
-          },
-        },
-        env: {
-          FLAREBASE_RUNTIME_MODE: 'local-development',
-          FLAREBASE_DEV_SIDECAR_PORT: '8788',
-          JWT_ADMIN_SECRET: 'jwt-secret',
-          DB_POSTGRES_SHARED_URL: 'postgres://flarebase:test@localhost/shared',
-        } as never,
-        workerUrl: 'http://localhost:8787',
-        serviceKey: 'sk-test',
-      });
-
-      await expect(
-        ctx.admin.db('shared').table('posts').sql(
-          makeTaggedTemplateStrings([
-            'SELECT COUNT(*) AS total FROM posts WHERE tenant_id = $1 AND title = ',
-            '',
-          ]),
-          'owner',
-        ),
-      ).rejects.toThrow(
-        'Cannot mix tagged template interpolation with PostgreSQL-style $n placeholders.',
-      );
-      expect(fetchMock).not.toHaveBeenCalled();
-      expect(
-        (databaseNamespace as unknown as { get: ReturnType<typeof vi.fn> }).get,
-      ).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each(['postgres', 'neon'] as const)(
-    'routes admin.sqlProviderAware through the provider-aware direct SQL executor for %s',
-    async (provider) => {
-      const fetchMock = vi
-        .fn()
-        .mockResolvedValueOnce(new Response(null, { status: 200 }))
-        .mockResolvedValueOnce(
-          new Response(
-            JSON.stringify({
-              columns: ['total'],
-              rows: [{ total: 7 }],
-              rowCount: 1,
-            }),
-            {
-              status: 200,
-              headers: { 'Content-Type': 'application/json' },
-            },
-          ),
-        );
-      vi.stubGlobal('fetch', fetchMock);
-
-      const databaseNamespace = {
-        idFromName: vi.fn().mockReturnValue('do-id'),
-        get: vi.fn(() => ({ fetch: vi.fn() })),
-      } as unknown as DurableObjectNamespace;
-
-      const ctx = buildFunctionContext({
-        request: new Request('http://localhost/api/functions/feed-summary'),
-        auth: null,
-        databaseNamespace,
-        authNamespace: {} as DurableObjectNamespace,
-        d1Database: {} as D1Database,
-        config: {
-          databases: {
-            shared: {
-              provider,
-              tables: {
-                posts: { schema: { title: { type: 'string' } } },
-              },
-            },
-          },
-        },
-        env: {
-          FLAREBASE_RUNTIME_MODE: 'local-development',
-          FLAREBASE_DEV_SIDECAR_PORT: '8788',
-          JWT_ADMIN_SECRET: 'jwt-secret',
-          DB_POSTGRES_SHARED_URL: 'postgres://flarebase:test@localhost/shared',
-        } as never,
-        workerUrl: 'http://localhost:8787',
-        serviceKey: 'sk-test',
-      });
-
-      const rows = await ctx.admin.sqlProviderAware(
-        'shared',
-        undefined,
-        'SELECT COUNT(*) AS total FROM posts WHERE title = ?',
-        ['owner'],
-      );
-
-      expect(rows).toEqual([{ total: 7 }]);
-      expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body ?? '{}'))).toEqual({
-        namespace: 'shared',
-        sql: 'SELECT COUNT(*) AS total FROM posts WHERE title = $1',
-        params: ['owner'],
-      });
-      expect(
-        (databaseNamespace as unknown as { get: ReturnType<typeof vi.fn> }).get,
-      ).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each(['postgres', 'neon'] as const)(
-    'preserves PostgreSQL @? operators when admin.sqlProviderAware uses the provider-aware direct SQL executor for %s',
-    async (provider) => {
-      const fetchMock = vi
-        .fn()
-        .mockResolvedValueOnce(new Response(null, { status: 200 }))
-        .mockResolvedValueOnce(
-          new Response(
-            JSON.stringify({
-              columns: ['total'],
-              rows: [{ total: 6 }],
-              rowCount: 1,
-            }),
-            {
-              status: 200,
-              headers: { 'Content-Type': 'application/json' },
-            },
-          ),
-        );
-      vi.stubGlobal('fetch', fetchMock);
-
-      const databaseNamespace = {
-        idFromName: vi.fn().mockReturnValue('do-id'),
-        get: vi.fn(() => ({ fetch: vi.fn() })),
-      } as unknown as DurableObjectNamespace;
-
-      const ctx = buildFunctionContext({
-        request: new Request('http://localhost/api/functions/feed-summary'),
-        auth: null,
-        databaseNamespace,
-        authNamespace: {} as DurableObjectNamespace,
-        d1Database: {} as D1Database,
-        config: {
-          databases: {
-            shared: {
-              provider,
-              tables: {
-                posts: { schema: { title: { type: 'string' } } },
-              },
-            },
-          },
-        },
-        env: {
-          FLAREBASE_RUNTIME_MODE: 'local-development',
-          FLAREBASE_DEV_SIDECAR_PORT: '8788',
-          JWT_ADMIN_SECRET: 'jwt-secret',
-          DB_POSTGRES_SHARED_URL: 'postgres://flarebase:test@localhost/shared',
-        } as never,
-        workerUrl: 'http://localhost:8787',
-        serviceKey: 'sk-test',
-      });
-
-      const rows = await ctx.admin.sqlProviderAware(
-        'shared',
-        undefined,
-        "SELECT COUNT(*) AS total FROM posts WHERE metadata @? '$.featured' AND title = ?",
-        ['owner'],
-      );
-
-      expect(rows).toEqual([{ total: 6 }]);
-      expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body ?? '{}'))).toEqual({
-        namespace: 'shared',
-        sql: "SELECT COUNT(*) AS total FROM posts WHERE metadata @? '$.featured' AND title = $1",
-        params: ['owner'],
-      });
-      expect(
-        (databaseNamespace as unknown as { get: ReturnType<typeof vi.fn> }).get,
-      ).not.toHaveBeenCalled();
-    },
-  );
 
   it('routes admin.kv through the configured KV binding when env is available', async () => {
     const fetchMock = vi.fn();
@@ -1140,9 +319,6 @@ describe('buildFunctionContext admin.db', () => {
     const ctx = buildFunctionContext({
       request: new Request('http://localhost/api/functions/feed-summary'),
       auth: null,
-      databaseNamespace: {} as DurableObjectNamespace,
-      authNamespace: {} as DurableObjectNamespace,
-      d1Database: {} as D1Database,
       config: {
         kv: {
           lab: { binding: 'KV' },
@@ -1165,82 +341,17 @@ describe('buildFunctionContext admin.db', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('routes admin.d1 through the configured D1 binding when env is available', async () => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal('fetch', fetchMock);
-
-    const d1Binding = {
-      prepare: vi.fn().mockReturnValue({
-        bind: vi.fn().mockReturnValue({
-          all: vi.fn().mockResolvedValue({ results: [{ total: 4 }] }),
-        }),
-        all: vi.fn().mockResolvedValue({ results: [{ total: 4 }] }),
-      }),
-    };
-
+  it('does not expose raw SQL or standalone D1 on the primary admin context', () => {
     const ctx = buildFunctionContext({
-      request: new Request('http://localhost/api/functions/feed-summary'),
+      request: new Request('http://localhost/api/functions/check-admin'),
       auth: null,
-      databaseNamespace: {} as DurableObjectNamespace,
-      authNamespace: {} as DurableObjectNamespace,
-      d1Database: {} as D1Database,
-      config: {
-        d1: {
-          analytics: { binding: 'DB_D1_SHARED' },
-        },
-      },
-      env: { DB_D1_SHARED: d1Binding } as never,
-      workerUrl: 'http://localhost:8787',
-      serviceKey: 'sk-test',
+      config: { database: { tables: {} } },
     });
-
-    const rows = await ctx.admin
-      .d1('analytics')
-      .exec('SELECT COUNT(*) AS total FROM rollups WHERE runId = ?', ['r1']);
-
-    expect(rows).toEqual([{ total: 4 }]);
-    expect(d1Binding.prepare).toHaveBeenCalledWith(
-      'SELECT COUNT(*) AS total FROM rollups WHERE runId = ?',
-    );
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it('routes admin.d1(auth) through AUTH_DB when no custom d1 binding is configured', async () => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal('fetch', fetchMock);
-
-    const authBinding = {
-      prepare: vi.fn().mockReturnValue({
-        bind: vi.fn().mockReturnValue({
-          all: vi.fn().mockResolvedValue({ results: [{ token: 'tok-1' }] }),
-        }),
-        all: vi.fn().mockResolvedValue({ results: [{ token: 'tok-1' }] }),
-      }),
-    };
-
-    const ctx = buildFunctionContext({
-      request: new Request(
-        'http://localhost/api/functions/mock/email/inbox/user@test.flarebase.example',
-      ),
-      auth: null,
-      databaseNamespace: {} as DurableObjectNamespace,
-      authNamespace: {} as DurableObjectNamespace,
-      d1Database: {} as D1Database,
-      config: {},
-      env: { AUTH_DB: authBinding } as never,
-      workerUrl: 'http://localhost:8787',
-      serviceKey: 'sk-test',
-    });
-
-    const rows = await ctx.admin
-      .d1('auth')
-      .exec('SELECT token FROM _email_tokens WHERE userId = ?', ['u1']);
-
-    expect(rows).toEqual([{ token: 'tok-1' }]);
-    expect(authBinding.prepare).toHaveBeenCalledWith(
-      'SELECT token FROM _email_tokens WHERE userId = ?',
-    );
-    expect(fetchMock).not.toHaveBeenCalled();
+    for (const method of ['db', 'd1', 'sql', 'sqlProviderAware', 'sqlWithDirectD1Access']) {
+      expect(ctx.admin).not.toHaveProperty(method);
+    }
+    expect(ctx.admin.table('notes')).not.toHaveProperty('sql');
+    expect(ctx.admin.table).toBeTypeOf('function');
   });
 
   it('prefers FLAREBASE_INTERNAL_WORKER_URL for internal self-calls', () => {

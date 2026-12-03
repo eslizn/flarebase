@@ -26,7 +26,7 @@ Two companion namespaces round out the client runtime:
 Legacy flat methods such as `room.send(...)`, `room.getSharedState()`, and `room.onMessage(...)` still exist for compatibility. Prefer the unified namespaces when your SDK supports them. See [SDK Support](/docs/room/sdk-support).
 
 :::note Unified Namespace Availability
-The Web and React Native SDKs use the same Room namespace and method names.
+The Web and React Native SDKs use the same Room ID and method names.
 
 Legacy flat methods still exist as compatibility fallbacks, so older examples and the mapping tables below may still show `room.send(...)`, `room.getSharedState()`, and related APIs.
 :::
@@ -43,7 +43,7 @@ npm install # with the pinned FlareBase Git dependency in package.json
 
 ## Connect
 
-Rooms are identified by a **namespace** and a **room ID**. Ensure the user is authenticated before connecting.
+Each room is identified by its **room ID**. Ensure the user is authenticated before connecting.
 
 ```typescript
 import { createClient } from 'flarebase/web';
@@ -52,7 +52,7 @@ import { createClient } from 'flarebase/web';
 const client = createClient('https://your-project.flarebase.example');
 // ... authenticate first ...
 
-const room = client.room('game', 'lobby-1');
+const room = client.room('lobby-1');
 await room.join();
 ```
 
@@ -69,18 +69,18 @@ room.leave();
 The JavaScript/TypeScript web SDK exposes HTTP helpers for lobby UIs and connection diagnostics before you call `room.join()`.
 
 ```typescript
-const summary = await client.getRoomSummary('game', 'lobby-1');
+const summary = await client.getRoomSummary('lobby-1');
 console.log(summary.metadata, summary.occupancy.activeMembers);
 
-const summaries = await client.getRoomSummaries('game', ['lobby-1', 'lobby-2']);
+const summaries = await client.getRoomSummaries(['lobby-1', 'lobby-2']);
 console.log(summaries.items.map((item) => item.roomId));
 
-const readiness = await client.checkRoomConnection('game', 'lobby-1');
+const readiness = await client.checkRoomConnection('lobby-1');
 if (!readiness.ok) {
   console.warn(readiness.message);
 }
 
-const room = client.room('game', 'lobby-1');
+const room = client.room('lobby-1');
 const roomSummary = await room.meta.summary();
 const roomReadiness = await room.checkConnection();
 ```
@@ -108,7 +108,7 @@ The unified Room surface groups the product around the same live-session model u
 | `room.session` | Errors, reconnects, kicked events, and connection state |
 
 ```typescript
-const room = client.room('game', 'lobby-1');
+const room = client.room('lobby-1');
 await room.join();
 
 const meta = await room.meta.get();
@@ -270,7 +270,7 @@ Built-in with exponential backoff. If the WebSocket drops, the SDK automatically
 Configure via options:
 
 ```typescript
-const room = client.room('game', 'lobby-1', {
+const room = client.room('lobby-1', {
   autoReconnect: true,           // default: true
   maxReconnectAttempts: 10,      // default: 10
   reconnectBaseDelay: 1000,      // default: 1000ms
@@ -311,7 +311,7 @@ The tabbed tables below keep the flat compatibility methods that are still widel
 
 | Method / Property | Type | Description |
 |---|---|---|
-| `client.room(namespace, roomId, options?)` | `RoomClient` | Create a room client |
+| `client.room(roomId, options?)` | `RoomClient` | Create a room client |
 | `room.join()` | `Promise<void>` | Connect, authenticate, and join |
 | `room.leave()` | `void` | Disconnect and clean up |
 | `room.getSharedState()` | `Record<string, unknown>` | Get current shared state snapshot |
@@ -323,5 +323,4 @@ The tabbed tables below keep the flat compatibility methods that are still widel
 | `room.onAnyMessage(handler)` | `Subscription` | All server messages -- returns `{ unsubscribe() }` |
 | `room.onError(handler)` | `Subscription` | Error occurred -- returns `{ unsubscribe() }` |
 | `room.onKicked(handler)` | `Subscription` | Kicked from room -- returns `{ unsubscribe() }` |
-| `room.namespace` | `string` | Room namespace |
 | `room.roomId` | `string` | Room instance ID |

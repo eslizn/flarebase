@@ -52,7 +52,7 @@ Use this README for the package boundary and shared primitives, then jump into t
 - [Admin SDK Reference](../../../../../docs/docs/admin-sdk/reference.md)
   Trusted-server APIs that reuse the same transport and storage layers
 - [Database Admin SDK](../../../../../docs/docs/database/admin-sdk.md)
-  Query, pagination, batch writes, and raw SQL context
+  Queries, pagination, and batch writes
 - [Storage](../../../../../docs/docs/storage/upload-download.md)
   Upload, download, metadata, and signed URL flows
 
@@ -63,7 +63,7 @@ This package ships with an `llms.txt` file for AI-assisted development.
 Use it when you want an agent or code assistant to:
 
 - stay on the low-level `@flarebase/core` surface instead of assuming browser or admin entry points
-- use the real `HttpClient`, `DbRef`, `TableRef`, and `StorageClient` APIs
+- use the real `HttpClient`, `TableRef`, and `StorageClient` APIs
 - keep custom wrappers aligned with the generated FlareBase transports
 
 You can find it:
@@ -74,22 +74,27 @@ You can find it:
 ## Installation
 
 ```bash
-npm install # after declaring the pinned FlareBase Git dependencyntextManager,
-  DbRef,
+npm install # after declaring the pinned FlareBase Git dependency
+```
+
+## Quick Start
+
+```ts
+import {
+  DefaultDbApi,
+  HttpClientAdapter,
+  TableRef,
   FunctionsClient,
   HttpClient,
   StorageClient,
 } from 'flarebase/core';
 
-const contextManager = new ContextManager();
 const http = new HttpClient({
   baseUrl: 'https://your-project.flarebase.example',
-  contextManager,
 });
 
-const db = new DbRef('app', undefined, http);
-const posts = await db
-  .table<{ id: string; title: string; metadata: Record<string, unknown> }>('posts')
+const api = new DefaultDbApi(new HttpClientAdapter(http));
+const posts = await new TableRef<{ id: string; title: string; metadata: Record<string, unknown> }>(api, 'posts')
   .select('id', 'title')
   .limit(10)
   .getList();
@@ -114,7 +119,7 @@ These are the main primitives exported by `@flarebase/core`:
 
 - `HttpClient`
   Shared authenticated transport with token refresh and service-key support
-- `DbRef`, `TableRef`, `DocRef`
+- `TableRef`, `DocRef`
   Low-level database query builders and CRUD surfaces
 - `StorageClient`, `StorageBucket`
   Shared storage bucket primitives
@@ -122,8 +127,6 @@ These are the main primitives exported by `@flarebase/core`:
   Function invocation helper
 - `increment`, `deleteField`
   Field operation helpers
-- `ContextManager`
-  Shared request/user context container
 - `FlareBaseError`
   Common SDK error type
 

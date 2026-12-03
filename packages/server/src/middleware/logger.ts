@@ -9,6 +9,7 @@ import type { MiddlewareHandler } from 'hono';
 import type { Env } from '../types.js';
 import { createLogWriter } from '../lib/log-writer.js';
 import { parseRoute } from '../lib/route-parser.js';
+import { getRequestRuntime } from '../lib/request-ports.js';
 
 type HonoEnv = { Bindings: Env };
 type LogFieldOverrides = Partial<{
@@ -42,7 +43,8 @@ function resolveRequestPath(c: {
 }
 
 export const loggerMiddleware: MiddlewareHandler<HonoEnv> = async (c, next) => {
-  const start = Date.now();
+  const runtime = getRequestRuntime(c);
+  const start = runtime.now();
 
   // Pre-compute route classification before response
   const path = resolveRequestPath(c);
@@ -54,46 +56,14 @@ export const loggerMiddleware: MiddlewareHandler<HonoEnv> = async (c, next) => {
 
   await next();
 
-  const duration = Date.now() - start;
+  const duration = runtime.now() - start;
   const auth = c.get('auth' as never) as { id: string } | null | undefined;
-
-  // Extract region from Cloudflare cf object or cf-ray header
-  let region = '';
-  try {
-    const cf = (c.req.raw as unknown as { cf?: { colo?: string } }).cf;
-    if (cf?.colo) {
-      region = cf.colo;
-    }
-  } catch {
-    // cf object not available (non-CF environment)
-  }
-  if (!region) {
-    // Fallback: extract datacenter code from CF-Ray header (e.g., "abc123-ICN" → "ICN")
-    const cfRay = c.req.header('cf-ray');
-    if (cfRay) {
-      const parts = cfRay.split('-');
-      if (parts.length >= 2) {
-        region = parts[parts.length - 1];
-      }
-    }
-  }
 
   // Capture response size from Content-Length header
   const responseSize = parseInt(c.res.headers.get('content-length') || '0', 10) || 0;
   const overrides = (c.get('logFields' as never) ?? {}) as LogFieldOverrides;
 
-  // Get execution context for non-blocking writes
-  let executionCtx: { waitUntil: (promise: Promise<unknown>) => void } | undefined;
-  try {
-    executionCtx = c.executionCtx;
-  } catch {
-    // No execution context (unit tests)
-  }
-
-  const logger = createLogWriter(
-    (c.env || {}) as unknown as Record<string, unknown>,
-    executionCtx,
-  );
+  const logger = createLogWriter(c.env ?? {}, runtime.background);
 
   const entry = {
     method,
@@ -101,22 +71,22 @@ export const loggerMiddleware: MiddlewareHandler<HonoEnv> = async (c, next) => {
     status: c.res.status,
     duration,
     userId: overrides.userId ?? auth?.id,
-    timestamp: Date.now(),
+    timestamp: runtime.now(),
     // Enriched analytics fields
     category: overrides.category ?? route.category,
     subcategory: overrides.subcategory ?? route.subcategory,
     target1: overrides.target1 ?? route.target1,
     target2: overrides.target2 ?? route.target2,
     operation: overrides.operation ?? route.operation,
-    region: overrides.region ?? region,
+    region: overrides.region ?? runtime.region(c.req) ?? '',
     requestSize: overrides.requestSize ?? requestSize,
     responseSize: overrides.responseSize ?? responseSize,
     resultCount: overrides.resultCount ?? 0,
   };
 
   // Fire-and-forget — don't block response
-  if (executionCtx) {
-    executionCtx.waitUntil(
+  if (runtime.background) {
+    runtime.background.waitUntil(
       Promise.resolve().then(() => logger.write(entry)),
     );
   } else {

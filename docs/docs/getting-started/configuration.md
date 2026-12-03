@@ -5,10 +5,10 @@ sidebar_position: 2
 
 # Configuration
 
-FlareBase is configured through a single `flarebase.config.ts` file at your project root. This file defines your databases, authentication, storage, rooms, push notifications, native resources, access rules, handlers, service keys, rate limiting, and CORS settings.
+FlareBase is configured through a single `flarebase.config.ts` file at your project root. This file defines your primary database’s tables, authentication, storage, rooms, push notifications, native resources, access rules, handlers, service keys, rate limiting, and CORS settings.
 
 :::note Config Ownership
-`flarebase.config.ts` is the source of truth for **FlareBase-managed topology**: DB blocks, provider selection, native resource declarations, and managed cron definitions.
+`flarebase.config.ts` is the source of truth for **FlareBase-managed topology**: the primary table catalog, native resources, and managed cron definitions.
 
 `flarebase dev` and `flarebase deploy` evaluate this config and generate the temporary Wrangler bindings they need from it.
 
@@ -55,19 +55,16 @@ flarebase.config.ts
 ├── baseUrl            ← Canonical server URL (OAuth callbacks, email links)
 ├── trustSelfHostedProxy ← Trust forwarded client IPs only behind your own proxy
 ├── release            ← Dev (false) vs production (true) — deny-by-default toggle
-├── databases          ← DB blocks — each key is a separate namespace (name is up to you)
-│   ├── app            ← Example: single-instance block (one DB for all users)
-│   ├── team           ← Example: dynamic block (one DB per team ID)
-│   └── ...            ← Add as many blocks as you need, with any name
+├── database.tables    ← App business tables on the primary D1 binding
 ├── auth               ← Login methods: email, OAuth, phone, passkeys, MFA
 ├── email              ← Email provider for verification, password reset, magic link
 ├── sms                ← SMS provider for phone OTP authentication
 ├── frontend           ← Optional prebuilt static frontend served by FlareBase
 ├── storage            ← File buckets with upload/download rules
 ├── databaseLive       ← Database subscription transport tuning
-├── rooms              ← Server-authoritative real-time rooms (game state, etc.)
+├── room               ← Server-authoritative real-time rooms (game state, etc.)
 ├── push               ← Push notification (FCM) configuration
-├── kv / d1 / vectorize← Native Cloudflare resources
+├── kv / vectorize     ← Storage and vector search resources
 ├── functions          ← Timeout settings (functions live in functions/ dir)
 ├── plugins            ← First-party and community plugin extensions
 ├── serviceKeys        ← Server-side API keys for Admin SDKs and backend ops
@@ -78,71 +75,41 @@ flarebase.config.ts
 └── cloudflare         ← Extra Cloudflare config (cron triggers, etc.)
 ```
 
-The most important concept to understand is **DB blocks** — each key under `databases` creates a separate namespace. There are only **two types**; the block name itself is just a config key you choose freely:
-
-| Type | Config | Backend | Use Case |
-| --- | --- | --- | --- |
-| **Single-instance** | No `instance` flag | D1 by default, or PostgreSQL / DO when `provider` is set | One database shared by all users — global data like posts, products, announcements |
-| **Dynamic** | `instance: true` | Durable Objects + SQLite | One database per instance ID — isolated data like per-user notes, per-team projects, per-tenant CRM |
-
-Block names like `app`, `workspace`, `user`, `store`, `guild` are just examples — pick whatever describes your data. Tables in the **same** DB block can `JOIN` each other because they share one backing database. Tables in **different** DB blocks cannot — use [App Functions](/docs/functions) to combine data across blocks.
+Every project uses one primary D1 database. App and plugin business tables
+share a catalog; auth and other internal data stay behind dedicated APIs.
+There is no database provider or tenant instance selection.
 
 ## Basic Structure
 
-All table definitions live inside the `databases` object. Each key in `databases` defines a **DB block** -- an isolated namespace that routes either to D1 (single-instance) or to Durable Objects + SQLite (dynamic / explicitly isolated).
+Declare table schemas, indexes and access rules under `database.tables`.
 
 ```typescript
 import { defineConfig } from 'flarebase';
 
 export default defineConfig({
-  databases: {
-    app: {
-      tables: {
-        posts: {
-          schema: {
-            title: { type: 'string', required: true, min: 1, max: 200 },
-            content: { type: 'text' },
-            status: { type: 'string', enum: ['draft', 'published'], default: 'draft' },
-            views: { type: 'number', default: 0 },
-            authorId: { type: 'string' },
-          },
-          indexes: [{ fields: ['status'] }, { fields: ['authorId', 'createdAt'] }],
-          fts: ['title', 'content'],
-          access: {
-            read(auth, row) {
-              return true;
-            },
-            insert(auth) {
-              return auth !== null;
-            },
-            update(auth, row) {
-              return auth !== null && auth.id === row.authorId;
-            },
-            delete(auth, row) {
-              return auth !== null && auth.id === row.authorId;
-            },
-          },
+  database: {
+    tables: {
+      posts: {
+        schema: {
+          title: { type: 'string', required: true, min: 1, max: 200 },
+          content: { type: 'text' },
+          authorId: { type: 'string', required: true },
+          status: { type: 'string', enum: ['draft', 'published'], default: 'draft' },
         },
-      },
-    },
-    workspace: {
-      instance: true,
-      tables: {
-        documents: {
-          schema: {
-            title: { type: 'string', required: true },
-            content: { type: 'text' },
-          },
+        indexes: [{ fields: ['authorId', 'createdAt'] }],
+        fts: ['title', 'content'],
+        access: {
+          read: (_auth, row) => row.status === 'published',
+          insert: (auth) => auth !== null,
+          update: (auth, row) => auth?.id === row.authorId,
+          delete: (auth, row) => auth?.id === row.authorId,
         },
-      },
-    },
-    user: {
-      instance: true,
-      tables: {
-        notes: {
-          schema: {
-            title: { type: 'string', required: true },
-            body: { type: 'text' },
+        handlers: {
+          hooks: {
+            beforeInsert(auth) {
+              if (!auth) throw new Error('Sign in before creating a post.');
+              return { authorId: auth.id };
+            },
           },
         },
       },
@@ -185,7 +152,7 @@ For runtime product surfaces, FlareBase now prefers `access + handlers`.
 
 - `access` decides whether an operation is allowed.
 - `handlers.hooks` is for interception-style logic such as `before*`, `after*`, `enrich`, and delivery hooks.
-- Plugin tables are merged into their target DB block before config materialization, so the same grammar applies there too.
+- Plugin tables use the same schema, access and hook grammar in the primary catalog.
 
 :::tip Release Mode
 By default, `release` is `false` -- **access rules are not required** during development. All configured tables and storage buckets are accessible without explicit rules, letting you prototype freely.
@@ -195,13 +162,11 @@ Set `release: true` before production deployment to enforce **deny-by-default** 
 ```typescript
 export default defineConfig({
   release: true,
-  databases: {
-    /* ... */
-  },
+  database: { tables: { /* business tables */ } },
 });
 ```
 
-Schema is also optional -- `tables: { posts: {} }` is valid for schemaless CRUD.
+A table may omit its schema; only its automatic fields are stored until you declare more columns.
 
 For rooms, release mode is also fail-closed: `metadata`, `join`, and `action` require either an explicit `access` rule or a `public.*` opt-in.
 :::
@@ -266,148 +231,16 @@ tables: {
 }
 ```
 
-## Tables in the Same DB Block
+## Relationships and data isolation
 
-All tables within the same DB block share a single backing database, which means they can use SQL `JOIN` queries:
+Use a declared relationship such as `references: 'orders'` to relate records
+in the primary database. Request related records with `expand`; both source
+and target table Rules still apply.
 
-```typescript
-databases: {
-  app: {
-    tables: {
-      orders: {
-        schema: {
-          customerId: { type: 'string', required: true },
-          total: { type: 'number', required: true },
-          status: { type: 'string', enum: ['pending', 'shipped', 'delivered'], default: 'pending' },
-        },
-      },
-      orderItems: {
-        schema: {
-          orderId: { type: 'string', references: 'orders', required: true },
-          productName: { type: 'string', required: true },
-          quantity: { type: 'number', required: true },
-          price: { type: 'number', required: true },
-        },
-      },
-    },
-  },
-}
-```
-
-Both `orders` and `orderItems` are in the same backing database, enabling JOINs between them.
-
-## Data Isolation (DB Block Namespace)
-
-Each key in `databases` defines a **DB block namespace** that controls how storage is routed. Remember: the name is a config key you choose — there are no reserved names.
-
-### Single-Instance Block (example: `app`)
-
-All tables in a single-instance block live in one backing database. By default, FlareBase routes these to D1. If you need PostgreSQL, set `provider: 'postgres'` and point `connectionString` at an env key such as `DB_POSTGRES_APP_URL`. If you need SQLite inside a Durable Object instead, set `provider: 'do'`. You can name it anything — `app`, `catalog`, `public`, etc.
-
-```typescript
-// SDK usage
-const posts = await client.db('app').table('posts').getList();
-```
-
-### Dynamic Block — Per-ID Isolation (example: `workspace`)
-
-Each instance ID creates a separate Durable Object. The client provides the ID explicitly. The name `workspace` here is just an example — you could call it `team`, `org`, `guild`, or anything else:
-
-```typescript
-// SDK usage -- client provides the workspace ID
-const docs = await client.db('workspace', 'ws-456').table('documents').getList();
-```
-
-#### Admin Dashboard Instance Discovery
-
-Dynamic namespaces can teach the Admin Dashboard how to suggest instance IDs instead of forcing manual entry every time. Configure that on the DB block with `admin.instances`.
-
-```typescript
-databases: {
-  shared: {
-    tables: {
-      workspaces: {
-        schema: {
-          name: { type: 'string', required: true },
-          slug: { type: 'string' },
-        },
-      },
-    },
-  },
-  workspace: {
-    instance: true,
-    admin: {
-      instances: {
-        source: 'table',
-        targetLabel: 'Workspace',
-        namespace: 'shared',
-        table: 'workspaces',
-        idField: 'id',
-        labelField: 'name',
-        searchFields: ['name', 'slug'],
-        helperText: 'Pick a workspace before browsing tenant data.',
-      },
-    },
-    tables: {
-      documents: {
-        schema: {
-          title: { type: 'string', required: true },
-        },
-      },
-    },
-  },
-}
-```
-
-Available strategies:
-
-- `source: 'manual'`: keep a plain instance ID input
-- `source: 'table'`: read IDs and labels from a single-instance source table
-- `source: 'function'`: return custom suggestions from code, with access to `admin.sql(...)`
-- `targetLabel`: controls the noun shown in the Admin UI, such as `Workspace`, `User`, or `Store`
-
-### Dynamic Block — Per-User Isolation (example: `user`)
-
-Same mechanism as above, but scoped to individual users. The client passes the user ID explicitly, and your DB-level `access` rule verifies that it matches the authenticated user:
-
-```typescript
-// SDK usage -- pass the user ID, then verify it in access(auth, id)
-const notes = await client.db('user', userId).table('notes').getList();
-```
-This makes per-user data deletion straightforward (GDPR compliance).
-
-### DB Block Access Rules
-
-For any dynamic block (`instance: true`), you can control who is allowed to access or create Durable Objects using DB-level `access` rules:
-
-```typescript
-databases: {
-  user: {
-    access: {
-      access(auth, id) { return auth !== null && auth.id === id },
-    },
-    tables: {
-      notes: { schema: { /* ... */ } },
-    },
-  },
-  workspace: {
-    access: {
-      access(auth, id) { return auth !== null },
-      canCreate(auth, id) { return auth !== null },
-    },
-    tables: {
-      documents: { schema: { /* ... */ } },
-    },
-  },
-}
-```
-
-- **`access`** -- Evaluated when a client tries to read or write to an existing Durable Object. Receives `auth` (the authenticated user) and `id` (the instance ID).
-- **`canCreate`** -- Evaluated when a request would create a new Durable Object (first request to a new namespace + ID combination).
-
-:::note Cross-DB Queries
-Direct SQL queries across different DB blocks are not supported -- each Durable Object has its own independent SQLite database. If you need to aggregate data across namespaces, use App Functions to query multiple DB blocks and combine the results.
-:::
+For per-user or per-workspace data, store the owner or workspace ID on each
+row and enforce membership in table Rules. A query filter supplied by the
+client is not an access rule. Derive ownership in trusted code and do not
+allow updates to move a record across an ownership boundary.
 
 ## Auth
 
@@ -627,30 +460,28 @@ Define server-authoritative real-time rooms with lifecycle hooks and state manag
 
 ```typescript
 export default defineConfig({
-  rooms: {
-    game: {
-      maxPlayers: 10,
-      access: {
-        metadata: (auth) => !!auth,
-        join: (auth) => !!auth,
-        action: (auth) => !!auth,
-      },
-      handlers: {
-        lifecycle: {
-          onCreate(room) {
-            room.setSharedState(() => ({ turn: 0, score: 0 }));
-          },
-          onJoin(sender, room) {
-            if (sender.role === 'banned') {
-              throw new Error('You are banned'); // Rejects the join
-            }
-            room.setPlayerState(sender.userId, () => ({ hp: 100 }));
-          },
+  room: {
+    maxPlayers: 10,
+    access: {
+      metadata: (auth) => !!auth,
+      join: (auth) => !!auth,
+      action: (auth) => !!auth,
+    },
+    handlers: {
+      lifecycle: {
+        onCreate(room) {
+          room.setSharedState(() => ({ turn: 0, score: 0 }));
         },
-        actions: {
-          MOVE: (payload, room) => {
-            room.setSharedState((s) => ({ ...s, position: payload }));
-          },
+        onJoin(sender, room) {
+          if (sender.role === 'banned') {
+            throw new Error('You are banned'); // Rejects the join
+          }
+          room.setPlayerState(sender.userId, () => ({ hp: 100 }));
+        },
+      },
+      actions: {
+        MOVE: (payload, room) => {
+          room.setSharedState((s) => ({ ...s, position: payload }));
         },
       },
     },
@@ -706,7 +537,7 @@ Push dispatch is server-only — Client SDKs can only register/unregister device
 
 See [Push Configuration](/docs/push/configuration) for FCM setup, [Push Access Rules](/docs/push/access-rules) for the delivery gate, and [Push Hooks](/docs/push/hooks) for before/after send interception.
 
-## Native Resources (KV, D1, Vectorize)
+## Native Resources (KV and Vectorize)
 
 Declare Cloudflare-native storage resources for use cases beyond built-in collections:
 
@@ -725,16 +556,13 @@ export default defineConfig({
       },
     },
   },
-  d1: {
-    analytics: { binding: 'ANALYTICS_D1' },
-  },
   vectorize: {
     embeddings: { dimensions: 1536, metric: 'cosine' },
   },
 });
 ```
 
-All native resource APIs require a [Service Key](/docs/server/service-keys). See [Direct Control](/docs/server/native-resources) for setup guidance and [Native Resources API](/docs/api/native-resources) for raw HTTP endpoints.
+The primary database is not a native-resource SQL endpoint. Native resource APIs require a [Service Key](/docs/server/service-keys). See [Direct Control](/docs/server/native-resources) for setup guidance and [Native Resources API](/docs/api/native-resources) for raw HTTP endpoints.
 
 ## Email
 
@@ -809,15 +637,13 @@ export default defineConfig({
       },
     },
   },
-  databases: {
-    workspace: {
-      access: {
-        access(auth) {
-          return auth?.meta?.workspaceRole === 'member';
+  database: {
+    tables: {
+      privateNotes: {
+        schema: { ownerId: { type: 'string' }, body: { type: 'text' } },
+        access: {
+          read: (auth, row) => auth?.meta?.workspaceRole === 'member' && auth.id === row.ownerId,
         },
-      },
-      tables: {
-        /* ... */
       },
     },
   },
@@ -969,7 +795,7 @@ export default defineConfig({
 });
 ```
 
-Each plugin can register its own tables, functions, and authentication hooks under a namespaced prefix. Plugin tables are merged into their target DB block before config materialization, so they can use the same `access + handlers` grammar as first-party tables.
+Plugins can register tables, functions, and authentication hooks. Business tables and HTTP functions share the application namespace; duplicate names are rejected. Scheduled plugin identities remain separate for delivery.
 
 `definePlugin()` also injects the current public `pluginApiVersion` automatically, so deploy can reject plugins built against an incompatible plugin contract.
 

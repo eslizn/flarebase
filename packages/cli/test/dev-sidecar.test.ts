@@ -3,7 +3,11 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
+import { SignJWT, jwtVerify } from 'jose';
 import { renameBackingTable, startSidecar, type SidecarOptions } from '../src/lib/dev-sidecar.js';
+import * as configEditor from '../src/lib/config-editor.js';
+
+const realFetch = globalThis.fetch;
 
 let projectDir: string;
 let configPath: string;
@@ -36,17 +40,15 @@ describe('renameBackingTable', () => {
     rmSync(projectDir, { recursive: true, force: true });
   });
 
-  it('renames the physical table for static namespaces via the worker SQL route', async () => {
+  it('signs one structured rename command rather than sending SQL', async () => {
     writeConfig(`import { defineConfig } from '@flarebase/shared';
 
 export default defineConfig({
-  databases: {
-    shared: {
-      tables: {
-        users: {
-          schema: {
-            name: { type: 'string' },
-          },
+  database: {
+    tables: {
+      users: {
+        schema: {
+          name: { type: 'string' },
         },
       },
     },
@@ -55,17 +57,17 @@ export default defineConfig({
 `);
 
     fetchMock.mockResolvedValue(
-      new Response(JSON.stringify({ rows: [] }), {
+      new Response(JSON.stringify({ renamed: true }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       }),
     );
 
-    await renameBackingTable(sidecarOptions(), 'Bearer admin-token', 'shared', 'users', 'accounts');
+    await expect(renameBackingTable(sidecarOptions(), 'Bearer admin-token', 'users', 'accounts')).resolves.toBe(true);
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith(
-      'http://127.0.0.1:8787/admin/api/data/sql',
+      'http://127.0.0.1:8787/admin/api/data/dev/rename-table',
       expect.objectContaining({
         method: 'POST',
         headers: expect.objectContaining({
@@ -75,24 +77,26 @@ export default defineConfig({
       }),
     );
     const [, init] = fetchMock.mock.calls[0]!;
-    expect(JSON.parse(String(init?.body))).toEqual({
-      namespace: 'shared',
-      sql: 'ALTER TABLE "users" RENAME TO "accounts"',
-      params: [],
+    const body = JSON.parse(String(init?.body));
+    expect(body).toEqual({ proof: expect.any(String) });
+    const { payload } = await jwtVerify(body.proof, new TextEncoder().encode(sidecarOptions().adminSecret), {
+      algorithms: ['HS256'],
+      issuer: 'flarebase:dev-schema',
+      audience: 'flarebase:rename-table',
+      requiredClaims: ['iat', 'exp'],
     });
+    expect(payload).toMatchObject({ oldName: 'users', newName: 'accounts', rollback: false });
   });
 
   it('treats a missing physical table as a no-op so config-only tables can still be renamed', async () => {
     writeConfig(`import { defineConfig } from '@flarebase/shared';
 
 export default defineConfig({
-  databases: {
-    shared: {
-      tables: {
-        drafts: {
-          schema: {
-            title: { type: 'string' },
-          },
+  database: {
+    tables: {
+      drafts: {
+        schema: {
+          title: { type: 'string' },
         },
       },
     },
@@ -101,15 +105,15 @@ export default defineConfig({
 `);
 
     fetchMock.mockResolvedValue(
-      new Response(JSON.stringify({ message: 'no such table: drafts' }), {
-        status: 400,
+      new Response(JSON.stringify({ renamed: false }), {
+        status: 200,
         headers: { 'Content-Type': 'application/json' },
       }),
     );
 
     await expect(
-      renameBackingTable(sidecarOptions(), 'Bearer admin-token', 'shared', 'drafts', 'articles'),
-    ).resolves.toBeUndefined();
+      renameBackingTable(sidecarOptions(), 'Bearer admin-token', 'drafts', 'articles'),
+    ).resolves.toBe(false);
   });
 
   it('fails closed for dynamic namespaces instead of pretending the rename is global', async () => {
@@ -132,9 +136,50 @@ export default defineConfig({
 `);
 
     await expect(
-      renameBackingTable(sidecarOptions(), 'Bearer admin-token', 'workspace', 'members', 'accounts'),
-    ).rejects.toThrow(/dynamic namespace 'workspace'/);
+      renameBackingTable(sidecarOptions(), 'Bearer admin-token', 'members', 'accounts'),
+    ).rejects.toThrow(/config.databases has been removed/);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('uses a second signed command to restore the backing table when config saving fails', async () => {
+    writeConfig(`import { defineConfig } from '@flarebase/shared';
+export default defineConfig({ database: { tables: { notes: {} } } });
+`);
+    const rename = vi.spyOn(configEditor, 'renameTable').mockRejectedValueOnce(new Error('Config write failed.'));
+    fetchMock.mockImplementation(async (url: string) => url.endsWith('/data/dev-info')
+      ? Response.json({ devMode: true }) : Response.json({ renamed: true }));
+    const opts = sidecarOptions();
+    const secret = new TextEncoder().encode(opts.adminSecret);
+    const token = await new SignJWT({ sub: 'local-admin' })
+      .setProtectedHeader({ alg: 'HS256' })
+      .setIssuer('flarebase:admin')
+      .setExpirationTime('1m')
+      .sign(secret);
+    const server = startSidecar({ ...opts, port: 0 });
+    try {
+      await once(server, 'listening');
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('No HTTP listener');
+      const res = await realFetch(`http://127.0.0.1:${address.port}/schema/tables/notes/rename`, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ newName: 'articles' }),
+      });
+      expect(res.status).toBe(400);
+      await expect(res.json()).resolves.toMatchObject({ message: 'Config write failed.' });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      for (const [index, [, init]] of fetchMock.mock.calls.slice(1).entries()) {
+        const { payload } = await jwtVerify(JSON.parse(String(init.body)).proof, secret, {
+          issuer: 'flarebase:dev-schema', audience: 'flarebase:rename-table', algorithms: ['HS256'],
+        });
+        expect(payload).toMatchObject({
+          oldName: 'notes', newName: 'articles', rollback: index === 1,
+        });
+      }
+    } finally {
+      rename.mockRestore();
+      await new Promise<void>((resolve, reject) => server.close((err) => err ? reject(err) : resolve()));
+    }
   });
 });
 
@@ -204,11 +249,14 @@ export default defineConfig({
     }
 
     try {
-      const response = await fetch(`http://127.0.0.1:${address.port}/auth/settings?target=development`, {
+      const token = await new SignJWT({ sub: 'local-admin' }).setProtectedHeader({ alg: 'HS256' })
+        .setIssuer('flarebase:admin').setExpirationTime('1m').sign(new TextEncoder().encode('secret'));
+      vi.stubGlobal('fetch', vi.fn(async () => Response.json({ devMode: true })));
+      const response = await realFetch(`http://127.0.0.1:${address.port}/auth/settings?target=development`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
-          'X-FlareBase-Internal-Secret': 'secret',
+          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           emailAuth: true,
@@ -259,6 +307,7 @@ export default defineConfig({
         'FLAREBASE_AUTH_ALLOWED_OAUTH_PROVIDERS=google,discord',
       );
     } finally {
+      vi.unstubAllGlobals();
       server.close();
       await once(server, 'close');
     }

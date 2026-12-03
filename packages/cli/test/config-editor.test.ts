@@ -9,8 +9,6 @@ import { writeFileSync, readFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
-  addDatabaseBlock,
-  updateDatabaseBlock,
   addStorageBucket,
   addTable,
   removeTable,
@@ -30,15 +28,13 @@ import {
 const baseConfig = `import { defineConfig } from '@flarebase/shared';
 
 export default defineConfig({
-  databases: {
-    main: {
-      tables: {
-        users: {
-          schema: {
-            name: { type: 'string', required: true },
-            email: { type: 'string', required: true, unique: true },
-            age: { type: 'number' },
-          },
+  database: {
+    tables: {
+      users: {
+        schema: {
+          name: { type: 'string', required: true },
+          email: { type: 'string', required: true, unique: true },
+          age: { type: 'number' },
         },
       },
     },
@@ -50,18 +46,16 @@ export default defineConfig({
 const configWithIndex = `import { defineConfig } from '@flarebase/shared';
 
 export default defineConfig({
-  databases: {
-    main: {
-      tables: {
-        users: {
-          schema: {
-            name: { type: 'string', required: true },
-            email: { type: 'string', required: true, unique: true },
-          },
-          indexes: [
-            { fields: ['email'], unique: true },
-          ],
+  database: {
+    tables: {
+      users: {
+        schema: {
+          name: { type: 'string', required: true },
+          email: { type: 'string', required: true, unique: true },
         },
+        indexes: [
+          { fields: ['email'], unique: true },
+        ],
       },
     },
   },
@@ -72,16 +66,14 @@ export default defineConfig({
 const configWithFts = `import { defineConfig } from '@flarebase/shared';
 
 export default defineConfig({
-  databases: {
-    main: {
-      tables: {
-        users: {
-          schema: {
-            name: { type: 'string', required: true },
-            bio: { type: 'text' },
-          },
-          fts: ['name', 'bio'],
+  database: {
+    tables: {
+      users: {
+        schema: {
+          name: { type: 'string', required: true },
+          bio: { type: 'text' },
         },
+        fts: ['name', 'bio'],
       },
     },
   },
@@ -91,15 +83,13 @@ export default defineConfig({
 const fourSpaceConfig = `import { defineConfig } from '@flarebase/shared';
 
 export default defineConfig({
-    databases: {
-        main: {
-            tables: {
-                users: {
-                    schema: {
-                        name: { type: 'string', required: true },
-                        email: { type: 'string', required: true, unique: true },
-                        age: { type: 'number' },
-                    },
+    database: {
+        tables: {
+            users: {
+                schema: {
+                    name: { type: 'string', required: true },
+                    email: { type: 'string', required: true, unique: true },
+                    age: { type: 'number' },
                 },
             },
         },
@@ -184,79 +174,6 @@ afterEach(() => {
 
 // ─── addTable ───
 
-describe('addDatabaseBlock', () => {
-  it('adds a single-instance database block with default D1 routing', async () => {
-    writeConfig();
-    await addDatabaseBlock(opts(), 'app', { topology: 'single' });
-
-    const result = readConfig();
-    expect(result).toContain('app: {');
-    expect(result).toContain('tables: {}');
-    expect(result).not.toContain("provider: 'd1'");
-  });
-
-  it('adds a dynamic database block with manual admin discovery hints', async () => {
-    writeConfig();
-    await addDatabaseBlock(opts(), 'workspace', {
-      topology: 'dynamic',
-      targetLabel: 'Workspace',
-      placeholder: 'Enter workspace ID',
-      helperText: 'Pick a workspace or enter an ID.',
-    });
-
-    const result = readConfig();
-    expect(result).toContain('workspace: {');
-    expect(result).toContain('instance: true');
-    expect(result).toContain("source: 'manual'");
-    expect(result).toContain("targetLabel: 'Workspace'");
-  });
-
-  it('adds a postgres-backed database block with a connection string key', async () => {
-    writeConfig();
-    await addDatabaseBlock(opts(), 'analytics', {
-      topology: 'single',
-      provider: 'postgres',
-      connectionString: 'ANALYTICS_DB_URL',
-    });
-
-    const result = readConfig();
-    expect(result).toContain("provider: 'postgres'");
-    expect(result).toContain("connectionString: 'ANALYTICS_DB_URL'");
-  });
-});
-
-describe('updateDatabaseBlock', () => {
-  it('updates an existing single DB block to postgres with a connection string key', async () => {
-    writeConfig();
-
-    await updateDatabaseBlock(opts(), 'main', {
-      provider: 'postgres',
-      connectionString: 'DB_POSTGRES_MAIN_URL',
-    });
-
-    const result = readConfig();
-    expect(result).toContain("provider: 'postgres'");
-    expect(result).toContain("connectionString: 'DB_POSTGRES_MAIN_URL'");
-  });
-
-  it('removes connectionString when switching back to implicit D1', async () => {
-    writeConfig();
-    await updateDatabaseBlock(opts(), 'main', {
-      provider: 'postgres',
-      connectionString: 'DB_POSTGRES_MAIN_URL',
-    });
-
-    await updateDatabaseBlock(opts(), 'main', {
-      provider: 'd1',
-      connectionString: null,
-    });
-
-    const result = readConfig();
-    expect(result).not.toContain("provider: 'postgres'");
-    expect(result).not.toContain('connectionString:');
-  });
-});
-
 describe('addStorageBucket', () => {
   it('adds a new storage bucket block', async () => {
     writeConfig();
@@ -282,7 +199,7 @@ describe('addStorageBucket', () => {
 describe('addTable', () => {
   it('adds a new table with schema fields', async () => {
     writeConfig();
-    await addTable(opts(), 'main', 'posts', {
+    await addTable(opts(), 'posts', {
       title: { type: 'string', required: true },
       body: { type: 'text' },
       published: { type: 'boolean', default: false },
@@ -304,14 +221,32 @@ describe('addTable', () => {
   it('throws on duplicate table name', async () => {
     writeConfig();
     await expect(
-      addTable(opts(), 'main', 'users', { foo: { type: 'string' } }),
+      addTable(opts(), 'Users', { foo: { type: 'string' } }),
     ).rejects.toThrow(/already exists/);
+  });
+
+  it('creates database.tables without configuring another database', async () => {
+    writeConfig('export default { auth: { emailAuth: true } };');
+    await addTable(opts(), 'notes', {});
+    expect(readConfig()).toMatch(/database:\s*\{\s*tables:\s*\{\s*notes:/);
+    expect(readConfig()).not.toContain('databases:');
+  });
+
+  it('does not write legacy configs or reserved names', async () => {
+    const legacy = 'export default { databases: {} };';
+    writeConfig(legacy);
+    await expect(addTable(opts(), 'notes', {})).rejects.toThrow(/old databases/);
+    expect(readConfig()).toBe(legacy);
+    writeConfig();
+    await expect(addTable(opts(), '_users', {})).rejects.toThrow(/Invalid table name/);
+    await expect(addTable(opts(), 'sqlite_test', {})).rejects.toThrow(/Invalid table name/);
+    expect(readConfig()).toBe(baseConfig);
   });
 
   it('throws on invalid table name', async () => {
     writeConfig();
     await expect(
-      addTable(opts(), 'main', '123bad', { foo: { type: 'string' } }),
+      addTable(opts(), '123bad', { foo: { type: 'string' } }),
     ).rejects.toThrow(/Invalid table name/);
   });
 });
@@ -321,7 +256,7 @@ describe('addTable', () => {
 describe('removeTable', () => {
   it('removes an existing table', async () => {
     writeConfig();
-    await removeTable(opts(), 'main', 'users');
+    await removeTable(opts(), 'users');
 
     const result = readConfig();
     expect(result).not.toContain('users');
@@ -332,7 +267,7 @@ describe('removeTable', () => {
   it('throws when table does not exist', async () => {
     writeConfig();
     await expect(
-      removeTable(opts(), 'main', 'nonexistent'),
+      removeTable(opts(), 'nonexistent'),
     ).rejects.toThrow(/not found/);
   });
 });
@@ -342,7 +277,7 @@ describe('removeTable', () => {
 describe('renameTable', () => {
   it('renames a table — old name gone, new name present', async () => {
     writeConfig();
-    await renameTable(opts(), 'main', 'users', 'accounts');
+    await renameTable(opts(), 'users', 'accounts');
 
     const result = readConfig();
     expect(result).not.toContain('users');
@@ -355,10 +290,10 @@ describe('renameTable', () => {
   it('throws when new name already exists', async () => {
     writeConfig();
     // First add a second table
-    await addTable(opts(), 'main', 'posts', { title: { type: 'string' } });
+    await addTable(opts(), 'posts', { title: { type: 'string' } });
     // Now try to rename posts to users
     await expect(
-      renameTable(opts(), 'main', 'posts', 'users'),
+      renameTable(opts(), 'posts', 'users'),
     ).rejects.toThrow(/already exists/);
   });
 });
@@ -368,7 +303,7 @@ describe('renameTable', () => {
 describe('addColumn', () => {
   it('adds a column to an existing table', async () => {
     writeConfig();
-    await addColumn(opts(), 'main', 'users', 'bio', {
+    await addColumn(opts(), 'users', 'bio', {
       type: 'text',
       required: false,
     });
@@ -381,18 +316,18 @@ describe('addColumn', () => {
   it('throws on duplicate column name', async () => {
     writeConfig();
     await expect(
-      addColumn(opts(), 'main', 'users', 'email', { type: 'string' }),
+      addColumn(opts(), 'users', 'email', { type: 'string' }),
     ).rejects.toThrow(/already exists/);
   });
 
   it('throws on auto-field name', async () => {
     writeConfig();
     await expect(
-      addColumn(opts(), 'main', 'users', 'id', { type: 'number' }),
+      addColumn(opts(), 'users', 'id', { type: 'number' }),
     ).rejects.toThrow(/auto-field/i);
 
     await expect(
-      addColumn(opts(), 'main', 'users', 'createdAt', { type: 'datetime' }),
+      addColumn(opts(), 'users', 'createdAt', { type: 'datetime' }),
     ).rejects.toThrow(/auto-field/i);
   });
 });
@@ -402,7 +337,7 @@ describe('addColumn', () => {
 describe('removeColumn', () => {
   it('removes a column from a table', async () => {
     writeConfig();
-    await removeColumn(opts(), 'main', 'users', 'age');
+    await removeColumn(opts(), 'users', 'age');
 
     const result = readConfig();
     expect(result).not.toContain('age');
@@ -414,7 +349,7 @@ describe('removeColumn', () => {
   it('throws when column does not exist', async () => {
     writeConfig();
     await expect(
-      removeColumn(opts(), 'main', 'users', 'nonexistent'),
+      removeColumn(opts(), 'users', 'nonexistent'),
     ).rejects.toThrow(/not found/);
   });
 });
@@ -424,7 +359,7 @@ describe('removeColumn', () => {
 describe('updateColumn', () => {
   it('updates a column field type', async () => {
     writeConfig();
-    await updateColumn(opts(), 'main', 'users', 'age', {
+    await updateColumn(opts(), 'users', 'age', {
       type: 'string',
       required: true,
     });
@@ -439,7 +374,7 @@ describe('updateColumn', () => {
   it('throws on auto-field name', async () => {
     writeConfig();
     await expect(
-      updateColumn(opts(), 'main', 'users', 'updatedAt', { type: 'string' }),
+      updateColumn(opts(), 'users', 'updatedAt', { type: 'string' }),
     ).rejects.toThrow(/auto-field/i);
   });
 });
@@ -449,7 +384,7 @@ describe('updateColumn', () => {
 describe('addIndex', () => {
   it('adds an index to a table', async () => {
     writeConfig();
-    await addIndex(opts(), 'main', 'users', {
+    await addIndex(opts(), 'users', {
       fields: ['email', 'name'],
       unique: true,
     });
@@ -467,7 +402,7 @@ describe('addIndex', () => {
 describe('removeIndex', () => {
   it('removes an index by position', async () => {
     writeConfig(configWithIndex);
-    await removeIndex(opts(), 'main', 'users', 0);
+    await removeIndex(opts(), 'users', 0);
 
     const result = readConfig();
     // The index entry should be gone
@@ -480,7 +415,7 @@ describe('removeIndex', () => {
 describe('setFts', () => {
   it('sets FTS fields on a table', async () => {
     writeConfig();
-    await setFts(opts(), 'main', 'users', ['name', 'email']);
+    await setFts(opts(), 'users', ['name', 'email']);
 
     const result = readConfig();
     expect(result).toContain('fts');
@@ -494,7 +429,7 @@ describe('setFts', () => {
     // Verify fts exists before removal
     expect(readConfig()).toContain('fts');
 
-    await setFts(opts(), 'main', 'users', []);
+    await setFts(opts(), 'users', []);
 
     const result = readConfig();
     expect(result).not.toContain('fts');
@@ -598,25 +533,25 @@ describe('setAuthSettings', () => {
 describe('format preservation', () => {
   it('preserves four-space indentation when editing the config', async () => {
     writeConfig(fourSpaceConfig);
-    await addColumn(opts(), 'main', 'users', 'bio', { type: 'text' });
+    await addColumn(opts(), 'users', 'bio', { type: 'text' });
 
     const result = readConfig();
-    expect(getIndentation(getLineContaining(result, 'databases:'))).toHaveLength(4);
-    expect(getIndentation(getLineContaining(result, "bio: { type: 'text'"))).toHaveLength(24);
+    expect(getIndentation(getLineContaining(result, 'database:'))).toHaveLength(4);
+    expect(getIndentation(getLineContaining(result, "bio: { type: 'text'"))).toHaveLength(20);
   });
 
   it('preserves tab indentation when editing the config', async () => {
     writeConfig(tabConfig);
-    await addColumn(opts(), 'main', 'users', 'bio', { type: 'text' });
+    await addColumn(opts(), 'users', 'bio', { type: 'text' });
 
     const result = readConfig();
-    expect(getIndentation(getLineContaining(result, 'databases:'))).toBe('\t');
-    expect(getIndentation(getLineContaining(result, "bio: { type: 'text'"))).toBe('\t\t\t\t\t\t');
+    expect(getIndentation(getLineContaining(result, 'database:'))).toBe('\t');
+    expect(getIndentation(getLineContaining(result, "bio: { type: 'text'"))).toBe('\t\t\t\t\t');
   });
 
   it('preserves CRLF newlines when editing the config', async () => {
     writeConfig(crlfConfig);
-    await addColumn(opts(), 'main', 'users', 'bio', { type: 'text' });
+    await addColumn(opts(), 'users', 'bio', { type: 'text' });
 
     const result = readConfig();
     expect(result).toContain('\r\n');

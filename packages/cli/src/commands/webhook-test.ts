@@ -61,7 +61,7 @@ const STRIPE_EVENTS: WebhookEvent[] = [
 export const webhookTestCommand = new Command('webhook-test')
   .description('Send test webhook events to local dev server')
   .argument('[provider]', 'Provider to simulate (stripe)', 'stripe')
-  .option('-u, --url <url>', 'Webhook URL', 'http://localhost:8787/api/functions/plugin-stripe/webhook')
+  .option('-u, --url <url>', 'Webhook URL', 'http://localhost:8787/api/functions/webhook')
   .option('-e, --event <type>', 'Specific event type to send')
   .option('-a, --all', 'Send all test events')
   .action(async (provider: string, options: { url: string; event?: string; all?: boolean }) => {

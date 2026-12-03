@@ -2,12 +2,12 @@ export const mutationTargets = Object.freeze([
   'src/lib/query-engine.ts',
   'src/lib/validation.ts',
   'src/lib/schema.ts',
-  'src/lib/op-parser.ts',
   'src/lib/uuid.ts',
   'src/lib/errors.ts',
   'src/lib/cidr.ts',
   'src/lib/password.ts',
   'src/lib/do-router.ts',
+  'src/lib/runtime-config.ts',
   'src/lib/service-key.ts',
 ]);
 

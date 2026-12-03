@@ -100,7 +100,7 @@ describe('1-26 error-format — 401', () => {
 
 describe('1-26 error-format — 403', () => {
   it('SK없이 categories 쓰기 → 401/403', async () => {
-    const { status, data } = await req('POST', '/api/db/shared/tables/categories', {
+    const { status, data } = await req('POST', '/api/db/tables/categories', {
       name: 'No Auth Category',
     });
     expect([401, 403].includes(status)).toBe(true);
@@ -118,7 +118,7 @@ describe('1-26 error-format — 403', () => {
 
 describe('1-26 error-format — 404', () => {
   it('존재하지 않는 게시글 → 404, { code: 404, message }', async () => {
-    const { status, data } = await req('GET', `/api/db/shared/tables/posts/nonexistent-id-xyz`, undefined, {
+    const { status, data } = await req('GET', `/api/db/tables/posts/nonexistent-id-xyz`, undefined, {
       'X-FlareBase-Service-Key': SK,
     });
     expect(status).toBe(404);
@@ -169,7 +169,7 @@ describe('1-26 error-format — 구조 일관성', () => {
     const errorCases = [
       req('GET', '/api/auth/sessions'),
       req('POST', '/api/auth/signup', { password: 'only-pass' }),
-      req('GET', '/api/db/shared/tables/posts/nonexistent-xyz', undefined, {
+      req('GET', '/api/db/tables/posts/nonexistent-xyz', undefined, {
         'X-FlareBase-Service-Key': SK,
       }),
     ];
@@ -215,7 +215,7 @@ describe('1-26 error-format — 400 확장', () => {
   });
 
   it('잘못된 field op $op → 400', async () => {
-    const { status, data } = await req('PATCH', '/api/db/shared/tables/posts/fake-id', {
+    const { status, data } = await req('PATCH', '/api/db/tables/posts/fake-id', {
       views: { $op: 'badop', value: 1 },
     }, { 'X-FlareBase-Service-Key': SK });
     expect([400, 404].includes(status)).toBe(true);
@@ -223,7 +223,7 @@ describe('1-26 error-format — 400 확장', () => {
   });
 
   it('posts title 유효성 실패 (max 초과) → 400', async () => {
-    const { status, data } = await req('POST', '/api/db/shared/tables/posts', { title: 'a'.repeat(201) }, {
+    const { status, data } = await req('POST', '/api/db/tables/posts', { title: 'a'.repeat(201) }, {
       'X-FlareBase-Service-Key': SK,
     });
     expect(status).toBe(400);
@@ -231,7 +231,7 @@ describe('1-26 error-format — 400 확장', () => {
   });
 
   it('posts title 누락 → 400', async () => {
-    const { status, data } = await req('POST', '/api/db/shared/tables/posts', { content: 'no title' }, {
+    const { status, data } = await req('POST', '/api/db/tables/posts', { content: 'no title' }, {
       'X-FlareBase-Service-Key': SK,
     });
     expect(status).toBe(400);
@@ -294,7 +294,7 @@ describe('1-26 error-format — 403 확장', () => {
 
 describe('1-26 error-format — 404 확장', () => {
   it('존재하지 않는 table → 404', async () => {
-    const { status, data } = await req('GET', '/api/db/shared/tables/nonexistent_table_xyz', undefined, {
+    const { status, data } = await req('GET', '/api/db/tables/nonexistent_table_xyz', undefined, {
       'X-FlareBase-Service-Key': SK,
     });
     expect(status).toBe(404);
@@ -303,7 +303,7 @@ describe('1-26 error-format — 404 확장', () => {
 
   it('UUID 형식이지만 없는 ID → 404', async () => {
     const fakeId = '01900000-0000-7000-8000-000000000000';
-    const { status, data } = await req('GET', `/api/db/shared/tables/posts/${fakeId}`, undefined, {
+    const { status, data } = await req('GET', `/api/db/tables/posts/${fakeId}`, undefined, {
       'X-FlareBase-Service-Key': SK,
     });
     expect(status).toBe(404);
@@ -311,7 +311,7 @@ describe('1-26 error-format — 404 확장', () => {
   });
 
   it('DELETE 존재하지 않는 ID → 404', async () => {
-    const { status, data } = await req('DELETE', '/api/db/shared/tables/posts/nonexistent-del-xyz', undefined, {
+    const { status, data } = await req('DELETE', '/api/db/tables/posts/nonexistent-del-xyz', undefined, {
       'X-FlareBase-Service-Key': SK,
     });
     expect(status).toBe(404);
@@ -319,7 +319,7 @@ describe('1-26 error-format — 404 확장', () => {
   });
 
   it('PATCH 존재하지 않는 ID → 404', async () => {
-    const { status, data } = await req('PATCH', '/api/db/shared/tables/posts/nonexistent-upd-xyz',
+    const { status, data } = await req('PATCH', '/api/db/tables/posts/nonexistent-upd-xyz',
       { title: 'nope' },
       { 'X-FlareBase-Service-Key': SK },
     );
@@ -372,7 +372,7 @@ describe('1-26 error-format — FlareBaseError 구조', () => {
   });
 
   it('data 필드 per-field 에러 (schema validation)', async () => {
-    const { status, data } = await req('POST', '/api/db/shared/tables/posts', { title: 'a'.repeat(201) }, {
+    const { status, data } = await req('POST', '/api/db/tables/posts', { title: 'a'.repeat(201) }, {
       'X-FlareBase-Service-Key': SK,
     });
     // title max=200, so 201 chars fails validation → 400 with data field

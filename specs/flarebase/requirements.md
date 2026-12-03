@@ -1,5 +1,7 @@
 # FlareBase 首版需求
 
+> 历史归档：适用于 FlareBase 0.5，不作为 1.0 的实施或验收依据。现行标准见 [Lean Core 计划](lean-core-plan.md)。
+
 FlareBase 将 EdgeBase 的框架和管理端迁入当前仓库，由当前仓库维护和交付。
 
 ## 验收条件

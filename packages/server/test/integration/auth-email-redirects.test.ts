@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { setConfig } from '../../src/lib/do-router.js';
+import { setConfig } from '../../src/lib/runtime-config.js';
 import testConfig from '../../flarebase.test.config.ts';
 import { getRedirectFragmentParams } from './redirect-fragment.js';
 

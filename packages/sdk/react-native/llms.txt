@@ -58,7 +58,6 @@ await client.auth.signIn({
 });
 
 const posts = await client
-  .db('app')
   .table('posts')
   .where('published', '==', true)
   .getList();
@@ -113,7 +112,6 @@ const captcha = useTurnstile(client.turnstileOptions({
 - `options.appState` is optional, but recommended for lifecycle handling
 - auth and push persistence is isolated by `authNamespace`, or by normalized
   base URL when no namespace is supplied; legacy global refresh keys are not imported
-- `client.db(namespace, instanceId?)` takes the instance id positionally
 - `await client.auth.signInWithOAuth()` persists a one-shot nonce, returns `{ url }`, and can open the URL through the provided Linking adapter
 - `client.auth.handleOAuthCallback(url)` consumes that nonce and atomically
   exchanges the five-minute callback ticket at `/api/auth/oauth/exchange`, or
@@ -141,8 +139,8 @@ const captcha = useTurnstile(client.turnstileOptions({
 
 ```text
 createClient(url, { storage, secureStorage, allowInsecureAuthStorageForDevelopment?, authNamespace?, secureRandom?, linking?, appState?, databaseLive?, schema? }) -> ClientFlareBase
-client.db(namespace, id?)                                                    -> DbRef
-client.room(namespace, roomId, options?)                                     -> RoomClient
+client.table(name)                                                    -> TableRef
+client.room(roomId, options?)                                     -> RoomClient
 client.setLocale(locale)                                                     -> void
 client.getLocale()                                                           -> string | undefined
 client.push.setTokenProvider(provider)                                       -> void

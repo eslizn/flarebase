@@ -25,7 +25,7 @@ import {
   generateAddColumnDDL,
   computeSchemaHashSync,
   generateTableDDL,
-} from '../../src/lib/schema.js';
+} from '@flarebase/adapter-sql/schema';
 import { validateInsert, validateUpdate } from '../../src/lib/validation.js';
 
 // ─── Inline replicas of pure CLI functions (cannot import from packages/cli in Miniflare) ───
@@ -184,7 +184,7 @@ function validateConfig(
     ) {
       warnings.push(
         'All root-tier Service Keys are request-scoped via tenant/ipCidr constraints. ' +
-          'Internal FlareBase self-calls for auth hooks, storage hooks, plugin migrations, and function admin helpers ' +
+          'Internal FlareBase self-calls for auth hooks, storage hooks, and function admin helpers ' +
           'need at least one root-tier key without tenant/ipCidr constraints. Prefer a dedicated root key with secretRef: \'SERVICE_KEY\'.',
       );
     }
@@ -277,7 +277,7 @@ const MINIMAL_WRANGLER = `name = "flarebase-test"\nmain = "src/index.ts"\ncompat
 
 const WRANGLER_WITH_KV = `name = "flarebase-test"\nmain = "src/index.ts"\n\n[[kv_namespaces]]\nbinding = "KV"\nid = "existing-kv-id"`;
 
-const WRANGLER_WITH_D1 = `name = "flarebase-test"\nmain = "src/index.ts"\n\n[[d1_databases]]\nbinding = "AUTH_DB"\ndatabase_name = "flarebase-auth"\ndatabase_id = "existing-d1-id"`;
+const WRANGLER_WITH_D1 = `name = "flarebase-test"\nmain = "src/index.ts"\n\n[[d1_databases]]\nbinding = "DB"\ndatabase_name = "flarebase-auth"\ndatabase_id = "existing-d1-id"`;
 
 // ─── 1. generateTempWranglerToml ─────────────────────────────────────────────
 
@@ -370,12 +370,12 @@ describe('1-05 cli — generateTempWranglerToml: duplicate prevention', () => {
 
   it('replaces D1 binding when binding name already exists in original', () => {
     const result = generateTempWranglerToml(WRANGLER_WITH_D1, [
-      { type: 'd1_database', name: 'auth', binding: 'AUTH_DB', id: 'new-d1-id' },
-      { type: 'd1_database', name: 'control', binding: 'CONTROL_DB', id: 'control-d1-id' },
+      { type: 'd1_database', name: 'auth', binding: 'DB', id: 'new-d1-id' },
+      { type: 'd1_database', name: 'db-cache', binding: 'DB_D1_CACHE', id: 'cache-d1-id' },
     ]);
     expect(result).not.toBeNull();
     expect(result).toContain('database_id = "new-d1-id"');
-    expect(result).toContain('binding = "CONTROL_DB"');
+    expect(result).toContain('binding = "DB_D1_CACHE"');
     expect(result).not.toContain('database_id = "existing-d1-id"');
   });
 });

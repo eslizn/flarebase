@@ -9,16 +9,18 @@
  * - Directory middleware (_middleware.ts)
  * - FunctionError structured error responses
  */
+import { requireRequestBackground } from '../lib/request-ports.js';
 import { OpenAPIHono, type HonoEnv } from '../lib/hono.js';
 import {
   matchRoute,
   routeExistsForPath,
   buildFunctionContext,
+  getFunctionPluginName,
   getMiddlewareChain,
   getWorkerUrl,
   httpFunctionBodyLimit,
 } from '../lib/functions.js';
-import { parseConfig } from '../lib/do-router.js';
+import { parseConfig } from '../lib/runtime-config.js';
 import { resolveRootServiceKey } from '../lib/service-key.js';
 import { normalizeDatabaseError } from '../lib/errors.js';
 import type { AuthContext } from '../lib/functions.js';
@@ -183,16 +185,13 @@ functionsRoute.all('/:functionName{.+}', async (c) => {
     const ctx = buildFunctionContext({
       request: functionRequest,
       auth,
-      databaseNamespace: c.env.DATABASE,
-      authNamespace: c.env.AUTH,
-      d1Database: c.env.AUTH_DB,
-      kvNamespace: c.env.KV,
       env: c.env as never,
-      executionCtx: c.executionCtx as never,
+      executionCtx: requireRequestBackground(c),
       config,
       serviceKey,
       workerUrl,
       params: matched.params,
+      pluginName: getFunctionPluginName(config, matched.route.name, matched.route.definition),
     });
 
     // Execute middleware chain (root → nested → handler)

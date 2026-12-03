@@ -1,26 +1,8 @@
 import type { FlareBaseConfig, HookCtx } from '@flarebase/shared';
-import { ensureAuthSchema } from './auth-d1.js';
-import { resolveAuthDb, type AuthDb } from './auth-db-adapter.js';
-import { sendToDatabaseLiveDO } from './database-live-emitter.js';
-import { createPushProvider } from './push-provider.js';
-import { getDevicesForUser } from './push-token.js';
+import { resolveAuthDb } from './auth-db-adapter.js';
+import { publishFlatLiveBroadcast } from './database-live-emitter.js';
+import { getPushPort } from './request-ports.js';
 import type { Env } from '../types.js';
-
-type PushTokenStore = KVNamespace | { kv: KVNamespace; authDb?: AuthDb | null };
-
-async function resolvePushTokenStore(env: Env): Promise<PushTokenStore | null> {
-  if (!env.KV) {
-    return null;
-  }
-
-  try {
-    const authDb = resolveAuthDb(env as unknown as Record<string, unknown>);
-    await ensureAuthSchema(authDb);
-    return { kv: env.KV, authDb };
-  } catch {
-    return env.KV;
-  }
-}
 
 export function buildTableHookRuntimeServices(
   config: FlareBaseConfig,
@@ -29,23 +11,18 @@ export function buildTableHookRuntimeServices(
   return {
     databaseLive: {
       async broadcast(channel: string, event: string, data: unknown): Promise<void> {
-        await sendToDatabaseLiveDO(
-          env,
-          { channel, event, payload: data ?? {} },
-          '/internal/broadcast',
-        );
+        await publishFlatLiveBroadcast(env, channel, event, data);
       },
     },
     push: {
       async send(userId: string, payload: { title?: string; body: string }): Promise<void> {
         try {
-          const tokenStore = await resolvePushTokenStore(env);
-          if (!tokenStore) return;
-
-          const provider = createPushProvider(config.push, env);
+          const provider = getPushPort(config.push, env);
           if (!provider) return;
 
-          const devices = await getDevicesForUser(tokenStore, userId);
+          const db = resolveAuthDb(env as unknown as Record<string, unknown>);
+          await db.ensureAuthSchema();
+          const devices = await db.getDevicesForUser(userId);
           if (devices.length === 0) return;
 
           await Promise.allSettled(

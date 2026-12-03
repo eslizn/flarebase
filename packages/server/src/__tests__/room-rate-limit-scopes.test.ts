@@ -6,16 +6,16 @@ vi.mock('cloudflare:workers', () => ({
 
 describe('room rate-limit scopes', () => {
   it('keeps signal/admin buckets independent per connection', async () => {
-    const { RoomRuntimeBaseDO } = await import('../durable-objects/room-runtime-base.js');
+    const { RoomRuntimeBase } = await import('../durable-objects/room-runtime-base.js');
 
-    const room: any = Object.create(RoomRuntimeBaseDO.prototype);
-    room.namespaceConfig = {
+    const room: any = Object.create(RoomRuntimeBase.prototype);
+    room.config = { room: {
       rateLimit: {
         actions: 2,
         signals: 4,
         admin: 1,
       },
-    };
+    } };
     room.rateBuckets = new Map();
 
     expect(room.checkRateLimit('conn-1', 'signals')).toBe(true);

@@ -23,7 +23,7 @@ export interface SchemaField {
    * Valid physical references automatically receive a non-unique index unless
    * the field is already a primary key/unique or leads an explicit index.
    * Auth-user references (`users`, `_users`, `_users_public`) are logical-only
-   * because auth data lives in AUTH_DB, so neither a physical FK nor an
+   * because auth data lives in DB, so neither a physical FK nor an
    * automatic reference index is emitted for them.
    */
   references?: string | FkReference;
@@ -40,9 +40,8 @@ export interface IndexConfig {
 
 /**
  * Foreign key reference config for SchemaField.references. (#133 §35)
- * database-do.ts sets PRAGMA foreign_keys = ON at DO init.
- * Cross-DB-block FKs are DDL-excluded (different SQLite files).
- * Auth-user references are also DDL-excluded because they live in AUTH_DB.
+ * Business references are resolved against the primary table catalog;
+ * auth-user references are not used to generate physical constraints.
  */
 export interface FkReference {
   table: string;
@@ -54,10 +53,8 @@ export interface FkReference {
 export interface MigrationConfig {
   version: number;
   description: string;
-  /** SQLite migration SQL. Used for provider='do' or when upPg is not provided. */
+  /** SQLite migration SQL on the primary database. */
   up: string;
-  /** PostgreSQL-specific migration SQL. When present, used instead of `up` for provider='neon'|'postgres'. */
-  upPg?: string;
 }
 
 // ─── Auth Context ───
@@ -94,15 +91,6 @@ export interface HookCtx {
     send(userId: string, payload: { title?: string; body: string }): Promise<void>;
   };
   waitUntil(promise: Promise<unknown>): void;
-}
-
-// ─── DB Rule Context (passed to DB-level access rule) ───
-
-export interface DbRuleCtx {
-  db: {
-    get(table: string, id: string): Promise<Record<string, unknown> | null>;
-    exists(table: string, filter: Record<string, unknown>): Promise<boolean>;
-  };
 }
 
 // ─── Table-level Rules (§3) ───
@@ -188,133 +176,7 @@ export interface TableConfig {
   migrations?: MigrationConfig[];
 }
 
-// ─── DB-level Rules (§4) ───
-// canCreate: deny-by-default when omitted (§12 ③).
-// access: async supported — may do DB lookup for membership.
-
-export interface DbLevelRules {
-  /**
-   * Allow creating a new DO instance (new namespace:id).
-   * Default: false — deny-by-default. Must explicitly set to allow creation.
-   */
-  canCreate?: (auth: AuthContext | null, id: string) => boolean | Promise<boolean>;
-  /**
-   * Allow accessing an existing DO instance.
-   * async supported — can perform DB lookups for membership checks.
-   */
-  access?: (auth: AuthContext | null, id: string, ctx: DbRuleCtx) => boolean | Promise<boolean>;
-  /** Allow deleting a DO instance. */
-  delete?: (auth: AuthContext | null, id: string) => boolean;
-}
-
-export type DbAccess = DbLevelRules;
-
-export interface AdminInstanceDiscoveryOption {
-  id: string;
-  label?: string;
-  description?: string;
-}
-
-export interface AdminInstanceDiscoveryContext {
-  namespace: string;
-  query: string;
-  limit: number;
-  admin: {
-    sql(namespace: string, sql: string, options?: { id?: string; params?: unknown[] }): Promise<Record<string, unknown>[]>;
-  };
-}
-
-export interface ManualAdminInstanceDiscovery {
-  source: 'manual';
-  targetLabel?: string;
-  placeholder?: string;
-  helperText?: string;
-}
-
-export interface TableAdminInstanceDiscovery {
-  source: 'table';
-  targetLabel?: string;
-  namespace: string;
-  table: string;
-  idField?: string;
-  labelField?: string;
-  descriptionField?: string;
-  searchFields?: string[];
-  orderBy?: string;
-  limit?: number;
-  placeholder?: string;
-  helperText?: string;
-}
-
-export interface FunctionAdminInstanceDiscovery {
-  source: 'function';
-  targetLabel?: string;
-  resolve: (
-    ctx: AdminInstanceDiscoveryContext,
-  ) => Promise<AdminInstanceDiscoveryOption[]> | AdminInstanceDiscoveryOption[];
-  placeholder?: string;
-  helperText?: string;
-}
-
-export type AdminInstanceDiscovery =
-  | ManualAdminInstanceDiscovery
-  | TableAdminInstanceDiscovery
-  | FunctionAdminInstanceDiscovery;
-
-export interface DbAdminConfig {
-  /**
-   * Admin dashboard instance discovery for dynamic namespaces.
-   * Lets the dashboard suggest instance IDs instead of relying on manual entry.
-   */
-  instances?: AdminInstanceDiscovery;
-}
-
-// ─── DB Block (§1) ───
-// Static DB (no id): key = 'shared'
-// Dynamic DB (with id): key = 'workspace' | 'user' | any namespace name
-// Clients explicitly send namespace + id: flarebase.db('workspace', 'ws-456')
-
-/** Database backend provider type. */
-export type DbProvider = 'do' | 'd1' | 'neon' | 'postgres';
-
-/** Auth database backend provider type. */
-export type AuthDbProvider = 'd1' | 'neon' | 'postgres';
-
-export interface DbBlock {
-  /**
-   * Database backend provider.
-   * - `'do'`: Durable Object + SQLite. Edge-native, physical isolation per instance.
-   * - `'d1'`: Cloudflare D1. Exportable via `wrangler d1 export`, enables migration to PostgreSQL.
-   * - `'neon'`: Neon PostgreSQL. Use `npm run flarebase -- neon setup` or provide a connectionString env key; deploy provisions Hyperdrive from it.
-   * - `'postgres'`: Custom PostgreSQL. User provides connectionString manually.
-   *
-   * Default: Single-instance namespaces (no `instance` flag) default to D1.
-   *          Multi-tenant namespaces (`instance: true`) default to DO.
-   *
-   * SDK code is identical regardless of provider — the server routes internally.
-   */
-  provider?: DbProvider;
-  /**
-   * Multi-tenant instance mode.
-   * When true, each instanceId gets its own Durable Object (physical isolation).
-   * When false/omitted, the namespace is a single-instance database routed to D1.
-   *
-   * Example:
-   *   `instance: true` → `flarebase.db('workspace', 'ws-456')` creates DO per workspace
-   *   (no instance)    → `flarebase.db('shared')` routes to a single D1 database
-   */
-  instance?: boolean;
-  /**
-   * PostgreSQL connection string (or env variable reference).
-   * Only used when provider is `'neon'` or `'postgres'`.
-   * For deploy: reads from `.env.release` using key `DB_POSTGRES_{NAMESPACE_UPPER}_URL`
-   *             (or a custom env key if connectionString is set).
-   * For dev: reads from `.env.development` using the same key.
-  */
-  connectionString?: string;
-  access?: DbAccess;
-  admin?: DbAdminConfig;
-  /** Tables within this DB namespace. */
+export interface DatabaseConfig {
   tables?: Record<string, TableConfig>;
 }
 
@@ -468,24 +330,6 @@ export interface OAuthProvidersConfig {
 }
 
 export interface AuthConfig {
-  /**
-   * Auth database backend provider.
-   * - `'d1'` (default): Cloudflare D1 (AUTH_DB binding). Zero-cost, global.
-   * - `'neon'`: Neon PostgreSQL via Hyperdrive. Zero-downtime upgrade from D1.
-   * - `'postgres'`: Custom PostgreSQL. User provides connectionString.
-   *
-   * SDK code is identical regardless of provider — the server routes internally.
-   * Migration: `npm run flarebase -- migrate auth --from=d1 --to=neon`
-   */
-  provider?: AuthDbProvider;
-  /**
-   * PostgreSQL connection string environment variable name.
-   * Required when `provider` is `'neon'` or `'postgres'`.
-   * `npm run flarebase -- neon setup --auth` writes the corresponding value to local env files.
-   * CLI stores the actual URL in secrets; this is the env variable key.
-   * Example: `'AUTH_POSTGRES_URL'`
-   */
-  connectionString?: string;
   emailAuth?: boolean;
   anonymousAuth?: boolean;
   /** Enable phone/SMS OTP authentication. Default: false */
@@ -893,10 +737,6 @@ export interface KvNamespaceConfig {
   rules?: KvNamespaceRules;
 }
 
-export interface D1DatabaseConfig {
-  binding: string;
-}
-
 export interface VectorizeConfig {
   binding?: string;
   dimensions: number;
@@ -998,24 +838,41 @@ export interface RoomSender {
   auth?: AuthContext;
 }
 
-/** DB table proxy available inside Room handlers via ctx.admin.db(). */
-export interface RoomTableProxy {
-  get(id: string): Promise<Record<string, unknown> | null>;
-  list(filter?: Record<string, unknown>): Promise<Record<string, unknown>[]>;
-  insert(data: Record<string, unknown>): Promise<Record<string, unknown>>;
-  update(id: string, data: Record<string, unknown>): Promise<Record<string, unknown>>;
+interface RoomTableQuery<T> {
+  doc(id: string): {
+    get(): Promise<T>;
+    update(data: Partial<T>): Promise<T>;
+    delete(): Promise<void>;
+  };
+  getOne(id: string): Promise<T>;
+  getList(): Promise<{
+    items: T[];
+    total: number | null;
+    page: number | null;
+    perPage: number | null;
+    cursor: string | null;
+    hasMore: boolean | null;
+  }>;
+  where(field: string, operator: string, value: unknown): RoomTableQuery<T>;
+  orderBy(field: string, direction?: 'asc' | 'desc'): RoomTableQuery<T>;
+  limit(size: number): RoomTableQuery<T>;
+  after(cursor: string): RoomTableQuery<T>;
+  search(query: string): RoomTableQuery<T>;
+  count(): Promise<number>;
+  insert(data: Partial<T>): Promise<T>;
+  update(id: string, data: Partial<T>): Promise<T>;
   delete(id: string): Promise<void>;
 }
 
-/** DB namespace proxy: ctx.admin.db('shared').table('posts') */
-export interface RoomDbProxy {
-  table(name: string): RoomTableProxy;
+/** Primary database table available to trusted Room hooks and access callbacks. */
+export interface RoomTableProxy<T = Record<string, unknown>> extends RoomTableQuery<T> {
+  searchRelated(input: unknown): Promise<unknown>;
 }
 
 /** Admin context injected into Room handlers (ctx parameter). */
 export interface RoomHandlerContext {
   admin: {
-    db(namespace: string, id?: string): RoomDbProxy;
+    table<T = Record<string, unknown>>(name: string): RoomTableProxy<T>;
     push: {
       send(userId: string, payload: { title?: string; body: string }): Promise<void>;
       sendMany(userIds: string[], payload: { title?: string; body: string }): Promise<void>;
@@ -1045,9 +902,7 @@ export interface RoomRuntimeConfig {
  * All state mutations are server-only — clients can only read + subscribe + send().
  */
 export interface RoomServerAPI {
-  /** Room namespace (for example 'page' or 'game'). */
-  namespace: string;
-  /** Room instance id inside the namespace. */
+  /** Room instance ID within this project. */
   roomId: string;
   /** Current shared state (visible to all clients). */
   getSharedState(): Record<string, unknown>;
@@ -1089,11 +944,8 @@ export interface RoomServerAPI {
   getMetadata(): Record<string, unknown>;
 }
 
-/**
- * Room namespace config. Each key in `rooms` is a namespace (e.g. 'game', 'lobby').
- * Client connects via: client.room("namespace", "roomId")
- */
-export interface RoomNamespaceConfig {
+/** One room type, shared by all room IDs in the project. */
+export interface RoomConfig {
   /** Reconnect grace period in ms. 0 = immediate onLeave on disconnect. Default: 30000 */
   reconnectTimeout?: number;
   /** Rate limits per second for room WebSocket traffic. Omitted scopes fall back to `actions`. */
@@ -1304,8 +1156,6 @@ export function normalizeFrontendMountPath(mountPath: string | undefined): strin
 }
 
 // ─── Top-level Config (§9) ───
-// DB blocks are keyed by namespace ('shared', 'workspace', 'user', etc.)
-// Other config is nested under named keys (auth, storage, databaseLive, rooms, ...)
 
 export interface FlareBaseConfig {
   /** Optional canonical base URL for auth/OAuth redirects and runtime metadata. */
@@ -1315,14 +1165,8 @@ export interface FlareBaseConfig {
    * Default: false — only Cloudflare's CF-Connecting-IP is trusted.
    */
   trustSelfHostedProxy?: boolean;
-  /**
-   * Database blocks. Each key is a namespace:
-   * - 'shared': single static DB (no id)
-   * - 'workspace', 'user', etc.: dynamic per-id DB
-   *   Clients send: flarebase.db('workspace', 'ws-456')
-   */
-  databases?: Record<string, DbBlock>;
-
+  /** Business tables in the deployment's single database. */
+  database?: DatabaseConfig;
   /** Release mode. false = rules bypassed (dev), true = enforce (prod). Default: false. */
   release?: boolean;
 
@@ -1342,12 +1186,11 @@ export interface FlareBaseConfig {
   serviceKeys?: ServiceKeysConfig;
   plugins?: PluginInstance[];
   kv?: Record<string, KvNamespaceConfig>;
-  d1?: Record<string, D1DatabaseConfig>;
   vectorize?: Record<string, VectorizeConfig>;
   captcha?: boolean | CaptchaConfig;
   push?: PushConfig;
-  /** Room namespaces. Key = namespace name (e.g. 'game', 'lobby'). */
-  rooms?: Record<string, RoomNamespaceConfig>;
+  /** Single room type shared by all room IDs. */
+  room?: RoomConfig;
 }
 
 function normalizeCaptchaHostname(value: string): string | null {
@@ -1426,10 +1269,6 @@ export function resolveCaptchaHostnames(config: FlareBaseConfig): string[] {
   return Array.from(hostnames).sort();
 }
 
-export function getDbAccess(dbBlock?: DbBlock): DbAccess | undefined {
-  return dbBlock?.access;
-}
-
 export function getTableAccess(tableConfig?: TableConfig): TableAccess | undefined {
   return tableConfig?.access;
 }
@@ -1474,15 +1313,15 @@ export function getMailHooks(config?: FlareBaseConfig): MailHooks | undefined {
   return getAuthHandlers(config)?.email;
 }
 
-export function getRoomAccess(namespaceConfig?: RoomNamespaceConfig): RoomAccess | undefined {
-  return namespaceConfig?.access;
+export function getRoomAccess(roomConfig?: RoomConfig): RoomAccess | undefined {
+  return roomConfig?.access;
 }
 
 export function getRoomStateConfig(
-  namespaceConfig?: RoomNamespaceConfig,
+  roomConfig?: RoomConfig,
 ): RoomStateConfig | undefined {
-  if (namespaceConfig?.state) return namespaceConfig.state;
-  const handlers = namespaceConfig?.handlers;
+  if (roomConfig?.state) return roomConfig.state;
+  const handlers = roomConfig?.handlers;
   if (!handlers?.actions && !handlers?.timers) return undefined;
   return {
     actions: handlers.actions,
@@ -1490,18 +1329,18 @@ export function getRoomStateConfig(
   };
 }
 
-export function getRoomHooks(namespaceConfig?: RoomNamespaceConfig): RoomHooks | undefined {
-  if (namespaceConfig?.hooks) return namespaceConfig.hooks;
-  const handlers = namespaceConfig?.handlers;
+export function getRoomHooks(roomConfig?: RoomConfig): RoomHooks | undefined {
+  if (roomConfig?.hooks) return roomConfig.hooks;
+  const handlers = roomConfig?.handlers;
   if (!handlers?.lifecycle) return undefined;
   return {
     lifecycle: handlers.lifecycle,
   };
 }
 
-export function getRoomHandlers(namespaceConfig?: RoomNamespaceConfig): RoomHandlers | undefined {
-  const state = getRoomStateConfig(namespaceConfig);
-  const hooks = getRoomHooks(namespaceConfig);
+export function getRoomHandlers(roomConfig?: RoomConfig): RoomHandlers | undefined {
+  const state = getRoomStateConfig(roomConfig);
+  const hooks = getRoomHooks(roomConfig);
   if (!state?.actions && !state?.timers && !hooks?.lifecycle) {
     return undefined;
   }
@@ -1513,21 +1352,151 @@ export function getRoomHandlers(namespaceConfig?: RoomNamespaceConfig): RoomHand
 }
 
 export function getRoomLifecycleHandlers(
-  namespaceConfig?: RoomNamespaceConfig,
+  roomConfig?: RoomConfig,
 ): RoomLifecycleHandlers | undefined {
-  return getRoomHooks(namespaceConfig)?.lifecycle;
+  return getRoomHooks(roomConfig)?.lifecycle;
 }
 
 export function getRoomActionHandlers(
-  namespaceConfig?: RoomNamespaceConfig,
+  roomConfig?: RoomConfig,
 ): RoomActionHandlers | undefined {
-  return getRoomStateConfig(namespaceConfig)?.actions;
+  return getRoomStateConfig(roomConfig)?.actions;
 }
 
 export function getRoomTimerHandlers(
-  namespaceConfig?: RoomNamespaceConfig,
+  roomConfig?: RoomConfig,
 ): RoomTimerHandlers | undefined {
-  return getRoomStateConfig(namespaceConfig)?.timers;
+  return getRoomStateConfig(roomConfig)?.timers;
+}
+
+/**
+ * Collect the plugin function identities that share the application registry.
+ * A logical name is exclusive across plugins and app files, independently of
+ * trigger type or HTTP method.
+ */
+export function resolvePluginFunctions(
+  plugins?: readonly PluginInstance[],
+  occupiedNames?: ReadonlySet<string>,
+): Map<string, { pluginName: string; definition: FunctionDefinition }> {
+  const result = new Map<string, { pluginName: string; definition: FunctionDefinition }>();
+  for (const plugin of plugins ?? []) {
+    for (const [name, definition] of Object.entries(plugin.functions ?? {})) {
+      const segments = name.split('/');
+      if (segments[0] === '__hook__' || segments.some(
+        segment => !/^[A-Za-z0-9._~-]+$/.test(segment) || segment === '.' || segment === '..',
+      )) {
+        throw new Error(`Plugin '${plugin.name}': invalid or reserved function name '${name}'.`);
+      }
+      const previous = result.get(name);
+      if (previous || occupiedNames?.has(name)) {
+        throw new Error(
+          `Duplicate function name '${name}': plugin '${plugin.name}' and `
+          + (previous ? `plugin '${previous.pluginName}'.` : 'an application function.'),
+        );
+      }
+      result.set(name, { pluginName: plugin.name, definition });
+    }
+  }
+  return result;
+}
+
+function validatePlugins(config: FlareBaseConfig): void {
+  if (config.plugins === undefined) return;
+  if (!Array.isArray(config.plugins)) {
+    throw new Error('plugins must be an array. Example: plugins: [stripePlugin({...})]');
+  }
+  const seen = new Set<string>();
+  for (const plugin of config.plugins) {
+    if (!plugin || typeof plugin.name !== 'string' || !plugin.name) {
+      throw new Error('Each plugin must have a "name" property.');
+    }
+    if (Object.hasOwn(plugin, 'dbBlock') || Object.hasOwn(plugin, 'provider')) {
+      throw new Error(`Plugin '${plugin.name}': dbBlock and provider have been removed. Plugin tables use the primary database.`);
+    }
+    if (plugin.pluginApiVersion !== CURRENT_PLUGIN_API_VERSION) {
+      throw new Error(
+        `Plugin '${plugin.name}' targets pluginApiVersion '${String(plugin.pluginApiVersion)}', `
+          + `but this FlareBase build requires '${CURRENT_PLUGIN_API_VERSION}'. `
+          + 'Rebuild the plugin against the current @flarebase/plugin-core version.',
+      );
+    }
+    if (seen.has(plugin.name)) throw new Error(`Duplicate plugin: '${plugin.name}'.`);
+    seen.add(plugin.name);
+  }
+  for (const [name, { pluginName, definition }] of resolvePluginFunctions(config.plugins)) {
+    if (definition?.trigger?.type !== 'schedule') continue;
+    try {
+      normalizeCronExpression(definition.trigger.cron);
+    } catch (error) {
+      throw new Error(
+        `Plugin '${pluginName}' schedule function '${name}' has an invalid cron: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+}
+
+/** Reject removed database layouts before a caller can fall back to an empty catalog. */
+export function assertSingleD1ProjectConfig(config?: object): void {
+  const raw = config as Record<string, unknown> | undefined;
+  for (const key of ['databases', 'd1'] as const) {
+    if (raw?.[key] !== undefined) {
+      throw new Error(`config.${key} has been removed. Declare business tables in database.tables on the primary DB.`);
+    }
+  }
+}
+
+/** Resolve the flat catalog without writing plugin tables back into the input config. */
+export function resolveDatabaseTables(config: FlareBaseConfig): Record<string, TableConfig> {
+  assertSingleD1ProjectConfig(config);
+  const database = config.database === undefined ? {} : config.database;
+  const plugins = config.plugins ?? [];
+  if (!database || typeof database !== 'object' || Array.isArray(database)
+    || Object.keys(database).some((key) => key !== 'tables')) {
+    throw new Error('database must be an object containing only tables.');
+  }
+  if (database.tables !== undefined
+    && (!database.tables || typeof database.tables !== 'object' || Array.isArray(database.tables))) {
+    throw new Error('database.tables must be an object.');
+  }
+
+  const seen = new Set<string>();
+  const entries: [string, TableConfig][] = [];
+  const addTables = (tables: Record<string, TableConfig>, owner: string) => {
+    for (const [name, table] of Object.entries(tables)) {
+      const canonical = name.toLowerCase();
+      if (!/^[a-z][a-z0-9_]*$/i.test(name) || canonical.startsWith('sqlite_')) {
+        throw new Error(`${owner}: invalid or reserved table name '${name}'.`);
+      }
+      if (!table || typeof table !== 'object' || Array.isArray(table)) {
+        throw new Error(`${owner}: table '${name}' must be an object.`);
+      }
+      if (seen.has(canonical)) {
+        throw new Error(`${owner}: duplicate business table '${name}'.`);
+      }
+      seen.add(canonical);
+      entries.push([name, table]);
+    }
+  };
+  addTables(database.tables ?? {}, 'database.tables');
+  for (const plugin of plugins) {
+    if (plugin.tables === undefined) continue;
+    if (!plugin.tables || typeof plugin.tables !== 'object' || Array.isArray(plugin.tables)) {
+      throw new Error(`Plugin '${plugin.name}': tables must be an object.`);
+    }
+    addTables(plugin.tables, `Plugin '${plugin.name}'`);
+  }
+  for (const [name, table] of entries) {
+    if (table.fts?.length) {
+      // D1 creates the FTS virtual table and SQLite maintains its shadow tables.
+      const ftsName = `${name.toLowerCase()}_fts`;
+      if ([ftsName, ...['data', 'idx', 'content', 'docsize', 'config'].map((part) => `${ftsName}_${part}`),
+        ...['ai', 'ad', 'au'].map((trigger) => `${name.toLowerCase()}_${trigger}`)]
+        .some((artifact) => seen.has(artifact))) {
+        throw new Error(`A business table collides with the FTS objects for '${name}'.`);
+      }
+    }
+  }
+  return Object.fromEntries(entries);
 }
 
 export function materializeConfig(config: FlareBaseConfig): FlareBaseConfig {
@@ -1535,29 +1504,17 @@ export function materializeConfig(config: FlareBaseConfig): FlareBaseConfig {
     return {};
   }
 
+  assertSingleD1ProjectConfig(config);
+  if (config.auth && (Object.hasOwn(config.auth, 'provider') || Object.hasOwn(config.auth, 'connectionString'))) {
+    throw new Error('auth.provider and auth.connectionString have been removed. Authentication uses the primary DB binding.');
+  }
+
   if ((config as FlareBaseConfig & { [MATERIALIZED_CONFIG]?: true })[MATERIALIZED_CONFIG]) {
     return config;
   }
 
-  if (config.plugins?.length) {
-    config.databases ??= {};
-    for (const plugin of config.plugins) {
-      if (!plugin.tables) continue;
-      const dbKey = plugin.dbBlock ?? 'shared';
-      config.databases[dbKey] ??= { tables: {} };
-      config.databases[dbKey].tables ??= {};
-      for (const [tableName, tableConfig] of Object.entries(plugin.tables)) {
-        const namespacedTable = `${plugin.name}/${tableName}`;
-        const existing = config.databases[dbKey].tables?.[namespacedTable];
-        if (existing && existing !== tableConfig) {
-          throw new Error(
-            `Plugin table collision: '${namespacedTable}' already exists in databases.${dbKey}.tables.`,
-          );
-        }
-        config.databases[dbKey].tables![namespacedTable] = tableConfig;
-      }
-    }
-  }
+  validatePlugins(config);
+  resolveDatabaseTables(config);
 
   assertNoLegacyConfigAliases(config);
   normalizeRoomConfig(config);
@@ -1611,53 +1568,53 @@ function hasEquivalentRecordValues(
 }
 
 function normalizeRoomConfig(config: FlareBaseConfig): void {
-  for (const [namespace, roomConfig] of Object.entries(config.rooms ?? {})) {
-    const handlers = roomConfig.handlers;
-    if (!handlers) continue;
+  const roomConfig = config.room;
+  if (!roomConfig) return;
+  const handlers = roomConfig.handlers;
+  if (!handlers) return;
 
-    if (
-      handlers.actions &&
-      roomConfig.state?.actions &&
-      !hasEquivalentRecordValues(roomConfig.state.actions, handlers.actions)
-    ) {
-      throw new Error(
-        `rooms.${namespace} cannot define both handlers.actions and state.actions. Use the canonical state.actions shape only once.`,
-      );
-    }
-    if (
-      handlers.timers &&
-      roomConfig.state?.timers &&
-      !hasEquivalentRecordValues(roomConfig.state.timers, handlers.timers)
-    ) {
-      throw new Error(
-        `rooms.${namespace} cannot define both handlers.timers and state.timers. Use the canonical state.timers shape only once.`,
-      );
-    }
-    if (
-      handlers.lifecycle &&
-      roomConfig.hooks?.lifecycle &&
-      !hasEquivalentRecordValues(roomConfig.hooks.lifecycle, handlers.lifecycle)
-    ) {
-      throw new Error(
-        `rooms.${namespace} cannot define both handlers.lifecycle and hooks.lifecycle. Use the canonical hooks.lifecycle shape only once.`,
-      );
-    }
+  if (
+    handlers.actions &&
+    roomConfig.state?.actions &&
+    !hasEquivalentRecordValues(roomConfig.state.actions, handlers.actions)
+  ) {
+    throw new Error(
+      `room cannot define both handlers.actions and state.actions. Use the canonical state.actions shape only once.`,
+    );
+  }
+  if (
+    handlers.timers &&
+    roomConfig.state?.timers &&
+    !hasEquivalentRecordValues(roomConfig.state.timers, handlers.timers)
+  ) {
+    throw new Error(
+      `room cannot define both handlers.timers and state.timers. Use the canonical state.timers shape only once.`,
+    );
+  }
+  if (
+    handlers.lifecycle &&
+    roomConfig.hooks?.lifecycle &&
+    !hasEquivalentRecordValues(roomConfig.hooks.lifecycle, handlers.lifecycle)
+  ) {
+    throw new Error(
+      `room cannot define both handlers.lifecycle and hooks.lifecycle. Use the canonical hooks.lifecycle shape only once.`,
+    );
+  }
 
-    if (handlers.actions || handlers.timers) {
-      roomConfig.state ??= {};
-      if (!roomConfig.state.actions && handlers.actions) {
-        roomConfig.state.actions = handlers.actions;
-      }
-      if (!roomConfig.state.timers && handlers.timers) {
-        roomConfig.state.timers = handlers.timers;
-      }
+  if (handlers.actions || handlers.timers) {
+    roomConfig.state ??= {};
+    if (!roomConfig.state.actions && handlers.actions) {
+      roomConfig.state.actions = handlers.actions;
     }
+    if (!roomConfig.state.timers && handlers.timers) {
+      roomConfig.state.timers = handlers.timers;
+    }
+  }
 
-    if (handlers.lifecycle) {
-      roomConfig.hooks ??= {};
-      if (!roomConfig.hooks.lifecycle) {
-        roomConfig.hooks.lifecycle = handlers.lifecycle;
-      }
+  if (handlers.lifecycle) {
+    roomConfig.hooks ??= {};
+    if (!roomConfig.hooks.lifecycle) {
+      roomConfig.hooks.lifecycle = handlers.lifecycle;
     }
   }
 }
@@ -1679,44 +1636,31 @@ function assertNoLegacyConfigAliases(config: FlareBaseConfig): void {
     );
   }
 
-  for (const [dbKey, dbBlock] of Object.entries(config.databases ?? {})) {
-    const rawDbBlock = dbBlock as DbBlock & Record<string, unknown>;
-    if (hasOwnKey(rawDbBlock, 'rules')) {
-      throw legacyConfigError(
-        `databases.${dbKey}.rules`,
-        `Use databases.${dbKey}.access instead.`,
-      );
-    }
-
-    for (const [tableName, tableConfig] of Object.entries(dbBlock.tables ?? {})) {
-      const rawTableConfig = tableConfig as TableConfig & Record<string, unknown>;
-      if (hasOwnKey(rawTableConfig, 'rules')) {
-        throw legacyConfigError(
-          `databases.${dbKey}.tables.${tableName}.rules`,
-          `Use databases.${dbKey}.tables.${tableName}.access instead.`,
-        );
+  const validateTableAliases = (owner: string, tables: Record<string, TableConfig>) => {
+    for (const [tableName, tableConfig] of Object.entries(tables)) {
+      const path = `${owner}.${tableName}`;
+      if (Object.hasOwn(tableConfig, 'rules')) {
+        throw legacyConfigError(`${path}.rules`, `Use ${path}.access instead.`);
       }
-
       for (const [fieldName, fieldConfig] of Object.entries(tableConfig.schema ?? {})) {
-        if (fieldConfig === false) continue;
-        const rawFieldConfig = fieldConfig as SchemaField & Record<string, unknown>;
-        if (hasOwnKey(rawFieldConfig, 'ref')) {
-          throw legacyConfigError(
-            `databases.${dbKey}.tables.${tableName}.schema.${fieldName}.ref`,
-            'Use references instead.',
-          );
+        if (fieldConfig && Object.hasOwn(fieldConfig, 'ref')) {
+          throw legacyConfigError(`${path}.schema.${fieldName}.ref`, 'Use references instead.');
         }
       }
-
       for (const [index, migration] of (tableConfig.migrations ?? []).entries()) {
+        const migrationPath = `${path}.migrations[${index}]`;
+        if (Object.hasOwn(migration, 'upPg')) {
+          throw legacyConfigError(`${migrationPath}.upPg`, 'Use up with SQLite migration SQL.');
+        }
         if (typeof migration.description !== 'string' || migration.description.trim().length === 0) {
-          throw new Error(
-            `databases.${dbKey}.tables.${tableName}.migrations[${index}].description is required. ` +
-              'Add a short summary such as "Add slug column".',
-          );
+          throw new Error(`${migrationPath}.description is required. Add a short summary such as "Add slug column".`);
         }
       }
     }
+  };
+  validateTableAliases('database.tables', config.database?.tables ?? {});
+  for (const plugin of config.plugins ?? []) {
+    validateTableAliases(`plugins.${plugin.name}.tables`, plugin.tables ?? {});
   }
 
   for (const [bucketName, bucketConfig] of Object.entries(config.storage?.buckets ?? {})) {
@@ -1741,48 +1685,55 @@ function assertNoLegacyConfigAliases(config: FlareBaseConfig): void {
     }
   }
 
-  for (const [namespace, roomConfig] of Object.entries(config.rooms ?? {})) {
-    const rawRoomConfig = roomConfig as RoomNamespaceConfig & Record<string, unknown>;
+  if (Object.hasOwn(config, 'rooms')) {
+    throw legacyConfigError('rooms', 'Configure one room type with room; use distinct room IDs for instances.');
+  }
+  if (config.room !== undefined) {
+    if (!config.room || typeof config.room !== 'object' || Array.isArray(config.room)) {
+      throw new Error('room must be a room configuration object.');
+    }
+    const roomConfig = config.room;
+    const rawRoomConfig = roomConfig as RoomConfig & Record<string, unknown>;
     if (hasOwnKey(rawRoomConfig, 'mode')) {
       throw legacyConfigError(
-        `rooms.${namespace}.mode`,
+        `room.mode`,
         'Room mode no longer exists. Remove the field and use handlers/access only.',
       );
     }
     if (hasOwnKey(rawRoomConfig, 'onCreate')) {
       throw legacyConfigError(
-        `rooms.${namespace}.onCreate`,
-        `Move it to rooms.${namespace}.handlers.lifecycle.onCreate.`,
+        `room.onCreate`,
+        `Move it to room.handlers.lifecycle.onCreate.`,
       );
     }
     if (hasOwnKey(rawRoomConfig, 'onJoin')) {
       throw legacyConfigError(
-        `rooms.${namespace}.onJoin`,
-        `Move it to rooms.${namespace}.handlers.lifecycle.onJoin.`,
+        `room.onJoin`,
+        `Move it to room.handlers.lifecycle.onJoin.`,
       );
     }
     if (hasOwnKey(rawRoomConfig, 'onLeave')) {
       throw legacyConfigError(
-        `rooms.${namespace}.onLeave`,
-        `Move it to rooms.${namespace}.handlers.lifecycle.onLeave.`,
+        `room.onLeave`,
+        `Move it to room.handlers.lifecycle.onLeave.`,
       );
     }
     if (hasOwnKey(rawRoomConfig, 'onDestroy')) {
       throw legacyConfigError(
-        `rooms.${namespace}.onDestroy`,
-        `Move it to rooms.${namespace}.handlers.lifecycle.onDestroy.`,
+        `room.onDestroy`,
+        `Move it to room.handlers.lifecycle.onDestroy.`,
       );
     }
     if (hasOwnKey(rawRoomConfig, 'onAction')) {
       throw legacyConfigError(
-        `rooms.${namespace}.onAction`,
-        `Move it to rooms.${namespace}.handlers.actions.`,
+        `room.onAction`,
+        `Move it to room.handlers.actions.`,
       );
     }
     if (hasOwnKey(rawRoomConfig, 'onTimer')) {
       throw legacyConfigError(
-        `rooms.${namespace}.onTimer`,
-        `Move it to rooms.${namespace}.handlers.timers.`,
+        `room.onTimer`,
+        `Move it to room.handlers.timers.`,
       );
     }
   }
@@ -1921,8 +1872,6 @@ export interface FunctionContext {
   env?: Record<string, unknown>;
   /** Admin client surface available in FlareBase runtime. */
   admin?: unknown;
-  /** Convenience database proxy available in FlareBase runtime. */
-  db?: unknown;
   /** Configured server-side email sender, when an FlareBase email provider is available. */
   email?: {
     /** Whether the configured provider guarantees deduplication for a stable idempotency key. */
@@ -1938,8 +1887,6 @@ export interface FunctionContext {
   };
   /** Trigger metadata for DB/storage/auth/schedule functions. */
   trigger?: {
-    namespace?: string;
-    id?: string;
     table?: string;
     event?: string;
   };
@@ -2001,38 +1948,24 @@ export interface PluginManifest {
  * ```
  */
 export interface PluginInstance {
-  /** Plugin unique name (e.g. '@flarebase/plugin-stripe'). Used for namespacing. */
+  /** Plugin unique name (e.g. '@flarebase/plugin-stripe'). */
   name: string;
   /** Public plugin contract version used for compatibility checks. */
   pluginApiVersion: number;
-  /** Semantic version string (e.g. '1.0.0'). Required for migration support. */
+  /** Plugin release metadata (e.g. '1.0.0'). */
   version?: string;
   /** Manifest metadata used by CLI/docs tooling. */
   manifest?: PluginManifest;
   /** Developer-supplied plugin config (captured by factory closure). */
   config: Record<string, unknown>;
-  /** Plugin tables. Keys = table names (plugin.name/ prefix added automatically by CLI). */
+  /** Tables in the primary database, using their declared names. */
   tables?: Record<string, TableConfig>;
-  /** DB block for plugin tables. Default: 'shared'. */
-  dbBlock?: string;
-  /**
-   * Database provider required by this plugin.
-   * Plugin developers set this based on their data characteristics.
-   * - `'do'` (default): Durable Object + SQLite
-   * - `'neon'`: Requires Neon PostgreSQL and a configured connection string
-   * - `'postgres'`: Requires custom PostgreSQL
-   */
-  provider?: DbProvider;
-  /** Plugin functions. Keys = function names (plugin.name/ prefix added automatically by CLI). */
+  /** Functions in the project's function registry, using their declared names. */
   functions?: Record<string, FunctionDefinition>;
   /** Auth + storage hooks. Event name → handler. */
   hooks?: Partial<
     Record<AuthTrigger['event'] | StorageTrigger['event'], (context: unknown) => Promise<unknown>>
   >;
-  /** Runs once on first deploy with this plugin (version null → version). */
-  onInstall?: (context: unknown) => Promise<void>;
-  /** Version-keyed migration functions. Run in semver order on deploy when version changes. */
-  migrations?: Record<string, (context: unknown) => Promise<void>>;
 }
 
 // ─── Helper Functions ───
@@ -2052,55 +1985,46 @@ const AUTO_FIELD_NAMES: readonly string[] = ['id', 'createdAt', 'updatedAt'];
 /** Provider-maintained columns that must never overlap user data. */
 const INTERNAL_FIELD_NAMES: readonly string[] = ['_fts', '_fts_text'];
 
-/**
- * Validate table name uniqueness across all DB blocks. (§18)
- * Throws if the same table name appears in multiple DB blocks.
- */
-function validateTableUniqueness(databases: Record<string, DbBlock>): void {
-  const seen = new Map<string, string>(); // tableName → dbKey
-  for (const [dbKey, dbBlock] of Object.entries(databases)) {
-    for (const tableName of Object.keys(dbBlock.tables ?? {})) {
-      if (seen.has(tableName)) {
+function validateTableSchemas(tables: Record<string, TableConfig>, label: string): void {
+  for (const [tableName, tableConfig] of Object.entries(tables)) {
+    for (const ftsField of tableConfig.fts ?? []) {
+      if (INTERNAL_FIELD_NAMES.includes(ftsField)) {
         throw new Error(
-          `Table name '${tableName}' is duplicated in '${seen.get(tableName)}' and '${dbKey}'. ` +
-            `Table names must be unique across all DB blocks.`,
+          `${label} table '${tableName}': FTS field '${ftsField}' is reserved for internal search state.`,
         );
       }
-      seen.set(tableName, dbKey);
+    }
+    if (!tableConfig.schema) continue;
+    for (const [field, def] of Object.entries(tableConfig.schema)) {
+      if (INTERNAL_FIELD_NAMES.includes(field)) {
+        throw new Error(
+          `${label} table '${tableName}.${field}': field name '${field}' is reserved for internal search state.`,
+        );
+      }
+      // Auto-fields: only `false` (disable) is allowed, type override is blocked
+      if (AUTO_FIELD_NAMES.includes(field)) {
+        if (def !== false) {
+          throw new Error(
+            `${label} table '${tableName}.${field}': auto-field '${field}' cannot be type-overridden. ` +
+              `Use '${field}: false' to disable it, or omit it to use the default.`,
+          );
+        }
+        continue;
+      }
+      if (def === false) continue;
+      if (!def.type) {
+        throw new Error(`${label} table '${tableName}.${field}': 'type' is required.`);
+      }
+      if (!VALID_FIELD_TYPES.includes(def.type)) {
+        throw new Error(
+          `${label} table '${tableName}.${field}': invalid type '${def.type}'. ` +
+            `Must be one of: ${VALID_FIELD_TYPES.join(', ')}.`,
+        );
+      }
     }
   }
 }
 
-/** Prevent configured tables from occupying provider-managed FTS object names. */
-function validateFtsArtifactNameCollisions(databases: Record<string, DbBlock>): void {
-  for (const [dbKey, dbBlock] of Object.entries(databases)) {
-    const tables = dbBlock.tables ?? {};
-    const tableNames = new Set(Object.keys(tables));
-    const usesPostgres = dbBlock.provider === 'postgres' || dbBlock.provider === 'neon';
-
-    for (const [tableName, tableConfig] of Object.entries(tables)) {
-      if (!tableConfig.fts?.length) continue;
-      const artifactNames = usesPostgres
-        ? [`idx_${tableName}_fts`, `idx_${tableName}_fts_text_trgm`]
-        : [`${tableName}_fts`, `${tableName}_ai`, `${tableName}_ad`, `${tableName}_au`];
-      for (const artifactName of artifactNames) {
-        if (!tableNames.has(artifactName)) continue;
-        throw new Error(
-          `DB '${dbKey}' table '${artifactName}' collides with the provider-managed `
-          + `FTS artifact for table '${tableName}'. Rename one of the configured tables.`,
-        );
-      }
-    }
-  }
-}
-
-/**
- * Define an FlareBase configuration. (§22)
- * Validates the config and throws on invalid values.
- * TypeScript functions are supported — config is bundled via esbuild (§13).
- */
-const VALID_DB_PROVIDERS: readonly DbProvider[] = ['do', 'd1', 'neon', 'postgres'];
-const VALID_AUTH_PROVIDERS: readonly AuthDbProvider[] = ['d1', 'neon', 'postgres'];
 const SERVICE_KEY_KID_PATTERN = /^[A-Za-z0-9-]+$/;
 
 function validateServiceKeysConfig(serviceKeys: ServiceKeysConfig): void {
@@ -2123,6 +2047,17 @@ function validateServiceKeysConfig(serviceKeys: ServiceKeysConfig): void {
       throw new Error(`Duplicate Service Key kid '${entry.kid}'. Each serviceKeys.keys entry must be unique.`);
     }
     seenKids.add(entry.kid);
+
+    if (entry.scopes?.some((scope) => typeof scope === 'string' && (scope === 'd1' || scope.startsWith('d1:')))) {
+      throw new Error(
+        `serviceKeys.keys[${index}] (${entry.kid}): standalone D1 scopes were removed. Use table scopes for database access.`,
+      );
+    }
+    if (entry.scopes?.some((scope) => typeof scope === 'string' && (scope === 'sql' || scope.startsWith('sql:')))) {
+      throw new Error(
+        `serviceKeys.keys[${index}] (${entry.kid}): application SQL scopes were removed. Use table scopes for database access.`,
+      );
+    }
 
     if (entry.secretSource === 'dashboard' && (!entry.secretRef || typeof entry.secretRef !== 'string')) {
       throw new Error(
@@ -2283,24 +2218,6 @@ export function defineConfig(config: FlareBaseConfig): FlareBaseConfig {
     }
   }
 
-  // ─── Auth Provider Validation ───
-  if (config.auth?.provider) {
-    if (!VALID_AUTH_PROVIDERS.includes(config.auth.provider)) {
-      throw new Error(
-        `auth.provider: invalid value '${config.auth.provider}'. Must be one of: ${VALID_AUTH_PROVIDERS.join(', ')}.`,
-      );
-    }
-  }
-
-  if (config.auth?.provider === 'neon' || config.auth?.provider === 'postgres') {
-    if (!config.auth.connectionString) {
-      throw new Error(
-        `auth.provider '${config.auth.provider}' requires a connectionString (env variable name). ` +
-          `Example: connectionString: 'AUTH_POSTGRES_URL'`,
-      );
-    }
-  }
-
   const authCookie = config.auth?.session?.cookie;
   if (authCookie !== undefined) {
     if (!authCookie || typeof authCookie !== 'object' || Array.isArray(authCookie)) {
@@ -2368,260 +2285,35 @@ export function defineConfig(config: FlareBaseConfig): FlareBaseConfig {
     }
   }
 
-  if ((config.auth?.provider === 'd1' || !config.auth?.provider) && config.auth?.connectionString) {
-    throw new Error(
-      `auth.connectionString is not used with provider '${config.auth?.provider ?? 'd1'}'. ` +
-        `Remove connectionString or change auth.provider to 'neon' or 'postgres'.`,
-    );
-  }
-
-  // ─── DB Block Validation ───
-  if (config.databases) {
-    // Validate provider settings for each DB block
-    for (const [dbKey, dbBlock] of Object.entries(config.databases)) {
-      const provider = dbBlock.provider ?? 'do';
-
-      // Provider value validation
-      if (!VALID_DB_PROVIDERS.includes(provider)) {
-        throw new Error(
-          `DB '${dbKey}': invalid provider '${provider}'. Must be one of: ${VALID_DB_PROVIDERS.join(', ')}.`,
-        );
-      }
-
-      // Multi-tenant blocks (canCreate/access rules or instance: true) cannot use non-DO providers
-      const isDynamic = !!(dbBlock.access?.canCreate || dbBlock.access?.access || dbBlock.instance);
-      if (isDynamic && provider !== 'do') {
-        throw new Error(
-          `DB '${dbKey}': provider '${provider}' is not supported on multi-tenant blocks ` +
-            `(blocks with canCreate/access rules or instance: true). Multi-tenant blocks require ` +
-            `physical isolation via Durable Objects. Remove the provider field or use provider: 'do'.`,
-        );
-      }
-
-      // connectionString only valid for PostgreSQL providers
-      if ((provider === 'do' || provider === 'd1') && dbBlock.connectionString) {
-        throw new Error(
-          `DB '${dbKey}': connectionString is not used with provider '${provider}'. ` +
-            `Remove connectionString or change provider to 'neon' or 'postgres'.`,
-        );
-      }
-
-      const instanceDiscovery = dbBlock.admin?.instances;
-      if (instanceDiscovery) {
-        if (!isDynamic) {
-          throw new Error(
-            `DB '${dbKey}': admin.instances is only supported on dynamic namespaces ` +
-              `(blocks with canCreate/access rules or instance: true).`,
-          );
-        }
-
-        if (instanceDiscovery.placeholder !== undefined && typeof instanceDiscovery.placeholder !== 'string') {
-          throw new Error(`DB '${dbKey}': admin.instances.placeholder must be a string.`);
-        }
-        if (instanceDiscovery.helperText !== undefined && typeof instanceDiscovery.helperText !== 'string') {
-          throw new Error(`DB '${dbKey}': admin.instances.helperText must be a string.`);
-        }
-        if (instanceDiscovery.targetLabel !== undefined && typeof instanceDiscovery.targetLabel !== 'string') {
-          throw new Error(`DB '${dbKey}': admin.instances.targetLabel must be a string.`);
-        }
-
-        if (instanceDiscovery.source === 'manual') {
-          // No additional validation.
-        } else if (instanceDiscovery.source === 'table') {
-          if (!instanceDiscovery.namespace || typeof instanceDiscovery.namespace !== 'string') {
-            throw new Error(`DB '${dbKey}': admin.instances.namespace is required when source is 'table'.`);
-          }
-          if (!instanceDiscovery.table || typeof instanceDiscovery.table !== 'string') {
-            throw new Error(`DB '${dbKey}': admin.instances.table is required when source is 'table'.`);
-          }
-          if (instanceDiscovery.idField !== undefined && typeof instanceDiscovery.idField !== 'string') {
-            throw new Error(`DB '${dbKey}': admin.instances.idField must be a string.`);
-          }
-          if (instanceDiscovery.labelField !== undefined && typeof instanceDiscovery.labelField !== 'string') {
-            throw new Error(`DB '${dbKey}': admin.instances.labelField must be a string.`);
-          }
-          if (instanceDiscovery.descriptionField !== undefined && typeof instanceDiscovery.descriptionField !== 'string') {
-            throw new Error(`DB '${dbKey}': admin.instances.descriptionField must be a string.`);
-          }
-          if (instanceDiscovery.orderBy !== undefined && typeof instanceDiscovery.orderBy !== 'string') {
-            throw new Error(`DB '${dbKey}': admin.instances.orderBy must be a string.`);
-          }
-          if (instanceDiscovery.limit !== undefined) {
-            if (!Number.isInteger(instanceDiscovery.limit) || instanceDiscovery.limit < 1 || instanceDiscovery.limit > 100) {
-              throw new Error(`DB '${dbKey}': admin.instances.limit must be an integer between 1 and 100.`);
-            }
-          }
-          if (instanceDiscovery.searchFields !== undefined) {
-            if (
-              !Array.isArray(instanceDiscovery.searchFields) ||
-              instanceDiscovery.searchFields.length === 0 ||
-              instanceDiscovery.searchFields.some((field) => typeof field !== 'string' || field.length === 0)
-            ) {
-              throw new Error(`DB '${dbKey}': admin.instances.searchFields must be a non-empty string array.`);
-            }
-          }
-
-          const sourceDbBlock = config.databases?.[instanceDiscovery.namespace];
-          if (!sourceDbBlock) {
-            throw new Error(
-              `DB '${dbKey}': admin.instances.namespace '${instanceDiscovery.namespace}' was not found in databases.`,
-            );
-          }
-          const sourceIsDynamic = !!(sourceDbBlock.access?.canCreate || sourceDbBlock.access?.access || sourceDbBlock.instance);
-          if (sourceIsDynamic) {
-            throw new Error(
-              `DB '${dbKey}': admin.instances.namespace '${instanceDiscovery.namespace}' must be a single-instance namespace when source is 'table'.`,
-            );
-          }
-          if (!sourceDbBlock.tables?.[instanceDiscovery.table]) {
-            throw new Error(
-              `DB '${dbKey}': admin.instances.table '${instanceDiscovery.table}' was not found in namespace '${instanceDiscovery.namespace}'.`,
-            );
-          }
-        } else if (instanceDiscovery.source === 'function') {
-          if (typeof instanceDiscovery.resolve !== 'function') {
-            throw new Error(`DB '${dbKey}': admin.instances.resolve must be a function when source is 'function'.`);
-          }
-        } else {
-          const unexpectedSource = (instanceDiscovery as { source?: unknown }).source;
-          throw new Error(
-            `DB '${dbKey}': admin.instances.source '${String(unexpectedSource)}' is invalid. ` +
-              `Must be one of: manual, table, function.`,
-          );
-        }
-      }
-    }
-
-    // Validate each DB block's table schemas
-    for (const [dbKey, dbBlock] of Object.entries(config.databases)) {
-      for (const [tableName, tableConfig] of Object.entries(dbBlock.tables ?? {})) {
-        for (const ftsField of tableConfig.fts ?? []) {
-          if (INTERNAL_FIELD_NAMES.includes(ftsField)) {
-            throw new Error(
-              `DB '${dbKey}' table '${tableName}': FTS field '${ftsField}' is reserved for internal search state.`,
-            );
-          }
-        }
-        if (!tableConfig.schema) continue;
-        for (const [field, def] of Object.entries(tableConfig.schema)) {
-          if (INTERNAL_FIELD_NAMES.includes(field)) {
-            throw new Error(
-              `DB '${dbKey}' table '${tableName}.${field}': field name '${field}' is reserved for internal search state.`,
-            );
-          }
-          // Auto-fields: only `false` (disable) is allowed, type override is blocked
-          if (AUTO_FIELD_NAMES.includes(field)) {
-            if (def !== false) {
-              throw new Error(
-                `DB '${dbKey}' table '${tableName}.${field}': auto-field '${field}' cannot be type-overridden. ` +
-                  `Use '${field}: false' to disable it, or omit it to use the default.`,
-              );
-            }
-            continue;
-          }
-          if (def === false) continue;
-          if (!def.type) {
-            throw new Error(`DB '${dbKey}' table '${tableName}.${field}': 'type' is required.`);
-          }
-          if (!VALID_FIELD_TYPES.includes(def.type)) {
-            throw new Error(
-              `DB '${dbKey}' table '${tableName}.${field}': invalid type '${def.type}'. ` +
-                `Must be one of: ${VALID_FIELD_TYPES.join(', ')}.`,
-            );
-          }
-        }
-      }
-    }
-
-    // Validate table name uniqueness (§18)
-    validateTableUniqueness(config.databases);
-    validateFtsArtifactNameCollisions(config.databases);
-  }
-
-  // ─── Plugin Validation ───
-  if (config.plugins) {
-    if (!Array.isArray(config.plugins)) {
-      throw new Error('plugins must be an array. Example: plugins: [stripePlugin({...})]');
-    }
-    const seen = new Set<string>();
-    for (const p of config.plugins) {
-      if (!p.name) throw new Error('Each plugin must have a "name" property.');
-      if (p.pluginApiVersion !== CURRENT_PLUGIN_API_VERSION) {
-        throw new Error(
-          `Plugin '${p.name}' targets pluginApiVersion '${String(p.pluginApiVersion)}', ` +
-            `but this FlareBase build requires '${CURRENT_PLUGIN_API_VERSION}'. ` +
-            `Rebuild the plugin against the current @flarebase/plugin-core version.`,
-        );
-      }
-      if (seen.has(p.name)) throw new Error(`Duplicate plugin: '${p.name}'.`);
-      seen.add(p.name);
-
-      for (const [functionName, definition] of Object.entries(p.functions ?? {})) {
-        if (definition.trigger.type !== 'schedule') continue;
-        try {
-          normalizeCronExpression(definition.trigger.cron);
-        } catch (error) {
-          throw new Error(
-            `Plugin '${p.name}' schedule function '${functionName}' has an invalid cron: ${error instanceof Error ? error.message : String(error)}`,
-          );
-        }
-      }
-    }
-
-    // Validate provider consistency: plugin provider must match its target dbBlock provider
-    for (const p of config.plugins) {
-      if (!p.provider || !p.dbBlock) continue;
-      const targetBlock = config.databases?.[p.dbBlock];
-      if (!targetBlock) continue; // dbBlock may not exist yet (created by merge)
-      const blockProvider = targetBlock.provider ?? 'do';
-      const pluginProvider = p.provider;
-      if (blockProvider !== pluginProvider) {
-        throw new Error(
-          `Plugin '${p.name}' requires provider '${pluginProvider}' but DB block '${p.dbBlock}' ` +
-            `uses provider '${blockProvider}'. All plugins targeting the same DB block must use the same provider.`,
-        );
-      }
-    }
-  }
+  validateTableSchemas(resolveDatabaseTables(config), 'database');
 
   // ─── Room Config Validation ───
-  if (config.rooms) {
-    // Detect v1 config structure and provide migration hint
-    if (
-      (config.rooms as Record<string, unknown>).rooms &&
-      typeof (config.rooms as Record<string, unknown>).rooms === 'object'
-    ) {
-      throw new Error(
-        'Room config has changed in v2. Remove the nested "rooms" key — namespaces are now top-level:\n' +
-          '  Before: rooms: { rooms: { "game:*": { mode: "direct" } } }\n' +
-          '  After:  rooms: { "game": { handlers: { actions: { ... } } } }',
-      );
+  const room = config.room;
+  if (room) {
+    const def = room;
+    if (def.maxPlayers !== undefined && (def.maxPlayers < 1 || def.maxPlayers > 32768)) {
+      throw new Error(`room: maxPlayers must be between 1 and 32768.`);
     }
-    for (const [ns, def] of Object.entries(config.rooms)) {
-      if (def.maxPlayers !== undefined && (def.maxPlayers < 1 || def.maxPlayers > 32768)) {
-        throw new Error(`Room namespace '${ns}': maxPlayers must be between 1 and 32768.`);
+    if (def.maxStateSize !== undefined && def.maxStateSize < 1024) {
+      throw new Error(`room: maxStateSize must be at least 1024 bytes (1KB).`);
+    }
+    if (def.reconnectTimeout !== undefined && def.reconnectTimeout < 0) {
+      throw new Error(`room: reconnectTimeout must be non-negative.`);
+    }
+    if (def.rateLimit?.actions !== undefined && def.rateLimit.actions < 1) {
+      throw new Error(`room: rateLimit.actions must be at least 1.`);
+    }
+    if (def.handlers?.timers !== undefined) {
+      if (typeof def.handlers.timers !== 'object' || def.handlers.timers === null) {
+        throw new Error(
+          `room: handlers.timers must be an object of named handlers.`,
+        );
       }
-      if (def.maxStateSize !== undefined && def.maxStateSize < 1024) {
-        throw new Error(`Room namespace '${ns}': maxStateSize must be at least 1024 bytes (1KB).`);
-      }
-      if (def.reconnectTimeout !== undefined && def.reconnectTimeout < 0) {
-        throw new Error(`Room namespace '${ns}': reconnectTimeout must be non-negative.`);
-      }
-      if (def.rateLimit?.actions !== undefined && def.rateLimit.actions < 1) {
-        throw new Error(`Room namespace '${ns}': rateLimit.actions must be at least 1.`);
-      }
-      if (def.handlers?.timers !== undefined) {
-        if (typeof def.handlers.timers !== 'object' || def.handlers.timers === null) {
+      for (const timerName of Object.keys(def.handlers.timers)) {
+        if (typeof def.handlers.timers[timerName] !== 'function') {
           throw new Error(
-            `Room namespace '${ns}': handlers.timers must be an object of named handlers.`,
+            `room: handlers.timers['${timerName}'] must be a function.`,
           );
-        }
-        for (const timerName of Object.keys(def.handlers.timers)) {
-          if (typeof def.handlers.timers[timerName] !== 'function') {
-            throw new Error(
-              `Room namespace '${ns}': handlers.timers['${timerName}'] must be a function.`,
-            );
-          }
         }
       }
     }

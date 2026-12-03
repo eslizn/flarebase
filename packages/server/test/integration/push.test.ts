@@ -3,11 +3,20 @@
  *
  * flarebase.test.config.js의 endpoints 설정으로 FCM 관련 URL이
  * localhost:9099를 가리킨다. fetchMock이 해당 origin을 가로채서
- * register → KV 저장 → send → FCM mock → 토큰 정리 → 로그 기록까지
+ * register → D1 저장 → send → FCM mock → 토큰 정리 → 로그 기록까지
  * 전체 push 흐름을 테스트한다.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { fetchMock } from 'cloudflare:test';
+import { env, fetchMock } from 'cloudflare:test';
+import { createD1AuthPersistence } from '@flarebase/adapter-sql/auth-storage';
+import { ensureAuthSchema } from '@flarebase/adapter-sql/auth-indexes';
+import {
+  getDevicesForUser,
+  registerToken,
+  removeInvalidToken,
+  unregisterToken,
+  updateDeviceMetadata,
+} from '@flarebase/adapter-sql/auth-push-devices';
 
 const BASE = 'http://localhost';
 const SK = 'test-service-key-for-admin';
@@ -99,13 +108,45 @@ describe('push — full flow (fetchMock)', () => {
     expect(reg.status).toBe(200);
     expect(reg.data.ok).toBe(true);
 
-    // Verify KV storage via GET /tokens
     const tokens = await api('GET', `/api/push/tokens?userId=${userId}`);
     expect(tokens.status).toBe(200);
     expect(tokens.data.items).toHaveLength(1);
     expect(tokens.data.items[0].deviceId).toBe('dev-1');
     expect(tokens.data.items[0].token).toBe('fcm-token-aaa');
     expect(tokens.data.items[0].platform).toBe('web');
+    await expect(env.DB.prepare('SELECT token FROM _push_devices WHERE userId = ? AND deviceId = ?')
+      .bind(userId, 'dev-1').first('token')).resolves.toBe('fcm-token-aaa');
+    await expect(env.KV.get(`push:user:${userId}`)).resolves.toBeNull();
+  });
+
+  it('does not resurrect old KV devices or write to similarly named business tables', async () => {
+    const { accessToken, userId } = await getToken();
+    await env.KV.put(`push:user:${userId}`, JSON.stringify([
+      { deviceId: 'old-device', token: 'old-kv-token', platform: 'web', updatedAt: new Date().toISOString() },
+    ]));
+    await env.DB.batch([
+      env.DB.prepare(`CREATE TABLE devices (
+        rowKey TEXT PRIMARY KEY, runId TEXT, userId TEXT, deviceId TEXT, token TEXT, platform TEXT,
+        slotId TEXT, sdk TEXT, updatedAt TEXT, deviceInfo TEXT, metadata TEXT
+      )`),
+      env.DB.prepare(`CREATE TABLE push_log (
+        logKey TEXT PRIMARY KEY, runId TEXT, probeId TEXT, userId TEXT, platform TEXT, status TEXT,
+        sentAt TEXT, collapseId TEXT, error TEXT, title TEXT, body TEXT, target TEXT, topic TEXT
+      )`),
+    ]);
+
+    expect((await api('GET', `/api/push/tokens?userId=${userId}`)).data.items).toEqual([]);
+    expect((await api('POST', '/api/push/register', {
+      deviceId: 'only-device', token: 'new-token', platform: 'web',
+    }, accessToken)).status).toBe(200);
+    const send = await api('POST', '/api/push/send', { userId, payload: { title: 'local test', body: 'not sent externally' } });
+    expect(send).toEqual({ status: 200, data: { sent: 1, failed: 0, removed: 0 } });
+    expect((await api('GET', `/api/push/logs?userId=${userId}`)).data.items).toHaveLength(1);
+    await expect(env.DB.prepare('SELECT count(*) AS total FROM devices').first('total')).resolves.toBe(0);
+    await expect(env.DB.prepare('SELECT count(*) AS total FROM push_log').first('total')).resolves.toBe(0);
+    expect((await api('POST', '/api/push/unregister', { deviceId: 'only-device' }, accessToken)).status).toBe(200);
+    expect((await api('GET', `/api/push/tokens?userId=${userId}`)).data.items).toEqual([]);
+    await expect(env.KV.get(`push:user:${userId}`)).resolves.toContain('old-kv-token');
   });
 
   it('같은 유저 두번째 디바이스 등록 → 배열 2개', async () => {
@@ -456,3 +497,67 @@ describe('push — full flow (fetchMock)', () => {
 });
 
 // ─── FCM Error Scenarios → see push-fcm-errors.test.ts ───
+
+describe('push — primary D1 device inventory', () => {
+  it('retains concurrent registrations while enforcing the device cap for each user', async () => {
+    const db = createD1AuthPersistence(env.DB);
+    await ensureAuthSchema(db);
+    const userId = crypto.randomUUID();
+    const otherUser = crypto.randomUUID();
+    const ids = Array.from({ length: 10 }, (_, index) => `device-${index}`);
+    await registerToken(db, otherUser, ids[0], 'other-token', 'ios');
+    await Promise.all(ids.map((id) => registerToken(db, userId, id, 'token-' + id, 'web')));
+    const first = await getDevicesForUser(db, userId);
+    expect(first.map(({ deviceId }) => deviceId).sort()).toEqual(ids);
+
+    const older = '2000-01-01T00:00:00.000Z';
+    await env.DB.prepare('UPDATE _push_devices SET updatedAt = ? WHERE userId = ? AND deviceId IN (?, ?)')
+      .bind(older, userId, ids[0], ids[1]).run();
+    await Promise.all([
+      registerToken(db, userId, 'device-new-1', 'new-1', 'ios'),
+      registerToken(db, userId, 'device-new-2', 'new-2', 'ios'),
+    ]);
+    const after = (await getDevicesForUser(db, userId)).map(({ deviceId }) => deviceId).sort();
+    expect(after).toEqual([...ids.slice(2), 'device-new-1', 'device-new-2']);
+    expect(await getDevicesForUser(db, otherUser)).toMatchObject([{ deviceId: ids[0], token: 'other-token' }]);
+  });
+
+  it('updates only metadata, never removes a replacement token, and does not recreate a removed device', async () => {
+    const db = createD1AuthPersistence(env.DB);
+    await ensureAuthSchema(db);
+    const userId = crypto.randomUUID();
+    await registerToken(db, userId, 'device', 'old-token', 'web');
+    await registerToken(db, userId, 'device', 'replacement-token', 'ios', { name: 'test phone' }, { build: '1' });
+
+    await expect(removeInvalidToken(db, userId, 'device', 'old-token')).resolves.toBe(false);
+    await expect(updateDeviceMetadata(db, userId, 'device', { build: '2' })).resolves.toBe(true);
+    expect(await getDevicesForUser(db, userId)).toMatchObject([{
+      token: 'replacement-token', platform: 'ios', deviceInfo: { name: 'test phone' }, metadata: { build: '2' },
+    }]);
+    await expect(removeInvalidToken(db, userId, 'device', 'replacement-token')).resolves.toBe(true);
+    await unregisterToken(db, userId, 'device');
+    await expect(updateDeviceMetadata(db, userId, 'device', { build: '3' })).resolves.toBe(false);
+    await expect(getDevicesForUser(db, userId)).resolves.toEqual([]);
+  });
+
+  it('rolls back registration when eviction fails', async () => {
+    const db = createD1AuthPersistence(env.DB);
+    await ensureAuthSchema(db);
+    const userId = crypto.randomUUID();
+    const deviceIds = Array.from({ length: 10 }, (_, index) => `device-${index}`);
+    await Promise.all(deviceIds.map((id) => registerToken(db, userId, id, 'token-' + id, 'web')));
+    await env.DB.batch([
+      env.DB.prepare('UPDATE _push_devices SET updatedAt = ? WHERE userId = ? AND deviceId = ?')
+        .bind('2000-01-01T00:00:00.000Z', userId, deviceIds[0]),
+      env.DB.prepare(`CREATE TRIGGER reject_eviction BEFORE DELETE ON _push_devices
+                       BEGIN SELECT RAISE(ABORT, 'forced eviction failure'); END`),
+    ]);
+    try {
+      await expect(registerToken(db, userId, 'overflow', 'overflow-token', 'web')).rejects.toThrow('forced eviction failure');
+      const retained = (await getDevicesForUser(db, userId)).map(({ deviceId }) => deviceId).sort();
+      expect(retained).toEqual(deviceIds);
+    } finally {
+      await env.DB.prepare('DROP TRIGGER reject_eviction').run();
+    }
+  });
+});

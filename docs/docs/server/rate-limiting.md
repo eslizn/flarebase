@@ -120,7 +120,7 @@ const client = createAdminClient('https://your-project.workers.dev', {
 });
 
 // No FlareBase app-level rate limit applies
-await client.db('app').table('logs').insert(bulkData);
+await client.table('logs').insert(bulkData);
 ```
 
 ## Response on Limit Exceeded

@@ -4,87 +4,21 @@ sidebar_position: 6
 
 # Cost Optimization
 
-Minimize costs when running FlareBase on Cloudflare.
+Measure the database, Worker, storage, and realtime workload separately. For a Cloudflare deployment, use your account's usage data with the relevant service pricing, not a generic per-user estimate.
 
-## Cloudflare Pricing Overview
+## Query and Write Intentionally
 
-| Resource | Free Tier | Paid Plan |
-|----------|-----------|-----------|
-| Workers Requests | 100K/day | 10M/month included |
-| DO Requests | 100K/day | 1M/month included |
-| DO Storage | 5 GB total | 5 GB included |
-| R2 Storage | 10GB | 10GB + $0.015/GB |
-| R2 Operations | 1M reads/month | 10M + $0.36/M |
-| R2 Egress | **$0** | **$0** |
-| KV Reads | 100K/day | 10M/month |
+- Index the columns you frequently filter or sort by. Compare database work before and after adding an index, including the extra work on writes.
+- Paginate lists, avoid polling full tables, and request only the fields you need. A smaller response is not by itself proof that D1 scanned fewer rows.
+- Use a bounded table batch when several writes must commit together. Larger requests should be split only when separate transactions are safe for the operation.
+- Include sign-ins in load estimates: authentication and business data share the deployment's D1 resources.
 
-## Cost Strategies
+## Separate Storage and Realtime Concerns
 
-### 1. Use `DB block` for Multi-Tenancy
+Store file bodies in R2 rather than in database text fields. Use the appropriate cache policy for public content, never cache a privileged response as public, and clean up objects that the application no longer needs. Use table Live when clients need change notifications, and Room when they need server-authoritative live state. Subscribe only to the scopes of interest.
 
-Isolating by user or workspace distributes data across Durable Objects, keeping each DO small:
+## See Also
 
-```typescript
-tables: {
-  notes: {
-    user:{id} DB block,  // Each user = own DO
-  },
-}
-```
-
-✅ Benefits: Small SQLite databases, fast queries, natural data isolation
-⚠️ Tradeoff: Cross-user queries require aggregation patterns
-
-### 2. Minimize DO Billing Duration
-
-Durable Objects charge per GB-second while a DO has an active request. FlareBase uses `context.waitUntil()` for background work to return responses fast, minimizing billing duration.
-
-### 3. Rate Limiting at Zero Cost
-
-HTTP rate limiting uses a 2-layer approach: a per-isolate software counter (primary) and a Cloudflare Rate Limiting Binding (safety net). That path does not use DO storage. The database subscriptions pending-connection gate does use KV, so treat it as a different mechanism. See [Rate Limiting](/docs/server/rate-limiting) for details.
-
-### 4. R2 for Zero-Egress Storage
-
-Cloudflare R2 has $0 egress. Serve files (images, videos, PDFs) from R2 instead of bundling in DO storage.
-
-### 5. D1-Based Auth (Built-in)
-
-Durable auth records go directly to D1 (AUTH_DB), while ordinary JWT
-verification stays local. OAuth start/callback alone uses a key-sharded Durable
-Object to atomically consume short-lived state and link continuations. D1 works
-well on the Free plan for small apps; include that targeted DO usage when
-estimating OAuth-heavy traffic.
-
-## Example Monthly Costs
-
-### Small App (1K MAU, 100K requests/month)
-
-| Resource | Usage | Cost |
-|----------|-------|------|
-| Workers Paid | Base (account-level) | $5.00 |
-| DO Requests | ~200K | $0 (included) |
-| R2 Storage | 1GB | $0 (included) |
-| **Total** | | **$5/month** |
-
-### Medium App (50K MAU, 5M requests/month)
-
-| Resource | Usage | Cost |
-|----------|-------|------|
-| Workers Paid | Base | $5.00 |
-| DO Requests | ~10M | $0.15 × 9 = $1.35 |
-| DO Storage | 5GB | $0.20 × 4 = $0.80 |
-| R2 Storage | 50GB | $0.015 × 40 = $0.60 |
-| **Total** | | **~$8/month** |
-
-### Large App (500K MAU, 50M requests/month)
-
-| Resource | Usage | Cost |
-|----------|-------|------|
-| Workers Paid | Base | $5.00 |
-| Workers Requests | 50M | $0.30 × 40 = $12.00 |
-| DO Requests | ~100M | $0.15 × 99 = $14.85 |
-| DO Storage | 50GB | $0.20 × 49 = $9.80 |
-| R2 Storage | 500GB | $0.015 × 490 = $7.35 |
-| **Total** | | **~$49/month** |
-
-Compare with Firebase ($275 auth alone at 100K MAU) or Supabase ($25 base + usage).
+- [Database Pricing](/docs/database/pricing)
+- [Database Limits](/docs/database/limits)
+- [Cost Analysis](/docs/why-flarebase/cost-analysis)

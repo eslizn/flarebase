@@ -52,7 +52,7 @@ All request-log helpers accept the same option shape:
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `range` | `string` | `'24h'` | Time range: `'1h'`, `'6h'`, `'24h'`, `'7d'`, `'30d'`, `'90d'` |
-| `category` | `string` | — | Filter by route category. Common values include `'auth'`, `'db'`, `'storage'`, `'databaseLive'`, `'room'`, `'push'`, `'function'`, `'kv'`, `'sql'`, `'d1'`, `'vectorize'`, `'admin'`, `'config'`, and `'health'` |
+| `category` | `string` | — | Filter by route category. Common values include `'auth'`, `'db'`, `'storage'`, `'databaseLive'`, `'room'`, `'push'`, `'function'`, `'kv'`, `'vectorize'`, `'admin'`, `'config'`, and `'health'` |
 | `groupBy` | `string` | `'hour'` | Time grouping: `'minute'`, `'hour'`, `'day'` |
 
 ```typescript

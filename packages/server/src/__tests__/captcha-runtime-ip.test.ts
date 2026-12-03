@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
-import { setConfig } from '../lib/do-router.js';
+import { setConfig } from '../lib/runtime-config.js';
 import { captchaMiddleware, _test } from '../middleware/captcha-verify.js';
 import type { Env } from '../types.js';
 import type { FlareBaseConfig } from '@flarebase/shared';
@@ -14,6 +14,20 @@ function createApp() {
 afterEach(() => {
   setConfig({});
   vi.unstubAllGlobals();
+});
+
+it('does not let a Turnstile verdict opt into the local fail-open configuration', async () => {
+  setConfig({
+    release: false,
+    captcha: { siteKey: 'synthetic-site-key', secretKey: 'synthetic-secret-key', hostnames: ['fixture.test'], failMode: 'open' },
+  });
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({
+    success: false, 'error-codes': ['timeout-or-network-error'],
+  })));
+  const result = await createApp().request('https://fixture.test/verify', {
+    method: 'POST', headers: { 'X-FlareBase-Captcha-Token': 'synthetic-token' },
+  }, { FLAREBASE_RUNTIME_MODE: 'local-development' } as Env);
+  expect(result.status).toBe(403);
 });
 
 describe('captcha remoteip runtime trust boundary', () => {

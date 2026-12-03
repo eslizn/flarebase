@@ -19,13 +19,13 @@ export async function ensureServerStartup(): Promise<void> {
       { resolveStartupConfig },
       generatedConfigModule,
       { initFunctionRegistry },
-      doRouterModule,
+      runtimeConfigModule,
       { isTrustedFlareBaseTestBuild },
     ] = await Promise.all([
       import('./startup-config.js'),
       import('../generated-config.js'),
       import('../_functions-registry.js'),
-      import('./do-router.js'),
+      import('./runtime-config.js'),
       import('./release-runtime-integrity.js'),
     ]);
 
@@ -33,7 +33,7 @@ export async function ensureServerStartup(): Promise<void> {
       const processEnv = typeof process !== 'undefined' ? process.env : undefined;
       const isTestBuild = isTrustedFlareBaseTestBuild();
       const preferTestConfig = await detectWorkersTestRuntime() || isTestBuild;
-      const existingConfig = doRouterModule.parseConfig();
+      const existingConfig = runtimeConfigModule.parseConfig();
       const resolvedConfig = await resolveStartupConfig(
         generatedConfigModule.default,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -43,7 +43,7 @@ export async function ensureServerStartup(): Promise<void> {
       );
 
       if (resolvedConfig && Object.keys(existingConfig).length === 0) {
-        doRouterModule.setConfig(resolvedConfig);
+        runtimeConfigModule.setConfig(resolvedConfig);
       }
     } catch (err) {
       console.error('[FlareBase] Failed to initialize config at startup:', err);

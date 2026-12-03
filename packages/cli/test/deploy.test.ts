@@ -1,5 +1,5 @@
 /**
- * Tests for CLI deploy command — validateConfig, scanFunctions, generateFunctionRegistry, mergePluginTables, extractDatabases.
+ * Tests for CLI deploy command — validateConfig, scanFunctions, generateFunctionRegistry.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
@@ -24,8 +24,6 @@ import {
   type CloudflareResourceRecord,
 } from '../src/lib/cloudflare-deploy-manifest.js';
 import {
-  buildLegacyManagedR2BucketName,
-  buildLegacyWorkerScopedD1DatabaseName,
   buildManagedD1DatabaseName,
   buildManagedR2BucketName,
 } from '../src/lib/managed-resource-names.js';
@@ -33,37 +31,17 @@ import {
 const {
   scanFunctions,
   generateFunctionRegistry,
-  mergePluginTables,
-  extractDatabases,
   inspectAuthEnv,
   collectAuthEnvWarnings,
   copyDevelopmentAuthProviderToRelease,
-  isPostgresProvider,
-  isHyperdriveAlreadyExistsError,
   parseKvNamespaceListOutput,
   parseD1DatabaseListOutput,
-  parseVectorizeIndexListOutput,
-  parseHyperdriveListOutput,
-  listHyperdriveConfigs,
-  provisionR2Buckets,
-  provisionKvNamespaces,
-  provisionD1Databases,
-  provisionVectorizeIndexes,
-  provisionProviderHyperdrives,
-  provisionAuthPostgresHyperdrive,
-  createHyperdriveConfigViaApi,
   assertRequiredBindingCoverage,
   buildManagedWorkerResourceName,
-  scopePreviousManifestToAccount,
   assertCloudflareAccountContinuity,
   assertWorkerIdentityContinuity,
   resolveAdminUrlFromRuntime,
   resolveReleaseSecretVars,
-  resolveExistingR2BucketRecord,
-  isValidCloudflareAccountId,
-  isValidHyperdriveConfigName,
-  classifyRemoteWorkerLookupFailure,
-  remoteWorkerExists,
   scavengeStaleDeploySecrets,
   registerDeploySecretCleanup,
   registerDeploySubprocessTimeout,
@@ -130,6 +108,11 @@ afterEach(() => {
 // ======================================================================
 
 describe('validateConfig — Edge cases', () => {
+  it('rejects an old authentication provider before any deployment actions', () => {
+    const errors: string[] = [];
+    validateConfig({ release: true, auth: { provider: 'postgres', connectionString: 'AUTH_OLD_URL' } }, [], errors);
+    expect(errors).toContain('auth.provider and auth.connectionString have been removed. Authentication uses the primary DB binding.');
+  });
   it('rejects inline CAPTCHA secrets in release config so they cannot enter the bundle', () => {
     const warnings: string[] = [];
     const errors: string[] = [];
@@ -169,13 +152,20 @@ describe('validateConfig — Edge cases', () => {
     validateConfig(
       {
         release: true,
-        databases: { shared: { tables: {} } },
+        database: { tables: {} },
       },
       warnings,
       errors,
     );
     expect(warnings).toHaveLength(0);
     expect(errors).toHaveLength(0);
+  });
+
+  it.each(['databases', 'd1'])('rejects removed storage config %s', (key) => {
+    const warnings: string[] = [];
+    const errors: string[] = [];
+    validateConfig({ release: true, [key]: {} }, warnings, errors);
+    expect(errors).toContainEqual(expect.stringContaining(`config.${key} has been removed`));
   });
 
   it('config without tables key', () => {
@@ -198,12 +188,10 @@ describe('validateConfig — Edge cases', () => {
     validateConfig(
       {
         release: true,
-        databases: {
-          shared: {
-            tables: {
-              posts: {
-                access: { insert: 'true', update: 'true', delete: 'true' },
-              },
+        database: {
+          tables: {
+            posts: {
+              access: { insert: 'true', update: 'true', delete: 'true' },
             },
           },
         },
@@ -409,38 +397,6 @@ describe('version-bound deploy secrets', () => {
     expect(process.listenerCount('exit')).toBe(beforeExit);
     expect(process.listenerCount('SIGINT')).toBe(beforeSigint);
     expect(process.listenerCount('SIGTERM')).toBe(beforeSigterm);
-  });
-
-  it('uses remote Worker authority so a fresh CI checkout preserves deployed secrets', () => {
-    const calls: string[][] = [];
-    const runner = (_command: string, args: string[]) => {
-      calls.push(args);
-      return JSON.stringify({ id: 'synthetic-deployment' });
-    };
-
-    expect(remoteWorkerExists(tmpDir, 'synthetic-worker', runner)).toBe(true);
-    expect(calls).toHaveLength(1);
-    expect(calls[0]).toEqual(expect.arrayContaining([
-      'deployments', 'status', '--name', 'synthetic-worker', '--json',
-    ]));
-  });
-
-  it('distinguishes an absent Worker from transient/auth lookup failures', () => {
-    expect(classifyRemoteWorkerLookupFailure(
-      Object.assign(new Error('Worker "synthetic-worker" not found.'), { stderr: '[code: 10090]' }),
-    )).toBe('absent');
-    expect(classifyRemoteWorkerLookupFailure(
-      new Error('The Worker synthetic-worker has no deployments.'),
-    )).toBe('exists-without-deployment');
-    expect(classifyRemoteWorkerLookupFailure(new Error('network timeout'))).toBe('unknown');
-
-    const absentRunner = () => {
-      throw Object.assign(new Error('Worker not found'), { stderr: '[code: 10092]' });
-    };
-    const outageRunner = () => { throw new Error('network timeout'); };
-    expect(remoteWorkerExists(tmpDir, 'synthetic-worker', absentRunner)).toBe(false);
-    expect(() => remoteWorkerExists(tmpDir, 'synthetic-worker', outageRunner))
-      .toThrow(/Cannot determine whether Worker/i);
   });
 
   it('prepares first-deploy secrets in one mode-0600 file without persisting Turnstile', () => {
@@ -687,187 +643,6 @@ describe('version-bound deploy secrets', () => {
 
 });
 
-describe('provider classification', () => {
-  const emptyHyperdriveTable = [
-    '┌────┬────┐',
-    '│ id │ name │',
-    '└────┴────┘',
-  ].join('\n');
-
-  it('treats only neon/postgres as Hyperdrive-backed providers', () => {
-    expect(isPostgresProvider('neon')).toBe(true);
-    expect(isPostgresProvider('postgres')).toBe(true);
-    expect(isPostgresProvider('d1')).toBe(false);
-    expect(isPostgresProvider('do')).toBe(false);
-    expect(isPostgresProvider(undefined)).toBe(false);
-  });
-
-  it('recognizes wrangler hyperdrive create idempotency errors', () => {
-    expect(
-      isHyperdriveAlreadyExistsError(
-        'A Hyperdrive config with the given name already exists [code: 2017]',
-      ),
-    ).toBe(true);
-    expect(isHyperdriveAlreadyExistsError('network timeout')).toBe(false);
-  });
-
-  it('parses wrangler hyperdrive list table output', () => {
-    const output = `
-┌────┬────┐
-│ id                               │ name                │
-├────┼────┤
-│ 9def174e0c9c444685b8c773d076ce4b │ flarebase-db-shared  │
-│ 0ee0b621f3ab4b9dae1734f95c27ef8a │ flarebase-auth       │
-└────┴────┘
-`;
-
-    expect(parseHyperdriveListOutput(output)).toEqual([
-      { id: '9def174e0c9c444685b8c773d076ce4b', name: 'flarebase-db-shared' },
-      { id: '0ee0b621f3ab4b9dae1734f95c27ef8a', name: 'flarebase-auth' },
-    ]);
-  });
-
-  it('accepts only bounded Cloudflare account ids and Hyperdrive names', () => {
-    expect(isValidCloudflareAccountId('9def174e0c9c444685b8c773d076ce4b')).toBe(true);
-    expect(isValidCloudflareAccountId('../accounts/attacker')).toBe(false);
-    expect(isValidCloudflareAccountId('9def174e0c9c444685b8c773d076ce4b/extra')).toBe(false);
-    expect(isValidHyperdriveConfigName('flarebase-db-shared_1')).toBe(true);
-    expect(isValidHyperdriveConfigName('../flarebase-db')).toBe(false);
-    expect(isValidHyperdriveConfigName(`flarebase-${'x'.repeat(64)}`)).toBe(false);
-  });
-
-  it('fails closed when Hyperdrive listing cannot be verified', () => {
-    expect(parseHyperdriveListOutput([
-      '⛅️ wrangler 4.103.0',
-      '-------------------',
-      '📋 Listing Hyperdrive configs',
-    ].join('\n'))).toEqual([]);
-    expect(() => listHyperdriveConfigs(tmpDir, () => {
-      throw new Error('synthetic network timeout');
-    })).toThrow(/could not be verified.*network timeout/i);
-    expect(() => parseHyperdriveListOutput('')).toThrow(/empty/i);
-    expect(() => parseHyperdriveListOutput('{}')).toThrow(/list JSON shape/i);
-  });
-
-  it('requires provider and auth PostgreSQL connection strings before deploy', async () => {
-    const runner = () => emptyHyperdriveTable;
-    await expect(provisionProviderHyperdrives(
-      { primary: { provider: 'postgres' } },
-      tmpDir,
-      '9def174e0c9c444685b8c773d076ce4b',
-      { runner },
-    )).rejects.toThrow(/DB_POSTGRES_PRIMARY.*missing connection string/i);
-    await expect(provisionAuthPostgresHyperdrive(
-      { provider: 'neon' },
-      tmpDir,
-      '9def174e0c9c444685b8c773d076ce4b',
-      { runner },
-    )).rejects.toThrow(/AUTH_POSTGRES.*missing connection string/i);
-  });
-
-  it('aborts when Hyperdrive create fails or an already-exists result cannot be resolved', async () => {
-    writeFileSync(join(tmpDir, '.env.release'), [
-      'DB_POSTGRES_PRIMARY_URL=postgres://user:password@db.example.test/app',
-      'AUTH_POSTGRES_URL=postgres://user:password@db.example.test/auth',
-    ].join('\n'));
-    const runner = () => emptyHyperdriveTable;
-
-    await expect(provisionProviderHyperdrives(
-      { primary: { provider: 'postgres' } },
-      tmpDir,
-      '9def174e0c9c444685b8c773d076ce4b',
-      {
-        runner,
-        createConfig: async () => ({ status: 'error', message: 'synthetic API outage' }),
-      },
-    )).rejects.toThrow(/DB_POSTGRES_PRIMARY.*API outage/i);
-
-    await expect(provisionAuthPostgresHyperdrive(
-      { provider: 'postgres' },
-      tmpDir,
-      '9def174e0c9c444685b8c773d076ce4b',
-      {
-        runner,
-        createConfig: async () => ({ status: 'exists', message: 'already exists [code: 2017]' }),
-      },
-    )).rejects.toThrow(/AUTH_POSTGRES.*already exists/i);
-  });
-
-  it('bounds the secret-bearing Hyperdrive request and forbids redirects', async () => {
-    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({
-      success: true,
-      result: { id: '9def174e0c9c444685b8c773d076ce4b' },
-    }), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    }));
-
-    await expect(createHyperdriveConfigViaApi(
-      'flarebase-db-primary',
-      'postgres://user:synthetic-password@db.example.test/app',
-      '9def174e0c9c444685b8c773d076ce4b',
-      { fetchImpl, apiToken: 'synthetic-api-token' },
-    )).resolves.toEqual({
-      status: 'created',
-      id: '9def174e0c9c444685b8c773d076ce4b',
-    });
-
-    const [url, init] = fetchImpl.mock.calls[0];
-    expect(String(url)).toBe(
-      'https://api.cloudflare.com/client/v4/accounts/9def174e0c9c444685b8c773d076ce4b/hyperdrive/configs',
-    );
-    expect(String(url)).not.toContain('synthetic-password');
-    expect(init?.redirect).toBe('error');
-    expect(init?.signal).toBeInstanceOf(AbortSignal);
-  });
-
-  it('rejects oversized Hyperdrive API responses', async () => {
-    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(
-      JSON.stringify({ padding: 'x'.repeat(128) }),
-      { status: 200, headers: { 'content-type': 'application/json' } },
-    ));
-
-    await expect(createHyperdriveConfigViaApi(
-      'flarebase-db-primary',
-      'postgres://user:synthetic-password@db.example.test/app',
-      '9def174e0c9c444685b8c773d076ce4b',
-      {
-        fetchImpl,
-        apiToken: 'synthetic-api-token',
-        maxResponseBytes: 32,
-      },
-    )).resolves.toMatchObject({
-      status: 'error',
-      message: expect.stringMatching(/exceeded 32 bytes/i),
-    });
-  });
-
-  it('aborts a hung Hyperdrive API request at the configured deadline', async () => {
-    vi.useFakeTimers();
-    try {
-      const fetchImpl = vi.fn<typeof fetch>((_input, init) => new Promise((_resolve, reject) => {
-        init?.signal?.addEventListener('abort', () => {
-          reject(init.signal?.reason ?? new Error('aborted'));
-        }, { once: true });
-      }));
-      const result = createHyperdriveConfigViaApi(
-        'flarebase-db-primary',
-        'postgres://user:synthetic-password@db.example.test/app',
-        '9def174e0c9c444685b8c773d076ce4b',
-        { fetchImpl, apiToken: 'synthetic-api-token', timeoutMs: 25 },
-      );
-
-      await vi.advanceTimersByTimeAsync(25);
-      await expect(result).resolves.toMatchObject({
-        status: 'error',
-        message: expect.stringMatching(/timed out after 25ms/i),
-      });
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-});
-
 describe('Cloudflare resource provisioning fail-closed', () => {
   it('builds stable, bounded, character-safe names that isolate Workers', () => {
     const longWorker = `worker-${'a'.repeat(100)}`;
@@ -901,41 +676,18 @@ describe('Cloudflare resource provisioning fail-closed', () => {
     }
   });
 
-  it('does not let a deploy manifest from another Cloudflare account prove legacy ownership', () => {
-    const manifest = manifestWithResource({
-      type: 'kv_namespace',
-      name: 'cache',
-      binding: 'CACHE_KV',
-      id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-    });
-    expect(scopePreviousManifestToAccount(
-      manifest,
-      '9def174e0c9c444685b8c773d076ce4b',
-    )).toBe(manifest);
-    expect(scopePreviousManifestToAccount(
-      manifest,
-      'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',
-    )).toBeNull();
-  });
-
   it('fails closed when a previous deploy manifest belongs to a different Worker identity', () => {
     const manifest = manifestWithResource({
       type: 'd1_database',
       name: 'auth',
-      binding: 'AUTH_DB',
+      binding: 'DB',
       id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
     }, 'worker-before-rename');
 
     expect(() => assertWorkerIdentityContinuity(
       manifest,
       'worker-after-rename',
-      false,
     )).toThrow(/separate Durable Object storage/);
-    expect(() => assertWorkerIdentityContinuity(
-      manifest,
-      'worker-after-rename',
-      true,
-    )).not.toThrow();
   });
 
   it('fails closed when a previous deploy manifest belongs to a different Cloudflare account', () => {
@@ -944,34 +696,25 @@ describe('Cloudflare resource provisioning fail-closed', () => {
     expect(() => assertCloudflareAccountContinuity(
       manifest,
       'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
-      false,
     )).toThrow(/separate Worker, Durable Object, and managed resource storage/);
-    expect(() => assertCloudflareAccountContinuity(
-      manifest,
-      'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
-      true,
-    )).not.toThrow();
   });
 
-  it('allows first deploys and unchanged Cloudflare accounts without an override', () => {
+  it('allows first deploys and unchanged Cloudflare accounts', () => {
     expect(() => assertCloudflareAccountContinuity(
       null,
       'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-      false,
     )).not.toThrow();
     expect(() => assertCloudflareAccountContinuity(
       manifestWithResource({ type: 'kv_namespace', name: 'cache' }),
       '9DEF174E0C9C444685B8C773D076CE4B',
-      false,
     )).not.toThrow();
   });
 
-  it('allows first deploys and unchanged Worker identities without an override', () => {
-    expect(() => assertWorkerIdentityContinuity(null, 'worker-alpha', false)).not.toThrow();
+  it('allows first deploys and unchanged Worker identities', () => {
+    expect(() => assertWorkerIdentityContinuity(null, 'worker-alpha')).not.toThrow();
     expect(() => assertWorkerIdentityContinuity(
       manifestWithResource({ type: 'r2_bucket', name: 'storage' }, 'worker-alpha'),
       'WORKER-ALPHA',
-      false,
     )).not.toThrow();
   });
 
@@ -1123,330 +866,6 @@ describe('Cloudflare resource provisioning fail-closed', () => {
     expect(() => assertReleasePostDeployWorkerUrl({ release: false }, '')).not.toThrow();
   });
 
-  it('isolates new KV namespaces and reuses a legacy namespace only with manifest proof', () => {
-    writeFileSync(join(tmpDir, 'wrangler.toml'), 'name = "worker-alpha"\n');
-    const legacyId = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
-    const createdId = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
-    const listOutput = JSON.stringify([{ title: 'CACHE_KV', id: legacyId }]);
-    const freshCalls: string[][] = [];
-    const freshRunner = (args: string[]) => {
-      freshCalls.push(args);
-      return args.includes('list')
-        ? listOutput
-        : `kv_namespaces = [{ id = "${createdId}" }]`;
-    };
-
-    expect(provisionKvNamespaces(
-      { cache: { binding: 'CACHE_KV' } },
-      tmpDir,
-      {},
-      freshRunner,
-    )).toMatchObject([{ id: createdId, source: 'created' }]);
-    const scopedName = buildManagedWorkerResourceName('worker-alpha', 'kv', 'CACHE_KV');
-    expect(freshCalls[1]).toEqual([
-      'wrangler', 'kv', 'namespace', 'create', scopedName,
-    ]);
-
-    const legacyRunner = vi.fn(() => listOutput);
-    const previousManifest = manifestWithResource({
-      type: 'kv_namespace',
-      name: 'cache',
-      binding: 'CACHE_KV',
-      id: legacyId,
-      managed: true,
-      source: 'created',
-    }, 'worker-alpha');
-    expect(provisionKvNamespaces(
-      { cache: { binding: 'CACHE_KV' } },
-      tmpDir,
-      { previousManifest },
-      legacyRunner,
-    )).toMatchObject([{ id: legacyId, managed: true, source: 'created' }]);
-    expect(legacyRunner).toHaveBeenCalledTimes(1);
-
-    const manualManifest = manifestWithResource({
-      type: 'kv_namespace',
-      name: 'cache',
-      binding: 'CACHE_KV',
-      id: legacyId,
-      managed: false,
-      source: 'manual',
-    }, 'worker-alpha');
-    expect(provisionKvNamespaces(
-      { cache: { binding: 'CACHE_KV' } },
-      tmpDir,
-      { previousManifest: manualManifest },
-      () => listOutput,
-    )).toMatchObject([{ id: legacyId, managed: false, source: 'existing' }]);
-  });
-
-  it('isolates new Vectorize indexes and gates legacy reuse on the manifest', () => {
-    writeFileSync(join(tmpDir, 'wrangler.toml'), 'name = "worker-alpha"\n');
-    const listOutput = JSON.stringify([{ name: 'flarebase-search' }]);
-    const freshCalls: string[][] = [];
-    const freshRunner = (args: string[]) => {
-      freshCalls.push(args);
-      return args.includes('list') ? listOutput : '';
-    };
-
-    const fresh = provisionVectorizeIndexes(
-      { search: { binding: 'SEARCH_INDEX' } },
-      tmpDir,
-      {},
-      freshRunner,
-    );
-    const scopedName = buildManagedWorkerResourceName('worker-alpha', 'vectorize', 'search');
-    expect(fresh).toMatchObject([{ id: scopedName, source: 'created' }]);
-    expect(freshCalls[1]).toContain(scopedName);
-
-    const legacyRunner = vi.fn(() => listOutput);
-    const previousManifest = manifestWithResource({
-      type: 'vectorize',
-      name: 'search',
-      binding: 'SEARCH_INDEX',
-      id: 'flarebase-search',
-      managed: true,
-      source: 'created',
-    }, 'worker-alpha');
-    expect(provisionVectorizeIndexes(
-      { search: { binding: 'SEARCH_INDEX' } },
-      tmpDir,
-      { previousManifest },
-      legacyRunner,
-    )).toMatchObject([{ id: 'flarebase-search', managed: true, source: 'created' }]);
-    expect(legacyRunner).toHaveBeenCalledTimes(1);
-  });
-
-  it('isolates new Hyperdrive configs and gates legacy reuse on the manifest', async () => {
-    writeFileSync(join(tmpDir, 'wrangler.toml'), 'name = "worker-alpha"\n');
-    writeFileSync(
-      join(tmpDir, '.env.release'),
-      'DB_POSTGRES_PRIMARY_URL=postgres://user:password@db.example.test/app\n',
-    );
-    const legacyId = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
-    const createdId = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
-    const listOutput = [
-      '┌────┬────┐',
-      '│ id │ name │',
-      `│ ${legacyId} │ flarebase-db-primary │`,
-      '└────┴────┘',
-    ].join('\n');
-    const createFresh = vi.fn(async () => ({ status: 'created' as const, id: createdId }));
-
-    await expect(provisionProviderHyperdrives(
-      { primary: { provider: 'postgres' } },
-      tmpDir,
-      '9def174e0c9c444685b8c773d076ce4b',
-      { runner: () => listOutput, createConfig: createFresh },
-    )).resolves.toMatchObject([{ id: createdId, source: 'created' }]);
-    expect(createFresh).toHaveBeenCalledWith(
-      buildManagedWorkerResourceName('worker-alpha', 'hyperdrive', 'db-primary'),
-      'postgres://user:password@db.example.test/app',
-      '9def174e0c9c444685b8c773d076ce4b',
-    );
-
-    const previousManifest = manifestWithResource({
-      type: 'hyperdrive',
-      name: 'primary',
-      binding: 'DB_POSTGRES_PRIMARY',
-      id: legacyId,
-      managed: true,
-      source: 'created',
-    }, 'worker-alpha');
-    const createLegacy = vi.fn(async () => ({ status: 'error' as const, message: 'must not run' }));
-    await expect(provisionProviderHyperdrives(
-      { primary: { provider: 'postgres' } },
-      tmpDir,
-      '9def174e0c9c444685b8c773d076ce4b',
-      {
-        runner: () => listOutput,
-        createConfig: createLegacy,
-        previousManifest,
-      },
-    )).resolves.toMatchObject([{ id: legacyId, managed: true, source: 'created' }]);
-    expect(createLegacy).not.toHaveBeenCalled();
-  });
-
-  it('applies the same worker isolation and manifest gate to auth Hyperdrive', async () => {
-    writeFileSync(join(tmpDir, 'wrangler.toml'), 'name = "worker-alpha"\n');
-    writeFileSync(
-      join(tmpDir, '.env.release'),
-      'AUTH_POSTGRES_URL=postgres://user:password@db.example.test/auth\n',
-    );
-    const legacyId = 'cccccccccccccccccccccccccccccccc';
-    const createdId = 'dddddddddddddddddddddddddddddddd';
-    const listOutput = [
-      '┌────┬────┐',
-      '│ id │ name │',
-      `│ ${legacyId} │ flarebase-auth │`,
-      '└────┴────┘',
-    ].join('\n');
-    const createFresh = vi.fn(async () => ({ status: 'created' as const, id: createdId }));
-
-    await expect(provisionAuthPostgresHyperdrive(
-      { provider: 'postgres' },
-      tmpDir,
-      '9def174e0c9c444685b8c773d076ce4b',
-      { runner: () => listOutput, createConfig: createFresh },
-    )).resolves.toMatchObject([{ id: createdId, source: 'created' }]);
-    expect(createFresh).toHaveBeenCalledWith(
-      buildManagedWorkerResourceName('worker-alpha', 'hyperdrive', 'auth'),
-      'postgres://user:password@db.example.test/auth',
-      '9def174e0c9c444685b8c773d076ce4b',
-    );
-
-    const previousManifest = manifestWithResource({
-      type: 'hyperdrive',
-      name: 'auth',
-      binding: 'AUTH_POSTGRES',
-      id: legacyId,
-      managed: true,
-      source: 'created',
-    }, 'worker-alpha');
-    const createLegacy = vi.fn(async () => ({ status: 'error' as const, message: 'must not run' }));
-    await expect(provisionAuthPostgresHyperdrive(
-      { provider: 'postgres' },
-      tmpDir,
-      '9def174e0c9c444685b8c773d076ce4b',
-      {
-        runner: () => listOutput,
-        createConfig: createLegacy,
-        previousManifest,
-      },
-    )).resolves.toMatchObject([{ id: legacyId, managed: true, source: 'created' }]);
-    expect(createLegacy).not.toHaveBeenCalled();
-  });
-
-  it('creates hashed D1 names and reuses a legacy truncation only with manifest proof', () => {
-    writeFileSync(join(tmpDir, 'wrangler.toml'), 'name = "worker-alpha"\n');
-    const legacyId = '11111111-2222-4333-8444-555555555555';
-    const createdId = '66666666-7777-4888-8999-aaaaaaaaaaaa';
-    const legacyName = buildLegacyWorkerScopedD1DatabaseName('worker-alpha', 'app');
-    const listOutput = JSON.stringify([{ name: legacyName, uuid: legacyId }]);
-    const freshCalls: string[][] = [];
-    const freshRunner = (args: string[]) => {
-      freshCalls.push(args);
-      return args.includes('list')
-        ? listOutput
-        : `database_id = "${createdId}"`;
-    };
-    const scopedName = buildManagedD1DatabaseName('worker-alpha', 'app');
-
-    expect(provisionD1Databases(
-      { app: { binding: 'APP_DB' } },
-      tmpDir,
-      undefined,
-      freshRunner,
-    )).toMatchObject([{
-      id: createdId,
-      resourceName: scopedName,
-      source: 'created',
-    }]);
-    expect(freshCalls[1]).toEqual(['wrangler', 'd1', 'create', scopedName]);
-
-    const previousManifest = manifestWithResource({
-      type: 'd1_database',
-      name: 'app',
-      binding: 'APP_DB',
-      id: legacyId,
-      managed: true,
-      source: 'created',
-    }, 'worker-alpha');
-    const legacyRunner = vi.fn(() => listOutput);
-    const legacyBindings = provisionD1Databases(
-      { app: { binding: 'APP_DB' } },
-      tmpDir,
-      { previousManifest },
-      legacyRunner,
-    );
-    expect(legacyBindings).toMatchObject([{
-      id: legacyId,
-      resourceName: legacyName,
-      managed: true,
-      source: 'created',
-    }]);
-    expect(legacyRunner).toHaveBeenCalledTimes(1);
-
-    const generatedWrangler = generateTempWranglerToml(join(tmpDir, 'wrangler.toml'), {
-      bindings: legacyBindings,
-    });
-    expect(generatedWrangler).not.toBeNull();
-    expect(readFileSync(generatedWrangler!, 'utf-8')).toContain(
-      `database_name = "${legacyName}"`,
-    );
-    rmSync(generatedWrangler!);
-  });
-
-  it('requires manifest proof before a managed legacy R2 bucket can be reused', () => {
-    const workerName = 'worker-alpha';
-    const legacyName = buildLegacyManagedR2BucketName(workerName);
-    writeFileSync(join(tmpDir, 'wrangler.toml'), [
-      `name = "${workerName}"`,
-      '[[r2_buckets]]',
-      'binding = "STORAGE"',
-      `bucket_name = "${legacyName}"`,
-    ].join('\n'));
-
-    const untrustedRunner = vi.fn(() => {
-      throw new Error('bucket already exists');
-    });
-    expect(() => provisionR2Buckets(tmpDir, null, untrustedRunner))
-      .toThrow(/Legacy R2 bucket.*without a current-account deploy manifest/i);
-    expect(untrustedRunner).not.toHaveBeenCalled();
-
-    const previousManifest = manifestWithResource({
-      type: 'r2_bucket',
-      name: legacyName,
-      binding: 'STORAGE',
-      id: legacyName,
-      managed: true,
-      source: 'created',
-    }, workerName);
-    const trustedRunner = vi.fn(() => {
-      throw new Error('bucket already exists');
-    });
-    expect(provisionR2Buckets(tmpDir, previousManifest, trustedRunner)).toMatchObject([{
-      name: legacyName,
-      binding: 'STORAGE',
-      managed: true,
-      source: 'created',
-    }]);
-    expect(trustedRunner).toHaveBeenCalledTimes(1);
-
-    const scopedName = buildManagedR2BucketName(workerName);
-    writeFileSync(join(tmpDir, 'wrangler.toml'), [
-      `name = "${workerName}"`,
-      '[[r2_buckets]]',
-      'binding = "STORAGE"',
-      `bucket_name = "${scopedName}"`,
-    ].join('\n'));
-    expect(provisionR2Buckets(tmpDir, null, () => {
-      throw new Error('bucket already exists');
-    })).toMatchObject([{
-      name: scopedName,
-      binding: 'STORAGE',
-      managed: true,
-      source: 'existing',
-    }]);
-  });
-
-  it('rejects malformed requested bindings before any remote mutation', () => {
-    const runner = vi.fn(() => '[]');
-    expect(() => provisionKvNamespaces(
-      { broken: {} as { binding: string } },
-      tmpDir,
-      {},
-      runner,
-    )).toThrow(/must declare a non-empty binding/i);
-    expect(() => provisionVectorizeIndexes(
-      { broken: { binding: '' } },
-      tmpDir,
-      {},
-      runner,
-    )).toThrow(/must resolve to a non-empty binding/i);
-    expect(runner).toHaveBeenCalledTimes(1);
-  });
-
   it('validates every Wrangler list as an array with resource-specific fields', () => {
     expect(parseKvNamespaceListOutput(JSON.stringify([
       { title: 'synthetic-cache', id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' },
@@ -1454,99 +873,9 @@ describe('Cloudflare resource provisioning fail-closed', () => {
     expect(parseD1DatabaseListOutput(JSON.stringify([
       { name: 'synthetic-db', uuid: '11111111-2222-4333-8444-555555555555' },
     ]))).toHaveLength(1);
-    expect(parseVectorizeIndexListOutput('[{"name":"flarebase-search"}]')).toHaveLength(1);
 
     expect(() => parseKvNamespaceListOutput('0')).toThrow(/KV namespace list shape/i);
     expect(() => parseD1DatabaseListOutput('{}')).toThrow(/D1 database list shape/i);
-    expect(() => parseVectorizeIndexListOutput('[{"name":0}]'))
-      .toThrow(/Vectorize index list shape/i);
-  });
-
-  it('does not create after KV, D1, or Vectorize list failure or malformed output', () => {
-    const failedListRunner = vi.fn(() => {
-      throw new Error('synthetic authentication failure');
-    });
-    expect(() => provisionKvNamespaces(
-      { cache: { binding: 'CACHE_KV' } },
-      tmpDir,
-      {},
-      failedListRunner,
-    ))
-      .toThrow(/existing-namespace list.*authentication failure/i);
-    expect(failedListRunner).toHaveBeenCalledTimes(1);
-
-    const malformedD1Runner = vi.fn(() => '{}');
-    expect(() => provisionD1Databases(
-      { app: { binding: 'APP_DB' } },
-      tmpDir,
-      undefined,
-      malformedD1Runner,
-    )).toThrow(/existing-database list.*D1 database list shape/i);
-    expect(malformedD1Runner).toHaveBeenCalledTimes(1);
-
-    const malformedVectorRunner = vi.fn(() => '0');
-    expect(() => provisionVectorizeIndexes(
-      { search: { binding: 'SEARCH_INDEX' } },
-      tmpDir,
-      {},
-      malformedVectorRunner,
-    )).toThrow(/existing-index list.*Vectorize index list shape/i);
-    expect(malformedVectorRunner).toHaveBeenCalledTimes(1);
-  });
-
-  it('aborts on R2, KV, D1, and Vectorize create failures', () => {
-    vi.spyOn(console, 'log').mockImplementation(() => undefined);
-    writeFileSync(join(tmpDir, 'wrangler.toml'), [
-      'name = "synthetic-worker"',
-      '[[r2_buckets]]',
-      'binding = "STORAGE"',
-      'bucket_name = "synthetic-storage"',
-    ].join('\n'));
-    expect(() => provisionR2Buckets(tmpDir, null, () => {
-      throw new Error('synthetic R2 quota failure');
-    })).toThrow(/Required R2 binding 'STORAGE'.*quota failure/i);
-
-    const createFailure = (args: string[]) => {
-      if (args.includes('list')) return '[]';
-      throw new Error('synthetic create failure');
-    };
-    expect(() => provisionKvNamespaces(
-      { cache: { binding: 'CACHE_KV' } },
-      tmpDir,
-      {},
-      createFailure,
-    )).toThrow(/Required KV binding 'CACHE_KV'.*create failure/i);
-    expect(() => provisionD1Databases(
-      { app: { binding: 'APP_DB' } },
-      tmpDir,
-      undefined,
-      createFailure,
-    )).toThrow(/Required D1 binding 'APP_DB'.*create failure/i);
-    expect(() => provisionVectorizeIndexes(
-      { search: { binding: 'SEARCH_INDEX' } },
-      tmpDir,
-      {},
-      createFailure,
-    )).toThrow(/Required Vectorize binding 'SEARCH_INDEX'.*create failure/i);
-  });
-
-  it('aborts when Wrangler reports KV or D1 create success without a valid id', () => {
-    vi.spyOn(console, 'log').mockImplementation(() => undefined);
-    const missingIdRunner = (args: string[]) => args.includes('list')
-      ? '[]'
-      : 'Resource created, but no binding metadata was returned.';
-    expect(() => provisionKvNamespaces(
-      { cache: { binding: 'CACHE_KV' } },
-      tmpDir,
-      {},
-      missingIdRunner,
-    )).toThrow(/valid KV namespace id/i);
-    expect(() => provisionD1Databases(
-      { app: { binding: 'APP_DB' } },
-      tmpDir,
-      undefined,
-      missingIdRunner,
-    )).toThrow(/valid D1 database id/i);
   });
 
   it('guards against any future provisioning path returning partial binding coverage', () => {
@@ -1555,40 +884,6 @@ describe('Cloudflare resource provisioning fail-closed', () => {
       ['FIRST_BINDING', 'SECOND_BINDING'],
       [{ binding: 'FIRST_BINDING' }],
     )).toThrow(/SECOND_BINDING.*Deployment aborted/i);
-  });
-});
-
-describe('resolveExistingR2BucketRecord', () => {
-  it('normalizes stale existing buckets back to unmanaged ownership', () => {
-    expect(
-      resolveExistingR2BucketRecord({
-        type: 'r2_bucket',
-        name: 'flarebase-storage',
-        binding: 'STORAGE',
-        id: 'flarebase-storage',
-        managed: true,
-        source: 'existing',
-      }),
-    ).toEqual({
-      managed: false,
-      source: 'existing',
-    });
-  });
-
-  it('preserves ownership for buckets the suite originally created', () => {
-    expect(
-      resolveExistingR2BucketRecord({
-        type: 'r2_bucket',
-        name: 'suite-storage',
-        binding: 'STORAGE',
-        id: 'suite-storage',
-        managed: true,
-        source: 'created',
-      }),
-    ).toEqual({
-      managed: true,
-      source: 'created',
-    });
   });
 });
 
@@ -1668,6 +963,14 @@ describe('resolveAdminUrlFromRuntime', () => {
 });
 
 describe('resolveReleaseSecretVars', () => {
+  it('does not forward the Docker volume identity to Cloudflare', () => {
+    writeFileSync(join(tmpDir, '.env.release'), [
+      `FLAREBASE_DOCKER_DEPLOYMENT_ID=${'a'.repeat(32)}`,
+      'UNCHANGED=value-from-file',
+    ].join('\n'));
+    expect(resolveReleaseSecretVars(tmpDir)).toEqual({ UNCHANGED: 'value-from-file' });
+  });
+
   it('prefers explicit shell env over .env.release values for matching keys', () => {
     const envPath = join(tmpDir, '.env.release');
     writeFileSync(envPath, [
@@ -2178,9 +1481,9 @@ describe('generateFunctionRegistry', () => {
     );
     expect(content).toContain("registerFunction('onUserCreated', wrapMethodExport(onUserCreated_module, '*'));");
     expect(content).toContain("registerFunction('onPostPublished', wrapMethodExport(onPostPublished_module, '*'));");
-    expect(content).toContain("import { parseConfig } from './lib/do-router.js'");
+    expect(content).toContain("import { parseConfig } from './lib/runtime-config.js'");
     expect(content).toContain('const keepBundled = [config, registerMiddleware, RoomsDO];');
-    expect(content).toContain('const resolvedConfig = parseConfig();');
+    expect(content).toContain('registerPluginFunctions(parseConfig().plugins);');
     expect(content).toContain('export function initFunctionRegistry()');
   });
 
@@ -2295,17 +1598,6 @@ describe('generateFunctionRegistry', () => {
     expect(existsSync(outputPath)).toBe(true);
   });
 
-  it('emits blocking storage hook events in the storage trigger set', () => {
-    const outputPath = join(tmpDir, 'src', '_functions-registry.ts');
-    mkdirSync(join(tmpDir, 'src'), { recursive: true });
-
-    generateFunctionRegistry([], outputPath);
-
-    const content = readFileSync(outputPath, 'utf-8');
-    expect(content).toContain("'beforeUpload'");
-    expect(content).toContain("'beforeDownload'");
-    expect(content).toContain("'beforeDelete'");
-  });
 
   it('supports runtime-scaffold config imports for deploy/dev registries', () => {
     const outputPath = join(tmpDir, 'src', '_functions-registry.ts');
@@ -2319,127 +1611,13 @@ describe('generateFunctionRegistry', () => {
 });
 
 // ======================================================================
-// 5. mergePluginTables (Explicit Import Pattern)
+// 5. Flat plugin configuration
 // ======================================================================
 
-describe('mergePluginTables', () => {
-  it('merges plugin tables into shared db block by default', () => {
-    const databases: Record<string, { tables?: Record<string, unknown> }> = {
-      shared: { tables: { posts: { schema: {} } } },
-    };
-    const plugins = [
-      {
-        name: 'plugin-stripe',
-        config: {},
-        tables: { customers: { schema: { userId: { type: 'string' } } } },
-      },
-    ];
-
-    mergePluginTables(databases, plugins as any);
-
-    expect(databases.shared.tables).toHaveProperty('plugin-stripe/customers');
-    expect(databases.shared.tables!['plugin-stripe/customers']).toEqual({
-      schema: { userId: { type: 'string' } },
-    });
-    // Original tables preserved
-    expect(databases.shared.tables).toHaveProperty('posts');
-  });
-
-  it('uses custom dbBlock when specified', () => {
-    const databases: Record<string, { tables?: Record<string, unknown> }> = {
-      shared: { tables: {} },
-    };
-    const plugins = [
-      {
-        name: 'plugin-analytics',
-        config: {},
-        dbBlock: 'analytics',
-        tables: { events: { schema: {} } },
-      },
-    ];
-
-    mergePluginTables(databases, plugins as any);
-
-    expect(databases).toHaveProperty('analytics');
-    expect(databases.analytics.tables).toHaveProperty('plugin-analytics/events');
-    // shared untouched
-    expect(Object.keys(databases.shared.tables!)).toHaveLength(0);
-  });
-
-  it('creates db block if it does not exist', () => {
-    const databases: Record<string, { tables?: Record<string, unknown> }> = {};
-    const plugins = [{ name: 'plugin-cache', config: {}, tables: { entries: { schema: {} } } }];
-
-    mergePluginTables(databases, plugins as any);
-
-    expect(databases).toHaveProperty('shared');
-    expect(databases.shared.tables).toHaveProperty('plugin-cache/entries');
-  });
-
-  it('handles multiple plugins', () => {
-    const databases: Record<string, { tables?: Record<string, unknown> }> = {
-      shared: { tables: {} },
-    };
-    const plugins = [
-      {
-        name: 'plugin-stripe',
-        config: {},
-        tables: { customers: { schema: {} }, subscriptions: { schema: {} } },
-      },
-      { name: 'plugin-analytics', config: {}, tables: { events: { schema: {} } } },
-    ];
-
-    mergePluginTables(databases, plugins as any);
-
-    expect(databases.shared.tables).toHaveProperty('plugin-stripe/customers');
-    expect(databases.shared.tables).toHaveProperty('plugin-stripe/subscriptions');
-    expect(databases.shared.tables).toHaveProperty('plugin-analytics/events');
-  });
-
-  it('does nothing for plugins without tables', () => {
-    const databases: Record<string, { tables?: Record<string, unknown> }> = {
-      shared: { tables: { posts: {} } },
-    };
-    const plugins = [{ name: 'plugin-no-tables', config: {} }];
-
-    mergePluginTables(databases, plugins as any);
-
-    expect(Object.keys(databases.shared.tables!)).toEqual(['posts']);
-  });
-
-  it('does nothing for empty plugins array', () => {
-    const databases: Record<string, { tables?: Record<string, unknown> }> = {
-      shared: { tables: { posts: {} } },
-    };
-
-    mergePluginTables(databases, []);
-
-    expect(Object.keys(databases.shared.tables!)).toEqual(['posts']);
-  });
-
-  it('extractDatabases includes plugin tables even when only plugins define them', () => {
-    const databases = extractDatabases({
-      plugins: [
-        {
-          name: 'plugin-analytics',
-          pluginApiVersion: 1,
-          config: {},
-          tables: {
-            events: {
-              access: { read: 'true' },
-              handlers: { hooks: { beforeInsert: 'return data;' } },
-            },
-          },
-        },
-      ],
-    });
-
-    expect(databases.shared.tables).toHaveProperty('plugin-analytics/events');
-    expect(databases.shared.tables!['plugin-analytics/events']).toMatchObject({
-      access: { read: 'true' },
-      handlers: { hooks: { beforeInsert: 'return data;' } },
-    });
-  });
+it('rejects explicitly configured database bindings at deploy validation', () => {
+  const errors: string[] = [];
+  validateConfig({ d1: { old: { binding: 'OLD' } } }, [], errors);
+  expect(errors).toContainEqual(expect.stringContaining('config.d1 has been removed'));
 });
 
 // ======================================================================
@@ -2448,8 +1626,6 @@ describe('mergePluginTables', () => {
 
 const {
   generateTempWranglerToml,
-  buildMergedKvConfig,
-  buildMergedD1Config,
   parseWranglerJsonOutput,
   dedupeManifestResources,
 } = _internals;
@@ -2643,7 +1819,6 @@ describe('generateTempWranglerToml', () => {
     expect(result).not.toBeNull();
     const content = readFileSync(result!, 'utf-8');
     for (const [binding, className] of [
-      ['DATABASE', 'DatabaseDO'],
       ['AUTH', 'AuthDO'],
       ['DATABASE_LIVE', 'DatabaseLiveDO'],
       ['ROOMS', 'RoomsDO'],
@@ -2653,11 +1828,28 @@ describe('generateTempWranglerToml', () => {
       expect.soft(content).toContain(`class_name = "${className}"`);
       expect.soft(content).toContain(`"${className}"`);
     }
+    expect(content).not.toMatch(/DatabaseDO|name = "DATABASE"/);
     expect.soft(content.match(/binding = "KV"/g) ?? []).toHaveLength(1);
     expect.soft(content).toContain('id = "local"');
     expect.soft(content.match(/binding = "STORAGE"/g) ?? []).toHaveLength(1);
     expect.soft(content).toContain('bucket_name = "');
     rmSync(result!);
+  });
+
+  it('rejects retired DatabaseDO declarations before emitting a self-host deploy config', () => {
+    const base = 'name = "sample"\nmain = "src/index.ts"\n';
+    const retiredBinding = '[durable_objects]\nbindings = [{ name = "DATABASE", class_name = "DatabaseDO" }]\n';
+    const retiredMigration = '[[migrations]]\ntag = "v1"\nnew_sqlite_classes = ["DatabaseDO"]\n';
+    const wranglerPath = join(tmpDir, 'wrangler.toml');
+    for (const declaration of [retiredBinding, retiredMigration]) {
+      writeFileSync(wranglerPath, base + declaration);
+      expect(() => generateTempWranglerToml(wranglerPath, {
+        bindings: [],
+        runtimeMode: 'self-hosted',
+        ensureSelfHostRuntimeBindings: true,
+      })).toThrow(/DatabaseDO is retired/);
+      expect(readFileSync(wranglerPath, 'utf8')).toBe(base + declaration);
+    }
   });
 
   it('preserves compatible explicit self-host runtime resource identities exactly once', () => {
@@ -2667,7 +1859,6 @@ describe('generateTempWranglerToml', () => {
       '',
       '[durable_objects]',
       'bindings = [',
-      '  { name = "DATABASE", class_name = "DatabaseDO" },',
       '  { name = "AUTH", class_name = "AuthDO" },',
       '  { name = "DATABASE_LIVE", class_name = "DatabaseLiveDO" },',
       '  { name = "ROOMS", class_name = "RoomsDO" },',
@@ -2676,7 +1867,7 @@ describe('generateTempWranglerToml', () => {
       '',
       '[[migrations]]',
       'tag = "custom-core-v7"',
-      'new_sqlite_classes = ["DatabaseDO", "AuthDO", "DatabaseLiveDO", "RoomsDO", "LogsDO"]',
+      'new_sqlite_classes = ["AuthDO", "DatabaseLiveDO", "RoomsDO", "LogsDO"]',
       '',
       '[[kv_namespaces]]',
       'binding = "KV"',
@@ -2954,7 +2145,7 @@ describe('generateTempWranglerToml', () => {
         'name = "my-worker"',
         '',
         '[[d1_databases]]',
-        'binding = "AUTH_DB"',
+        'binding = "DB"',
         'database_name = "flarebase-auth"',
         'database_id = "local"',
       ].join('\n'),
@@ -2962,18 +2153,40 @@ describe('generateTempWranglerToml', () => {
 
     const result = generateTempWranglerToml(wranglerPath, {
       bindings: [
-        { type: 'd1_database', name: 'auth', binding: 'AUTH_DB', id: 'cloud-auth-id' },
-        { type: 'd1_database', name: 'control', binding: 'CONTROL_DB', id: 'cloud-control-id' },
+        { type: 'd1_database', name: 'auth', binding: 'DB', id: 'cloud-auth-id' },
+        { type: 'd1_database', name: 'db-cache', binding: 'DB_D1_CACHE', id: 'cloud-cache-id' },
       ],
     });
 
     expect(result).not.toBeNull();
     const content = readFileSync(result!, 'utf-8');
     expect(content).toContain('database_id = "cloud-auth-id"');
-    expect(content).toContain('binding = "CONTROL_DB"');
+    expect(content).toContain('binding = "DB_D1_CACHE"');
     expect(content).not.toContain('database_id = "local"');
 
     rmSync(result!);
+  });
+
+  it('fails before writing a flat local config that references other or nonlocal databases', () => {
+    const wranglerPath = join(tmpDir, 'wrangler.toml');
+    const options = {
+      bindings: [{ type: 'd1_database' as const, name: 'primary', binding: 'DB', id: 'local' }],
+      requirePrimaryD1: true,
+    };
+    for (const source of [
+      'name = "flat"\n[[d1_databases]]\nbinding = "CONTROL_DB"\ndatabase_name = "old"\ndatabase_id = "local"\n',
+      'name = "flat"\n[[d1_databases]]\nbinding = "DB"\ndatabase_name = "remote"\ndatabase_id = "existing"\n',
+      'name = "flat"\nd1_databases = [{ binding = "EXTRA", database_name = "extra", database_id = "local" }]\n',
+      'name = "flat"\n[[hyperdrive]]\nbinding = "PG"\nid = "old"\n',
+      'name = "flat"\n[["d1_databases"]]\nbinding = "EXTRA"\ndatabase_name = "extra"\ndatabase_id = "local"\n',
+      'name = "flat"\n[env."staging"]\n"d1_databases" = [{ binding = "EXTRA", database_name = "extra", database_id = "local" }]\n',
+      'name = "flat"\n[[d1_databases]]\nbinding = "DB"\ndatabase_name = "local"\ndatabase_id = "local"\nremote = true\n',
+      'name = "flat"\n[[d1_databases]]\nbinding = "DB"\ndatabase_name = "local"\ndatabase_id = "local"\npreview_database_id = "different"\n',
+    ]) {
+      writeFileSync(wranglerPath, source);
+      expect(() => generateTempWranglerToml(wranglerPath, options)).toThrow(/cannot reuse legacy or preconfigured/);
+      expect(readFileSync(wranglerPath, 'utf-8')).toBe(source);
+    }
   });
 
   it('preserves original wrangler.toml content', () => {
@@ -3268,44 +2481,6 @@ describe('dedupeManifestResources', () => {
     expect(resources).toEqual([
       { type: 'd1_database', name: 'db-shared', binding: 'DB_D1_SHARED', id: 'fresh-id' },
     ]);
-  });
-});
-
-describe('buildMergedD1Config', () => {
-  it('prefers internal and single-instance bindings over duplicate explicit d1 bindings', () => {
-    const merged = buildMergedD1Config(
-      {
-        analytics: { binding: 'DB_D1_SHARED' },
-        test: { binding: 'DB_D1_SHARED' },
-      },
-      {
-        shared: {},
-      },
-    );
-
-    expect(merged).toHaveProperty('auth');
-    expect(merged).toHaveProperty('control');
-    expect(merged).toHaveProperty('db-shared');
-    expect(merged['db-shared']).toEqual({ binding: 'DB_D1_SHARED' });
-    expect(merged).not.toHaveProperty('analytics');
-    expect(merged).not.toHaveProperty('test');
-  });
-});
-
-describe('buildMergedKvConfig', () => {
-  it('always includes the internal KV binding and dedupes explicit duplicates', () => {
-    const merged = buildMergedKvConfig({
-      cache: { binding: 'CACHE_KV' },
-      duplicateInternal: { binding: 'KV' },
-      duplicateCache: { binding: 'CACHE_KV' },
-    });
-
-    expect(merged).toHaveProperty('internal');
-    expect(merged.internal).toEqual({ binding: 'KV' });
-    expect(merged).toHaveProperty('cache');
-    expect(merged.cache).toEqual({ binding: 'CACHE_KV' });
-    expect(merged).not.toHaveProperty('duplicateInternal');
-    expect(merged).not.toHaveProperty('duplicateCache');
   });
 });
 

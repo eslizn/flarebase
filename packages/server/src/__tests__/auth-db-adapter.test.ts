@@ -1,109 +1,37 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-function mockPgClient() {
-  const connect = vi.fn().mockResolvedValue(undefined);
-  const query = vi.fn().mockResolvedValue({
-    fields: [],
-    rows: [],
-    rowCount: 0,
-  });
-  const end = vi.fn().mockResolvedValue(undefined);
-  const Client = vi.fn(() => ({
-    connect,
-    query,
-    end,
-  }));
+describe('auth D1 adapter', () => {
+  it('uses only the primary DB binding for D1 authentication', async () => {
+    const { getOptionalAuthRecords, resolveAuthDb } = await import('../lib/auth-db-adapter.js');
+    const first = vi.fn().mockResolvedValue({ id: 'user-from-primary-db' });
+    const legacyPrepare = vi.fn();
+    const bind = vi.fn(() => ({ first }));
+    const primary = { prepare: vi.fn(() => ({ bind })) };
+    const legacy = { prepare: legacyPrepare };
 
-  vi.doMock('pg', () => ({ Client }));
-
-  return { Client, connect, query, end };
-}
-
-describe('auth db adapter', () => {
-  afterEach(() => {
-    vi.resetModules();
-    vi.clearAllMocks();
-    vi.doUnmock('pg');
-  });
-
-  it('adapts conflict clauses for semicolons, RETURNING, and unquoted tables', async () => {
-    mockPgClient();
-    const { adaptSqlDialect } = await import('../lib/auth-db-adapter.js');
-
-    expect(adaptSqlDialect(
-      'INSERT OR IGNORE INTO _meta (key, value) VALUES (?, ?);',
-    )).toBe('INSERT INTO _meta (key, value) VALUES (?, ?) ON CONFLICT DO NOTHING');
-    expect(adaptSqlDialect(
-      'INSERT OR IGNORE INTO _meta (key, value) VALUES (?, ?) RETURNING key;',
-    )).toBe('INSERT INTO _meta (key, value) VALUES (?, ?) ON CONFLICT DO NOTHING RETURNING key');
-    expect(adaptSqlDialect(
-      'INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?) RETURNING key;',
-    )).toBe(
-      'INSERT INTO _meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value RETURNING key',
-    );
+    await expect(resolveAuthDb({ DB: primary, AUTH_DB: legacy }).getUserById('user-from-primary-db'))
+      .resolves.toEqual({ id: 'user-from-primary-db' });
+    expect(bind).toHaveBeenCalledExactlyOnceWith('user-from-primary-db');
+    const records = resolveAuthDb({ DB: primary });
+    expect(records).toBe(resolveAuthDb({ DB: primary }));
+    expect(getOptionalAuthRecords({ DB: primary })).toBe(records);
+    expect(getOptionalAuthRecords({ AUTH_DB: legacy })).toBeUndefined();
+    expect(records).not.toHaveProperty('query');
+    expect(records).not.toHaveProperty('batch');
+    expect(legacyPrepare).not.toHaveBeenCalled();
+    expect(() => resolveAuthDb({ AUTH_DB: legacy })).toThrow('DB D1 binding is not available');
+    expect(() => resolveAuthDb({
+      AUTH_POSTGRES: { connectionString: 'postgres://unused.example.test/auth' },
+      AUTH_POSTGRES_URL: 'postgres://unused.example.test/auth',
+    })).toThrow('DB D1 binding is not available');
   });
 
-  it('canonicalizes PostgreSQL lowercase auth columns and bigint counts', async () => {
-    const pg = mockPgClient();
-    pg.query.mockResolvedValueOnce({
-      fields: [],
-      rows: [{ userid: 'user-1', refreshtoken: 'refresh-1', createdat: 'now', cnt: '2' }],
-      rowCount: 1,
-    });
-    const { PgAuthDb } = await import('../lib/auth-db-adapter.js');
-    const db = new PgAuthDb('postgres://flarebase:test@localhost/auth');
-
-    await expect(db.first('SELECT * FROM _sessions')).resolves.toEqual({
-      userId: 'user-1',
-      refreshToken: 'refresh-1',
-      createdAt: 'now',
-      cnt: 2,
-    });
-  });
-
-  it('resolves auth provider and custom connectionString from config by default', async () => {
-    const pg = mockPgClient();
-    const { resolveAuthDb } = await import('../lib/auth-db-adapter.js');
-
-    const db = resolveAuthDb({
-      FLAREBASE_CONFIG: {
-        auth: {
-          provider: 'postgres',
-          connectionString: 'AUTH_CUSTOM_URL',
-        },
-      },
-      AUTH_CUSTOM_URL: 'postgres://flarebase:test@localhost/auth-custom',
-    });
-
-    expect(db.dialect).toBe('postgres');
-    await db.query('SELECT 1');
-    expect(pg.Client).toHaveBeenCalledWith({
-      connectionString: 'postgres://flarebase:test@localhost/auth-custom',
-    });
-  });
-
-  it('explicit args still override config defaults', async () => {
-    const pg = mockPgClient();
-    const { resolveAuthDb } = await import('../lib/auth-db-adapter.js');
-
-    const db = resolveAuthDb(
-      {
-        FLAREBASE_CONFIG: {
-          auth: {
-            provider: 'd1',
-          },
-        },
-        AUTH_OVERRIDE_URL: 'postgres://flarebase:test@localhost/auth-override',
-      },
-      'postgres',
-      'AUTH_OVERRIDE_URL',
-    );
-
-    expect(db.dialect).toBe('postgres');
-    await db.query('SELECT 1');
-    expect(pg.Client).toHaveBeenCalledWith({
-      connectionString: 'postgres://flarebase:test@localhost/auth-override',
-    });
+  it('rejects removed authentication storage selectors in object and JSON runtime config', async () => {
+    const { parseConfig } = await import('../lib/runtime-config.js');
+    const legacy = { auth: { provider: 'postgres' } };
+    for (const value of [legacy, JSON.stringify(legacy)]) {
+      expect(() => parseConfig({ FLAREBASE_CONFIG: value })).toThrow('Authentication uses the primary DB binding');
+    }
   });
 
   it('uses one conditional D1 UPDATE as the admin-session rotation CAS', async () => {
@@ -112,8 +40,8 @@ describe('auth db adapter', () => {
       .mockResolvedValueOnce({ meta: { changes: 0 } });
     const bind = vi.fn((..._params: unknown[]) => ({ run }));
     const prepare = vi.fn((_sql: string) => ({ bind }));
-    const { D1AuthDb } = await import('../lib/auth-db-adapter.js');
-    const db = new D1AuthDb({ prepare } as unknown as D1Database);
+    const { createD1AuthPersistence } = await import('@flarebase/adapter-sql/auth-storage');
+    const db = createD1AuthPersistence({ prepare });
 
     const rotation = {
       sessionId: 'session-1',
@@ -139,32 +67,14 @@ describe('auth db adapter', () => {
     expect(run).toHaveBeenCalledTimes(2);
   });
 
-  it('uses UPDATE ... RETURNING for PostgreSQL admin-session CAS', async () => {
-    const pg = mockPgClient();
-    pg.query.mockResolvedValueOnce({ fields: [], rows: [{ id: 'session-1' }], rowCount: 1 });
-    const { PgAuthDb } = await import('../lib/auth-db-adapter.js');
-    const db = new PgAuthDb('postgres://flarebase:test@localhost/auth');
-
-    await expect(db.compareAndSwapAdminSession({
-      sessionId: 'session-1',
-      currentRefreshTokens: ['sha256:current'],
-      nextRefreshToken: 'sha256:next',
-      expiresAt: '2099-01-01',
-    })).resolves.toBe(true);
-    expect(pg.query).toHaveBeenCalledOnce();
-    expect(pg.query.mock.calls[0][0]).toContain('UPDATE _admin_sessions');
-    expect(pg.query.mock.calls[0][0]).toContain('RETURNING id');
-    expect(pg.query.mock.calls[0][0]).toContain('refreshToken IN ($4)');
-  });
-
   it('uses one exact-token D1 UPDATE as the user-session rotation CAS', async () => {
     const run = vi.fn()
       .mockResolvedValueOnce({ meta: { changes: 1 } })
       .mockResolvedValueOnce({ meta: { changes: 0 } });
     const bind = vi.fn((..._params: unknown[]) => ({ run }));
     const prepare = vi.fn((_sql: string) => ({ bind }));
-    const { D1AuthDb } = await import('../lib/auth-db-adapter.js');
-    const db = new D1AuthDb({ prepare } as unknown as D1Database);
+    const { createD1AuthPersistence } = await import('@flarebase/adapter-sql/auth-storage');
+    const db = createD1AuthPersistence({ prepare });
     const rotation = {
       sessionId: 'user-session-1',
       currentRefreshToken: 'refresh-current',
@@ -200,8 +110,8 @@ describe('auth db adapter', () => {
       statements.push(...items);
       return [];
     });
-    const { D1AuthDb } = await import('../lib/auth-db-adapter.js');
-    const db = new D1AuthDb({ prepare, batch } as unknown as D1Database);
+    const { createD1AuthPersistence } = await import('@flarebase/adapter-sql/auth-storage');
+    const db = createD1AuthPersistence({ prepare, batch });
 
     await db.createSessionWithLimit({
       id: 'new-session',
@@ -220,24 +130,5 @@ describe('auth db adapter', () => {
     expect(statements[1].sql).toContain('INSERT INTO _sessions');
     expect(statements[2].sql).toContain('LIMIT -1 OFFSET ?');
     expect(statements[2].bindings).toEqual(['user-1', 'new-session', 1]);
-  });
-
-  it('uses exact-token UPDATE ... RETURNING for PostgreSQL user-session CAS', async () => {
-    const pg = mockPgClient();
-    pg.query.mockResolvedValueOnce({ fields: [], rows: [{ id: 'user-session-1' }], rowCount: 1 });
-    const { PgAuthDb } = await import('../lib/auth-db-adapter.js');
-    const db = new PgAuthDb('postgres://flarebase:test@localhost/auth');
-
-    await expect(db.compareAndSwapUserSession({
-      sessionId: 'user-session-1',
-      currentRefreshToken: 'refresh-current',
-      nextRefreshToken: 'refresh-next',
-      expiresAt: '2099-01-01',
-      rotatedAt: '2026-07-10T00:00:00.000Z',
-    })).resolves.toBe(true);
-    expect(pg.query).toHaveBeenCalledOnce();
-    expect(pg.query.mock.calls[0][0]).toContain('UPDATE _sessions');
-    expect(pg.query.mock.calls[0][0]).toContain('refreshToken = $7');
-    expect(pg.query.mock.calls[0][0]).toContain('RETURNING id');
   });
 });

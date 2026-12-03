@@ -12,7 +12,7 @@ Define inline hooks on tables to intercept CRUD operations and enrich query resu
 
 ## Overview
 
-Table hooks are defined directly in your table configuration. They run inside the active database backend for that block with full access to the `HookCtx`.
+Table hooks are defined directly in your table configuration. They run in the Worker’s table write path and receive a `HookCtx`.
 
 When `auth` is `null` because the request came from a Service Key, that includes all Admin SDKs.
 
@@ -37,26 +37,24 @@ Non-blocking hooks are fire-and-forget — if they throw, the error is logged bu
 import { defineConfig } from 'flarebase';
 
 export default defineConfig({
-  databases: {
-    app: {
-      tables: {
-        posts: {
-          schema: {
-            title: { type: 'text' },
-            body: { type: 'text' },
-            authorId: { type: 'text' },
-            likesCount: { type: 'number', default: 0 },
-          },
-          handlers: {
-            hooks: {
-              beforeInsert: async (auth, data, ctx) => { /* ... */ },
-              afterInsert: async (data, ctx) => { /* ... */ },
-              beforeUpdate: async (auth, before, data, ctx) => { /* ... */ },
-              afterUpdate: async (before, after, ctx) => { /* ... */ },
-              beforeDelete: async (auth, data, ctx) => { /* ... */ },
-              afterDelete: async (data, ctx) => { /* ... */ },
-              onEnrich: async (auth, record, ctx) => { /* ... */ },
-            },
+  database: {
+    tables: {
+      posts: {
+        schema: {
+          title: { type: 'text' },
+          body: { type: 'text' },
+          authorId: { type: 'text' },
+          likesCount: { type: 'number', default: 0 },
+        },
+        handlers: {
+          hooks: {
+            beforeInsert: async (auth, data, ctx) => { /* ... */ },
+            afterInsert: async (data, ctx) => { /* ... */ },
+            beforeUpdate: async (auth, before, data, ctx) => { /* ... */ },
+            afterUpdate: async (before, after, ctx) => { /* ... */ },
+            beforeDelete: async (auth, data, ctx) => { /* ... */ },
+            afterDelete: async (data, ctx) => { /* ... */ },
+            onEnrich: async (auth, record, ctx) => { /* ... */ },
           },
         },
       },

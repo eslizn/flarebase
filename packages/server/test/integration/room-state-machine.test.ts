@@ -10,6 +10,7 @@
  *   - Version tracking on shared_delta
  */
 import { describe, it, expect } from 'vitest';
+import { useRoomProfile } from './room-test-profile.js';
 
 const BASE = 'http://localhost';
 
@@ -24,11 +25,12 @@ async function createSession(email?: string) {
 }
 
 let wsCounter = 0;
-async function createWS(namespace: string, roomId: string): Promise<WebSocket> {
+async function createWS(profile: string, roomId: string): Promise<WebSocket> {
+  await useRoomProfile(profile);
   const fakeIp = `10.5.${Math.floor(wsCounter / 256) % 256}.${wsCounter % 256}`;
   wsCounter++;
   const res = await (globalThis as any).SELF.fetch(
-    `${BASE}/api/room?namespace=${namespace}&id=${roomId}`,
+    `${BASE}/api/room?id=${encodeURIComponent(roomId)}`,
     { headers: { Upgrade: 'websocket', 'X-Forwarded-For': fakeIp } },
   );
   const ws = (res as any).webSocket;
@@ -69,9 +71,9 @@ function collectFrames(ws: WebSocket, predicate: (msg: any) => boolean, duration
   });
 }
 
-async function connectToRoom(namespace: string, roomId: string, email?: string) {
+async function connectToRoom(profile: string, roomId: string, email?: string) {
   const session = await createSession(email);
-  const ws = await createWS(namespace, roomId);
+  const ws = await createWS(profile, roomId);
   ws.send(JSON.stringify({ type: 'auth', token: session.accessToken }));
   const auth = await waitForFrame(ws, (msg) => msg.type === 'auth_success');
   ws.send(JSON.stringify({ type: 'join' }));

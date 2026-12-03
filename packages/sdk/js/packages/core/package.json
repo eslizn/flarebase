@@ -1,6 +1,6 @@
 {
     "name": "@flarebase/core",
-    "version": "0.5.0",
+    "version": "1.0.0",
     "description": "FlareBase core SDK — platform-agnostic client for auth, database, storage, and functions",
     "license": "MIT",
     "repository": {

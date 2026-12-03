@@ -11,12 +11,15 @@ Get FlareBase running in under 5 minutes.
 
 ## 1. Install and start
 
-Configure Git read access for the private FlareBase repository. With npm 12, add `allow-git=root` to the project's `.npmrc`. Put a published Git tag in `package.json`. The tag below is an example.
+Configure Git read access for the private FlareBase repository. With npm 12, add `allow-git=root` to the project's `.npmrc`. Put the verified Git release tag in `package.json`. For Cloudflare development or deployment, also install the pinned Wrangler peer; an SDK-only project does not need it.
 
 ```json
 {
   "dependencies": {
-    "flarebase": "git+ssh://git@github.com/eslizn/flarebase.git#v0.5.0"
+    "flarebase": "git+ssh://git@github.com/eslizn/flarebase.git#v1.0.0"
+  },
+  "devDependencies": {
+    "wrangler": "4.114.0"
   }
 }
 ```
@@ -31,25 +34,23 @@ The initializer writes `flarebase.config.ts`, a sample function, development env
 
 ## 2. Choose an SDK entry point
 
-The same Git dependency provides `flarebase/web` for browsers, `flarebase/admin` for trusted services, `flarebase/ssr` for session-aware servers, `flarebase/auth-ui-react` for React, and `flarebase/react-native` for mobile clients. React and React Native projects supply their platform dependencies.
+The same Git dependency provides `flarebase/web` for browsers, `flarebase/admin` for trusted services, `flarebase/ssr` for session-aware servers, `flarebase/auth-ui-react` for React, and `flarebase/react-native` for mobile clients. React and React Native projects supply their platform dependencies. Custom Worker entry points can import the Cloudflare preset from `flarebase/platforms/cloudflare`; generated projects already use the preset internally.
 
 ## 3. Define Your First Table
 
-Add your first DB block to `flarebase.config.ts`:
+Add your first table to the primary database in `flarebase.config.ts`:
 
 ```typescript
 import { defineConfig } from 'flarebase';
 import { rateLimiting } from './config/rate-limits';
 
 export default defineConfig({
-  databases: {
-    app: {
-      tables: {
-        posts: {
-          schema: {
-            title: { type: 'string', required: true },
-            content: { type: 'text' },
-          },
+  database: {
+    tables: {
+      posts: {
+        schema: {
+          title: { type: 'string', required: true },
+          content: { type: 'text' },
         },
       },
     },
@@ -85,9 +86,9 @@ export default defineConfig({
 });
 ```
 
-The local dev server reloads automatically. Once the config updates, the `app.posts` table appears in the dashboard and SDK calls below will work as-is.
+The local dev server reloads automatically. Once the config updates, the `posts` table appears in the dashboard.
 
-If you prefer, you can do the same thing from the local Admin Dashboard in dev mode: create a database block first, then add the first table from the schema editor. Both flows write back to `flarebase.config.ts`.
+You can also add a table from the local Admin Dashboard's schema editor. It writes back to `database.tables` in `flarebase.config.ts`.
 
 ## 4. Connect and Use
 
@@ -111,13 +112,13 @@ const client = createClient('http://localhost:8787');
 await client.auth.signUp({ email: 'user@example.com', password: 'password123' });
 
 // Create a record
-await client.db('app').table('posts').insert({
+await client.table('posts').insert({
   title: 'Hello FlareBase!',
   content: 'My first post.',
 });
 
 // Query records
-const posts = await client.db('app').table('posts')
+const posts = await client.table('posts')
   .where('title', 'contains', 'Hello')
   .orderBy('createdAt', 'desc')
   .limit(10)
@@ -136,13 +137,13 @@ const client = createClient('http://localhost:8787');
 await client.auth.signUp({ email: 'user@example.com', password: 'password123' });
 
 // Create a record
-await client.db('app').table('posts').insert({
+await client.table('posts').insert({
   title: 'Hello FlareBase!',
   content: 'My first post.',
 });
 
 // Query records
-const posts = await client.db('app').table('posts')
+const posts = await client.table('posts')
   .where('title', 'contains', 'Hello')
   .orderBy('createdAt', 'desc')
   .limit(10)
@@ -152,21 +153,10 @@ const posts = await client.db('app').table('posts')
 </TabItem>
 </Tabs>
 
-:::tip DB Blocks — Two Types, Any Name
-FlareBase databases are organized into **DB blocks**. There are only two types:
-
-- **Single-instance** — one database, no instance ID needed (D1 by default). Example: `client.db('app')`
-- **Dynamic** (`instance: true`) — one database per ID, physically isolated. Example: `client.db('notes', userId)`
-
-The block name (`app`, `notes`, `team`, `store` — anything you want) is just a config key, not a reserved keyword. The quickstart uses a single-instance block; when you need per-user or per-team isolation, add a dynamic block in your config:
-
-```typescript
-// Single-instance block — one DB for everyone
-const posts = await client.db('app').table('posts').getList();
-
-// Dynamic block — one DB per instance ID (isolated)
-const notes = await client.db('notes', userId).table('notes').getList();
-```
+:::tip One database per deployment
+Define tables under `database.tables` and access them with `client.table(name)`.
+Use fields such as `ownerId` or `workspaceId` and table access rules to control
+which rows a user can read or change. A query filter is not an access rule.
 
 See [Isolation & Multi-tenancy](/docs/why-flarebase/data-isolation) for details.
 :::

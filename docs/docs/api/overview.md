@@ -21,7 +21,7 @@ https://your-project.flarebase.example/api/
 | Group | Base Path | Description |
 |-------|-----------|-------------|
 | **Authentication** | `/api/auth/*` | Sign up, sign in, OAuth, token refresh, password reset |
-| **Database** | `/api/db/{namespace}/tables/{table}`, `/api/db/{namespace}/{instanceId}/tables/{table}` | CRUD, batch, queries, count |
+| **Database** | `/api/db/tables/{table}` | CRUD, batch, queries, count |
 | **Storage** | `/api/storage/{bucket}/*` | Upload, download, signed URLs, multipart |
 | **Database Subscriptions** | `/api/db/subscribe`, `/api/db/connect-check`, `/api/db/broadcast` | WebSocket connection, preflight diagnostics, and server-side broadcasts |
 | **Room** | `/api/room`, `/api/room/connect-check`, `/api/room/metadata`, `/api/room/summary` | Room WebSocket connection plus room metadata, occupancy summaries, and diagnostics |
@@ -29,8 +29,7 @@ https://your-project.flarebase.example/api/
 | **Functions** | `/api/functions/*` | HTTP-triggered App Functions |
 | **Analytics** | `/api/analytics/*` | Request metrics and custom event tracking |
 | **Admin** | `/api/auth/admin/*` | User management (requires Service Key) |
-| **Native Resources** | `/api/kv/*`, `/api/d1/*`, `/api/vectorize/*` | Direct KV, D1, Vectorize access |
-| **Raw SQL** | `/api/sql` | Service-key-backed SQL execution for configured database namespaces |
+| **Native Resources** | `/api/kv/*`, `/api/vectorize/*` | Direct KV and Vectorize access |
 | **System** | `/api/health`, `/api/schema`, `/api/config` | Health check, schema introspection, and public runtime config |
 
 ## Authentication
@@ -60,6 +59,5 @@ X-FlareBase-Service-Key: <service_key>
 | [Functions API](/docs/api/functions) | HTTP function endpoints |
 | [Analytics API](/docs/api/analytics) | Metrics query and custom event endpoints |
 | [Admin API](/docs/api/admin) | Admin user management endpoints |
-| [Native Resources API](/docs/api/native-resources) | KV, D1, Vectorize endpoints |
-| [Raw SQL](/docs/server/raw-sql) | Service-key-backed SQL execution against configured namespaces |
+| [Native Resources API](/docs/api/native-resources) | KV and Vectorize endpoints |
 | [System API](/docs/api/system) | Health check, schema, and config endpoints |

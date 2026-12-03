@@ -109,7 +109,7 @@ export default async function DashboardPage() {
   }
 
   // Query runs with the user's auth context — access rules apply
-  const { items: posts } = await client.db('app').table('posts')
+  const { items: posts } = await client.table('posts')
     .where('authorId', '==', user.id)
     .orderBy('createdAt', 'desc')
     .limit(20)
@@ -141,7 +141,7 @@ import { increment } from 'flarebase/core';
 
 export function LikeButton({ postId }: { postId: string }) {
   const handleLike = async () => {
-    await client.db('app').table('posts').doc(postId).update({
+    await client.table('posts').doc(postId).update({
       likes: increment(1),
     });
   };
@@ -317,7 +317,7 @@ export function LivePosts() {
   const [posts, setPosts] = useState<Post[]>([]);
 
   useEffect(() => {
-    const unsub = client.db('app').table<Post>('posts').onSnapshot((snapshot) => {
+    const unsub = client.table<Post>('posts').onSnapshot((snapshot) => {
       setPosts(snapshot.items);
     });
 
@@ -345,7 +345,7 @@ export function OnlineUsers() {
   const [users, setUsers] = useState<Array<{ id: string; state: Record<string, unknown> }>>([]);
 
   useEffect(() => {
-    const room = client.room('presence', 'online-users');
+    const room = client.room('online-users');
 
     room.connect().then(() => {
       room.members.setState({ name: 'Jane', status: 'active' });
@@ -421,7 +421,7 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
     return { redirect: { destination: '/login', permanent: false } };
   }
 
-  const { items: posts } = await client.db('app').table('posts')
+  const { items: posts } = await client.table('posts')
     .where('authorId', '==', user.id)
     .getList();
 

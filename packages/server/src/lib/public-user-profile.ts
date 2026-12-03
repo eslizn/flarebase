@@ -1,6 +1,5 @@
+import type { KvPort, RuntimeBackground, UserPublicData } from '@flarebase/ports';
 import type { AuthDb } from './auth-db-adapter.js';
-import { batchDeleteUserPublic, upsertUserPublic } from './auth-d1.js';
-import type { UserPublicData } from './auth-d1.js';
 
 const L1_TTL_MS = 60_000;
 const L1_MAX = 500;
@@ -14,8 +13,8 @@ interface CacheEntry {
 }
 
 interface PublicProfileOptions {
-  executionCtx?: ExecutionContext;
-  kv?: KVNamespace;
+  executionCtx?: RuntimeBackground;
+  kv?: KvPort;
 }
 
 interface SyncPublicProfileOptions extends PublicProfileOptions {
@@ -82,7 +81,7 @@ export async function getPublicProfileWithCache(
   if (cached) return cached;
 
   if (options.kv) {
-    const kvRaw = await options.kv.get(kvKey(userId), 'json').catch(() => null);
+    const kvRaw = await options.kv.getJson(kvKey(userId)).catch(() => null);
     if (kvRaw) {
       const profile = kvRaw as PublicProfile;
       l1Set(userId, profile);
@@ -90,10 +89,7 @@ export async function getPublicProfileWithCache(
     }
   }
 
-  const profile = await authDb.first<PublicProfile>(
-    'SELECT id, email, displayName, avatarUrl, role, isAnonymous, createdAt, updatedAt FROM _users_public WHERE id = ?',
-    [userId],
-  );
+  const profile = await authDb.getPublicProfile(userId);
 
   if (!profile) return null;
 
@@ -103,7 +99,7 @@ export async function getPublicProfileWithCache(
     await runOrSchedule(
       () =>
         options.kv!.put(kvKey(userId), JSON.stringify(profile), {
-          expirationTtl: KV_TTL_SECONDS,
+          ttlSeconds: KV_TTL_SECONDS,
         }),
       { ...options, awaitCacheWrites: false },
       `[FlareBase] Failed to populate public profile cache for ${userId}:`,
@@ -119,7 +115,7 @@ export async function syncPublicUserProjection(
   profile: PublicProfile,
   options: SyncPublicProfileOptions = {},
 ): Promise<void> {
-  await upsertUserPublic(authDb, userId, profile as unknown as UserPublicData);
+  await authDb.upsertUserPublic(userId, profile as unknown as UserPublicData);
   const cachedProfile: PublicProfile = { id: userId, ...profile };
   l1Set(userId, cachedProfile);
 
@@ -128,7 +124,7 @@ export async function syncPublicUserProjection(
   await runOrSchedule(
     () =>
       options.kv!.put(kvKey(userId), JSON.stringify(cachedProfile), {
-        expirationTtl: KV_TTL_SECONDS,
+        ttlSeconds: KV_TTL_SECONDS,
       }),
     options,
     `[FlareBase] Failed to write public profile cache for ${userId}:`,
@@ -169,7 +165,7 @@ export async function deletePublicUserProjection(
   userId: string,
   options: SyncPublicProfileOptions = {},
 ): Promise<void> {
-  await batchDeleteUserPublic(authDb, [userId]);
+  await authDb.batchDeleteUserPublic([userId]);
   await invalidatePublicUserCache(userId, options);
 }
 

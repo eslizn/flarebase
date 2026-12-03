@@ -10,17 +10,16 @@
  * const client = createServerClient('https://my-app.flarebase.example', {
  *   cookies: cookieStore,
  * });
- * const posts = await client.db('shared').table('posts').getList();
+ * const posts = await client.table('posts').getList();
  * const health = await client.functions.get('public/health');
  * ```
  */
 
 import {
   HttpClient,
-  DbRef,
+  TableRef,
   StorageClient,
   FunctionsClient,
-  ContextManager,
   DefaultDbApi,
   HttpClientAdapter,
 } from '@flarebase/core';
@@ -65,7 +64,6 @@ export class ServerFlareBase<Schema extends FlareBaseTableMap = FlareBaseTableMa
       baseUrl: this.baseUrl,
       tokenManager: options.serviceKey ? undefined : this.tokenManager,
       serviceKey: options.serviceKey,
-      contextManager: new ContextManager(),
       requestTimeoutMs: options.requestTimeoutMs,
     });
 
@@ -74,15 +72,11 @@ export class ServerFlareBase<Schema extends FlareBaseTableMap = FlareBaseTableMa
     this.functions = new FunctionsClient(this.httpClient);
   }
 
-  /**
-   * Access a database by namespace + optional instance ID.
-   *
-   * @example
-   * const posts = await client.db('shared').table('posts').getList();
-   * const docs = await client.db('workspace', 'ws-456').table('documents').getList();
-   */
-  db(namespace: string, id?: string): DbRef<Schema> {
-    return new DbRef<Schema>(this.core, namespace, id, undefined, undefined);
+  /** Open a configured table in the primary database. */
+  table<Name extends Extract<keyof Schema, string>>(name: Name): TableRef<Schema[Name]>;
+  table<T = Record<string, unknown>>(name: string): TableRef<T>;
+  table<T = Record<string, unknown>>(name: string): TableRef<T> {
+    return new TableRef<T>(this.core, name);
   }
 
   /**

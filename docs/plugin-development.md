@@ -1,6 +1,6 @@
 # FlareBase Plugin Development Guide
 
-FlareBase 플러그인은 빌드 타임에 앱으로 병합되는 모듈입니다. 별도 런타임이 생기지 않고, 테이블/함수/훅이 namespaced 리소스로 합쳐집니다.
+FlareBase 플러그인의 테이블과 함수는 앱의 기본 데이터베이스와 함수 레지스트리를 공유합니다. 선언한 이름을 그대로 사용하며 충돌하는 이름은 거부합니다.
 
 ## 1. 스캐폴딩
 
@@ -77,7 +77,7 @@ export const myPlugin = definePlugin<MyPluginConfig>({
         }
 
         const body = (await ctx.request.json()) as Record<string, unknown>;
-        const created = await ctx.admin.table('my-plugin/items').insert({
+        const created = await ctx.admin.table('items').insert({
           ...body,
           ownerId: ctx.auth.id,
         });
@@ -119,7 +119,7 @@ export default defineConfig({
 });
 ```
 
-배포되면 플러그인 테이블은 `my-plugin/items`처럼 자동 namespace가 붙습니다.
+플러그인 테이블은 `items`처럼 선언한 이름 그대로 접근합니다.
 
 ## 4. Client SDK 작성
 
@@ -132,7 +132,7 @@ export interface MyPluginClient {
 
 export const createMyPlugin: PluginClientFactory<MyPluginClient> = (client) => ({
   async process(data) {
-    return client.functions.call('my-plugin/process', data) as Promise<Record<string, unknown>>;
+    return client.functions.call('items/process', data) as Promise<Record<string, unknown>>;
   },
 });
 ```
@@ -204,10 +204,9 @@ npm run flarebase -- deploy
 # flarebase.config.ts 에서 my-plugin 제거
 npm uninstall my-plugin
 npm run flarebase -- deploy
-npm run flarebase -- plugins cleanup my-plugin
 ```
 
-`plugins cleanup`은 namespaced 플러그인 테이블과 internal control-plane D1(`CONTROL_DB`)에 저장된 플러그인 migration metadata를 지웁니다. Cloudflare Edge에서 dynamic Durable Object 인스턴스까지 완전히 정리하려면 `--account-id`와 `--api-token`을 함께 넘겨야 합니다.
+플러그인을 제거해도 저장된 레코드는 자동으로 삭제되지 않습니다.
 
 ## 10. 신뢰 모델
 

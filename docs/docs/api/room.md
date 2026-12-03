@@ -11,20 +11,21 @@ WebSocket-based state synchronisation (v2 protocol). Rooms use in-memory state f
 ## Connection
 
 ```
-wss://your-project.flarebase.example/api/room?namespace=game&id=lobby-1
+wss://your-project.flarebase.example/api/room?id=lobby-1
 ```
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `namespace` | string | Yes | Room namespace (e.g. `game`, `chat`) |
-| `id` | string | Yes | Room instance ID within the namespace |
+| `id` | string | Yes | Room instance ID within the project |
+
+Define the room type once under `room` in the server configuration. IDs must be non-empty, no more than 120 UTF-8 bytes, and contain no ASCII control characters or surrounding whitespace. The obsolete `namespace` selector returns HTTP 400.
 
 ### `GET /api/room/connect-check`
 
-Use the room preflight endpoint when you want to validate namespace/runtime configuration before attempting a WebSocket upgrade:
+Use the room preflight endpoint when you want to validate the room and runtime configuration before attempting a WebSocket upgrade:
 
 ```bash
-curl "https://your-project.flarebase.example/api/room/connect-check?namespace=game&id=lobby-1"
+curl "https://your-project.flarebase.example/api/room/connect-check?id=lobby-1"
 ```
 
 Successful response:
@@ -35,7 +36,6 @@ Successful response:
   "type": "room_connect_ready",
   "category": "ready",
   "message": "Room WebSocket preflight passed",
-  "namespace": "game",
   "roomId": "lobby-1",
   "runtime": "rooms",
   "pendingCount": 0,
@@ -48,14 +48,13 @@ Successful response:
 Use the room summary endpoint when you want lobby-card data before join, including public metadata and live occupancy:
 
 ```bash
-curl "https://your-project.flarebase.example/api/room/summary?namespace=game&id=lobby-1"
+curl "https://your-project.flarebase.example/api/room/summary?id=lobby-1"
 ```
 
 Successful response:
 
 ```json
 {
-  "namespace": "game",
   "roomId": "lobby-1",
   "metadata": {
     "mode": "classic",
@@ -69,7 +68,7 @@ Successful response:
 }
 ```
 
-`/api/room/summary` follows the same public metadata access gate as `/api/room/metadata`. If metadata is not public for the room namespace, the summary endpoint also requires auth/authorization.
+`/api/room/summary` follows the same public metadata access gate as `/api/room/metadata`. If metadata is not public in the room configuration, the summary endpoint also requires auth/authorization.
 
 ### `POST /api/room/summaries`
 
@@ -78,17 +77,15 @@ Use the batch summary endpoint when you want lobby-card data for multiple rooms 
 ```bash
 curl "https://your-project.flarebase.example/api/room/summaries" \
   -H "Content-Type: application/json" \
-  -d '{"namespace":"game","ids":["lobby-1","lobby-2"]}'
+  -d '{"ids":["lobby-1","lobby-2"]}'
 ```
 
 Successful response:
 
 ```json
 {
-  "namespace": "game",
   "items": [
     {
-      "namespace": "game",
       "roomId": "lobby-1",
       "metadata": {
         "mode": "classic",
@@ -378,17 +375,16 @@ Response to `ping`.
 
 ## Metadata HTTP Endpoint
 
-### `GET /api/room/metadata?namespace={ns}&id={roomId}`
+### `GET /api/room/metadata?id={roomId}`
 
 Retrieve room metadata without joining the room or establishing a WebSocket connection. Metadata is set server-side via `room.setMetadata()` and persisted to Durable Object storage.
 
 | Query Parameter | Type   | Required | Description                        |
 |-----------------|--------|----------|------------------------------------|
-| `namespace`     | string | Yes      | Room namespace (e.g. `game`)       |
-| `id`            | string | Yes      | Room instance ID within the namespace |
+| `id`            | string | Yes      | Room instance ID within the project |
 
 ```bash
-curl "https://your-project.flarebase.example/api/room/metadata?namespace=game&id=lobby-1"
+curl "https://your-project.flarebase.example/api/room/metadata?id=lobby-1"
 ```
 
 **Response** `200`
@@ -403,7 +399,7 @@ curl "https://your-project.flarebase.example/api/room/metadata?namespace=game&id
 Returns an empty object `{}` if no metadata has been set for the room.
 
 :::warning Authentication depends on configuration
-In **release mode**, the metadata endpoint requires either an `access.metadata` rule or `public.metadata: true` in the room namespace configuration. Without one of these, the endpoint returns `403`. In **development mode**, metadata is allowed by default (with a console warning).
+In **release mode**, the metadata endpoint requires either an `access.metadata` rule or `public.metadata: true` in the project room configuration. Without one of these, the endpoint returns `403`. In **development mode**, metadata is allowed by default (with a console warning).
 
 Developers control what data is exposed by choosing what to pass to `room.setMetadata()` in their server-side hooks. Only include publicly safe information — never store tokens, emails, or other sensitive data in metadata.
 :::

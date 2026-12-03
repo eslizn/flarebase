@@ -1,7 +1,7 @@
 /**
  * Auto-generated core API Core — DO NOT EDIT.
  * Regenerate: npx tsx tools/sdk-codegen/generate.ts
- * Source: openapi.json (0.5.0)
+ * Source: openapi.json (1.0.0)
  */
 
 // ─── Interface ─────────────────────────────────────────────────────────────
@@ -107,46 +107,6 @@ export interface GeneratedDbApi {
   oauthLinkCallback(provider: string, query: Record<string, string>): Promise<unknown>;
   /** OAuth link form-post callback — POST /api/auth/oauth/link/{provider}/callback */
   oauthLinkCallbackPost(provider: string, body: unknown): Promise<unknown>;
-  /** Count records in a single-instance table — GET /api/db/{namespace}/tables/{table}/count */
-  dbSingleCountRecords(namespace: string, table: string, query: Record<string, string>): Promise<unknown>;
-  /** Search records in a single-instance table — GET /api/db/{namespace}/tables/{table}/search */
-  dbSingleSearchRecords(namespace: string, table: string, query: Record<string, string>): Promise<unknown>;
-  /** Get a single record from a single-instance table — GET /api/db/{namespace}/tables/{table}/{id} */
-  dbSingleGetRecord(namespace: string, table: string, id: string, query: Record<string, string>): Promise<unknown>;
-  /** Update a record in a single-instance table — PATCH /api/db/{namespace}/tables/{table}/{id} */
-  dbSingleUpdateRecord(namespace: string, table: string, id: string, body: unknown): Promise<unknown>;
-  /** Delete a record from a single-instance table — DELETE /api/db/{namespace}/tables/{table}/{id} */
-  dbSingleDeleteRecord(namespace: string, table: string, id: string): Promise<unknown>;
-  /** List records from a single-instance table — GET /api/db/{namespace}/tables/{table} */
-  dbSingleListRecords(namespace: string, table: string, query: Record<string, string>): Promise<unknown>;
-  /** Insert a record into a single-instance table — POST /api/db/{namespace}/tables/{table} */
-  dbSingleInsertRecord(namespace: string, table: string, body: unknown, query: Record<string, string>): Promise<unknown>;
-  /** Batch insert records into a single-instance table — POST /api/db/{namespace}/tables/{table}/batch */
-  dbSingleBatchRecords(namespace: string, table: string, body: unknown, query: Record<string, string>): Promise<unknown>;
-  /** Batch update/delete records by filter in a single-instance table — POST /api/db/{namespace}/tables/{table}/batch-by-filter */
-  dbSingleBatchByFilter(namespace: string, table: string, body: unknown, query: Record<string, string>): Promise<unknown>;
-  /** Count records in dynamic table — GET /api/db/{namespace}/{instanceId}/tables/{table}/count */
-  dbCountRecords(namespace: string, instanceId: string, table: string, query: Record<string, string>): Promise<unknown>;
-  /** Search records in dynamic table — GET /api/db/{namespace}/{instanceId}/tables/{table}/search */
-  dbSearchRecords(namespace: string, instanceId: string, table: string, query: Record<string, string>): Promise<unknown>;
-  /** Get single record from dynamic table — GET /api/db/{namespace}/{instanceId}/tables/{table}/{id} */
-  dbGetRecord(namespace: string, instanceId: string, table: string, id: string, query: Record<string, string>): Promise<unknown>;
-  /** Update record in dynamic table — PATCH /api/db/{namespace}/{instanceId}/tables/{table}/{id} */
-  dbUpdateRecord(namespace: string, instanceId: string, table: string, id: string, body: unknown): Promise<unknown>;
-  /** Delete record from dynamic table — DELETE /api/db/{namespace}/{instanceId}/tables/{table}/{id} */
-  dbDeleteRecord(namespace: string, instanceId: string, table: string, id: string): Promise<unknown>;
-  /** List records from dynamic table — GET /api/db/{namespace}/{instanceId}/tables/{table} */
-  dbListRecords(namespace: string, instanceId: string, table: string, query: Record<string, string>): Promise<unknown>;
-  /** Insert record into dynamic table — POST /api/db/{namespace}/{instanceId}/tables/{table} */
-  dbInsertRecord(namespace: string, instanceId: string, table: string, body: unknown, query: Record<string, string>): Promise<unknown>;
-  /** Batch insert records into dynamic table — POST /api/db/{namespace}/{instanceId}/tables/{table}/batch */
-  dbBatchRecords(namespace: string, instanceId: string, table: string, body: unknown, query: Record<string, string>): Promise<unknown>;
-  /** Batch update/delete records by filter in dynamic table — POST /api/db/{namespace}/{instanceId}/tables/{table}/batch-by-filter */
-  dbBatchByFilter(namespace: string, instanceId: string, table: string, body: unknown, query: Record<string, string>): Promise<unknown>;
-  /** Apply multi-table write operations atomically in a single-instance database — POST /api/db/{namespace}/transact */
-  dbSingleTransact(namespace: string, body: unknown): Promise<unknown>;
-  /** Apply multi-table write operations atomically in a dynamic database instance — POST /api/db/{namespace}/{instanceId}/transact */
-  dbTransact(namespace: string, instanceId: string, body: unknown): Promise<unknown>;
   /** Check database live subscription WebSocket prerequisites — GET /api/db/connect-check */
   checkDatabaseSubscriptionConnection(query: Record<string, string>): Promise<unknown>;
   /** Connect to database live subscriptions WebSocket — GET /api/db/subscribe */
@@ -209,6 +169,24 @@ export interface GeneratedDbApi {
   getRoomSummaries(body: unknown): Promise<unknown>;
   /** Track custom events — POST /api/analytics/track */
   trackEvents(body: unknown): Promise<unknown>;
+  /** List business table records the caller is allowed to read — GET /api/db/tables/{table} */
+  dbListRecords(table: string, query: Record<string, string>): Promise<unknown>;
+  /** Insert a business table record — POST /api/db/tables/{table} */
+  dbInsertRecord(table: string, body: unknown, query: Record<string, string>): Promise<unknown>;
+  /** Get a business table record — GET /api/db/tables/{table}/{id} */
+  dbGetRecord(table: string, id: string, query: Record<string, string>): Promise<unknown>;
+  /** Update a business table record — PATCH /api/db/tables/{table}/{id} */
+  dbUpdateRecord(table: string, id: string, body: unknown): Promise<unknown>;
+  /** Delete a business table record — DELETE /api/db/tables/{table}/{id} */
+  dbDeleteRecord(table: string, id: string): Promise<unknown>;
+  /** Count business table records the caller is allowed to read — GET /api/db/tables/{table}/count */
+  dbCountRecords(table: string, query: Record<string, string>): Promise<unknown>;
+  /** Search business table records the caller is allowed to read — GET /api/db/tables/{table}/search */
+  dbSearchRecords(table: string, query: Record<string, string>): Promise<unknown>;
+  /** Commit a mixed batch on one business table — POST /api/db/tables/{table}/batch */
+  dbBatchRecords(table: string, body: unknown, query: Record<string, string>): Promise<unknown>;
+  /** Commit a filtered batch on the records the caller may change — POST /api/db/tables/{table}/batch-by-filter */
+  dbBatchByFilter(table: string, body: unknown): Promise<unknown>;
 }
 
 // ─── Implementation ────────────────────────────────────────────────────────
@@ -429,86 +407,6 @@ export class DefaultDbApi implements GeneratedDbApi {
     return this.transport.request('POST', `/api/auth/oauth/link/${provider}/callback`, { body });
   }
 
-  async dbSingleCountRecords(namespace: string, table: string, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('GET', `/api/db/${namespace}/tables/${table}/count`, { query });
-  }
-
-  async dbSingleSearchRecords(namespace: string, table: string, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('GET', `/api/db/${namespace}/tables/${table}/search`, { query });
-  }
-
-  async dbSingleGetRecord(namespace: string, table: string, id: string, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('GET', `/api/db/${namespace}/tables/${table}/${id}`, { query });
-  }
-
-  async dbSingleUpdateRecord(namespace: string, table: string, id: string, body: unknown): Promise<unknown> {
-    return this.transport.request('PATCH', `/api/db/${namespace}/tables/${table}/${id}`, { body });
-  }
-
-  async dbSingleDeleteRecord(namespace: string, table: string, id: string): Promise<unknown> {
-    return this.transport.request('DELETE', `/api/db/${namespace}/tables/${table}/${id}`);
-  }
-
-  async dbSingleListRecords(namespace: string, table: string, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('GET', `/api/db/${namespace}/tables/${table}`, { query });
-  }
-
-  async dbSingleInsertRecord(namespace: string, table: string, body: unknown, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('POST', `/api/db/${namespace}/tables/${table}`, { body, query });
-  }
-
-  async dbSingleBatchRecords(namespace: string, table: string, body: unknown, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('POST', `/api/db/${namespace}/tables/${table}/batch`, { body, query });
-  }
-
-  async dbSingleBatchByFilter(namespace: string, table: string, body: unknown, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('POST', `/api/db/${namespace}/tables/${table}/batch-by-filter`, { body, query });
-  }
-
-  async dbCountRecords(namespace: string, instanceId: string, table: string, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('GET', `/api/db/${namespace}/${instanceId}/tables/${table}/count`, { query });
-  }
-
-  async dbSearchRecords(namespace: string, instanceId: string, table: string, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('GET', `/api/db/${namespace}/${instanceId}/tables/${table}/search`, { query });
-  }
-
-  async dbGetRecord(namespace: string, instanceId: string, table: string, id: string, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('GET', `/api/db/${namespace}/${instanceId}/tables/${table}/${id}`, { query });
-  }
-
-  async dbUpdateRecord(namespace: string, instanceId: string, table: string, id: string, body: unknown): Promise<unknown> {
-    return this.transport.request('PATCH', `/api/db/${namespace}/${instanceId}/tables/${table}/${id}`, { body });
-  }
-
-  async dbDeleteRecord(namespace: string, instanceId: string, table: string, id: string): Promise<unknown> {
-    return this.transport.request('DELETE', `/api/db/${namespace}/${instanceId}/tables/${table}/${id}`);
-  }
-
-  async dbListRecords(namespace: string, instanceId: string, table: string, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('GET', `/api/db/${namespace}/${instanceId}/tables/${table}`, { query });
-  }
-
-  async dbInsertRecord(namespace: string, instanceId: string, table: string, body: unknown, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('POST', `/api/db/${namespace}/${instanceId}/tables/${table}`, { body, query });
-  }
-
-  async dbBatchRecords(namespace: string, instanceId: string, table: string, body: unknown, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('POST', `/api/db/${namespace}/${instanceId}/tables/${table}/batch`, { body, query });
-  }
-
-  async dbBatchByFilter(namespace: string, instanceId: string, table: string, body: unknown, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('POST', `/api/db/${namespace}/${instanceId}/tables/${table}/batch-by-filter`, { body, query });
-  }
-
-  async dbSingleTransact(namespace: string, body: unknown): Promise<unknown> {
-    return this.transport.request('POST', `/api/db/${namespace}/transact`, { body });
-  }
-
-  async dbTransact(namespace: string, instanceId: string, body: unknown): Promise<unknown> {
-    return this.transport.request('POST', `/api/db/${namespace}/${instanceId}/transact`, { body });
-  }
-
   async checkDatabaseSubscriptionConnection(query: Record<string, string>): Promise<unknown> {
     return this.transport.request('GET', '/api/db/connect-check', { query });
   }
@@ -633,6 +531,42 @@ export class DefaultDbApi implements GeneratedDbApi {
     return this.transport.request('POST', '/api/analytics/track', { body });
   }
 
+  async dbListRecords(table: string, query: Record<string, string>): Promise<unknown> {
+    return this.transport.request('GET', `/api/db/tables/${table}`, { query });
+  }
+
+  async dbInsertRecord(table: string, body: unknown, query: Record<string, string>): Promise<unknown> {
+    return this.transport.request('POST', `/api/db/tables/${table}`, { body, query });
+  }
+
+  async dbGetRecord(table: string, id: string, query: Record<string, string>): Promise<unknown> {
+    return this.transport.request('GET', `/api/db/tables/${table}/${id}`, { query });
+  }
+
+  async dbUpdateRecord(table: string, id: string, body: unknown): Promise<unknown> {
+    return this.transport.request('PATCH', `/api/db/tables/${table}/${id}`, { body });
+  }
+
+  async dbDeleteRecord(table: string, id: string): Promise<unknown> {
+    return this.transport.request('DELETE', `/api/db/tables/${table}/${id}`);
+  }
+
+  async dbCountRecords(table: string, query: Record<string, string>): Promise<unknown> {
+    return this.transport.request('GET', `/api/db/tables/${table}/count`, { query });
+  }
+
+  async dbSearchRecords(table: string, query: Record<string, string>): Promise<unknown> {
+    return this.transport.request('GET', `/api/db/tables/${table}/search`, { query });
+  }
+
+  async dbBatchRecords(table: string, body: unknown, query: Record<string, string>): Promise<unknown> {
+    return this.transport.request('POST', `/api/db/tables/${table}/batch`, { body, query });
+  }
+
+  async dbBatchByFilter(table: string, body: unknown): Promise<unknown> {
+    return this.transport.request('POST', `/api/db/tables/${table}/batch-by-filter`, { body });
+  }
+
 }
 
 // ─── Path Constants ────────────────────────────────────────────────────────
@@ -641,23 +575,6 @@ export class ApiPaths {
   static readonly ADMIN_LOGIN = '/admin/api/auth/login';
   static readonly ADMIN_LOGOUT = '/admin/api/auth/logout';
   static readonly ADMIN_REFRESH = '/admin/api/auth/refresh';
-  static readonly BACKUP_CLEANUP_PLUGIN = '/admin/api/backup/cleanup-plugin';
-  static readonly BACKUP_GET_CONFIG = '/admin/api/backup/config';
-  static readonly BACKUP_DUMP_CONTROL_D1 = '/admin/api/backup/dump-control-d1';
-  static readonly BACKUP_DUMP_D1 = '/admin/api/backup/dump-d1';
-  static readonly BACKUP_DUMP_DATA = '/admin/api/backup/dump-data';
-  static readonly BACKUP_DUMP_DO = '/admin/api/backup/dump-do';
-  static readonly BACKUP_DUMP_STORAGE = '/admin/api/backup/dump-storage';
-  static backupExportTable(name: string) { return `/admin/api/backup/export/${name}`; }
-  static readonly BACKUP_LIST_DOS = '/admin/api/backup/list-dos';
-  static readonly BACKUP_RESTORE_CONTROL_D1 = '/admin/api/backup/restore-control-d1';
-  static readonly BACKUP_RESTORE_D1 = '/admin/api/backup/restore-d1';
-  static readonly BACKUP_RESTORE_DATA = '/admin/api/backup/restore-data';
-  static readonly BACKUP_RESTORE_DO = '/admin/api/backup/restore-do';
-  static readonly BACKUP_RESTORE_PREFLIGHT = '/admin/api/backup/restore-preflight';
-  static readonly BACKUP_RESTORE_STORAGE = '/admin/api/backup/restore-storage';
-  static readonly BACKUP_RESYNC_USERS_PUBLIC = '/admin/api/backup/resync-users-public';
-  static readonly BACKUP_WIPE_DO = '/admin/api/backup/wipe-do';
   static readonly ADMIN_LIST_ADMINS = '/admin/api/data/admins';
   static readonly ADMIN_CREATE_ADMIN = '/admin/api/data/admins';
   static adminDeleteAdmin(id: string) { return `/admin/api/data/admins/${id}`; }
@@ -665,14 +582,6 @@ export class ApiPaths {
   static readonly ADMIN_GET_ANALYTICS = '/admin/api/data/analytics';
   static readonly ADMIN_GET_ANALYTICS_EVENTS = '/admin/api/data/analytics/events';
   static readonly ADMIN_GET_AUTH_SETTINGS = '/admin/api/data/auth/settings';
-  static readonly ADMIN_BACKUP_GET_CONFIG = '/admin/api/data/backup/config';
-  static readonly ADMIN_BACKUP_DUMP_D1 = '/admin/api/data/backup/dump-d1';
-  static readonly ADMIN_BACKUP_DUMP_DATA = '/admin/api/data/backup/dump-data';
-  static readonly ADMIN_BACKUP_DUMP_DO = '/admin/api/data/backup/dump-do';
-  static readonly ADMIN_BACKUP_LIST_DOS = '/admin/api/data/backup/list-dos';
-  static readonly ADMIN_BACKUP_RESTORE_D1 = '/admin/api/data/backup/restore-d1';
-  static readonly ADMIN_BACKUP_RESTORE_DATA = '/admin/api/data/backup/restore-data';
-  static readonly ADMIN_BACKUP_RESTORE_DO = '/admin/api/data/backup/restore-do';
   static readonly ADMIN_CLEANUP_ANON = '/admin/api/data/cleanup-anon';
   static readonly ADMIN_GET_CONFIG_INFO = '/admin/api/data/config-info';
   static readonly ADMIN_DESTROY_APP = '/admin/api/data/destroy-app';
@@ -682,14 +591,12 @@ export class ApiPaths {
   static readonly ADMIN_GET_LOGS = '/admin/api/data/logs';
   static readonly ADMIN_GET_RECENT_LOGS = '/admin/api/data/logs/recent';
   static readonly ADMIN_GET_MONITORING = '/admin/api/data/monitoring';
-  static adminListNamespaceInstances(namespace: string) { return `/admin/api/data/namespaces/${namespace}/instances`; }
   static readonly ADMIN_GET_OVERVIEW = '/admin/api/data/overview';
   static readonly ADMIN_GET_PUSH_LOGS = '/admin/api/data/push/logs';
   static readonly ADMIN_TEST_PUSH_SEND = '/admin/api/data/push/test-send';
   static readonly ADMIN_GET_PUSH_TOKENS = '/admin/api/data/push/tokens';
   static readonly ADMIN_RULES_TEST = '/admin/api/data/rules-test';
   static readonly ADMIN_GET_SCHEMA = '/admin/api/data/schema';
-  static readonly ADMIN_EXECUTE_SQL = '/admin/api/data/sql';
   static readonly ADMIN_LIST_BUCKETS = '/admin/api/data/storage/buckets';
   static adminListBucketObjects(name: string) { return `/admin/api/data/storage/buckets/${name}/objects`; }
   static adminGetBucketObject(name: string, key: string) { return `/admin/api/data/storage/buckets/${name}/objects/${key}`; }
@@ -698,7 +605,6 @@ export class ApiPaths {
   static adminGetBucketStats(name: string) { return `/admin/api/data/storage/buckets/${name}/stats`; }
   static adminUploadFile(name: string) { return `/admin/api/data/storage/buckets/${name}/upload`; }
   static readonly ADMIN_LIST_TABLES = '/admin/api/data/tables';
-  static adminExportTable(name: string) { return `/admin/api/data/tables/${name}/export`; }
   static adminImportTable(name: string) { return `/admin/api/data/tables/${name}/import`; }
   static adminGetTableRecords(name: string) { return `/admin/api/data/tables/${name}/records`; }
   static adminCreateTableRecord(name: string) { return `/admin/api/data/tables/${name}/records`; }
@@ -779,30 +685,18 @@ export class ApiPaths {
   static readonly AUTH_VERIFY_PHONE = '/api/auth/verify-phone';
   static readonly GET_CAPTCHA_CHALLENGE = '/api/captcha/challenge';
   static readonly GET_CONFIG = '/api/config';
-  static executeD1Query(database: string) { return `/api/d1/${database}`; }
-  static dbListRecords(namespace: string, instanceId: string, table: string) { return `/api/db/${namespace}/${instanceId}/tables/${table}`; }
-  static dbInsertRecord(namespace: string, instanceId: string, table: string) { return `/api/db/${namespace}/${instanceId}/tables/${table}`; }
-  static dbGetRecord(namespace: string, instanceId: string, table: string, id: string) { return `/api/db/${namespace}/${instanceId}/tables/${table}/${id}`; }
-  static dbUpdateRecord(namespace: string, instanceId: string, table: string, id: string) { return `/api/db/${namespace}/${instanceId}/tables/${table}/${id}`; }
-  static dbDeleteRecord(namespace: string, instanceId: string, table: string, id: string) { return `/api/db/${namespace}/${instanceId}/tables/${table}/${id}`; }
-  static dbBatchRecords(namespace: string, instanceId: string, table: string) { return `/api/db/${namespace}/${instanceId}/tables/${table}/batch`; }
-  static dbBatchByFilter(namespace: string, instanceId: string, table: string) { return `/api/db/${namespace}/${instanceId}/tables/${table}/batch-by-filter`; }
-  static dbCountRecords(namespace: string, instanceId: string, table: string) { return `/api/db/${namespace}/${instanceId}/tables/${table}/count`; }
-  static dbSearchRecords(namespace: string, instanceId: string, table: string) { return `/api/db/${namespace}/${instanceId}/tables/${table}/search`; }
-  static dbTransact(namespace: string, instanceId: string) { return `/api/db/${namespace}/${instanceId}/transact`; }
-  static dbSingleListRecords(namespace: string, table: string) { return `/api/db/${namespace}/tables/${table}`; }
-  static dbSingleInsertRecord(namespace: string, table: string) { return `/api/db/${namespace}/tables/${table}`; }
-  static dbSingleGetRecord(namespace: string, table: string, id: string) { return `/api/db/${namespace}/tables/${table}/${id}`; }
-  static dbSingleUpdateRecord(namespace: string, table: string, id: string) { return `/api/db/${namespace}/tables/${table}/${id}`; }
-  static dbSingleDeleteRecord(namespace: string, table: string, id: string) { return `/api/db/${namespace}/tables/${table}/${id}`; }
-  static dbSingleBatchRecords(namespace: string, table: string) { return `/api/db/${namespace}/tables/${table}/batch`; }
-  static dbSingleBatchByFilter(namespace: string, table: string) { return `/api/db/${namespace}/tables/${table}/batch-by-filter`; }
-  static dbSingleCountRecords(namespace: string, table: string) { return `/api/db/${namespace}/tables/${table}/count`; }
-  static dbSingleSearchRecords(namespace: string, table: string) { return `/api/db/${namespace}/tables/${table}/search`; }
-  static dbSingleTransact(namespace: string) { return `/api/db/${namespace}/transact`; }
   static readonly DATABASE_LIVE_BROADCAST = '/api/db/broadcast';
   static readonly CHECK_DATABASE_SUBSCRIPTION_CONNECTION = '/api/db/connect-check';
   static readonly CONNECT_DATABASE_SUBSCRIPTION = '/api/db/subscribe';
+  static dbListRecords(table: string) { return `/api/db/tables/${table}`; }
+  static dbInsertRecord(table: string) { return `/api/db/tables/${table}`; }
+  static dbGetRecord(table: string, id: string) { return `/api/db/tables/${table}/${id}`; }
+  static dbUpdateRecord(table: string, id: string) { return `/api/db/tables/${table}/${id}`; }
+  static dbDeleteRecord(table: string, id: string) { return `/api/db/tables/${table}/${id}`; }
+  static dbBatchRecords(table: string) { return `/api/db/tables/${table}/batch`; }
+  static dbBatchByFilter(table: string) { return `/api/db/tables/${table}/batch-by-filter`; }
+  static dbCountRecords(table: string) { return `/api/db/tables/${table}/count`; }
+  static dbSearchRecords(table: string) { return `/api/db/tables/${table}/search`; }
   static readonly GET_HEALTH = '/api/health';
   static kvOperation(namespace: string) { return `/api/kv/${namespace}`; }
   static readonly PUSH_BROADCAST = '/api/push/broadcast';
@@ -824,7 +718,6 @@ export class ApiPaths {
   static readonly GET_ROOM_SUMMARIES = '/api/room/summaries';
   static readonly GET_ROOM_SUMMARY = '/api/room/summary';
   static readonly GET_SCHEMA = '/api/schema';
-  static readonly EXECUTE_SQL = '/api/sql';
   static listFiles(bucket: string) { return `/api/storage/${bucket}`; }
   static checkFileExists(bucket: string, key: string) { return `/api/storage/${bucket}/${key}`; }
   static downloadFile(bucket: string, key: string) { return `/api/storage/${bucket}/${key}`; }

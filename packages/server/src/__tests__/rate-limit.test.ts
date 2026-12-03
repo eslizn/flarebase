@@ -16,7 +16,7 @@ import {
   rateLimitMiddleware,
 } from '../middleware/rate-limit.js';
 import type { FlareBaseConfig } from '@flarebase/shared';
-import { setConfig } from '../lib/do-router.js';
+import { setConfig } from '../lib/runtime-config.js';
 import { signAccessToken } from '../lib/jwt.js';
 import {
   clearFunctionRegistry,
@@ -295,6 +295,26 @@ describe('rateLimitMiddleware — valid Service Key bypass', () => {
       ],
     },
   } as FlareBaseConfig;
+
+  it('clears the active rate-limit window when runtime config is reloaded', async () => {
+    const app = createApp(config);
+    const request = () =>
+      app.fetch(
+        new Request('http://localhost/api/health', {
+          headers: { 'cf-connecting-ip': '198.51.100.63' },
+        }),
+        env,
+        {} as ExecutionContext,
+      );
+
+    expect((await request()).status).toBe(200);
+    expect((await request()).status).toBe(429);
+
+    setConfig({ ...config, rateLimiting: { global: { requests: 1, window: '120s' } } });
+
+    expect((await request()).status).toBe(200);
+    expect((await request()).status).toBe(429);
+  });
 
   it('bypasses the global limiter for valid service key requests', async () => {
     const app = createApp(config);

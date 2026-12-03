@@ -99,11 +99,11 @@ async function resetViaD1Direct(
     await ensureCloudflareAuth(projectDir, isTTY);
   }
 
-  const dbName = resolveManagedD1DatabaseName(projectDir, 'AUTH_DB');
+  const dbName = resolveManagedD1DatabaseName(projectDir, 'DB');
   if (!dbName) {
     raiseCliError({
       code: 'auth_db_not_found',
-      message: 'Could not resolve AUTH_DB for this FlareBase project.',
+      message: 'Could not resolve DB for this FlareBase project.',
       hint: 'Check your flarebase.config.ts and wrangler.toml, then retry.',
     });
   }

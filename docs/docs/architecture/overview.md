@@ -12,21 +12,16 @@ How FlareBase processes every request — from HTTP entry to the correct storage
 
 ```
 Client SDK ──HTTP/WS──▶ Worker (Hono)
-                            │
-          ┌─────────────────┼─────────────────┬─────────────┐
-          │                 │                 │             │
-     DatabaseDO        D1 DB Blocks     D1 (AUTH_DB)    D1 (CONTROL_DB)   DatabaseLiveDO   RoomsDO      LogsDO
-   (dynamic SQLite)  (single-instance)   (auth data)     (ops metadata)   (DB subs &       (rooms,      (structured
-                                                                           broadcast)       presence,     logging)
-                                                                                            broadcast ch.)
-              │
-        ┌─────┴─────┐
-       R2           KV
-   (File storage)  (Cache, OAuth,
-                    Push Tokens)
+                            ├─▶ D1 (DB): business, auth, and operational data
+                            ├─▶ Durable Objects: realtime, rooms, OAuth, and logs
+                            ├─▶ R2: file storage
+                            └─▶ KV: ephemeral state and caches
 ```
 
-Every request enters through a single **Cloudflare Worker** running Hono, which routes to the appropriate backend. Dynamic DB blocks use **DatabaseDO** with embedded SQLite, single-instance DB blocks default to **D1**, auth uses **AUTH_DB**, plugin/control-plane metadata uses **CONTROL_DB**, DB subscriptions and server broadcast use **DatabaseLiveDO**, rooms/presence/broadcast channels use **RoomsDO**, and structured logging uses **LogsDO**.
+A single Worker routes requests to the right service. Application tables are
+served from the primary D1 binding, not from separate Durable Objects. The
+Worker exposes only the business tables declared by the application and its
+plugins; internal storage is owned by the corresponding services.
 
 ## Request Lifecycle
 
@@ -50,7 +45,7 @@ CORS ───────────── Cross-origin resource sharing
 Rate Limit ─────── 2-tier: software counter + Cloudflare Binding ceiling
   │
   ▼
-Auth ───────────── JWT verification (local crypto, no DO call)             [/api/*]
+Auth ───────────── JWT verification and session authority checks             [/api/*]
   │
   ▼
 Rules ──────────── Declarative access rules (TypeScript functions, deny-by-default)  [/api/db/*]
@@ -59,63 +54,27 @@ Rules ──────────── Declarative access rules (TypeScript 
 Internal Guard ─── Restricts /internal/* endpoints                         [/internal/*]
   │
   ▼
-Route Handler ──── Routes to D1, DatabaseDO, PostgreSQL, DatabaseLiveDO, or RoomsDO
+Route Handler ──── Routes to the feature's configured service
 ```
 
 The ordering is intentional. Auth runs before Rules because access rules need the authenticated user ID to evaluate per-record permissions.
 
-### Request → DB Block Routing
+### Request → Primary Table
 
-The Worker determines which backend to contact based on the DB block configuration:
-
-```
-GET /api/db/shared/tables/notes?filter=...
-
-Worker:
-  1. JWT verify (local crypto) → extract auth.id
-  2. Resolve backend + database identity:
-     - single-instance DB → D1 binding by default (e.g. DB_D1_SHARED)
-     - dynamic DB         → DO name "user:{userId}" | "workspace:{wsId}"
-     - postgres/neon      → Worker-side PostgreSQL handler
-  3. Route request to the resolved backend
-```
+A call such as `GET /api/db/tables/notes` resolves `notes` against
+`database.tables`, applies the caller's authorization, and uses the primary
+D1 database. Query filters do not replace the read rule. A successful write
+can publish a Live notification after it commits; a rolled-back write cannot.
 
 ## Durable Object Types
 
-### DatabaseDO
-
-The workhorse for dynamic DB blocks. Each instance owns an embedded SQLite database.
-
-| Responsibility    | Details                                                          |
-| ----------------- | ---------------------------------------------------------------- |
-| CRUD operations   | Create, read, update, delete with filtering, sorting, pagination |
-| Schema management | Lazy table creation on first request, automatic migrations       |
-| Full-text search  | FTS5 powered, configured per table                               |
-| Access rules      | Evaluated per record using TypeScript functions                  |
-| Event emission    | Notifies DatabaseLiveDO on data changes                          |
-
-**Naming convention**: `{namespace}` (static, e.g. `shared`) or `{namespace}:{id}` (dynamic, e.g. `user:abc123`, `workspace:ws_456`)
-
-A single DatabaseDO processes requests serially (single-threaded). This eliminates concurrency bugs but bounds throughput to ~200-1,000 writes/sec per instance. The DB-block pattern (`user:{id}`, `workspace:{id}`, etc.) distributes load across many independent DO instances.
-
 ### Auth (D1-First, DO-Coordinated OAuth)
 
-Durable auth data is handled by D1. Only short-lived OAuth callback authority
-uses a key-sharded Durable Object:
-
-```
-D1 (AUTH_DB) ── All auth data (users, sessions, OAuth, MFA, passkeys)
-D1 (CONTROL_DB) ── Internal control-plane metadata (plugin versions, cleanup state)
-AUTH Durable Objects ── Five-minute OAuth state and one-time link continuations
-```
-
-The Worker routes user/session/identity operations directly to D1. OAuth start
-and callback routes use the `AUTH` binding to atomically consume their random
-state key; new flows never use eventually consistent KV as callback authority.
-
-**Key design decision**: Ordinary data requests verify JWT locally and then go
-straight to the configured DB backend. They do not pay the OAuth coordination
-hop.
+Users, sessions, OAuth identities, MFA and passkeys live in primary D1.
+The `AUTH` Durable Object handles only short-lived sign-in and account-link
+state, completing tickets with fenced claims. State is consumed atomically
+and KV cannot provide a fallback. Ordinary password login and table requests
+do not use this OAuth coordinator.
 
 ### DatabaseLiveDO
 
@@ -142,10 +101,9 @@ Server-authoritative real-time state channel for multiplayer games, collaborativ
 
 | Service | Role                                | Examples                                                                                                    |
 | ------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| **D1**  | Auth database (AUTH_DB)             | All auth data: users, sessions, OAuth, email tokens, MFA, passkeys, public profiles                         |
-| **D1**  | Internal control plane (CONTROL_DB) | Plugin versions and other internal operational metadata                                                     |
+| **D1**  | Primary database (DB)               | Auth data, primary business tables, scheduled delivery and deployment leases |
 | **DO**  | Atomic OAuth coordinator            | Key-sharded, five-minute sign-in/link state and one-minute browser continuations                            |
-| **KV**  | Ephemeral state cache               | Short-lived WebSocket pending gates, multipart upload tracking, email caches, push tokens/logs, legacy OAuth migration mirror |
+| **KV**  | Ephemeral state cache               | Short-lived WebSocket pending gates, multipart upload tracking, email caches, push delivery logs |
 | **R2**  | File storage                        | User uploads, signed URLs, multipart uploads                                                                |
 
 Most KV usage in FlareBase is ephemeral or cache-like. Persistent, strongly consistent state should live in D1, Durable Objects, or a database provider instead.
@@ -166,7 +124,7 @@ not a production process manager. No external database server is required.
 
 ## Next Steps
 
-- [**Isolation & Multi-tenancy**](/docs/why-flarebase/data-isolation) — How DB blocks create physical data separation
+- [**Isolation & Multi-tenancy**](/docs/why-flarebase/data-isolation) — How row-level access rules isolate data in the primary database
 - [**Security Model**](./security-model.md) — 3-stage membership verification and attack prevention
 - [**Cost Analysis**](/docs/why-flarebase/cost-analysis) — Why FlareBase costs nearly $0 at scale and how it compares to Firebase, Supabase, and PocketBase
 - [**Authentication Architecture**](./auth-architecture.md) — D1-first auth architecture and token lifecycle

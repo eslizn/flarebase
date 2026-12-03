@@ -239,11 +239,7 @@ async function main() {
     `import { defineConfig } from '@flarebase/shared';
 
 export default defineConfig({
-  databases: {
-    shared: {
-      tables: {},
-    },
-  },
+  database: { tables: {} },
   frontend: {
     directory: './web/dist',
     mountPath: '/app',

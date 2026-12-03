@@ -10,6 +10,8 @@
  *   - 인증 없이도 접근 가능 (공개 엔드포인트)
  */
 import { describe, it, expect } from 'vitest';
+import { env, SELF } from 'cloudflare:test';
+import { parseConfig, setConfig } from '../../src/lib/runtime-config.js';
 
 const BASE = 'http://localhost';
 const SK = 'test-service-key-for-admin';
@@ -139,28 +141,28 @@ describe('1-22 config — 기타', () => {
 
 describe('1-22 config — databases config 반영 검증', () => {
   it('shared DB 블록 → posts 테이블 접근 가능', async () => {
-    const res = await (globalThis as any).SELF.fetch(`${BASE}/api/db/shared/tables/posts?limit=1`, {
+    const res = await (globalThis as any).SELF.fetch(`${BASE}/api/db/tables/posts?limit=1`, {
       headers: { 'X-FlareBase-Service-Key': SK },
     });
     expect(res.status).toBe(200);
   });
 
   it('shared DB 블록 → categories 테이블 접근 가능', async () => {
-    const res = await (globalThis as any).SELF.fetch(`${BASE}/api/db/shared/tables/categories?limit=1`, {
+    const res = await (globalThis as any).SELF.fetch(`${BASE}/api/db/tables/categories?limit=1`, {
       headers: { 'X-FlareBase-Service-Key': SK },
     });
     expect(res.status).toBe(200);
   });
 
   it('shared DB 블록 → articles 접근 가능', async () => {
-    const res = await (globalThis as any).SELF.fetch(`${BASE}/api/db/shared/tables/articles?limit=1`, {
+    const res = await (globalThis as any).SELF.fetch(`${BASE}/api/db/tables/articles?limit=1`, {
       headers: { 'X-FlareBase-Service-Key': SK },
     });
     expect(res.status).toBe(200);
   });
 
   it('config에 없는 테이블 → 404', async () => {
-    const res = await (globalThis as any).SELF.fetch(`${BASE}/api/db/shared/tables/not_in_config_${crypto.randomUUID().slice(0,8)}`, {
+    const res = await (globalThis as any).SELF.fetch(`${BASE}/api/db/tables/not_in_config_${crypto.randomUUID().slice(0,8)}`, {
       headers: { 'X-FlareBase-Service-Key': SK },
     });
     expect(res.status).toBe(404);
@@ -256,16 +258,32 @@ describe('1-22 config — rateLimiting config', () => {
 
 describe('1-22 config — api.schemaEndpoint', () => {
   it('schemaEndpoint: authenticated → 인증 없이 접근 시 401', async () => {
-    const res = await (globalThis as any).SELF.fetch(`${BASE}/api/schema`);
-    expect([401, 403, 404].includes(res.status)).toBe(true);
+    const res = await SELF.fetch(`${BASE}/api/schema`);
+    expect(res.status).toBe(401);
   });
 
-  it('schemaEndpoint: authenticated → SK로 접근 가능', async () => {
-    const res = await (globalThis as any).SELF.fetch(`${BASE}/api/schema`, {
-      headers: { 'X-FlareBase-Service-Key': SK },
+  it('returns only configured and plugin business tables without namespaces', async () => {
+    const previous = parseConfig();
+    setConfig({
+      api: { schemaEndpoint: 'authenticated' },
+      serviceKeys: previous.serviceKeys,
+      database: { tables: { notes: { schema: { text: { type: 'string' } }, fts: ['text'] } } },
+      plugins: [{ name: 'schema-test', pluginApiVersion: 1, config: {}, tables: { plugin_entries: {} } }],
     });
-    // SK-based auth should work for authenticated endpoint
-    expect([200, 401, 403].includes(res.status)).toBe(true);
+    try {
+      await (env.DB as D1Database).prepare('CREATE TABLE IF NOT EXISTS unrelated_schema_table (id TEXT PRIMARY KEY)').run();
+      expect((await SELF.fetch(`${BASE}/api/schema`, { headers: { 'X-FlareBase-Service-Key': 'invalid' } })).status).toBe(401);
+      for (const headers of [
+        { 'X-FlareBase-Service-Key': SK },
+        { Authorization: `Bearer ${SK}` },
+      ] as Array<Record<string, string>>) {
+        const res = await SELF.fetch(`${BASE}/api/schema`, { headers });
+        expect(res.status).toBe(200);
+        await expect(res.json()).resolves.toEqual({ tables: { notes: { fts: true }, plugin_entries: { fts: false } } });
+      }
+    } finally {
+      setConfig(previous);
+    }
   });
 });
 
@@ -291,15 +309,7 @@ describe('1-22 config — kv/d1/vectorize config', () => {
     expect([400, 404].includes(res.status)).toBe(true);
   });
 
-  it('config에 정의된 d1 "analytics" → route exists', async () => {
-    const res = await (globalThis as any).SELF.fetch(`${BASE}/api/d1/analytics`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-FlareBase-Service-Key': SK },
-      body: JSON.stringify({ sql: 'SELECT 1' }),
-    });
-    // Should not be 404
-    expect(res.status).not.toBe(404);
-  });
+
 });
 
 // ─── 11. Config — CORS 기본 동작 검증 ───────────────────────────────────────────
@@ -316,7 +326,7 @@ describe('1-22 config — CORS default behavior', () => {
   });
 
   it('CORS preflight → 적절한 응답', async () => {
-    const res = await (globalThis as any).SELF.fetch(`${BASE}/api/db/shared/tables/posts`, {
+    const res = await (globalThis as any).SELF.fetch(`${BASE}/api/db/tables/posts`, {
       method: 'OPTIONS',
       headers: {
         'Origin': 'http://test.example.com',

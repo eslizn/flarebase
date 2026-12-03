@@ -63,8 +63,11 @@ Client App                FlareBase Server              OAuth Provider
   and `Path=/`. A callback copied from another browser is rejected before the
   provider code is exchanged.
 
-Cloudflare KV is only a best-effort rolling-upgrade mirror for states created
-by an earlier release. It is not authoritative for new OAuth flows.
+Only the coordinator can authorize a callback. OAuth state stored solely in
+KV by an earlier release is not accepted. If state has expired or already
+been consumed, start a new flow. A completion ticket, by contrast, can return
+the recorded result after a lost response when the original client binding
+and ticket still match.
 
 ### App Callback Binding (Web and React Native SDKs)
 

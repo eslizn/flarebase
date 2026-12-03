@@ -1,6 +1,6 @@
 {
     "name": "@flarebase/shared",
-    "version": "0.5.0",
+    "version": "1.0.0",
     "description": "FlareBase shared helpers for config, functions, and runtime contracts",
     "license": "MIT",
     "repository": {
@@ -28,6 +28,14 @@
         ".": {
             "types": "./dist/index.d.ts",
             "import": "./dist/index.js"
+        },
+        "./database-schema": {
+            "types": "./dist/database-schema.d.ts",
+            "import": "./dist/database-schema.js"
+        },
+        "./auth-secrets": {
+            "types": "./dist/auth-secrets.d.ts",
+            "import": "./dist/auth-secrets.js"
         }
     },
     "scripts": {

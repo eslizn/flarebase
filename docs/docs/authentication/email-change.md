@@ -91,7 +91,7 @@ Content-Type: application/json
 
 ```
 1. POST /change-email + { newEmail, password, redirectUrl?, state? }
-   → Verify password via D1 (AUTH_DB)
+   → Verify password via D1 (DB)
    → Check new email not registered in D1
    → Store token in KV (TTL 24h)
    → Build action URL from request redirect or emailChangeUrl fallback
@@ -101,6 +101,6 @@ Content-Type: application/json
    → Read & delete token from KV
    → Re-check new email availability in D1
    → Register new email as pending in D1
-   → Update email in D1 (AUTH_DB)
+   → Update email in D1 (DB)
    → Confirm new email in D1, delete old email
 ```

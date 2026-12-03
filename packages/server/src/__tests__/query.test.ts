@@ -20,13 +20,12 @@ import {
   buildSearchQuery,
   buildSubstringSearchQuery,
   buildSqliteFtsArtifactQuery,
-  parseQueryParams,
-  QUERY_PARAM_KEYS,
   inspectSqliteFtsArtifacts,
   sqliteFtsArtifactsAreHealthy,
   sqliteFtsNeedsSubstringFallback,
-} from '../lib/query-engine.js';
-import { generateFTS5DDL, generateFTS5Triggers } from '../lib/schema.js';
+} from '@flarebase/adapter-sql/query-engine';
+import { parseQueryParams, QUERY_PARAM_KEYS } from '../lib/query-engine.js';
+import { generateFTS5DDL, generateFTS5Triggers } from '@flarebase/adapter-sql/schema';
 
 // ─── A. buildGetQuery ─────────────────────────────────────────────────────────
 
@@ -201,27 +200,12 @@ describe('buildListQuery — filter operators', () => {
     const { sql, params, countSql, countParams } = buildListQuery('posts', {
       filters: [['id', 'in', ids]],
       pagination: { limit: 100, offset: 0 },
-    }, 'sqlite');
+    });
 
     expect(sql).toContain('"id" IN (SELECT value FROM json_each(?))');
     expect(params).toEqual([JSON.stringify(ids), 100, 0]);
     expect(countSql).toContain('"id" IN (SELECT value FROM json_each(?))');
     expect(countParams).toEqual([JSON.stringify(ids)]);
-  });
-
-  it('retains native PostgreSQL placeholders for the same bounded set', () => {
-    const ids = Array.from({ length: 100 }, (_, index) => `page-${index}`);
-    const { sql, params, countSql, countParams } = buildListQuery('posts', {
-      filters: [['id', 'in', ids]],
-      pagination: { limit: 100, offset: 0 },
-    }, 'postgres');
-
-    expect(sql).not.toContain('json_each');
-    expect(sql).toContain('"id" IN ($1, $2, $3');
-    expect(sql).toContain('$100)');
-    expect(params).toEqual([...ids, 100, 0]);
-    expect(countSql).toContain('"id" IN ($1, $2, $3');
-    expect(countParams).toEqual(ids);
   });
 
   it('multiple filters → AND', () => {
@@ -451,18 +435,6 @@ describe('buildSubstringSearchQuery', () => {
     expect(countParams).toEqual(['needle', 'draft']);
   });
 
-  it('escapes PostgreSQL LIKE metacharacters for every searched field and count', () => {
-    const term = String.raw`100%_literal\path`;
-    const escaped = String.raw`100\%\_literal\\path`;
-    const result = buildSubstringSearchQuery('posts', term, {
-      fields: ['title', 'body'],
-    }, 'postgres');
-
-    expect(result.sql.match(/ESCAPE E'\\\\'/g)).toHaveLength(2);
-    expect(result.countSql?.match(/ESCAPE E'\\\\'/g)).toHaveLength(2);
-    expect(result.params.slice(0, 2)).toEqual([escaped, escaped]);
-    expect(result.countParams).toEqual([escaped, escaped]);
-  });
 });
 
 describe('SQLite configured FTS fallback boundary', () => {
@@ -891,5 +863,30 @@ describe('buildListQuery — sort tiebreaker', () => {
     expect(orderByMatch).toBeTruthy();
     const orderByParts = orderByMatch![1].split(',').map(s => s.trim());
     expect(orderByParts).toHaveLength(1);
+  });
+});
+
+describe('SQLite query bindings', () => {
+  it('buildGetQuery → SQLite (? placeholder)', () => {
+    const { sql } = buildGetQuery('t', 'id-1');
+    expect(sql).toContain('?');
+    expect(sql).not.toContain('$');
+  });
+
+  it('buildListQuery → SQLite', () => {
+    const { sql } = buildListQuery('t', {});
+    expect(sql).toContain('?');
+    expect(sql).not.toContain('$');
+  });
+
+  it('buildCountQuery → SQLite', () => {
+    const { sql } = buildCountQuery('t', [['a', '==', 1]]);
+    expect(sql).toContain('?');
+    expect(sql).not.toContain('$');
+  });
+
+  it('buildSearchQuery → SQLite (FTS5)', () => {
+    const { sql } = buildSearchQuery('t', 'q');
+    expect(sql).toContain('MATCH ?');
   });
 });

@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ContextManager } from '../../src/context.js';
 import { FunctionsClient } from '../../src/functions.js';
 import { HttpClient } from '../../src/http.js';
 import type { ITokenManager, ITokenPair } from '../../src/types.js';
@@ -13,7 +12,6 @@ describe('FunctionsClient.callRaw', () => {
   it('forwards every Function option through one raw-response transport lane', async () => {
     const httpClient = new HttpClient({
       baseUrl: 'https://api.example.test',
-      contextManager: new ContextManager(),
     });
     const response = new Response(new Uint8Array([1, 2, 3]), {
       headers: { 'Content-Type': 'application/octet-stream' },
@@ -56,7 +54,6 @@ describe('HttpClient.requestFunctionRaw', () => {
     const client = new HttpClient({
       baseUrl: 'https://api.example.test',
       serviceKey: 'synthetic-service-key',
-      contextManager: new ContextManager(),
     });
     client.setLocale('ko');
 
@@ -93,7 +90,6 @@ describe('HttpClient.requestFunctionRaw', () => {
     }));
     const client = new HttpClient({
       baseUrl: 'https://api.example.test',
-      contextManager: new ContextManager(),
     });
 
     await expect(client.requestFunctionRaw(
@@ -149,7 +145,6 @@ describe('HttpClient.requestFunctionRaw', () => {
       .mockResolvedValueOnce(success);
     const client = new HttpClient({
       baseUrl: 'https://api.example.test',
-      contextManager: new ContextManager(),
       tokenManager,
     });
 
@@ -174,7 +169,6 @@ describe('HttpClient.requestFunctionRaw', () => {
       .mockResolvedValueOnce(getSuccess);
     const client = new HttpClient({
       baseUrl: 'https://api.example.test',
-      contextManager: new ContextManager(),
     });
 
     const result = await client.requestFunctionRaw(
@@ -206,7 +200,6 @@ describe('HttpClient.requestFunctionRaw', () => {
     }));
     const client = new HttpClient({
       baseUrl: 'https://api.example.test',
-      contextManager: new ContextManager(),
     });
 
     await expect(client.requestFunctionRaw(
@@ -228,7 +221,6 @@ describe('HttpClient.requestFunctionRaw', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(response);
     const client = new HttpClient({
       baseUrl: 'https://api.example.test',
-      contextManager: new ContextManager(),
     });
 
     const result = await client.requestFunctionRaw(
@@ -255,7 +247,6 @@ describe('HttpClient.requestFunctionRaw', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body, { status: 502 }));
     const client = new HttpClient({
       baseUrl: 'https://api.example.test',
-      contextManager: new ContextManager(),
     });
 
     await expect(client.requestFunctionRaw(
@@ -271,7 +262,6 @@ describe('HttpClient.requestFunctionRaw', () => {
     );
     const client = new HttpClient({
       baseUrl: 'https://api.example.test',
-      contextManager: new ContextManager(),
     });
 
     const outcome = client.requestFunctionRaw(
@@ -305,7 +295,6 @@ describe('HttpClient storage raw-response control', () => {
     const client = new HttpClient({
       baseUrl: 'https://api.example.test',
       serviceKey: 'synthetic-service-key',
-      contextManager: new ContextManager(),
     });
 
     const result = await client.getRaw('/api/storage/uploads/synthetic.bin');

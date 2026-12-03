@@ -17,67 +17,22 @@ describe('schemaStore', () => {
     mocks.apiFetch.mockReset();
   });
 
-  it('loads schema data and exposes alphabetized namespace groups', async () => {
-    mocks.apiFetch.mockResolvedValue({
-      namespaces: {
-        shared: { provider: 'd1', dynamic: false },
-        workspace: { provider: 'do', dynamic: true },
-      },
-      schema: {
-        posts: {
-          namespace: 'shared',
-          provider: 'd1',
-          fields: { title: { type: 'string' } },
-        },
-        accounts: {
-          namespace: 'shared',
-          provider: 'd1',
-          fields: { email: { type: 'string' } },
-        },
-        tasks: {
-          namespace: 'workspace',
-          dynamic: true,
-          fields: { done: { type: 'boolean' } },
-        },
-      },
-    });
-
-    const { schemaStore, tablesByNamespace, tableNames, namespaceNames } = await import('./schema');
-
-    await expect(schemaStore.loadSchema()).resolves.toEqual({
-      posts: expect.any(Object),
-      accounts: expect.any(Object),
-      tasks: expect.any(Object),
-    });
-
-    let grouped: Record<string, Array<{ name: string }>> | undefined;
+  it('loads a flat schema with sorted app and plugin table names', async () => {
+    const schema = { posts: { fields: {} }, accounts: { fields: {}, managedByPlugin: true } };
+    mocks.apiFetch.mockResolvedValue({ schema });
+    const { schemaStore, tableNames } = await import('./schema');
+    await expect(schemaStore.loadSchema()).resolves.toEqual(schema);
     let names: string[] | undefined;
-    let namespaces: string[] | undefined;
-    const stopGroups = tablesByNamespace.subscribe((value) => {
-      grouped = value;
-    });
-    const stopNames = tableNames.subscribe((value) => {
-      names = value;
-    });
-    const stopNamespaces = namespaceNames.subscribe((value) => {
-      namespaces = value;
-    });
-
-    expect(grouped?.shared.map((entry) => entry.name)).toEqual(['accounts', 'posts']);
-    expect(grouped?.workspace.map((entry) => entry.name)).toEqual(['tasks']);
-    expect(names).toEqual(['accounts', 'posts', 'tasks']);
-    expect(namespaces).toEqual(['shared', 'workspace']);
-
-    stopGroups();
-    stopNames();
-    stopNamespaces();
+    const unsubscribe = tableNames.subscribe(value => { names = value; });
+    expect(names).toEqual(['accounts', 'posts']);
+    unsubscribe();
   });
 
   it('waits for schema propagation and times out with the last meaningful error', async () => {
     vi.useFakeTimers();
     mocks.apiFetch
       .mockRejectedValueOnce(new Error('schema unavailable'))
-      .mockResolvedValueOnce({ schema: { posts: { namespace: 'shared', fields: {} } }, namespaces: { shared: { provider: 'd1', dynamic: false } } });
+      .mockResolvedValueOnce({ schema: { posts: { fields: {} } } });
 
     const { schemaStore } = await import('./schema');
     const promise = schemaStore.waitForSchema((schema) => Boolean(schema.posts), {
@@ -88,7 +43,7 @@ describe('schemaStore', () => {
 
     await vi.advanceTimersByTimeAsync(200);
     await expect(promise).resolves.toEqual({
-      posts: { namespace: 'shared', fields: {} },
+      posts: { fields: {} },
     });
     expect(mocks.apiFetch).toHaveBeenCalledWith('data/schema');
   });
@@ -96,9 +51,9 @@ describe('schemaStore', () => {
   it('waits for a table to become queryable before resolving', async () => {
     vi.useFakeTimers();
     mocks.apiFetch
-      .mockResolvedValueOnce({ schema: { posts: { namespace: 'shared', fields: {} } }, namespaces: { shared: { provider: 'd1', dynamic: false } } })
+      .mockResolvedValueOnce({ schema: { posts: { fields: {} } } })
       .mockRejectedValueOnce(new Error('table not ready'))
-      .mockResolvedValueOnce({ rows: [], cursor: null });
+      .mockResolvedValueOnce({ items: [], cursor: null });
 
     const { schemaStore } = await import('./schema');
     await schemaStore.loadSchema();
@@ -113,55 +68,22 @@ describe('schemaStore', () => {
     expect(mocks.apiFetch).toHaveBeenLastCalledWith('data/tables/posts/records?limit=1');
   });
 
-  it('waits for a namespace to appear before resolving', async () => {
+  it('survives a local Worker reload lasting longer than five seconds', async () => {
     vi.useFakeTimers();
-    mocks.apiFetch
-      .mockResolvedValueOnce({ schema: {}, namespaces: {} })
-      .mockResolvedValueOnce({
-        schema: {},
-        namespaces: {
-          billing: { provider: 'postgres', dynamic: false },
-        },
-      });
-
-    const { schemaStore } = await import('./schema');
-    await schemaStore.loadSchema();
-
-    const promise = schemaStore.waitForNamespaceReady('billing', {
-      timeoutMs: 1000,
-      intervalMs: 100,
+    const restartedAt = Date.now() + 6000;
+    const schema = { posts: { fields: {} } };
+    mocks.apiFetch.mockImplementation(async (path: string) => {
+      if (Date.now() < restartedAt) throw new TypeError('Failed to fetch');
+      return path === 'data/schema' ? { schema } : { items: [], cursor: null };
     });
-
-    await vi.advanceTimersByTimeAsync(150);
-    await expect(promise).resolves.toBeUndefined();
-    expect(mocks.apiFetch).toHaveBeenLastCalledWith('data/schema');
-  });
-
-  it('skips record probing for dynamic tables that need an instance id', async () => {
-    mocks.apiFetch.mockResolvedValueOnce({
-      namespaces: {
-        workspace: { provider: 'do', dynamic: true },
-      },
-      schema: {
-        tasks: {
-          namespace: 'workspace',
-          dynamic: true,
-          fields: {},
-        },
-      },
-    });
-
     const { schemaStore } = await import('./schema');
-    await schemaStore.loadSchema();
+    const ready = schemaStore.waitForTableReady('posts');
+    const result = expect(ready).resolves.toBeUndefined();
+    void result.catch(() => undefined);
 
-    await expect(
-      schemaStore.waitForTableReady('tasks', {
-        timeoutMs: 1000,
-        intervalMs: 100,
-      }),
-    ).resolves.toBeUndefined();
-
-    expect(mocks.apiFetch).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(6250);
+    await result;
+    expect(mocks.apiFetch).toHaveBeenLastCalledWith('data/tables/posts/records?limit=1');
   });
 
   it('returns null and stores an error message when schema loading fails', async () => {
@@ -171,7 +93,7 @@ describe('schemaStore', () => {
     await expect(schemaStore.loadSchema()).resolves.toBeNull();
 
     let snapshot:
-      | { schema: Record<string, unknown>; namespaces: Record<string, unknown>; loading: boolean; error: string | null }
+      | { schema: Record<string, unknown>; loading: boolean; error: string | null }
       | undefined;
     const unsubscribe = schemaStore.subscribe((value) => {
       snapshot = value;
@@ -179,7 +101,6 @@ describe('schemaStore', () => {
 
     expect(snapshot).toEqual({
       schema: {},
-      namespaces: {},
       loading: false,
       error: 'boom',
     });

@@ -25,7 +25,7 @@
 It gives you:
 
 - `definePlugin()` for typed plugin factories
-- typed contexts for functions, hooks, and migrations
+- typed contexts for functions and hooks
 - public plugin contracts like `PluginDefinition`
 - `createMockContext()` for tests and local validation
 
@@ -58,7 +58,7 @@ Use it when you want an agent to:
 - generate plugin packages with the correct factory shape
 - avoid confusing app code with plugin code
 - use typed `ctx.pluginConfig` and `ctx.admin` correctly
-- model migrations and hooks without guessing unsupported runtime behavior
+- model functions and hooks without guessing unsupported runtime behavior
 
 ## Installation
 
@@ -110,8 +110,8 @@ export const stripePlugin = definePlugin<StripeConfig>({
 | Area | Included |
 | --- | --- |
 | Plugin factory API | `definePlugin<TConfig>()` |
-| Public plugin contracts | `PluginDefinition`, `PluginFunctionContext`, `PluginHooks`, `PluginMigrationContext` |
-| Plugin admin surface | `ctx.admin` contracts for DB, auth, SQL, KV, D1, Vectorize, push, functions |
+| Public plugin contracts | `PluginDefinition`, `PluginFunctionContext`, `PluginHooks` |
+| Plugin admin surface | `ctx.admin` contracts for DB, auth, KV, Vectorize, push, functions |
 | Testing helpers | `createMockContext()` |
 | Contract version export | `FLAREBASE_PLUGIN_API_VERSION` |
 
@@ -123,8 +123,6 @@ With `@flarebase/plugin-core`, a plugin can contribute:
 - functions
 - auth hooks
 - storage hooks
-- `onInstall` setup
-- semver-keyed migrations
 
 ## Testing Plugin Logic
 

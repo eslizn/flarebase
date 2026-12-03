@@ -4,19 +4,13 @@ sidebar_position: 2
 
 # Database API
 
-CRUD operations on database tables. All database endpoints use the following URL pattern:
+CRUD operations target tables declared in `database.tables` or contributed by plugins. This API uses the primary database:
 
 ```
-/api/db/{namespace}/tables/{tableName}
+/api/db/tables/{tableName}
 ```
 
-For dynamic DB blocks with instance IDs:
-
-```
-/api/db/{namespace}/{instanceId}/tables/{tableName}
-```
-
-For example, `/api/db/workspace/ws_123/tables/documents` targets the `documents` table in the `workspace` DB block with instance ID `ws_123`.
+There is no namespace or instance segment. The removed `instance` and `dbKey` query parameters return HTTP 400.
 
 ## Authentication
 
@@ -30,7 +24,7 @@ Database endpoints respect access rules defined in your FlareBase configuration.
 
 ## List Records
 
-### `GET /api/db/shared/tables/:name`
+### `GET /api/db/tables/:name`
 
 Retrieve a list of records from a table. Supports filtering, sorting, and two pagination modes.
 
@@ -46,6 +40,7 @@ Retrieve a list of records from a table. Supports filtering, sorting, and two pa
 | `before`        | string | `01J...`                             | Cursor pagination (backward)                                    |
 | `orFilter`      | JSON   | `[["type","==","news"],["featured","==",true]]` | OR condition filter (maximum 5 conditions)                      |
 | `fields`        | string | `id,title`                           | Comma-separated projection; bounded responses must include `id` |
+| `expand`        | string | `categoryId,authorId`                | Expand up to five declared reference fields                     |
 | `includeTotal`  | boolean/string | omitted                       | Set `true` to run the exact `COUNT`; omitted, `false`, or `0` returns `total: null` |
 | `maxResponseBytes` | number | `262144`                          | Opt in to an exact serialized UTF-8 response cap (minimum 512)   |
 | `responseAfter` | string | `~flarebase-response-cursor-v1...`    | Opaque forward cursor returned by a bounded request              |
@@ -66,7 +61,7 @@ When using `offset`, the response includes `page` (computed page number) and `pe
 :::
 
 ```bash
-curl "https://your-project.flarebase.example/api/db/shared/tables/posts?filter=[[\"status\",\"==\",\"published\"]]&sort=createdAt:desc&limit=20&includeTotal=true" \
+curl "https://your-project.flarebase.example/api/db/tables/posts?filter=[[\"status\",\"==\",\"published\"]]&sort=createdAt:desc&limit=20&includeTotal=true" \
   -H "Authorization: Bearer <accessToken>"
 ```
 
@@ -133,7 +128,7 @@ curl "https://your-project.flarebase.example/api/db/shared/tables/posts?filter=[
 
 ## Get Record
 
-### `GET /api/db/shared/tables/:name/:id`
+### `GET /api/db/tables/:name/:id`
 
 Retrieve a single record by its ID.
 
@@ -145,16 +140,17 @@ Retrieve a single record by its ID.
 | Query Parameter | Type   | Description                                                        |
 | --------------- | ------ | ------------------------------------------------------------------ |
 | `fields`        | string | Comma-separated list of fields to return (e.g. `title,status`). Omit to return all fields. |
+| `expand`        | string | Comma-separated reference fields to expand (e.g. `categoryId`). |
 
 ```bash
-curl https://your-project.flarebase.example/api/db/shared/tables/posts/01J... \
+curl https://your-project.flarebase.example/api/db/tables/posts/01J... \
   -H "Authorization: Bearer <accessToken>"
 ```
 
 With field selection:
 
 ```bash
-curl "https://your-project.flarebase.example/api/db/shared/tables/posts/01J...?fields=title,status" \
+curl "https://your-project.flarebase.example/api/db/tables/posts/01J...?fields=title,status" \
   -H "Authorization: Bearer <accessToken>"
 ```
 
@@ -172,18 +168,36 @@ curl "https://your-project.flarebase.example/api/db/shared/tables/posts/01J...?f
 
 ---
 
+## Relationship Expansion
+
+Use `expand=categoryId,authorId` on a list, single-record read, or search. Each
+name must be a declared reference field on the source table. Expansion replaces
+that field's stored scalar value with the related record; without `expand`,
+the field keeps its normal value. Reference targets must be configured business
+tables or plugin tables. Auth and system tables are never expanded.
+
+An expanded field is `null` if its reference is empty or the related record is
+missing or unreadable. The related table's read rule applies independently;
+requests using a Service Key need read scope for the related table too.
+Expansion is one level deep and does not affect source filters, counts, or
+pagination. If `fields` omits the reference field, it is not loaded or returned.
+`maxResponseBytes` also counts expanded data. A request that exhausts the
+related-read time budget returns `503`; reduce the page size or expand fewer fields.
+
+---
+
 ## Insert Record
 
-### `POST /api/db/shared/tables/:name`
+### `POST /api/db/tables/:name`
 
-Insert a new record. The following fields are auto-generated if not provided: `id` (UUID v7), `createdAt`, and `updatedAt`.
+Insert a new record. If omitted, `id` is generated. An explicit ID must be a non-empty string without `:`. The IDs `count` and `search` are reserved for table operations; writing either returns HTTP 400.
 
 | Path Parameter | Description |
 | -------------- | ----------- |
 | `name`         | Table name  |
 
 ```bash
-curl -X POST https://your-project.flarebase.example/api/db/shared/tables/posts \
+curl -X POST https://your-project.flarebase.example/api/db/tables/posts \
   -H "Authorization: Bearer <accessToken>" \
   -H "Content-Type: application/json" \
   -d '{
@@ -208,56 +222,26 @@ curl -X POST https://your-project.flarebase.example/api/db/shared/tables/posts \
 }
 ```
 
----
 
-## Upsert Record
+### Trusted upsert
 
-### `POST /api/db/shared/tables/:name?upsert=true`
+Use `POST /api/db/tables/:name?upsert=true` with a Service Key that has write
+permission for the table. App Functions and other trusted server callbacks can
+use the same operation through their table context. A regular client request is
+denied even if its table rules allow inserts and updates.
 
-Insert a new record or update an existing one if a conflict is detected on the specified field.
-
-| Query Parameter  | Type   | Default | Description                           |
-| ---------------- | ------ | ------- | ------------------------------------- |
-| `upsert`         | `true` | --      | Enable upsert mode                    |
-| `conflictTarget` | string | `id`    | Field to check for conflicts          |
-
-| Request Body   | Type   | Required | Description                       |
-| -------------- | ------ | -------- | --------------------------------- |
-| `id`           | string | Yes      | Record ID (used for conflict check) |
-| *(any field)*  | any    |          | Data to upsert                    |
-
-```bash
-curl -X POST "https://your-project.flarebase.example/api/db/shared/tables/posts?upsert=true" \
-  -H "Authorization: Bearer <accessToken>" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "id": "01J...",
-    "title": "Hello World",
-    "status": "published"
-  }'
-```
-
-**Response** `200` (updated) or `201` (created)
-
-```json
-{
-  "id": "01J...",
-  "title": "Hello World",
-  "status": "published",
-  "createdAt": "2026-01-01T00:00:00.000Z",
-  "updatedAt": "2026-01-01T00:00:00.000Z"
-}
-```
-
-:::info Access Rules for Upsert
-When `upsert=true` is set, both `insert` and `update` access rules are evaluated. The request passes if **either** rule allows it.
-:::
+The match key defaults to `id`. With no ID, a new record is inserted with a
+generated ID. Use `conflictTarget` to match on a configured unique scalar field
+instead; the request must supply its value. Updates keep the existing ID and
+apply only supplied fields. The response is `{ item, action }`: `201` with
+`action: "inserted"`, or `200` with `action: "updated"`. A concurrent change
+or a uniqueness conflict returns `409`.
 
 ---
 
 ## Update Record
 
-### `PATCH /api/db/shared/tables/:name/:id`
+### `PATCH /api/db/tables/:name/:id`
 
 Partially update a record. Supports special field operators for atomic operations.
 
@@ -273,7 +257,7 @@ Partially update a record. Supports special field operators for atomic operation
 | `{field}: {"$op": "deleteField"}`            | object | Remove a field (set to NULL) |
 
 ```bash
-curl -X PATCH https://your-project.flarebase.example/api/db/shared/tables/posts/01J... \
+curl -X PATCH https://your-project.flarebase.example/api/db/tables/posts/01J... \
   -H "Authorization: Bearer <accessToken>" \
   -H "Content-Type: application/json" \
   -d '{
@@ -299,7 +283,7 @@ curl -X PATCH https://your-project.flarebase.example/api/db/shared/tables/posts/
 
 ## Delete Record
 
-### `DELETE /api/db/shared/tables/:name/:id`
+### `DELETE /api/db/tables/:name/:id`
 
 Delete a single record by its ID.
 
@@ -309,7 +293,7 @@ Delete a single record by its ID.
 | `id`           | Record ID   |
 
 ```bash
-curl -X DELETE https://your-project.flarebase.example/api/db/shared/tables/posts/01J... \
+curl -X DELETE https://your-project.flarebase.example/api/db/tables/posts/01J... \
   -H "Authorization: Bearer <accessToken>"
 ```
 
@@ -323,16 +307,16 @@ curl -X DELETE https://your-project.flarebase.example/api/db/shared/tables/posts
 
 ## Count Records
 
-### `GET /api/db/shared/tables/:name/count`
+### `GET /api/db/tables/:name/count`
 
-Return the count of records matching a filter, without returning the records themselves.
+Return the exact number of matching records the caller may read, without returning the records themselves. If the read-rule evaluation budget is exceeded, the API returns HTTP 503 rather than a partial count.
 
 | Query Parameter | Type | Description                             |
 | --------------- | ---- | --------------------------------------- |
 | `filter`        | JSON | Filter tuple array (same format as list) |
 
 ```bash
-curl "https://your-project.flarebase.example/api/db/shared/tables/posts/count?filter=[[\"status\",\"==\",\"published\"]]" \
+curl "https://your-project.flarebase.example/api/db/tables/posts/count?filter=[[\"status\",\"==\",\"published\"]]" \
   -H "Authorization: Bearer <accessToken>"
 ```
 
@@ -346,28 +330,14 @@ curl "https://your-project.flarebase.example/api/db/shared/tables/posts/count?fi
 
 ## Full-Text Search
 
-### `GET /api/db/shared/tables/:name/search`
+### `GET /api/db/tables/:name/search`
 
 Search configured FTS fields when an FTS index is present. Without an FTS configuration, FlareBase searches the table's declared string and text fields by substring.
 
-| Query Parameter  | Type    | Default    | Description                            |
-| ---------------- | ------- | ---------- | -------------------------------------- |
-| `q`              | string  | --         | Search query term                      |
-| `limit`          | number  |            | Maximum number of results              |
-| `offset`         | number  |            | Number of results to skip              |
-| `includeTotal`   | boolean/string | omitted | Set `true` to run the exact `COUNT`; omitted, `false`, or `0` returns `total: null` |
-| `highlightPre`   | string  | `<mark>`   | Opening highlight tag                  |
-| `highlightPost`  | string  | `</mark>`  | Closing highlight tag                  |
+Use the required `search` query parameter for the search term. Search supports the list endpoint's filters, projection, relationship expansion, sorting, and pagination. Without an explicit sort, results are in ID order; the response does not include full-index relevance scores.
 
 ```bash
-curl "https://your-project.flarebase.example/api/db/shared/tables/posts/search?q=hello&limit=10" \
-  -H "Authorization: Bearer <accessToken>"
-```
-
-With custom highlight tags:
-
-```bash
-curl "https://your-project.flarebase.example/api/db/shared/tables/posts/search?q=hello&limit=10&highlightPre=<b>&highlightPost=</b>" \
+curl "https://your-project.flarebase.example/api/db/tables/posts/search?search=hello&limit=10" \
   -H "Authorization: Bearer <accessToken>"
 ```
 
@@ -377,22 +347,26 @@ curl "https://your-project.flarebase.example/api/db/shared/tables/posts/search?q
 
 ## Batch Operations
 
-### `POST /api/db/shared/tables/:name/batch`
+### `POST /api/db/tables/:name/batch`
 
-Execute multiple insert, update, and delete operations in a single all-or-nothing transaction. Maximum 500 operations per request.
+Execute multiple insert, update, and delete operations in a single all-or-nothing transaction. Maximum 100 operations per request across inserts, updates, and deletes. IDs cannot repeat within the batch.
 
 | Request Body | Type     | Description                         |
 | ------------ | -------- | ----------------------------------- |
 | `inserts`    | array    | Array of objects to insert          |
-| `updates`    | array    | Array of objects with `id` to update |
+| `updates`    | array    | Array of objects with `id` and `data` to update |
 | `deletes`    | array    | Array of record IDs to delete       |
 
-Append `?upsert=true` to enable upsert mode for the inserts and updates. When enabled, each item in the `inserts` array becomes an upsert — if a record with the same primary key already exists, it is updated instead of causing a conflict error. The same access rule semantics as [single upsert](#upsert-record) apply: both `insert` and `update` rules are evaluated, and the request passes if either allows it.
+A trusted request can add `?upsert=true` to this endpoint. Send only
+`inserts` and optionally specify the same `conflictTarget` as for a single
+upsert. Match values and record IDs cannot repeat within the batch. The
+response is `{ results: [{ item, action }, ...] }` in input order. An error,
+including a concurrent conflict, rolls back the whole batch.
 
 **Example: Batch insert**
 
 ```bash
-curl -X POST https://your-project.flarebase.example/api/db/shared/tables/posts/batch \
+curl -X POST https://your-project.flarebase.example/api/db/tables/posts/batch \
   -H "Authorization: Bearer <accessToken>" \
   -H "Content-Type: application/json" \
   -d '{
@@ -425,59 +399,24 @@ curl -X POST https://your-project.flarebase.example/api/db/shared/tables/posts/b
     { "id": "01J...", "title": "Post 1", "createdAt": "...", "updatedAt": "..." }
   ],
   "updated": [],
-  "deleted": []
+  "deleted": 0
 }
 ```
-
----
-
-## Multi-table Transaction
-
-### `POST /api/db/:namespace/transact`
-
-Apply up to 500 ordered `insert`, `update`, `delete`, and `expect` operations
-atomically across tables in one database. Dynamic databases use
-`/api/db/:namespace/:instanceId/transact`.
-
-The optional `resultMode` is validated before any write:
-
-```json
-{
-  "resultMode": "compact",
-  "operations": [
-    { "table": "documents", "op": "update", "id": "doc-1", "data": { "indexed": true } },
-    { "table": "audit_events", "op": "insert", "data": { "action": "document.indexed" } }
-  ]
-}
-```
-
-With `"resultMode": "compact"`, a successful response is the fixed-shape
-acknowledgment below. It is at most 39 UTF-8 bytes at the 500-operation limit
-and does not echo mutated rows:
-
-```json
-{ "committed": true, "operationCount": 2 }
-```
-
-Omitting `resultMode` (or setting it to `"full"`) preserves the existing
-`{ "results": [...] }` response with one ordered entry per operation. Compact
-mode changes only success serialization; validation, access rules, atomic
-rollback, conflicts, and provider retry behavior remain the same.
 
 ---
 
 ## Batch by Filter
 
-### `POST /api/db/shared/tables/:name/batch-by-filter`
+### `POST /api/db/tables/:name/batch-by-filter`
 
-Update or delete multiple records matching a filter condition. Maximum 500 records affected per request.
+Update or delete matching records the caller is authorized to change. If more than 100 authorized records match, the entire request is rejected before any write.
 
 | Request Body | Type   | Required | Description                                     |
 | ------------ | ------ | -------- | ----------------------------------------------- |
 | `action`     | string | Yes      | `"update"` or `"delete"`                        |
 | `filter`     | array  |          | Filter tuple array                              |
 | `orFilter`   | array  |          | OR condition filter (maximum 5 conditions)      |
-| `data`       | object |          | Data to apply (required when action is `"update"`) |
+| `update`     | object |          | Data to apply (required when action is `"update"`) |
 
 **Example: Delete by filter**
 
@@ -491,13 +430,13 @@ Update or delete multiple records matching a filter condition. Maximum 500 recor
 **Example: Update by filter**
 
 ```bash
-curl -X POST https://your-project.flarebase.example/api/db/shared/tables/posts/batch-by-filter \
+curl -X POST https://your-project.flarebase.example/api/db/tables/posts/batch-by-filter \
   -H "Authorization: Bearer <accessToken>" \
   -H "Content-Type: application/json" \
   -d '{
     "action": "update",
     "filter": [["status", "==", "draft"]],
-    "data": { "status": "archived" }
+    "update": { "status": "archived" }
   }'
 ```
 
@@ -535,23 +474,6 @@ Use `orFilter` for OR conditions (each condition is ORed):
 
 ```json
 [["status", "==", "published"], ["featured", "==", true]]
-```
-
----
-
-## Dynamic DB Blocks
-
-For tables in dynamic DB blocks, include the instance ID in the URL path:
-
-```
-GET  /api/db/workspace/ws_123/tables/documents
-POST /api/db/user/user_456/tables/preferences
-```
-
-The static `shared` namespace does not require an instance ID:
-
-```
-GET /api/db/shared/tables/posts
 ```
 
 ---

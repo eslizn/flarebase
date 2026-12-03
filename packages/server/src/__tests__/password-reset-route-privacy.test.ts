@@ -15,39 +15,24 @@ const {
   providerSendMock: vi.fn(),
 }));
 
-vi.mock('../lib/auth-d1.js', async () => {
-  const actual = await vi.importActual<typeof import('../lib/auth-d1.js')>('../lib/auth-d1.js');
-  return {
-    ...actual,
-    lookupEmail: lookupEmailMock,
-    ensureAuthSchema: ensureAuthSchemaMock,
-  };
-});
-
-vi.mock('../lib/auth-d1-service.js', async () => {
-  const actual = await vi.importActual<typeof import('../lib/auth-d1-service.js')>('../lib/auth-d1-service.js');
-  return {
-    ...actual,
-    getUserById: getUserByIdMock,
-    replaceEmailToken: replaceEmailTokenMock,
-  };
-});
-
 vi.mock('../lib/auth-db-adapter.js', async () => {
   const actual = await vi.importActual<typeof import('../lib/auth-db-adapter.js')>('../lib/auth-db-adapter.js');
-  return { ...actual, resolveAuthDb: () => ({ kind: 'synthetic-auth-db' }) };
+  return { ...actual, resolveAuthDb: () => ({
+    lookupEmail: lookupEmailMock, ensureAuthSchema: ensureAuthSchemaMock, getUserById: getUserByIdMock,
+    replaceEmailToken: replaceEmailTokenMock,
+  }) };
 });
 
-vi.mock('../lib/email-provider.js', async () => {
-  const actual = await vi.importActual<typeof import('../lib/email-provider.js')>('../lib/email-provider.js');
+vi.mock('../lib/request-ports.js', async () => {
+  const actual = await vi.importActual<typeof import('../lib/request-ports.js')>('../lib/request-ports.js');
   return {
     ...actual,
-    createEmailProvider: () => ({ send: providerSendMock }),
+    getEmailPort: () => ({ send: providerSendMock }),
   };
 });
 
 import { authRoute } from '../routes/auth.js';
-import { setConfig } from '../lib/do-router.js';
+import { setConfig } from '../lib/runtime-config.js';
 
 const GENERIC_BODY = {
   ok: true,
@@ -65,7 +50,7 @@ async function requestReset(): Promise<{
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ email: 'synthetic-user@example.com' }),
     }),
-    { AUTH_DB: {} } as never,
+    { DB: {} } as never,
     {
       waitUntil(promise: Promise<unknown>) {
         pending.push(promise);

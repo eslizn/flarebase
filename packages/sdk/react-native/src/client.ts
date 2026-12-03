@@ -18,9 +18,7 @@
 import {
   HttpClient,
   TableRef,
-  DbRef,
   StorageClient,
-  ContextManager,
   DefaultDbApi,
   HttpClientAdapter,
   PublicHttpClientAdapter,
@@ -28,7 +26,6 @@ import {
   FunctionsClient,
   type FilterMatchFn,
 } from '@flarebase/core';
-import type { ContextValue } from '@flarebase/core';
 import {
   TokenManager,
   type AsyncStorageAdapter,
@@ -36,7 +33,9 @@ import {
 } from './token-manager.js';
 import { AuthClient, type LinkingAdapter } from './auth.js';
 import { DatabaseLiveClient, type DatabaseLiveOptions } from './database-live.js';
-import { RoomClient, type RoomOptions } from './room.js';
+import {
+  RoomClient, type RoomConnectDiagnostic, type RoomOptions, type RoomSummary, type RoomSummaryCollection,
+} from './room.js';
 import { PushClient } from './push.js';
 import { LifecycleManager, type AppStateAdapter } from './lifecycle.js';
 import { ClientAnalytics } from './analytics.js';
@@ -104,7 +103,6 @@ export class ClientFlareBase {
   readonly _httpClient: HttpClient;
 
   private lifecycleManager: LifecycleManager | null = null;
-  private contextManager: ContextManager;
   private baseUrl: string;
   private core: DefaultDbApi;
   private readonly turnstileSecureRandom?: SecureRandomProvider;
@@ -127,12 +125,10 @@ export class ClientFlareBase {
         secureRandom: options.secureRandom,
       },
     );
-    this.contextManager = new ContextManager();
 
     this._httpClient = new HttpClient({
       baseUrl: this.baseUrl,
       tokenManager: this._tokenManager,
-      contextManager: this.contextManager,
     });
 
     this.core = new DefaultDbApi(new HttpClientAdapter(this._httpClient));
@@ -141,7 +137,6 @@ export class ClientFlareBase {
       this.baseUrl,
       this._tokenManager,
       options.databaseLive,
-      this.contextManager,
     );
     this.storage = new StorageClient(this._httpClient, this.core);
     const clientNamespace = options.authNamespace?.trim() || this.baseUrl;
@@ -203,37 +198,43 @@ export class ClientFlareBase {
     };
   }
 
-  /**
-   * Select a DB block by namespace and optional instance ID (#133 §2).
-   *
-   * @example
-   * const posts = await client.db('shared').table('posts').where('status', '==', 'published').getList();
-   * client.db('shared').table('posts').onSnapshot((change) => { ... });
-   */
-  db(namespace: string, instanceId?: string): DbRef {
-    return new DbRef(this.core, namespace, instanceId, this.databaseLive, matchesFilter as FilterMatchFn);
+  /** Open a configured table in the primary database. */
+  table<T = Record<string, unknown>>(name: string): TableRef<T>;
+  table<T = Record<string, unknown>>(name: string): TableRef<T> {
+    return new TableRef<T>(this.core, name, this.databaseLive, matchesFilter as FilterMatchFn);
   }
 
   /**
    * Get a Room client for ephemeral stateful real-time sessions.
    *
-   * @param namespace - The room namespace (e.g. 'game', 'chat')
-   * @param roomId - The room instance ID within the namespace
+   * @param roomId - The room instance ID within the project
    * @param options - Connection options
    *
    * @example
-   * const room = client.room('game', 'room-123');
+   * const room = client.room('room-123');
    * await room.join();
    * const result = await room.send('SET_SCORE', { score: 42 });
    */
-  room(namespace: string, roomId: string, options?: RoomOptions): RoomClient {
-    return new RoomClient(this.baseUrl, namespace, roomId, this._tokenManager, options);
+  room(roomId: string, options?: RoomOptions): RoomClient {
+    return new RoomClient(this.baseUrl, roomId, this._tokenManager, options);
   }
 
-  /** Set legacy isolateBy context state. HTTP DB routing uses db(namespace, id). */
-  setContext(context: ContextValue): void {
-    this.contextManager.setContext(context);
+  async getRoomMetadata(roomId: string): Promise<Record<string, unknown>> {
+    return RoomClient.getMetadata(this.baseUrl, roomId);
   }
+
+  async getRoomSummary(roomId: string): Promise<RoomSummary> {
+    return RoomClient.getSummary(this.baseUrl, roomId);
+  }
+
+  async getRoomSummaries(roomIds: string[]): Promise<RoomSummaryCollection> {
+    return RoomClient.getSummaries(this.baseUrl, roomIds);
+  }
+
+  async checkRoomConnection(roomId: string): Promise<RoomConnectDiagnostic> {
+    return RoomClient.checkConnection(this.baseUrl, roomId);
+  }
+
 
   /** Set locale for auth email i18n and Accept-Language headers. */
   setLocale(locale: string | undefined): void {
@@ -245,10 +246,6 @@ export class ClientFlareBase {
     return this._httpClient.getLocale();
   }
 
-  /** Get the currently configured legacy isolateBy context state. */
-  getContext(): ContextValue {
-    return this.contextManager.getContext();
-  }
 
   /** Clean up all connections and listeners. */
   destroy(): void {

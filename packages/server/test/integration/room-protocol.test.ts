@@ -13,6 +13,7 @@
  *   - Error codes consistency
  */
 import { describe, it, expect } from 'vitest';
+import { useRoomProfile } from './room-test-profile.js';
 
 const BASE = 'http://localhost';
 
@@ -27,11 +28,12 @@ async function createSession(email?: string) {
 }
 
 let wsCounter = 0;
-async function createWS(namespace: string, roomId: string): Promise<WebSocket> {
+async function createWS(profile: string, roomId: string): Promise<WebSocket> {
+  await useRoomProfile(profile);
   const fakeIp = `10.7.${Math.floor(wsCounter / 256) % 256}.${wsCounter % 256}`;
   wsCounter++;
   const res = await (globalThis as any).SELF.fetch(
-    `${BASE}/api/room?namespace=${namespace}&id=${roomId}`,
+    `${BASE}/api/room?id=${encodeURIComponent(roomId)}`,
     { headers: { Upgrade: 'websocket', 'X-Forwarded-For': fakeIp } },
   );
   const ws = (res as any).webSocket;

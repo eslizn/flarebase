@@ -165,7 +165,6 @@ await client.auth.signIn({
 });
 
 const posts = await client
-  .db('app')
   .table('posts')
   .where('published', '==', true)
   .orderBy('createdAt', 'desc')
@@ -189,13 +188,6 @@ authoritative after session revalidation.
 
 `app` in the example above is your database block name from `flarebase.config.ts`.
 
-For instance databases, pass both a namespace and an id:
-
-```ts
-client.db('workspace', 'ws-123');
-client.db('user', 'user-123');
-```
-
 Read more: [Client SDK](../../../../../docs/docs/database/client-sdk.md)
 
 ## Core API
@@ -204,13 +196,13 @@ Once you create a client, these are the main surfaces you will use:
 
 - `client.auth`
   Sign up, sign in, sign out, OAuth, MFA flows, and auth state listeners
-- `client.db(namespace, id?)`
+- `client.table(name)`
   Query tables, mutate records, and subscribe to live changes
 - `client.storage`
   Upload files and resolve bucket URLs
 - `client.functions`
   Call app functions from the browser
-- `client.room(namespace, roomId)`
+- `client.room(roomId)`
   Join realtime rooms for presence, state sync, and signals
 - `client.analytics`
   Send analytics data from the client
@@ -284,7 +276,7 @@ type Post = {
   createdAt: string;
 };
 
-const posts = client.db('app').table<Post>('posts');
+const posts = client.table<Post>('posts');
 
 const latest = await posts
   .where('published', '==', true)
@@ -304,7 +296,6 @@ Read more: [Database Client SDK](../../../../../docs/docs/database/client-sdk.md
 
 ```ts
 const unsubscribe = client
-  .db('app')
   .table('posts')
   .onSnapshot((snapshot) => {
     console.log(snapshot.items);
@@ -348,15 +339,15 @@ Read more: [Functions Client SDK](../../../../../docs/docs/functions/client-sdk.
 ## Rooms
 
 ```ts
-const room = client.room('game', 'lobby-1');
+const room = client.room('lobby-1');
 
-const summary = await client.getRoomSummary('game', 'lobby-1');
+const summary = await client.getRoomSummary('lobby-1');
 console.log(summary.occupancy.activeMembers);
 
-const summaries = await client.getRoomSummaries('game', ['lobby-1', 'lobby-2']);
+const summaries = await client.getRoomSummaries(['lobby-1', 'lobby-2']);
 console.log(summaries.items.map((item) => item.roomId));
 
-const readiness = await client.checkRoomConnection('game', 'lobby-1');
+const readiness = await client.checkRoomConnection('lobby-1');
 console.log(readiness.ok);
 
 await room.join();

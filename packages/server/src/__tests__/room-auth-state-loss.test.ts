@@ -6,17 +6,16 @@ vi.mock('cloudflare:workers', () => ({
 
 describe('room auth-state loss recovery', () => {
   it('treats ephemeral timer persistence failures as non-fatal', async () => {
-    const { RoomRuntimeBaseDO } = await import('../durable-objects/room-runtime-base.js');
+    const { RoomRuntimeBase } = await import('../durable-objects/room-runtime-base.js');
 
-    const room: any = Object.create(RoomRuntimeBaseDO.prototype);
+    const room: any = Object.create(RoomRuntimeBase.prototype);
     const pending: Promise<unknown>[] = [];
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     room.pendingAuth = new Map([['conn-1', Date.now() + 5_000]]);
     room.disconnectTimers = new Map();
-    room.namespace = 'game';
     room.roomId = 'room-1';
-    room.ctx = {
+    room.actor = {
       storage: {
         put: vi.fn().mockRejectedValue(new Error('Exceeded allowed rows written in Durable Objects free tier.')),
         delete: vi.fn(),
@@ -32,7 +31,7 @@ describe('room auth-state loss recovery', () => {
     expect(warnSpy).toHaveBeenCalledWith(
       '[Room] Ephemeral timer persistence skipped',
       expect.objectContaining({
-        room: 'game::room-1',
+        room: 'room:room-1',
         pendingAuthCount: 1,
         disconnectCount: 0,
         message: 'Exceeded allowed rows written in Durable Objects free tier.',
@@ -43,18 +42,18 @@ describe('room auth-state loss recovery', () => {
   });
 
   it('persists alarm-backed room deadlines but NOT the socket heartbeat timer', async () => {
-    const { RoomRuntimeBaseDO } = await import('../durable-objects/room-runtime-base.js');
+    const { RoomRuntimeBase } = await import('../durable-objects/room-runtime-base.js');
 
     const pending: Promise<unknown>[] = [];
     const putSpy = vi.fn().mockResolvedValue(undefined);
-    const room: any = Object.create(RoomRuntimeBaseDO.prototype);
+    const room: any = Object.create(RoomRuntimeBase.prototype);
     room.pendingAuth = new Map([['conn-1', 11_111]]);
     room.disconnectTimers = new Map([['user-1', { fireAt: 22_222, connectionId: 'conn-1' }]]);
     room._stateSaveAt = 33_333;
     room._emptyRoomCleanupAt = 44_444;
     room._stateTTLAlarmAt = 55_555;
     room._socketHeartbeatCheckAt = 66_666;
-    room.ctx = {
+    room.actor = {
       storage: {
         put: putSpy,
         delete: vi.fn(),
@@ -82,18 +81,18 @@ describe('room auth-state loss recovery', () => {
   });
 
   it('does not re-persist ephemeral timers when only the heartbeat timer advances', async () => {
-    const { RoomRuntimeBaseDO } = await import('../durable-objects/room-runtime-base.js');
+    const { RoomRuntimeBase } = await import('../durable-objects/room-runtime-base.js');
 
     const pending: Promise<unknown>[] = [];
     const putSpy = vi.fn().mockResolvedValue(undefined);
-    const room: any = Object.create(RoomRuntimeBaseDO.prototype);
+    const room: any = Object.create(RoomRuntimeBase.prototype);
     room.pendingAuth = new Map([['conn-1', 11_111]]);
     room.disconnectTimers = new Map();
     room._stateSaveAt = 33_333;
     room._emptyRoomCleanupAt = null;
     room._stateTTLAlarmAt = null;
     room._socketHeartbeatCheckAt = 1_000;
-    room.ctx = {
+    room.actor = {
       storage: {
         put: putSpy,
         delete: vi.fn(),
@@ -125,12 +124,12 @@ describe('room auth-state loss recovery', () => {
   });
 
   it('does not rewrite ephemeral timer storage when state is already dirty', async () => {
-    const { RoomRuntimeBaseDO } = await import('../durable-objects/room-runtime-base.js');
+    const { RoomRuntimeBase } = await import('../durable-objects/room-runtime-base.js');
 
-    const room: any = Object.create(RoomRuntimeBaseDO.prototype);
+    const room: any = Object.create(RoomRuntimeBase.prototype);
     room.dirty = false;
     room._stateSaveAt = 33_333;
-    room.namespaceConfig = {};
+    room.config = { room: {} };
     room.syncEphemeralTimersToStorage = vi.fn();
     room._scheduleNextAlarm = vi.fn();
 
@@ -143,9 +142,9 @@ describe('room auth-state loss recovery', () => {
   });
 
   it('recovers persisted timers before alarm processing after a cold wake without sockets', async () => {
-    const { RoomRuntimeBaseDO } = await import('../durable-objects/room-runtime-base.js');
+    const { RoomRuntimeBase } = await import('../durable-objects/room-runtime-base.js');
 
-    const room: any = Object.create(RoomRuntimeBaseDO.prototype);
+    const room: any = Object.create(RoomRuntimeBase.prototype);
     room.stateRecoveryNeeded = false;
     room.roomCreated = false;
     room.sharedState = {};
@@ -162,8 +161,8 @@ describe('room auth-state loss recovery', () => {
     room._metadata = {};
     room.config = {};
     room.env = {};
-    room.ctx = {
-      getWebSockets: vi.fn(() => []),
+    room.actor = {
+      sockets: vi.fn(() => []),
     };
     room.ensureRuntimeReady = vi.fn(async () => {});
     room.recoverFromStorage = vi.fn(async () => {});
@@ -178,26 +177,21 @@ describe('room auth-state loss recovery', () => {
   });
 
   it('marks websocket metadata rebuilt from hibernation tags as auth-state-lost', async () => {
-    const { RoomRuntimeBaseDO } = await import('../durable-objects/room-runtime-base.js');
+    const { RoomRuntimeBase } = await import('../durable-objects/room-runtime-base.js');
 
-    const room: any = Object.create(RoomRuntimeBaseDO.prototype);
+    const room: any = Object.create(RoomRuntimeBase.prototype);
     room._metaCache = new Map();
     room._attachmentExtraCache = new Map();
-    room.ctx = {
-      getTags: vi.fn(() => [
+    room.actor = {
+      readAttachment: vi.fn(),
+      tags: vi.fn(() => [
         'conn:conn-1',
         'ip:127.0.0.1',
-        'room:test-signals::room-1',
+        'room-id:room-1',
       ]),
     };
-    room.config = {
-      rooms: {
-        'test-signals': {},
-      },
-    };
-    room.namespace = null;
+    room.config = { room: {} };
     room.roomId = null;
-    room.namespaceConfig = null;
 
     const ws = {} as WebSocket;
     const meta = room.getWSMeta(ws);
@@ -208,14 +202,18 @@ describe('room auth-state loss recovery', () => {
       connectionId: 'conn-1',
       ip: '127.0.0.1',
     });
-    expect(room.namespace).toBe('test-signals');
     expect(room.roomId).toBe('room-1');
+    room.roomId = null;
+    room.actor.tags.mockReturnValue(['conn:legacy', 'room:game::old']);
+    expect(room.getWSMeta({} as WebSocket)).toBeNull();
+    expect(room.roomId).toBeNull();
+
   });
 
   it('keeps normal pre-auth protocol errors as NOT_AUTHENTICATED without closing the socket', async () => {
-    const { RoomRuntimeBaseDO } = await import('../durable-objects/room-runtime-base.js');
+    const { RoomRuntimeBase } = await import('../durable-objects/room-runtime-base.js');
 
-    const room: any = Object.create(RoomRuntimeBaseDO.prototype);
+    const room: any = Object.create(RoomRuntimeBase.prototype);
     const ws = { close: vi.fn() } as unknown as WebSocket;
     room._metaCache = new Map([[ws, {
       authenticated: false,
@@ -236,9 +234,9 @@ describe('room auth-state loss recovery', () => {
   });
 
   it('closes stale sockets after auth-state loss in the shared room runtime guard', async () => {
-    const { RoomRuntimeBaseDO } = await import('../durable-objects/room-runtime-base.js');
+    const { RoomRuntimeBase } = await import('../durable-objects/room-runtime-base.js');
 
-    const room: any = Object.create(RoomRuntimeBaseDO.prototype);
+    const room: any = Object.create(RoomRuntimeBase.prototype);
     const ws = { close: vi.fn() } as unknown as WebSocket;
     room._metaCache = new Map([[ws, {
       authenticated: false,
@@ -259,9 +257,9 @@ describe('room auth-state loss recovery', () => {
   });
 
   it('closes stale sockets for room-specific signal and member-state messages too', async () => {
-    const { RoomsDO } = await import('../durable-objects/rooms-do.js');
+    const { RoomRuntime } = await import('../durable-objects/rooms-do.js');
 
-    const room: any = Object.create(RoomsDO.prototype);
+    const room: any = Object.create(RoomRuntime.prototype);
     const ws = { close: vi.fn() } as unknown as WebSocket;
     room._metaCache = new Map([[ws, {
       authenticated: false,

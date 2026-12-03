@@ -286,8 +286,7 @@ export function ensureWranglerToml(projectDir: string, accountId: string): strin
 
   // No wrangler.toml — create minimal template
   const template = buildDefaultWranglerToml(accountId, deriveProjectSlug(projectDir))
-    .replace('id = "local"', 'id = "placeholder"')
-    .replace('database_id = "local"', 'database_id = "placeholder"');
+    .replace(/^id = "local"$/m, 'id = "placeholder"');
 
   writeFileSync(wranglerPath, template, 'utf-8');
   console.log(chalk.green('✓'), 'wrangler.toml created with account_id');

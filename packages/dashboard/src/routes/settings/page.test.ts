@@ -40,11 +40,11 @@ import SettingsPage from './+page.svelte';
 const baseConfig = {
 	devMode: true,
 	release: false,
-	databases: [{ name: 'shared', tableCount: 2, hasAccess: true }],
+	database: { tableCount: 2 },
 	storageBuckets: ['avatars'],
 	serviceKeyCount: 1,
-	serviceKeys: ['svc_***masked'],
-	bindings: { kv: ['KV_MAIN'], d1: ['DB_MAIN'], vectorize: [] },
+	serviceKeys: ['service-for-admin'],
+	bindings: { kv: ['KV_MAIN'], vectorize: [] },
 	auth: { providers: ['google'], anonymousAuth: true },
 	rateLimiting: [{
 		group: 'db',
@@ -68,7 +68,7 @@ describe('settings page', () => {
 		vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
 	});
 
-	it('renders config/admin summaries and supports copy/download actions', async () => {
+	it('renders config/admin summaries and supports copy without a config export', async () => {
 		mocks.apiFetch.mockImplementation((path: string) => {
 			if (path === 'data/config-info') return Promise.resolve(baseConfig);
 			if (path === 'data/admins') {
@@ -81,27 +81,22 @@ describe('settings page', () => {
 					}],
 				});
 			}
-			if (path === 'data/backup/config') {
-				return Promise.resolve({ snapshot: true });
-			}
 			return Promise.resolve({});
 		});
 
 		render(SettingsPage);
 
 		expect(await screen.findByText('admin@example.com')).toBeInTheDocument();
-		expect(screen.getByText('svc_***masked')).toBeInTheDocument();
+		expect(screen.getByText('service-for-admin')).toBeInTheDocument();
+		expect(screen.getByText('Primary D1')).toBeInTheDocument();
+		expect(screen.queryByText('D1 Databases')).not.toBeInTheDocument();
 
-		await fireEvent.click(screen.getByTitle('Copy masked key'));
+		await fireEvent.click(screen.getByTitle('Copy key ID'));
 		await waitFor(() => {
-			expect(navigator.clipboard.writeText).toHaveBeenCalledWith('svc_***masked');
+			expect(navigator.clipboard.writeText).toHaveBeenCalledWith('service-for-admin');
 		});
 
-		await fireEvent.click(screen.getByRole('button', { name: 'Download Config Snapshot' }));
-		await waitFor(() => {
-			expect(mocks.apiFetch).toHaveBeenCalledWith('data/backup/config');
-		});
-		expect(mocks.toastSuccess).toHaveBeenCalledWith('Config snapshot downloaded');
+		expect(screen.queryByRole('button', { name: 'Download Config Snapshot' })).not.toBeInTheDocument();
 	});
 
 	it('adds admins, changes passwords, and deletes accounts', async () => {

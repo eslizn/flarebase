@@ -13,7 +13,6 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { HttpClient } from '../../src/http.js';
-import { ContextManager } from '../../src/context.js';
 import { FunctionsClient } from '../../src/functions.js';
 
 // ─── Setup: Create a real HttpClient, spy on its methods ─────────────────────
@@ -22,8 +21,7 @@ let httpClient: HttpClient;
 let functionsClient: FunctionsClient;
 
 beforeEach(() => {
-  const cm = new ContextManager();
-  httpClient = new HttpClient({ baseUrl: 'http://localhost:8688', contextManager: cm });
+  httpClient = new HttpClient({ baseUrl: 'http://localhost:8688', });
   functionsClient = new FunctionsClient(httpClient);
 
   // Spy on all HttpClient methods so we can verify calls without making real requests

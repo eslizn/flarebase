@@ -1,5 +1,5 @@
 /**
- * App Functions runtime — context builder, function registry, and Cross-DO proxy.
+ * App Functions runtime — context builder and function registry.
  *
  * Functions execute with injected context:
  *   - `admin`     — AdminFlareBase-compatible SDK instance
@@ -9,13 +9,13 @@
  *   - `data`     — trigger event data (DB triggers: before/after)
  *   - `request`  — raw HTTP request (HTTP triggers)
  */
-// DurableObjectNamespace & D1Database come from the global
+import type { RuntimeBackground } from '@flarebase/ports';
 // @cloudflare/workers-types registered in tsconfig.json "types".
 // Importing them from the module directly causes type incompatibility
 // because TypeScript treats the global ambient type and the module
 // export as distinct types (Request.headers missing getSetCookie, etc.).
-import * as authService from './auth-d1-service.js';
-import type { FlareBaseConfig } from '@flarebase/shared';
+import * as authView from './auth-view.js';
+import type { FlareBaseConfig, RoomHandlerContext, RoomTableProxy } from '@flarebase/shared';
 import type {
   FunctionDefinition,
   FunctionTrigger,
@@ -24,11 +24,14 @@ import type {
   StorageTrigger,
   ScheduleTrigger,
   HttpTrigger,
+  PluginInstance,
 } from '@flarebase/shared';
-import { getD1BindingName, normalizeDbInstanceId } from './do-router.js';
-import { D1AuthDb, type AuthDb } from './auth-db-adapter.js';
-import { ensureAuthSchema } from './auth-d1.js';
+import { getOptionalAuthRecords, type AuthDb } from './auth-db-adapter.js';
 import type { Env } from '../types.js';
+import { hasStorageBody, type KvPort, type StoragePort, type StorageListOptions, type StoragePutOptions } from '@flarebase/ports';
+import { getStoragePort } from './storage-port.js';
+import { getEmailPort, getInternalKvPort, getNamedKvPort, getRuntimePort, getVectorPort } from './request-ports.js';
+import type { VectorQueryOptions, VectorRecord } from '@flarebase/ports';
 import { createSignedToken, createSignedUploadToken } from '../routes/storage.js';
 import {
   createManagedAdminUser,
@@ -38,11 +41,13 @@ import {
 } from './admin-user-management.js';
 import { hashPassword } from './password.js';
 import { generateId } from './uuid.js';
-import { DbRef, TableRef, DefaultDbApi, HttpClient, ContextManager } from '@flarebase/core';
-import { InternalHttpTransport } from './internal-transport.js';
-import { executeProviderAwareSql } from './provider-aware-sql.js';
-import { createEmailProvider } from './email-provider.js';
+import { TableRef, type FlatTableTransport } from '@flarebase/core';
+import { buildInternalHandlerContext } from './internal-request.js';
+import { handlePrimaryD1Table } from './d1-handler.js';
+import { PRIMARY_BATCH_MAX_BODY_BYTES, primaryBatchBody, primaryFilterBatchBody } from './primary-batch-contract.js';
+import { FlareBaseError, resolvePluginFunctions, type ErrorResponse } from '@flarebase/shared';
 import { resolvePublicRequestOrigin } from './public-origin.js';
+import { parseFlatLiveChannel, publishFlatLiveBroadcast } from './database-live-emitter.js';
 
 // ─── Function Context Types ───
 
@@ -85,51 +90,13 @@ export interface FunctionEmailProxy {
 /**
  * AdminFlareBase-shaped context object injected as context.admin.
  *
- * Matches the external AdminFlareBase API surface — table, storage, auth, sql, broadcast.
- * Built internally via HTTP fetch to the current Worker URL (no @flarebase/sdk import needed).
+ * Table operations use the primary handler without an HTTP or provider fallback.
  */
 export interface FunctionAdminContext {
-  /** Cross-DO table access — rules bypassed, Service Key authenticated. */
-  table(name: string): TableRef;
-  /**
-   * Access a specific DB namespace instance (§5).
-   * Uses the same TableRef from @flarebase/core as the client SDK,
-   * ensuring API parity (getList, getOne, where, orderBy, limit, etc.).
-   *
-   * @example
-   * // Static DB
-   * context.admin.db('shared').table('posts').getList()
-   * // Dynamic DB (tenant/user)
-   * context.admin.db('workspace', 'ws-456').table('documents').getList()
-   * // With query builder
-   * context.admin.db('shared').table('posts').where('status', '==', 'published').limit(10).getList()
-   */
-  db(namespace: string, id?: string): DbRef;
+  /** Trusted table access, restricted to the configured business catalog. */
+  table<T = Record<string, unknown>>(name: string): InternalSearchRelatedTableRef<T>;
   /** Admin user management. */
   auth: AdminAuthContext;
-  /**
-   * Execute raw SQL through the fastest provider-aware path available.
-   * Uses direct PostgreSQL / Neon, D1, or DO execution when possible,
-   * then falls back to the internal HTTP SQL route when needed.
-   *
-   * @example
-   * const rows = await ctx.admin.sqlProviderAware('shared', undefined, 'SELECT * FROM posts WHERE status = ?', ['published']);
-   */
-  sqlProviderAware(
-    namespace: string,
-    id: string | undefined,
-    query: string,
-    params?: unknown[],
-  ): Promise<unknown[]>;
-  /**
-   * @deprecated Use `sqlProviderAware()` instead.
-   */
-  sqlWithDirectD1Access(
-    namespace: string,
-    id: string | undefined,
-    query: string,
-    params?: unknown[],
-  ): Promise<unknown[]>;
   /** Server-side broadcast to a database-live channel. */
   broadcast(channel: string, event: string, payload?: Record<string, unknown>): Promise<void>;
   /** Inter-function calls. Calls another registered function by name. */
@@ -138,8 +105,6 @@ export interface FunctionAdminContext {
   };
   /** Access a user-defined KV namespace. */
   kv(namespace: string): FunctionKvProxy;
-  /** Access a user-defined D1 database. */
-  d1(database: string): FunctionD1Proxy;
   /** Access a user-defined Vectorize index. */
   vector(index: string): FunctionVectorizeProxy;
   /** Push notification management. */
@@ -182,7 +147,7 @@ export interface FunctionPushProxy {
       error?: string;
     }>
   >;
-  /** Send push directly using an FCM token (bypasses KV storage). Service Key only. */
+  /** Send push directly using an FCM token (bypasses stored device lookups). Service Key only. */
   sendToToken(
     token: string,
     payload: Record<string, unknown>,
@@ -197,7 +162,7 @@ export interface FunctionPushProxy {
   broadcast(payload: Record<string, unknown>): Promise<{ success: boolean; error?: string }>;
 }
 
-/** Storage proxy for App Functions — wraps R2Bucket with convenience methods. */
+/** Storage proxy for App Functions — wraps StoragePort with convenience methods. */
 export interface FunctionStorageProxy {
   /** Return a proxy scoped to a named storage bucket. */
   bucket(bucket: string): FunctionStorageProxy;
@@ -259,11 +224,6 @@ export interface FunctionKvProxy {
     limit?: number;
     cursor?: string;
   }): Promise<{ keys: string[]; cursor?: string }>;
-}
-
-/** D1 proxy for App Functions — routes through Worker HTTP. */
-export interface FunctionD1Proxy {
-  exec<T = Record<string, unknown>>(query: string, params?: unknown[]): Promise<T[]>;
 }
 
 /** Vectorize proxy for App Functions — routes through Worker HTTP. */
@@ -337,38 +297,13 @@ export interface FunctionVectorizeProxy {
   }>;
 }
 
-/**
- * App Function execution context.
- * §5: legacy top-level auth helpers removed. Use `context.admin.db(namespace, id?)`
- * and `context.admin.auth` exclusively.
- */
+/** App Function execution context. Use admin.table() for project data. */
 export interface FunctionContext {
   /** Keep background work alive after the function response is returned. */
   waitUntil(promise: Promise<unknown>): void;
   request: Request;
   auth: AuthContext | null;
-  /**
-   * Convenience shortcut to `admin.db()`.
-   * Access database tables directly without going through `admin`.
-   *
-   * @example
-   * // Static DB
-   * await context.db('shared').table('posts').getList()
-   * // Dynamic DB
-   * await context.db('workspace', 'ws-456').table('documents').getList()
-   * // With query builder
-   * await context.db('shared').table('posts').where('status', '==', 'published').limit(10).getList()
-   */
-  db: FunctionAdminContext['db'];
-  /**
-   * Server-side FlareBase admin client (§5).
-   * Use context.admin.db(namespace, id?).table(name) for all DB access.
-   * Uses the same TableRef from @flarebase/core as the client SDK.
-   *
-   * @example
-   * await context.admin.db('shared').table('posts').getList()
-   * await context.admin.db('shared').table('posts').where('userId', '==', uid).getList()
-   */
+  /** Trusted operations through the configured project resources. */
   admin: FunctionAdminContext;
   /**
    * URL path parameters extracted from file-system routing.
@@ -380,14 +315,8 @@ export interface FunctionContext {
    * context.params.userId // 'abc123'
    */
   params: Record<string, string>;
-  /**
-   * Trigger metadata (§5).
-   * For DB triggers: namespace + id of the DO that fired the trigger.
-   * For schedule/http/auth triggers: namespace and id are undefined.
-   */
+  /** The committed business table and operation for DB triggers. */
   trigger?: {
-    namespace: string;
-    id?: string;
     /** DB trigger: table name. */
     table?: string;
     /** DB trigger: event type. */
@@ -401,7 +330,7 @@ export interface FunctionContext {
   /** Environment variables, secrets, and bindings available to the Worker. */
   env?: Record<string, unknown>;
   storage?: FunctionStorageProxy; // Available when R2 binding present
-  analytics?: unknown; // AnalyticsAdapter when ANALYTICS_APP binding present
+  analytics?: unknown;
   /** Plugin-specific config from flarebase.config.ts plugins section. */
   pluginConfig?: Record<string, unknown>;
 }
@@ -475,6 +404,41 @@ export function registerFunction(name: string, def: FunctionDefinition): void {
     );
   }
   functionRegistry.set(buildRegistryKey(name, def), def);
+}
+
+const PLUGIN_STORAGE_HOOKS = new Set<StorageTrigger['event']>([
+  'beforeUpload', 'afterUpload', 'beforeDownload', 'beforeDelete', 'afterDelete', 'onMetadataUpdate',
+]);
+
+/** Register shared plugin functions without replacing existing app definitions. */
+export function registerPluginFunctions(plugins?: readonly PluginInstance[]): void {
+  if (!plugins?.length) return;
+  const appNames = new Set<string>();
+  for (const [key, definition] of functionRegistry) {
+    appNames.add(getRegistryName(key, definition));
+  }
+  for (const [name, { definition }] of resolvePluginFunctions(plugins, appNames)) {
+    registerFunction(name, definition);
+  }
+  for (const plugin of plugins) {
+    for (const [event, handler] of Object.entries(plugin.hooks ?? {})) {
+      if (typeof handler !== 'function') continue;
+      const trigger: StorageTrigger | AuthTrigger = PLUGIN_STORAGE_HOOKS.has(event as StorageTrigger['event'])
+        ? { type: 'storage', event: event as StorageTrigger['event'] }
+        : { type: 'auth', event: event as AuthTrigger['event'] };
+      registerFunction(`__hook__/${plugin.name}/${event}`, { trigger, handler });
+    }
+  }
+}
+
+export function getFunctionPluginName(
+  config: FlareBaseConfig,
+  name: string,
+  definition: FunctionDefinition,
+): string | undefined {
+  return config.plugins?.find(({ functions }) =>
+    functions && Object.hasOwn(functions, name) && functions[name] === definition
+  )?.name;
 }
 
 export function getRegisteredFunctions(): Map<string, FunctionDefinition> {
@@ -848,227 +812,161 @@ export function wrapMethodExport(
   };
 }
 
-// ─── Admin DB Proxy (uses @flarebase/core TableRef via InternalHttpTransport) ───
-
-interface BuildAdminDbProxyOptions {
-  databaseNamespace: DurableObjectNamespace;
-  config: FlareBaseConfig;
-  workerUrl?: string;
-  serviceKey?: string;
-  env?: Env;
-  executionCtx?: ExecutionContext;
-  preferDirectDo?: boolean;
-}
+// ─── Primary table transport ───
 
 type InternalSearchRelatedTableRef<T = Record<string, unknown>> = TableRef<T> & {
   searchRelated(input: unknown): Promise<unknown>;
 };
 
-function attachInternalSearchRelated<T>(
-  table: TableRef<T>,
-  transport: InternalHttpTransport,
-  namespace: string,
-  instanceId: string | undefined,
-  tableName: string,
-): TableRef<T> {
-  const encodedTableName = encodeURIComponent(tableName);
-  const path = instanceId
-    ? `/api/db/${namespace}/${instanceId}/tables/${encodedTableName}/search-related`
-    : `/api/db/${namespace}/tables/${encodedTableName}/search-related`;
-
-  Object.defineProperty(table, 'searchRelated', {
-    configurable: true,
-    enumerable: false,
-    writable: false,
-    value: (input: unknown) => transport.request('POST', path, { body: input }),
-  });
-
-  return table as InternalSearchRelatedTableRef<T>;
-}
-
-// ─── Shared SQL executor — provider-aware direct paths → HTTP fallback ───
-
-export interface SqlProviderAwareOptions {
-  env?: Env;
-  config: FlareBaseConfig;
-  databaseNamespace?: DurableObjectNamespace;
-  workerUrl?: string;
-  serviceKey?: string;
-}
-
-/**
- * Execute raw SQL with the fastest provider-aware path:
- * 1. PostgreSQL / Neon direct query path
- * 2. D1 direct binding
- * 3. Durable Object direct call
- * 4. HTTP fallback via workerUrl
- *
- * Shared by buildFunctionContext, auth hooks, storage hooks, and plugin migrations.
- */
-export async function executeSqlProviderAware(
-  opts: SqlProviderAwareOptions,
-  namespace: string,
-  id: string | undefined,
-  query: string,
-  params?: unknown[],
-): Promise<unknown[]> {
-  const result = await executeProviderAwareSql(
-    {
-      env: opts.env,
-      config: opts.config,
-      databaseNamespace: opts.databaseNamespace,
-      workerUrl: opts.workerUrl,
-      serviceKey: opts.serviceKey,
-    },
-    namespace,
-    id,
-    query,
-    params ?? [],
-  );
-  return result.rows;
-}
-
-// Backwards-compatible aliases for existing internal callers and public surfaces.
-export const executeSqlWithDirectBindingAccess = executeSqlProviderAware;
-export const executeSqlWithDirectD1Access = executeSqlProviderAware;
-
-/**
- * Build the admin DB proxy that returns real DbRef/TableRef instances
- * from @flarebase/core, routed through InternalHttpTransport for
- * direct D1/PG/DO access (no HTTP round-trip).
- */
-export function buildAdminDbProxy(options: BuildAdminDbProxyOptions): FunctionAdminContext['db'] {
-  // Create HttpClient fallback for sql() tagged template support on TableRef.
-  // Trusted server contexts also receive a direct SQL executor below.
-  let httpClient: HttpClient | undefined;
-  if (options.workerUrl) {
-    httpClient = new HttpClient({
-      baseUrl: options.workerUrl,
-      serviceKey: options.serviceKey,
-      contextManager: new ContextManager(),
-    });
-  }
-  const sqlExecutor = (
-    namespace: string,
-    id: string | undefined,
-    query: string,
-    params?: unknown[],
-  ) =>
-    executeSqlProviderAware(
-      {
-        env: options.env,
-        config: options.config,
-        databaseNamespace: options.databaseNamespace,
-        workerUrl: options.workerUrl,
-        serviceKey: options.serviceKey,
-      },
-      namespace,
-      id,
-      query,
-      params,
-    );
-
-  return (namespace: string, id?: string): DbRef => {
-    const normalizedId = normalizeDbInstanceId(id);
-    // Create a per-DbRef transport with explicit dbContext so that
-    // path parsing is unambiguous even when instanceId === 'tables'.
-    const transport = new InternalHttpTransport({
-      databaseNamespace: options.databaseNamespace,
-      config: options.config,
-      workerUrl: options.workerUrl,
-      serviceKey: options.serviceKey,
+function buildPrimaryFunctionTable<T>(
+  options: {
+    env?: Env;
+    executionCtx?: RuntimeBackground;
+    dbTriggerDepth?: number;
+  },
+  table: string,
+): InternalSearchRelatedTableRef<T> {
+  type Operation = Parameters<typeof handlePrimaryD1Table>[2];
+  const call = async <R>(name: string, op: Operation, args?: { id?: string; query?: Record<string, string>; body?: unknown }) => {
+    if (!options.env?.DB) throw new FlareBaseError(500, 'Single-database function context requires the DB binding.');
+    const url = new URL(`http://internal/api/db/tables/${encodeURIComponent(name)}`);
+    if (args?.id !== undefined) url.pathname += `/${encodeURIComponent(args.id)}`;
+    for (const [key, value] of Object.entries(args?.query ?? {})) url.searchParams.set(key, value);
+    const method = op.kind === 'update' ? 'PATCH' : op.kind === 'delete' ? 'DELETE'
+      : op.kind === 'insert' || op.kind === 'batch' || op.kind === 'batch-by-filter' || op.kind === 'search-related'
+        ? 'POST' : 'GET';
+    let body: Record<string, unknown> | undefined;
+    if (op.kind === 'insert' || op.kind === 'update') {
+      if (!args?.body || typeof args.body !== 'object' || Array.isArray(args.body)) {
+        throw new FlareBaseError(400, 'A record object is required.');
+      }
+      body = structuredClone(args.body) as Record<string, unknown>;
+    }
+    if ((op.kind === 'batch' || op.kind === 'batch-by-filter')
+      && new TextEncoder().encode(JSON.stringify(op.input)).byteLength > PRIMARY_BATCH_MAX_BODY_BYTES) {
+      throw new FlareBaseError(413, 'Batch request body exceeds 1 MiB.');
+    }
+    const context = buildInternalHandlerContext({
       env: options.env,
+      request: new Request(url, { method }),
+      body,
       executionCtx: options.executionCtx,
-      preferDirectDo: options.preferDirectDo,
-      dbContext: { namespace, instanceId: normalizedId },
+      dbTriggerDepth: options.dbTriggerDepth,
     });
-    const dbApi = new DefaultDbApi(transport);
-    const dbRef = new DbRef(
-      dbApi,
-      namespace,
-      normalizedId,
-      undefined, // databaseLiveClient — not available server-side
-      undefined, // filterMatchFn
-      httpClient, // enables table().sql`...` tagged template
-      sqlExecutor,
-    );
-    const createTable = dbRef.table.bind(dbRef) as <T = Record<string, unknown>>(
-      name: string,
-    ) => TableRef<T>;
-    Object.defineProperty(dbRef, 'table', {
-      configurable: false,
-      enumerable: false,
-      writable: false,
-      value: <T = Record<string, unknown>>(name: string) =>
-        attachInternalSearchRelated(
-          createTable<T>(name),
-          transport,
-          namespace,
-          normalizedId,
-          name,
-        ),
-    });
-    return dbRef;
+    const response = await handlePrimaryD1Table(context, name, op);
+    const payload = await response.json() as Record<string, unknown>;
+    if (!response.ok) {
+      const error = payload as Partial<ErrorResponse>;
+      throw new FlareBaseError(response.status, error.message ?? 'Table operation failed.', error.data, error.slug);
+    }
+    return payload as R;
+  };
+  const transport: FlatTableTransport = {
+    async requestTable<R>(...[name, kind, args]: Parameters<FlatTableTransport['requestTable']>) {
+      if (kind === 'get' || kind === 'update' || kind === 'delete') {
+        if (typeof args?.id !== 'string' || !args.id) throw new FlareBaseError(400, 'A record ID is required.');
+        return call<R>(name, { kind, id: args.id }, args);
+      }
+      if (kind === 'batch') {
+        const input = primaryBatchBody.safeParse(args?.body);
+        if (!input.success) throw new FlareBaseError(400, input.error.issues[0].message);
+        return call<R>(name, { kind, input: input.data }, args);
+      }
+      if (kind === 'batch-by-filter') {
+        const input = primaryFilterBatchBody.safeParse(args?.body);
+        if (!input.success) throw new FlareBaseError(400, input.error.issues[0].message);
+        return call<R>(name, { kind, input: input.data }, args);
+      }
+      return call<R>(name, { kind }, args);
+    },
+  };
+  const ref = new TableRef<T>(transport, table);
+  Object.defineProperty(ref, 'searchRelated', {
+    value: (input: unknown) => call(table, { kind: 'search-related', input }),
+  });
+  return ref as InternalSearchRelatedTableRef<T>;
+}
+
+/** Build the same trusted primary-D1 context for Room policy and actor callbacks. */
+export function buildRoomHandlerContext(options: {
+  env: Env;
+  executionCtx?: RuntimeBackground;
+  serviceKey?: string;
+}): RoomHandlerContext {
+  const push = buildFunctionPushProxy(undefined, options.serviceKey);
+  return {
+    admin: {
+      table<T = Record<string, unknown>>(name: string): RoomTableProxy<T> {
+        return buildPrimaryFunctionTable<T>(options, name);
+      },
+      push: {
+        async send(userId, payload) {
+          await push.send(userId, payload);
+        },
+        async sendMany(userIds, payload) {
+          await push.sendMany(userIds, payload);
+        },
+      },
+      broadcast: (channel, event, data) => publishFlatLiveBroadcast(options.env, channel, event, data),
+    },
   };
 }
 
 // ─── AdminAuth Context Builder ───
 
 interface AdminAuthOptions {
-  authNamespace?: DurableObjectNamespace; // kept for interface compatibility, no longer used
-  databaseNamespace?: DurableObjectNamespace;
-  d1Database?: D1Database;
+  resolveAuthRecords?: () => AuthDb | undefined;
   serviceKey?: string;
   /** Worker origin URL — enables createUser via HTTP relay. */
   workerUrl?: string;
-  /** KV namespace — used to clean up push tokens on user deletion. */
-  kvNamespace?: KVNamespace;
+  /** KV namespace — used for public profile caches. */
+  internalKv?: KvPort;
 }
 
 /**
  * Build admin auth context for App Functions.
- * Uses AUTH_DB D1 directly for all operations (D1-first architecture).
- * Cross-shard operations (listUsers) also available via Worker HTTP relay
- * when workerUrl is provided.
+ * Local auth uses the records port. List/create may relay over the Worker
+ * when a URL and Service Key are explicitly available.
  */
 export function buildAdminAuthContext(options: AdminAuthOptions): AdminAuthContext {
-  const { d1Database, serviceKey, workerUrl, kvNamespace } = options;
+  const { resolveAuthRecords, serviceKey, workerUrl, internalKv } = options;
 
-  /** Ensure AUTH_DB is available, or throw a clear error. */
+  /** Ensure DB is available, or throw a clear error. */
   const requireAuthDb = (op: string): AuthDb => {
-    if (!d1Database) {
+    const authRecords = resolveAuthRecords?.();
+    if (!authRecords) {
       throw new Error(
-        `admin.auth.${op}() requires AUTH_DB D1. ` +
+        `admin.auth.${op}() requires DB D1. ` +
           'Not available in this context — use the Admin API or SDK.',
       );
     }
-    return new D1AuthDb(d1Database);
+    return authRecords;
   };
 
   return {
     async getUser(userId: string): Promise<Record<string, unknown>> {
       const db = requireAuthDb('getUser');
-      const user = await authService.getUserById(db, userId);
+      const user = await db.getUserById(userId);
       if (!user) throw new Error(`User not found: ${userId}`);
-      return authService.sanitizeUser(user, { includeAppMetadata: true });
+      return authView.sanitizeUser(user, { includeAppMetadata: true });
     },
 
     async listUsers(opts?: {
       limit?: number;
       cursor?: string;
     }): Promise<{ users: Record<string, unknown>[]; cursor?: string }> {
-      if (d1Database) {
-        const authDb = new D1AuthDb(d1Database);
+      const authRecords = resolveAuthRecords?.();
+      if (authRecords) {
         // First-boot safety: like createUser below, a fresh deployment may
         // call admin.auth.listUsers() before any auth route has initialized
         // the schema (e.g. a bootstrap function probing for existing users).
-        await ensureAuthSchema(authDb);
+        await authRecords.ensureAuthSchema();
         const limit = opts?.limit ?? 100;
         const offset = opts?.cursor ? parseInt(opts.cursor, 10) : 0;
-        const result = await authService.listUsers(authDb, limit, offset);
+        const result = await authRecords.listUsers(limit, offset);
         const nextOffset = offset + limit;
         return {
-          users: result.users.map((u) => authService.sanitizeUser(u, { includeAppMetadata: true })),
+          users: result.users.map((u) => authView.sanitizeUser(u, { includeAppMetadata: true })),
           cursor: nextOffset < result.total ? String(nextOffset) : undefined,
         };
       }
@@ -1097,8 +995,9 @@ export function buildAdminAuthContext(options: AdminAuthOptions): AdminAuthConte
       displayName?: string;
       role?: string;
     }): Promise<Record<string, unknown>> {
-      // Direct D1 path — works without service key (same as updateUser/deleteUser)
-      if (d1Database) {
+      // Trusted local auth does not need an HTTP credential.
+      const authRecords = resolveAuthRecords?.();
+      if (authRecords) {
         // Input validation (mirrors routes/admin-auth.ts guards)
         if (!data.email || typeof data.email !== 'string')
           throw new Error('Email and password are required.');
@@ -1123,11 +1022,10 @@ export function buildAdminAuthContext(options: AdminAuthOptions): AdminAuthConte
           role = trimmed;
         }
 
-        const db = new D1AuthDb(d1Database);
         // Ensure auth tables exist (critical for fresh databases)
-        await ensureAuthSchema(db);
+        await authRecords.ensureAuthSchema();
         const user = await createManagedAdminUser(
-          db,
+          authRecords,
           {
             userId: generateId(),
             email,
@@ -1136,9 +1034,9 @@ export function buildAdminAuthContext(options: AdminAuthOptions): AdminAuthConte
             role,
             verified: true,
           },
-          { kv: kvNamespace },
+          { kv: internalKv },
         );
-        return authService.sanitizeUser(user, { includeAppMetadata: true });
+        return authView.sanitizeUser(user, { includeAppMetadata: true });
       }
       if (workerUrl && serviceKey) {
         // HTTP relay fallback: POST /api/auth/admin/users → Worker → D1
@@ -1172,16 +1070,16 @@ export function buildAdminAuthContext(options: AdminAuthOptions): AdminAuthConte
       const db = requireAuthDb('updateUser');
       const updates = await normalizeAdminUserUpdates(data);
       const user = await updateManagedAdminUser(db, userId, updates as Record<string, unknown>, {
-        kv: kvNamespace,
+        kv: internalKv,
       });
       if (!user) throw new Error(`admin.auth.updateUser failed: user not found`);
-      return authService.sanitizeUser(user, { includeAppMetadata: true });
+      return authView.sanitizeUser(user, { includeAppMetadata: true });
     },
 
     async deleteUser(userId: string): Promise<void> {
       const db = requireAuthDb('deleteUser');
       const deleted = await deleteManagedAdminUser(db, userId, {
-        kv: kvNamespace,
+        kv: internalKv,
       });
       if (!deleted) {
         throw new Error(`admin.auth.deleteUser failed: user not found`);
@@ -1190,14 +1088,14 @@ export function buildAdminAuthContext(options: AdminAuthOptions): AdminAuthConte
 
     async setCustomClaims(userId: string, claims: Record<string, unknown>): Promise<void> {
       const db = requireAuthDb('setCustomClaims');
-      await authService.updateUser(db, userId, {
+      await db.updateUser(userId, {
         customClaims: JSON.stringify(claims),
       });
     },
 
     async revokeAllSessions(userId: string): Promise<void> {
       const db = requireAuthDb('revokeAllSessions');
-      await authService.deleteAllUserSessions(db, userId);
+      await db.deleteAllUserSessions(userId);
     },
   };
 }
@@ -1207,18 +1105,16 @@ export function buildAdminAuthContext(options: AdminAuthOptions): AdminAuthConte
 export interface BuildFunctionContextOptions {
   request: Request;
   auth: AuthContext | null;
-  databaseNamespace: DurableObjectNamespace;
-  authNamespace: DurableObjectNamespace;
-  d1Database?: D1Database;
+  authRecords?: AuthDb;
   config: FlareBaseConfig;
   serviceKey?: string;
   storage?: unknown;
   analytics?: unknown;
   data?: { before?: Record<string, unknown>; after?: Record<string, unknown> };
-  /** KV namespace — used to clean up push tokens on user deletion. */
-  kvNamespace?: KVNamespace;
+  /** KV namespace — used for public profile caches. */
+  internalKv?: KvPort;
   env?: Env;
-  executionCtx?: ExecutionContext;
+  executionCtx?: RuntimeBackground;
   /**
    * Worker origin URL for context.admin internal HTTP transport.
    */
@@ -1227,25 +1123,16 @@ export interface BuildFunctionContextOptions {
   publicUrl?: string;
   /** Current call depth for inter-function calls. */
   callDepth?: number;
+  dbTriggerDepth?: number;
   /** Plugin name — when set, injects pluginConfig from config.plugins[pluginName]. */
   pluginName?: string;
-  /**
-   * Trigger origin (§5).
-   * For DB triggers: the DO's namespace and id that fired the trigger.
-   */
+  /** Committed business table and operation for DB triggers. */
   triggerInfo?: {
-    namespace: string;
-    id?: string;
-    table?: string;
-    event?: 'insert' | 'update' | 'delete';
+    table: string;
+    event: 'insert' | 'update' | 'delete';
   };
   /** URL path parameters extracted from file-system routing (e.g., { userId: '...' }). */
   params?: Record<string, string>;
-  /**
-   * Force admin.db() to stay on direct Durable Object transport.
-   * Used by RoomsDO handlers that already execute inside a DO.
-   */
-  preferDirectDoDb?: boolean;
 }
 
 export function buildFunctionContext(options: BuildFunctionContextOptions): FunctionContext {
@@ -1259,23 +1146,12 @@ export function buildFunctionContext(options: BuildFunctionContextOptions): Func
     }
   }
   const adminAuthContext = buildAdminAuthContext({
-    authNamespace: options.authNamespace,
-    databaseNamespace: options.databaseNamespace,
-    d1Database: options.d1Database,
+    resolveAuthRecords: () => options.authRecords ?? getOptionalAuthRecords(options.env),
     serviceKey: options.serviceKey,
     workerUrl: options.workerUrl, // enables listUsers/createUser HTTP relay
-    kvNamespace: options.kvNamespace,
+    internalKv: options.internalKv ?? getInternalKvPort(options.env),
   });
-  const adminDb = buildAdminDbProxy({
-    databaseNamespace: options.databaseNamespace,
-    config: options.config,
-    workerUrl: options.workerUrl,
-    serviceKey: options.serviceKey,
-    env: options.env,
-    executionCtx: options.executionCtx,
-    preferDirectDo: options.preferDirectDoDb,
-  });
-  const emailProvider = createEmailProvider(options.config.email, options.env);
+  const emailProvider = getEmailPort(options.config.email, options.env);
   const email: FunctionEmailProxy | undefined = emailProvider
     ? {
         supportsIdempotency: emailProvider.supportsIdempotency,
@@ -1296,54 +1172,21 @@ export function buildFunctionContext(options: BuildFunctionContextOptions): Func
         },
       }
     : undefined;
-  const sqlProviderAware = (
-    namespace: string,
-    id: string | undefined,
-    query: string,
-    params?: unknown[],
-  ) =>
-    executeSqlProviderAware(
-      {
-        env: options.env,
-        config: options.config,
-        databaseNamespace: options.databaseNamespace,
-        workerUrl: options.workerUrl,
-        serviceKey: options.serviceKey,
-      },
-      namespace,
-      id,
-      query,
-      params,
-    );
-
   // ─── context.admin — AdminFlareBase-shaped internal proxy ───
   const admin: FunctionAdminContext = {
-    table: (name: string) => adminDb('shared').table(name),
-
-    // ─── context.admin.db(namespace, id) — DB-first tenant access (§5) ───
-    db: adminDb,
+    table: <T = Record<string, unknown>>(name: string) => buildPrimaryFunctionTable<T>(options, name),
     auth: adminAuthContext,
-    // ─── Direct provider-aware SQL — delegates to shared executor ───
-    sqlProviderAware,
-    sqlWithDirectD1Access: sqlProviderAware,
     async broadcast(
       channel: string,
       event: string,
       payload?: Record<string, unknown>,
     ): Promise<void> {
+      const target = parseFlatLiveChannel(channel);
+      if (!target || target.kind === 'records') {
+        throw new FlareBaseError(400, 'Broadcasts require a custom Live channel.');
+      }
       if (options.env?.DATABASE_LIVE) {
-        const hubId = options.env.DATABASE_LIVE.idFromName('database-live:hub');
-        const stub = options.env.DATABASE_LIVE.get(hubId);
-        const response = await stub.fetch(
-          new Request('http://do/internal/broadcast', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ channel, event, payload: payload ?? {} }),
-          }),
-        );
-        if (!response.ok) {
-          throw new Error(`client.broadcast() failed: ${response.status}`);
-        }
+        await publishFlatLiveBroadcast(options.env, channel, event, payload);
         return;
       }
       if (options.workerUrl && options.serviceKey) {
@@ -1399,6 +1242,7 @@ export function buildFunctionContext(options: BuildFunctionContextOptions): Func
             request: nestedRequest,
             publicUrl,
             params: matched.params,
+            pluginName: getFunctionPluginName(options.config, matched.route.name, matched.route.definition),
             callDepth: currentDepth + 1,
           });
 
@@ -1445,19 +1289,10 @@ export function buildFunctionContext(options: BuildFunctionContextOptions): Func
       },
     },
 
-    // KV / D1 / Vectorize proxies
+    // KV / Vectorize proxies
     kv(namespace: string): FunctionKvProxy {
       return buildFunctionKvProxy(
         namespace,
-        options.config,
-        options.env,
-        options.workerUrl,
-        options.serviceKey,
-      );
-    },
-    d1(database: string): FunctionD1Proxy {
-      return buildFunctionD1Proxy(
-        database,
         options.config,
         options.env,
         options.workerUrl,
@@ -1478,10 +1313,11 @@ export function buildFunctionContext(options: BuildFunctionContextOptions): Func
     push: buildFunctionPushProxy(options.workerUrl, options.serviceKey),
   };
 
+  const background = getRuntimePort(options.env, options.executionCtx).background;
   const ctx: FunctionContext = {
     waitUntil(promise) {
-      if (options.executionCtx) {
-        options.executionCtx.waitUntil(promise);
+      if (background) {
+        background.waitUntil(promise);
         return;
       }
       // Docker/self-hosted functions execute in a long-lived Node process.
@@ -1491,7 +1327,6 @@ export function buildFunctionContext(options: BuildFunctionContextOptions): Func
     },
     request: options.request,
     auth: options.auth,
-    db: admin.db,
     admin,
     ...(options.env ? { env: options.env as unknown as Record<string, unknown> } : {}),
     ...(email ? { email } : {}),
@@ -1500,12 +1335,12 @@ export function buildFunctionContext(options: BuildFunctionContextOptions): Func
 
   if (options.data) ctx.data = options.data;
 
-  // Storage injection — use provided proxy or auto-build from R2 binding
+  // Storage injection — use provided proxy or auto-build from the storage port
   if (options.storage !== undefined && options.storage !== null) {
     ctx.storage = options.storage as FunctionStorageProxy;
-  } else if (options.env && (options.env as unknown as Record<string, unknown>).STORAGE) {
+  } else if (options.env?.STORAGE) {
     ctx.storage = buildFunctionStorageProxy(
-      (options.env as unknown as Record<string, unknown>).STORAGE as R2Bucket,
+      getStoragePort(options.env),
       'default',
       options.env,
       publicUrl ?? options.workerUrl,
@@ -1530,25 +1365,14 @@ export function buildFunctionContext(options: BuildFunctionContextOptions): Func
   return ctx;
 }
 
-/**
- * Execute registered DB trigger functions for a given event.
- * Called from DatabaseDO CUD handlers via ctx.waitUntil().
- * Best-effort: errors are logged, never thrown.
- * §5: namespace/id injected as context.trigger for explicit DO access.
- */
+/** Emit a committed table mutation through the common trigger dispatcher. */
 export async function executeDbTriggers(
-  tableName2: string,
+  table: string,
   event: 'insert' | 'update' | 'delete',
   data: { before?: Record<string, unknown>; after?: Record<string, unknown> },
   contextOptions: Omit<BuildFunctionContextOptions, 'data' | 'request' | 'auth'>,
-  /** Namespace/id of the DO that fired the trigger (§5). */
-  triggerOrigin: { namespace: string; id?: string },
 ): Promise<void> {
-  await executeDbTriggerBatch(
-    [{ table: tableName2, event, data }],
-    contextOptions,
-    triggerOrigin,
-  );
+  await executeDbTriggerBatch([{ table, event, data }], contextOptions);
 }
 
 export const DB_TRIGGER_BATCH_MAX_CONCURRENCY = 8;
@@ -1569,7 +1393,6 @@ export interface DbTriggerBatchItem {
 export async function executeDbTriggerBatch(
   items: readonly DbTriggerBatchItem[],
   contextOptions: Omit<BuildFunctionContextOptions, 'data' | 'request' | 'auth'>,
-  triggerOrigin: { namespace: string; id?: string },
 ): Promise<void> {
   if (items.length === 0) return;
 
@@ -1588,7 +1411,7 @@ export async function executeDbTriggerBatch(
 
   const admittedRows = items.flatMap((item) => {
     const functions = functionsByEvent.get(`${item.table}\u0000${item.event}`);
-    return functions && functions.length > 0 ? [{ item, functions }] : [];
+    return functions && functions.length > 0 ? [{ item: { ...item, data: structuredClone(item.data) }, functions }] : [];
   });
   if (admittedRows.length === 0) return;
 
@@ -1602,14 +1425,14 @@ export async function executeDbTriggerBatch(
       const { item, functions } = admittedRows[rowIndex];
       for (const { name, definition } of functions) {
         try {
+          const pluginName = getFunctionPluginName(contextOptions.config, name, definition);
           const ctx = buildFunctionContext({
             ...contextOptions,
             request: dummyRequest,
             auth: null,
-            data: item.data,
+            data: structuredClone(item.data),
+            pluginName: pluginName ?? contextOptions.pluginName,
             triggerInfo: {
-              namespace: triggerOrigin.namespace,
-              id: triggerOrigin.id,
               table: item.table,
               event: item.event,
             },
@@ -1630,7 +1453,7 @@ export async function executeDbTriggerBatch(
   await Promise.all(Array.from({ length: laneCount }, () => drainLane()));
 }
 
-// ─── KV / D1 / Vectorize Proxy Builders ───
+// ─── KV / Vectorize Proxy Builders ───
 
 function normalizeWorkerUrl(value: string): string {
   return value.trim().replace(/\/+$/, '');
@@ -1689,12 +1512,7 @@ export function buildFunctionKvProxy(
   workerUrl?: string,
   serviceKey?: string,
 ): FunctionKvProxy {
-  const directBinding = (() => {
-    if (!config || !env) return undefined;
-    const kvConfig = config.kv?.[namespace];
-    if (!kvConfig) return undefined;
-    return (env as unknown as Record<string, unknown>)[kvConfig.binding] as KVNamespace | undefined;
-  })();
+  const directBinding = getNamedKvPort(config, env, namespace);
 
   return {
     async get(key: string): Promise<string | null> {
@@ -1713,9 +1531,7 @@ export function buildFunctionKvProxy(
     },
     async set(key: string, value: string, options?: { ttl?: number }): Promise<void> {
       if (directBinding) {
-        const putOptions: KVNamespacePutOptions = {};
-        if (options?.ttl) putOptions.expirationTtl = options.ttl;
-        await directBinding.put(key, value, putOptions);
+        await directBinding.put(key, value, options?.ttl ? { ttlSeconds: options.ttl } : undefined);
         return;
       }
       const { url, key: sk } = requireWorkerUrl('kv().set', workerUrl, serviceKey);
@@ -1745,15 +1561,7 @@ export function buildFunctionKvProxy(
       cursor?: string;
     }): Promise<{ keys: string[]; cursor?: string }> {
       if (directBinding) {
-        const result = await directBinding.list({
-          prefix: options?.prefix,
-          limit: options?.limit,
-          cursor: options?.cursor,
-        });
-        return {
-          keys: result.keys.map((entry) => entry.name),
-          cursor: result.list_complete ? undefined : result.cursor,
-        };
+        return directBinding.list(options ?? {});
       }
       const { url, key: sk } = requireWorkerUrl('kv().list', workerUrl, serviceKey);
       const res = await fetch(`${url}/api/kv/${namespace}`, {
@@ -1767,55 +1575,6 @@ export function buildFunctionKvProxy(
   };
 }
 
-export function buildFunctionD1Proxy(
-  database: string,
-  config?: FlareBaseConfig,
-  env?: Env,
-  workerUrl?: string,
-  serviceKey?: string,
-): FunctionD1Proxy {
-  return {
-    async exec<T = Record<string, unknown>>(query: string, params?: unknown[]): Promise<T[]> {
-      if (config && env) {
-        const bindingName =
-          config.d1?.[database]?.binding ??
-          (database === 'auth' ? 'AUTH_DB' : undefined) ??
-          (database === 'control' ? 'CONTROL_DB' : undefined) ??
-          getD1BindingName(database);
-        const binding = (env as unknown as Record<string, unknown>)[bindingName] as
-          | D1Database
-          | undefined;
-        if (!binding) {
-          throw new Error(`D1 binding '${bindingName}' not found.`);
-        }
-        try {
-          const stmt = binding.prepare(query);
-          const bound = params && params.length > 0 ? stmt.bind(...params) : stmt;
-          const result = await bound.all();
-          return (result.results ?? []) as T[];
-        } catch (error) {
-          const message = error instanceof Error ? error.message : 'D1 query failed';
-          throw new Error(message);
-        }
-      }
-      const { url, key: sk } = requireWorkerUrl('d1().exec', workerUrl, serviceKey);
-      const res = await fetch(`${url}/api/d1/${database}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-FlareBase-Service-Key': sk },
-        body: JSON.stringify({ query, params }),
-      });
-      if (!res.ok) {
-        const err = (await res.json().catch(() => ({ message: 'D1 query failed' }))) as {
-          message: string;
-        };
-        throw new Error(err.message);
-      }
-      const data = (await res.json()) as { results: T[] };
-      return data.results;
-    },
-  };
-}
-
 export function buildFunctionVectorizeProxy(
   index: string,
   config?: FlareBaseConfig,
@@ -1823,171 +1582,35 @@ export function buildFunctionVectorizeProxy(
   workerUrl?: string,
   serviceKey?: string,
 ): FunctionVectorizeProxy {
-  const VECTOR_BATCH_LIMIT = 20;
-  const directBinding = (() => {
-    if (!config || !env) return undefined;
-    const vectorConfig = config.vectorize?.[index];
-    if (!vectorConfig) return undefined;
-    const bindingName = vectorConfig.binding ?? `VECTORIZE_${index.toUpperCase()}`;
-    return (env as unknown as Record<string, unknown>)[bindingName] as VectorizeIndex | undefined;
-  })();
-
-  const normalizeValues = (values: unknown): number[] | undefined => {
-    if (values instanceof Float32Array || values instanceof Float64Array) {
-      return Array.from(values);
-    }
-    return Array.isArray(values) ? (values as number[]) : undefined;
-  };
-
-  const mapMatches = (
-    matches: Array<{
-      id: string;
-      score: number;
-      values?: unknown;
-      metadata?: Record<string, unknown>;
-      namespace?: string;
-    }>,
-  ) =>
-    matches.map((match) => ({
-      id: match.id,
-      score: match.score,
-      ...(match.values !== undefined ? { values: normalizeValues(match.values) } : {}),
-      ...(match.metadata !== undefined ? { metadata: match.metadata } : {}),
-      ...(match.namespace ? { namespace: match.namespace } : {}),
-    }));
-
-  const withNamespace = <T extends { namespace?: string }>(
-    vectors: T[],
-    namespace?: string,
-  ): T[] => {
-    if (!namespace) return vectors;
-    return vectors.map((vector) => (vector.namespace ? vector : { ...vector, namespace }));
-  };
-
-  const chunkArray = <T>(items: T[], size: number): T[][] => {
-    if (items.length === 0) return [];
-    const chunks: T[][] = [];
-    for (let index = 0; index < items.length; index += size) {
-      chunks.push(items.slice(index, index + size));
-    }
-    return chunks;
-  };
-
-  const post = async (body: Record<string, unknown>, label: string) => {
-    if (directBinding) {
+  const indexConfig = config?.vectorize?.[index];
+  const port = env && indexConfig ? getVectorPort(env, index, indexConfig) : undefined;
+  type Request =
+    | { action: 'upsert' | 'insert'; vectors: VectorRecord[] }
+    | ({ action: 'search'; vector: number[] } & VectorQueryOptions)
+    | ({ action: 'queryById'; vectorId: string } & VectorQueryOptions)
+    | { action: 'getByIds' | 'delete'; ids: string[] }
+    | { action: 'describe' };
+  const post = async (body: Request, label: string) => {
+    if (port) {
       switch (body.action) {
-        case 'upsert': {
-          const vectors = withNamespace(
-            body.vectors as VectorizeVector[],
-            body.namespace as string | undefined,
-          );
-          let count = 0;
-          let mutationId: string | undefined;
-          for (const chunk of chunkArray(vectors, VECTOR_BATCH_LIMIT)) {
-            const result = await directBinding.upsert(chunk);
-            count += 'count' in result ? result.count : chunk.length;
-            if ('mutationId' in result) {
-              mutationId = (result as { mutationId: string }).mutationId;
-            }
-          }
-          return { count, ...(mutationId ? { mutationId } : {}) };
-        }
-        case 'insert': {
-          const vectors = withNamespace(
-            body.vectors as VectorizeVector[],
-            body.namespace as string | undefined,
-          );
-          let count = 0;
-          let mutationId: string | undefined;
-          for (const chunk of chunkArray(vectors, VECTOR_BATCH_LIMIT)) {
-            const result = await directBinding.insert(chunk);
-            count += 'count' in result ? result.count : chunk.length;
-            if ('mutationId' in result) {
-              mutationId = (result as { mutationId: string }).mutationId;
-            }
-          }
-          return { count, ...(mutationId ? { mutationId } : {}) };
-        }
+        case 'upsert':
+        case 'insert':
+          return { ok: true, ...await port[body.action](body.vectors) };
         case 'search': {
-          const result = await directBinding.query(body.vector as number[], {
-            topK: body.topK as number | undefined,
-            filter: body.filter as VectorizeVectorMetadataFilter | undefined,
-            namespace: body.namespace as string | undefined,
-            returnValues: body.returnValues as boolean | undefined,
-            returnMetadata: body.returnMetadata as boolean | 'all' | 'indexed' | 'none' | undefined,
-          });
-          return { matches: mapMatches(result.matches), count: result.count };
+          const { action, vector, ...options } = body;
+          return port.query(vector, options);
         }
         case 'queryById': {
-          const queryById = (
-            directBinding as unknown as {
-              queryById?: (id: string, opts?: VectorizeQueryOptions) => Promise<VectorizeMatches>;
-            }
-          ).queryById;
-          if (typeof queryById !== 'function') {
-            throw new Error('queryById is not available on this Vectorize binding');
-          }
-          const result = await queryById(body.vectorId as string, {
-            topK: body.topK as number | undefined,
-            filter: body.filter as VectorizeVectorMetadataFilter | undefined,
-            namespace: body.namespace as string | undefined,
-            returnValues: body.returnValues as boolean | undefined,
-            returnMetadata: body.returnMetadata as boolean | 'all' | 'indexed' | 'none' | undefined,
-          });
-          return { matches: mapMatches(result.matches), count: result.count };
+          if (!port.queryById) throw new Error('queryById is not available on this Vectorize binding');
+          const { action, vectorId, ...options } = body;
+          return port.queryById(vectorId, options);
         }
-        case 'getByIds': {
-          const vectors = (
-            await Promise.all(
-              chunkArray(body.ids as string[], VECTOR_BATCH_LIMIT).map((chunk) =>
-                directBinding.getByIds(chunk),
-              ),
-            )
-          ).flat();
-          return {
-            vectors: vectors.map((vector) => ({
-              id: vector.id,
-              ...(vector.values !== undefined ? { values: normalizeValues(vector.values) } : {}),
-              ...(vector.metadata !== undefined ? { metadata: vector.metadata } : {}),
-              ...(vector.namespace ? { namespace: vector.namespace } : {}),
-            })),
-          };
-        }
-        case 'delete': {
-          let count = 0;
-          let mutationId: string | undefined;
-          for (const chunk of chunkArray(body.ids as string[], VECTOR_BATCH_LIMIT)) {
-            const result = await directBinding.deleteByIds(chunk);
-            count += 'count' in result ? result.count : chunk.length;
-            if ('mutationId' in result) {
-              mutationId = (result as { mutationId: string }).mutationId;
-            }
-          }
-          return { count, ...(mutationId ? { mutationId } : {}) };
-        }
-        case 'describe': {
-          const info = await directBinding.describe();
-          const details = info as unknown as Record<string, unknown>;
-          return {
-            vectorCount: details.vectorCount ?? details.vectorsCount ?? 0,
-            dimensions:
-              details.dimensions ??
-              (details.config as Record<string, unknown> | undefined)?.dimensions ??
-              0,
-            metric:
-              details.metric ??
-              (details.config as Record<string, unknown> | undefined)?.metric ??
-              'cosine',
-            ...('id' in details ? { id: details.id } : {}),
-            ...('name' in details ? { name: details.name } : {}),
-            ...('processedUpToDatetime' in details
-              ? { processedUpToDatetime: details.processedUpToDatetime }
-              : {}),
-            ...('processedUpToMutation' in details
-              ? { processedUpToMutation: details.processedUpToMutation }
-              : {}),
-          };
-        }
+        case 'getByIds':
+          return { vectors: await port.getByIds(body.ids) };
+        case 'delete':
+          return { ok: true, ...await port.deleteByIds(body.ids) };
+        case 'describe':
+          return port.describe();
       }
     }
     const { url, key: sk } = requireWorkerUrl(label, workerUrl, serviceKey);
@@ -2086,7 +1709,7 @@ export function buildFunctionVectorizeProxy(
 // ─── Storage Proxy Builder ───
 
 export function buildFunctionStorageProxy(
-  r2: R2Bucket,
+  storage: StoragePort,
   bucket: string,
   env: Env,
   workerUrl?: string,
@@ -2095,19 +1718,19 @@ export function buildFunctionStorageProxy(
 
   return {
     bucket(name) {
-      return buildFunctionStorageProxy(r2, name, env, workerUrl);
+      return buildFunctionStorageProxy(storage, name, env, workerUrl);
     },
 
     async put(key, value, options) {
-      const httpMeta: R2PutOptions = {};
+      const httpMeta: StoragePutOptions = {};
       if (options?.contentType) httpMeta.httpMetadata = { contentType: options.contentType };
       if (options?.customMetadata) httpMeta.customMetadata = options.customMetadata;
-      await r2.put(prefix(key), value, httpMeta);
+      await storage.put(prefix(key), value, httpMeta);
     },
 
     async get(key) {
-      const obj = await r2.get(prefix(key));
-      if (!obj) return null;
+      const obj = await storage.get(prefix(key));
+      if (!obj || !hasStorageBody(obj)) return null;
       return {
         body: obj.body,
         contentType: (obj.httpMetadata?.contentType as string) ?? 'application/octet-stream',
@@ -2118,7 +1741,7 @@ export function buildFunctionStorageProxy(
     },
 
     async delete(key) {
-      await r2.delete(prefix(key));
+      await storage.delete(prefix(key));
     },
 
     async getSignedUrl(key, options) {
@@ -2126,7 +1749,7 @@ export function buildFunctionStorageProxy(
       if (!secret) throw new Error('Signed URLs require JWT_USER_SECRET to be configured.');
       const expiresIn = options?.expiresIn ?? 3600;
       const expiresAt = Date.now() + expiresIn * 1000;
-      const obj = await r2.head(prefix(key));
+      const obj = await storage.head(prefix(key));
       if (!obj) {
         throw new Error(`Cannot create a signed download URL for missing object '${key}'.`);
       }
@@ -2135,7 +1758,7 @@ export function buildFunctionStorageProxy(
           size: obj.size,
           contentType: obj.httpMetadata?.contentType || 'application/octet-stream',
           etag: obj.etag,
-          uploadedAt: obj.uploaded?.toISOString(),
+          uploadedAt: obj.uploadedAt?.toISOString(),
         },
       });
       const base = workerUrl ?? 'http://localhost:8787';
@@ -2168,12 +1791,12 @@ export function buildFunctionStorageProxy(
     },
 
     async list(options) {
-      const r2Options: R2ListOptions = {};
-      if (options?.prefix) r2Options.prefix = prefix(options.prefix);
-      else r2Options.prefix = `${bucket}/`;
-      if (options?.limit) r2Options.limit = options.limit;
-      if (options?.cursor) r2Options.cursor = options.cursor;
-      const result = await r2.list(r2Options);
+      const listOptions: StorageListOptions = {};
+      if (options?.prefix) listOptions.prefix = prefix(options.prefix);
+      else listOptions.prefix = `${bucket}/`;
+      if (options?.limit) listOptions.limit = options.limit;
+      if (options?.cursor) listOptions.cursor = options.cursor;
+      const result = await storage.list(listOptions);
       const prefixLen = `${bucket}/`.length;
       return {
         keys: result.objects.map((obj) => ({
@@ -2187,7 +1810,7 @@ export function buildFunctionStorageProxy(
     },
 
     async head(key) {
-      const obj = await r2.head(prefix(key));
+      const obj = await storage.head(prefix(key));
       if (!obj) return null;
       return {
         key,
@@ -2199,7 +1822,7 @@ export function buildFunctionStorageProxy(
     },
 
     async createMultipartUpload(key, options) {
-      const upload = await r2.createMultipartUpload(prefix(key), {
+      const upload = await storage.createMultipartUpload(prefix(key), {
         httpMetadata: options?.contentType ? { contentType: options.contentType } : undefined,
         customMetadata: options?.customMetadata,
       });
@@ -2210,13 +1833,13 @@ export function buildFunctionStorageProxy(
       if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10_000) {
         throw new Error('Multipart partNumber must be an integer between 1 and 10000.');
       }
-      const upload = r2.resumeMultipartUpload(prefix(key), uploadId);
+      const upload = storage.resumeMultipartUpload(prefix(key), uploadId);
       const part = await upload.uploadPart(partNumber, value);
       return { partNumber: part.partNumber, etag: part.etag };
     },
 
     async completeMultipartUpload(key, uploadId, parts) {
-      const upload = r2.resumeMultipartUpload(prefix(key), uploadId);
+      const upload = storage.resumeMultipartUpload(prefix(key), uploadId);
       const completed = await upload.complete(parts);
       return {
         key,
@@ -2227,7 +1850,7 @@ export function buildFunctionStorageProxy(
     },
 
     async abortMultipartUpload(key, uploadId) {
-      await r2.resumeMultipartUpload(prefix(key), uploadId).abort();
+      await storage.resumeMultipartUpload(prefix(key), uploadId).abort();
     },
   };
 }

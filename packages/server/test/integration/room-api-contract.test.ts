@@ -2,13 +2,14 @@
  * room-api-contract.test.ts — Room API Contract Gate
  *
  * Validates the HTTP/WebSocket contract surface of the Room route:
- *   - Query parameter validation (namespace, id)
+ *   - Query parameter validation (id)
  *   - WebSocket upgrade requirement
  *   - connect-check diagnostic endpoint
  *   - metadata HTTP endpoint
  *   - DDoS defense (pending connection limits)
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
+import { useRoomProfile } from './room-test-profile.js';
 
 const BASE = 'http://localhost';
 
@@ -30,30 +31,30 @@ async function getToken(): Promise<string> {
 // ─── 1. Query Parameter Validation ───
 
 describe('Room API Contract — query parameter validation', () => {
-  it('missing both namespace and id returns 400', async () => {
+  it('missing id returns 400', async () => {
     const res = await (globalThis as any).SELF.fetch(`${BASE}/api/room`, {
       headers: { Upgrade: 'websocket' },
     });
     expect(res.status).toBe(400);
   });
 
-  it('namespace only without id returns 400', async () => {
+  it('legacy namespace without id returns 400', async () => {
     const res = await (globalThis as any).SELF.fetch(`${BASE}/api/room?namespace=test-game`, {
       headers: { Upgrade: 'websocket' },
     });
     expect(res.status).toBe(400);
   });
 
-  it('id only without namespace returns 400', async () => {
-    const res = await (globalThis as any).SELF.fetch(`${BASE}/api/room?id=room1`, {
+  it('rejects a legacy namespace even with a valid id', async () => {
+    const res = await (globalThis as any).SELF.fetch(`${BASE}/api/room?namespace=test-game&id=room1`, {
       headers: { Upgrade: 'websocket' },
     });
     expect(res.status).toBe(400);
   });
 
-  it('valid namespace + id returns WebSocket upgrade', async () => {
+  it('a valid id returns WebSocket upgrade', async () => {
     const res = await (globalThis as any).SELF.fetch(
-      `${BASE}/api/room?namespace=test-game&id=contract-${uid()}`,
+      `${BASE}/api/room?id=contract-${uid()}`,
       { headers: { Upgrade: 'websocket' } },
     );
     expect(res.status).toBe(101);
@@ -68,14 +69,14 @@ describe('Room API Contract — query parameter validation', () => {
 describe('Room API Contract — WebSocket upgrade requirement', () => {
   it('HTTP GET without Upgrade header returns 400', async () => {
     const res = await (globalThis as any).SELF.fetch(
-      `${BASE}/api/room?namespace=test-game&id=contract-${uid()}`,
+      `${BASE}/api/room?id=contract-${uid()}`,
     );
     expect(res.status).toBe(400);
   });
 
   it('HTTP POST returns 404 or 405', async () => {
     const res = await (globalThis as any).SELF.fetch(
-      `${BASE}/api/room?namespace=test-game&id=contract-${uid()}`,
+      `${BASE}/api/room?id=contract-${uid()}`,
       { method: 'POST' },
     );
     expect([400, 404, 405]).toContain(res.status);
@@ -85,14 +86,14 @@ describe('Room API Contract — WebSocket upgrade requirement', () => {
 // ─── 3. Connect-Check Diagnostic Endpoint ───
 
 describe('Room API Contract — connect-check', () => {
-  it('returns diagnostic info for valid namespace + id', async () => {
+  it('returns diagnostic info for a valid id', async () => {
     const res = await (globalThis as any).SELF.fetch(
-      `${BASE}/api/room/connect-check?namespace=test-game&id=contract-${uid()}`,
+      `${BASE}/api/room/connect-check?id=contract-${uid()}`,
     );
     expect(res.status).toBe(200);
     const data = await res.json() as any;
     expect(data.ok).toBeDefined();
-    expect(data.namespace).toBe('test-game');
+    expect(data).not.toHaveProperty('namespace');
   });
 
   it('returns error for missing params', async () => {
@@ -106,9 +107,10 @@ describe('Room API Contract — connect-check', () => {
 // ─── 4. Metadata HTTP Endpoint ───
 
 describe('Room API Contract — metadata', () => {
+  beforeEach(() => useRoomProfile('test-metadata'));
   it('returns empty object for non-existent room', async () => {
     const res = await (globalThis as any).SELF.fetch(
-      `${BASE}/api/room/metadata?namespace=test-metadata&id=nonexistent-${uid()}`,
+      `${BASE}/api/room/metadata?id=nonexistent-${uid()}`,
     );
     expect(res.status).toBe(200);
     const meta = await res.json();
@@ -128,7 +130,7 @@ describe('Room API Contract — metadata', () => {
     let wsCounter = 0;
     const fakeIp = `10.10.${Math.floor(wsCounter / 256) % 256}.${wsCounter % 256}`;
     const wsRes = await (globalThis as any).SELF.fetch(
-      `${BASE}/api/room?namespace=test-metadata&id=${roomId}`,
+      `${BASE}/api/room?id=${roomId}`,
       { headers: { Upgrade: 'websocket', 'X-Forwarded-For': fakeIp } },
     );
     const ws = (wsRes as any).webSocket;
@@ -160,7 +162,7 @@ describe('Room API Contract — metadata', () => {
 
     // Fetch metadata via HTTP
     const res = await (globalThis as any).SELF.fetch(
-      `${BASE}/api/room/metadata?namespace=test-metadata&id=${roomId}`,
+      `${BASE}/api/room/metadata?id=${roomId}`,
     );
     expect(res.status).toBe(200);
     const meta = await res.json() as any;
@@ -173,13 +175,14 @@ describe('Room API Contract — metadata', () => {
 // ─── 5. Summary HTTP Endpoint ───
 
 describe('Room API Contract — summary', () => {
+  beforeEach(() => useRoomProfile('test-metadata'));
   it('returns a summary shape for non-existent rooms', async () => {
     const res = await (globalThis as any).SELF.fetch(
-      `${BASE}/api/room/summary?namespace=test-metadata&id=summary-${uid()}`,
+      `${BASE}/api/room/summary?id=summary-${uid()}`,
     );
     expect(res.status).toBe(200);
     const summary = await res.json() as any;
-    expect(summary.namespace).toBe('test-metadata');
+    expect(summary).not.toHaveProperty('namespace');
     expect(summary.metadata).toEqual({});
     expect(summary.occupancy.activeMembers).toBeTypeOf('number');
     expect(summary.occupancy.activeConnections).toBeTypeOf('number');
@@ -190,7 +193,7 @@ describe('Room API Contract — summary', () => {
     const token = await getToken();
 
     const wsRes = await (globalThis as any).SELF.fetch(
-      `${BASE}/api/room?namespace=test-metadata&id=${roomId}`,
+      `${BASE}/api/room?id=${roomId}`,
       { headers: { Upgrade: 'websocket', 'X-Forwarded-For': `10.11.${Math.floor(Math.random() * 255)}.${Math.floor(Math.random() * 255)}` } },
     );
     const ws = (wsRes as any).webSocket;
@@ -221,7 +224,7 @@ describe('Room API Contract — summary', () => {
     });
 
     const res = await (globalThis as any).SELF.fetch(
-      `${BASE}/api/room/summary?namespace=test-metadata&id=${roomId}`,
+      `${BASE}/api/room/summary?id=${roomId}`,
     );
     expect(res.status).toBe(200);
     const summary = await res.json() as any;
@@ -244,7 +247,7 @@ describe('Room API Contract — summary', () => {
 
     for (const roomId of [roomA, roomB]) {
       const wsRes = await (globalThis as any).SELF.fetch(
-        `${BASE}/api/room?namespace=test-metadata&id=${roomId}`,
+        `${BASE}/api/room?id=${roomId}`,
         { headers: { Upgrade: 'websocket', 'X-Forwarded-For': `10.12.${Math.floor(Math.random() * 255)}.${Math.floor(Math.random() * 255)}` } },
       );
       const ws = (wsRes as any).webSocket;
@@ -281,40 +284,53 @@ describe('Room API Contract — summary', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        namespace: 'test-metadata',
         ids: [roomA, roomB],
       }),
     });
 
     expect(res.status).toBe(200);
     const summaryCollection = await res.json() as any;
-    expect(summaryCollection.namespace).toBe('test-metadata');
+    expect(summaryCollection).not.toHaveProperty('namespace');
     expect(summaryCollection.items).toHaveLength(2);
     expect(summaryCollection.deniedIds).toEqual([]);
     expect(summaryCollection.items.map((item: any) => item.roomId).sort()).toEqual([roomA, roomB].sort());
   });
 });
 
+it('rejects retired selectors in query strings and batch request bodies', async () => {
+  for (const segment of ['metadata', 'summary', 'connect-check']) {
+    const response = await (globalThis as any).SELF.fetch(BASE + '/api/room/' + segment + '?namespace=old&id=flat');
+    expect(response.status).toBe(400);
+  }
+  const response = await (globalThis as any).SELF.fetch(BASE + '/api/room/summaries', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ namespace: 'old', ids: ['flat'] }),
+  });
+  expect(response.status).toBe(400);
+});
+
 // ─── 6. Response Headers ───
 
 describe('Room API Contract — response headers', () => {
+  beforeEach(() => useRoomProfile('test-metadata'));
   it('metadata endpoint returns Content-Type: application/json', async () => {
     const res = await (globalThis as any).SELF.fetch(
-      `${BASE}/api/room/metadata?namespace=test-metadata&id=headers-${uid()}`,
+      `${BASE}/api/room/metadata?id=headers-${uid()}`,
     );
     expect(res.headers.get('Content-Type')).toContain('application/json');
   });
 
   it('connect-check returns Content-Type: application/json', async () => {
     const res = await (globalThis as any).SELF.fetch(
-      `${BASE}/api/room/connect-check?namespace=test-game&id=headers-${uid()}`,
+      `${BASE}/api/room/connect-check?id=headers-${uid()}`,
     );
     expect(res.headers.get('Content-Type')).toContain('application/json');
   });
 
   it('summary returns Content-Type: application/json', async () => {
     const res = await (globalThis as any).SELF.fetch(
-      `${BASE}/api/room/summary?namespace=test-metadata&id=headers-${uid()}`,
+      `${BASE}/api/room/summary?id=headers-${uid()}`,
     );
     expect(res.headers.get('Content-Type')).toContain('application/json');
   });
@@ -325,7 +341,7 @@ describe('Room API Contract — response headers', () => {
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ namespace: 'test-metadata', ids: [`headers-${uid()}`] }),
+        body: JSON.stringify({ ids: [`headers-${uid()}`] }),
       },
     );
     expect(res.headers.get('Content-Type')).toContain('application/json');

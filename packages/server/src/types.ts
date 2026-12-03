@@ -4,7 +4,6 @@
  */
 export interface Env {
   // ─── Durable Objects ───
-  DATABASE: DurableObjectNamespace;
   AUTH: DurableObjectNamespace;
   DATABASE_LIVE: DurableObjectNamespace;
   /** Room DO — per-room state synchronization, members, and signals */
@@ -26,15 +25,11 @@ export interface Env {
   AUTH_SIGNUP_RATE_LIMITER?: RateLimit;
   EVENTS_RATE_LIMITER?: RateLimit;
 
-  // ─── D1 (Internal Control Plane + Auth,) ───
-  AUTH_DB: D1Database;
-  CONTROL_DB: D1Database;
+  // ─── Primary D1 ───
+  DB: D1Database;
 
   // ─── Analytics Engine ───
   ANALYTICS?: AnalyticsEngineDataset;
-
-  // ─── Analytics Engine for App Functions ───
-  ANALYTICS_APP?: AnalyticsEngineDataset;
 
   // ─── LogsDO (Analytics log storage for Docker/self-hosted,) ───
   LOGS?: DurableObjectNamespace;

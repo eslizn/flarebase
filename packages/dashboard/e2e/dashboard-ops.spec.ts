@@ -59,9 +59,9 @@ test('walks database tools and ops pages while exercising core controls', async 
 
 	await page.getByRole('link', { name: 'Open table posts' }).click();
 	await expect(page).toHaveURL(/\/admin\/database\/tables\/posts$/);
-	await page.getByRole('button', { name: 'Query' }).click();
-	await page.getByRole('button', { name: 'Execute' }).click();
-	await expect(page.getByText(/1 row · \d+ms/)).toBeVisible();
+	await expect(page.getByText('Hello world')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Query', exact: true })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Import CSV', exact: true })).toBeVisible();
 
 	await page.locator('.sidebar a[href="/admin/functions"]').click();
 	await expect(page).toHaveURL(/\/admin\/functions$/);

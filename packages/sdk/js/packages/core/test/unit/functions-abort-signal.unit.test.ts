@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ContextManager } from '../../src/context.js';
 import { FunctionsClient } from '../../src/functions.js';
 import { HttpClient } from '../../src/http.js';
 import type { ITokenManager } from '../../src/types.js';
@@ -7,7 +6,6 @@ import type { ITokenManager } from '../../src/types.js';
 function createFunctionsClient(): FunctionsClient {
   return new FunctionsClient(new HttpClient({
     baseUrl: 'https://api.example.test',
-    contextManager: new ContextManager(),
   }));
 }
 
@@ -92,7 +90,6 @@ describe('FunctionsClient caller AbortSignal', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     const functions = new FunctionsClient(new HttpClient({
       baseUrl: 'https://api.example.test',
-      contextManager: new ContextManager(),
       tokenManager,
     }));
     const outcome = functions.call('search', {
@@ -139,7 +136,6 @@ describe('FunctionsClient caller AbortSignal', () => {
     );
     const functions = new FunctionsClient(new HttpClient({
       baseUrl: 'https://api.example.test',
-      contextManager: new ContextManager(),
       tokenManager,
     }));
     const outcome = functions.call('search', {

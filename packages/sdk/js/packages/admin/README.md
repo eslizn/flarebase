@@ -37,7 +37,6 @@ Use it when you need:
 - Service Key authenticated access
 - server-side database operations that bypass access rules
 - admin user management
-- raw SQL
 - push and analytics from secure environments
 - server-to-server function calls
 
@@ -75,7 +74,7 @@ Use it when you want an agent to:
 
 - keep Service Key logic on the server
 - choose between `web`, `ssr`, and `admin`
-- use the correct `db(namespace, id?)` and `sql(...)` signatures
+- use `admin.table(name)` for server-side table access
 - avoid shipping privileged SDK code to the browser
 
 ## Installation
@@ -94,7 +93,6 @@ const admin = createAdminClient(process.env.FLAREBASE_URL!, {
 });
 
 const { items: posts } = await admin
-  .db('app')
   .table('posts')
   .orderBy('createdAt', 'desc')
   .limit(20)
@@ -115,12 +113,10 @@ const admin = createAdminClient();
 
 Once you create an admin client, these are the main surfaces you will use:
 
-- `admin.db(namespace, id?)`
+- `admin.table(name)`
   Server-side database access
 - `admin.auth`
   Admin user management
-- `admin.sql(...)`
-  Raw SQL execution
 - `admin.storage`
   Server-side storage access
 - `admin.functions`
@@ -129,7 +125,7 @@ Once you create an admin client, these are the main surfaces you will use:
   Send push notifications
 - `admin.analytics`
   Query analytics and track server-side events
-- `admin.kv(namespace)`, `admin.d1(database)`, `admin.vector(index)`
+- `admin.kv(namespace)`, `admin.vector(index)`
   Access platform resources from trusted code
 
 ## Database Access
@@ -141,20 +137,13 @@ type Post = {
   status: 'draft' | 'published';
 };
 
-const posts = admin.db('app').table<Post>('posts');
+const posts = admin.table<Post>('posts');
 
 const result = await posts
   .where('status', '==', 'published')
   .orderBy('title', 'asc')
   .limit(50)
   .getList();
-```
-
-For instance databases, pass the instance id positionally:
-
-```ts
-admin.db('workspace', 'ws-123');
-admin.db('user', 'user-123');
 ```
 
 Read more: [Database Admin SDK](../../../../../docs/docs/database/admin-sdk.md)
@@ -177,21 +166,6 @@ console.log(users.users);
 ```
 
 Read more: [Admin Users](../../../../../docs/docs/authentication/admin-users.md)
-
-## Raw SQL
-
-`sql()` supports two forms:
-
-```ts
-const health = await admin.sql('select 1 as ok');
-
-const docs = await admin.sql(
-  'workspace',
-  'ws-123',
-  'select * from documents where status = ?',
-  ['published'],
-);
-```
 
 ## Push And Analytics
 

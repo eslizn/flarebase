@@ -26,121 +26,119 @@ Games typically split data between shared state (the board, scores, turn order) 
 import { defineConfig } from 'flarebase';
 
 export default defineConfig({
-  rooms: {
-    'game': {
-      maxPlayers: 8,
-      reconnectTimeout: 15000,
-      rateLimit: { actions: 20 },
-      handlers: {
-        lifecycle: {
-          onCreate(room) {
-            room.setSharedState(() => ({
-              phase: 'lobby',
-              turn: null,
-              board: Array(9).fill(null),
-              players: [],
-            }));
-            room.setServerState(() => ({
-              turnOrder: [],
-              moveHistory: [],
-            }));
-          },
-
-          onJoin(sender, room) {
-            const shared = room.getSharedState();
-            if (shared.phase !== 'lobby') {
-              throw new Error('Game already in progress');
-            }
-            room.setSharedState(s => ({
-              ...s,
-              players: [...(s.players as any[]), {
-                id: sender.userId,
-                score: 0,
-                connected: true,
-              }],
-            }));
-            room.setPlayerState(sender.userId, () => ({
-              hand: [],
-              hp: 100,
-              inventory: [],
-            }));
-          },
-
-          onLeave(sender, room, _ctx, reason) {
-            if (reason === 'disconnect') {
-              // Mark as disconnected but keep in game during reconnect window
-              room.setSharedState(s => ({
-                ...s,
-                players: (s.players as any[]).map(p =>
-                  p.id === sender.userId ? { ...p, connected: false } : p
-                ),
-              }));
-            } else {
-              // Full removal on explicit leave or kick
-              room.setSharedState(s => ({
-                ...s,
-                players: (s.players as any[]).filter(p => p.id !== sender.userId),
-              }));
-            }
-          },
+  room: {
+    maxPlayers: 8,
+    reconnectTimeout: 15000,
+    rateLimit: { actions: 20 },
+    handlers: {
+      lifecycle: {
+        onCreate(room) {
+          room.setSharedState(() => ({
+            phase: 'lobby',
+            turn: null,
+            board: Array(9).fill(null),
+            players: [],
+          }));
+          room.setServerState(() => ({
+            turnOrder: [],
+            moveHistory: [],
+          }));
         },
 
-        actions: {
-          START_GAME: (_payload, room) => {
-            const players = room.getSharedState().players as any[];
-            if (players.length < 2) throw new Error('Need at least 2 players');
-
-            const turnOrder = players.map(p => p.id);
-            room.setServerState(s => ({ ...s, turnOrder }));
-            room.setSharedState(s => ({
-              ...s,
-              phase: 'playing',
-              turn: turnOrder[0],
-            }));
-            room.setTimer('turnTimeout', 30000);
-          },
-
-          PLACE_PIECE: (payload, room, sender) => {
-            const shared = room.getSharedState();
-            if (shared.turn !== sender.userId) throw new Error('Not your turn');
-            if ((shared.board as any[])[payload.index] !== null) {
-              throw new Error('Cell occupied');
-            }
-
-            const board = [...(shared.board as any[])];
-            board[payload.index] = sender.userId;
-
-            // Advance turn
-            const server = room.getServerState();
-            const order = server.turnOrder as string[];
-            const nextIdx = (order.indexOf(sender.userId) + 1) % order.length;
-
-            room.setSharedState(s => ({
-              ...s,
-              board,
-              turn: order[nextIdx],
-            }));
-
-            room.clearTimer('turnTimeout');
-            room.setTimer('turnTimeout', 30000);
-
-            return { placed: payload.index };
-          },
+        onJoin(sender, room) {
+          const shared = room.getSharedState();
+          if (shared.phase !== 'lobby') {
+            throw new Error('Game already in progress');
+          }
+          room.setSharedState(s => ({
+            ...s,
+            players: [...(s.players as any[]), {
+              id: sender.userId,
+              score: 0,
+              connected: true,
+            }],
+          }));
+          room.setPlayerState(sender.userId, () => ({
+            hand: [],
+            hp: 100,
+            inventory: [],
+          }));
         },
 
-        timers: {
-          turnTimeout(room) {
-            // Auto-skip turn when player takes too long
-            const shared = room.getSharedState();
-            const server = room.getServerState();
-            const order = server.turnOrder as string[];
-            const currentIdx = order.indexOf(shared.turn as string);
-            const nextIdx = (currentIdx + 1) % order.length;
+        onLeave(sender, room, _ctx, reason) {
+          if (reason === 'disconnect') {
+            // Mark as disconnected but keep in game during reconnect window
+            room.setSharedState(s => ({
+              ...s,
+              players: (s.players as any[]).map(p =>
+                p.id === sender.userId ? { ...p, connected: false } : p
+              ),
+            }));
+          } else {
+            // Full removal on explicit leave or kick
+            room.setSharedState(s => ({
+              ...s,
+              players: (s.players as any[]).filter(p => p.id !== sender.userId),
+            }));
+          }
+        },
+      },
 
-            room.setSharedState(s => ({ ...s, turn: order[nextIdx] }));
-            room.sendMessage('turn_skipped', { userId: shared.turn });
-            room.setTimer('turnTimeout', 30000);
-          },
+      actions: {
+        START_GAME: (_payload, room) => {
+          const players = room.getSharedState().players as any[];
+          if (players.length < 2) throw new Error('Need at least 2 players');
+
+          const turnOrder = players.map(p => p.id);
+          room.setServerState(s => ({ ...s, turnOrder }));
+          room.setSharedState(s => ({
+            ...s,
+            phase: 'playing',
+            turn: turnOrder[0],
+          }));
+          room.setTimer('turnTimeout', 30000);
+        },
+
+        PLACE_PIECE: (payload, room, sender) => {
+          const shared = room.getSharedState();
+          if (shared.turn !== sender.userId) throw new Error('Not your turn');
+          if ((shared.board as any[])[payload.index] !== null) {
+            throw new Error('Cell occupied');
+          }
+
+          const board = [...(shared.board as any[])];
+          board[payload.index] = sender.userId;
+
+          // Advance turn
+          const server = room.getServerState();
+          const order = server.turnOrder as string[];
+          const nextIdx = (order.indexOf(sender.userId) + 1) % order.length;
+
+          room.setSharedState(s => ({
+            ...s,
+            board,
+            turn: order[nextIdx],
+          }));
+
+          room.clearTimer('turnTimeout');
+          room.setTimer('turnTimeout', 30000);
+
+          return { placed: payload.index };
+        },
+      },
+
+      timers: {
+        turnTimeout(room) {
+          // Auto-skip turn when player takes too long
+          const shared = room.getSharedState();
+          const server = room.getServerState();
+          const order = server.turnOrder as string[];
+          const currentIdx = order.indexOf(shared.turn as string);
+          const nextIdx = (currentIdx + 1) % order.length;
+
+          room.setSharedState(s => ({ ...s, turn: order[nextIdx] }));
+          room.sendMessage('turn_skipped', { userId: shared.turn });
+          room.setTimer('turnTimeout', 30000);
         },
       },
     },
@@ -151,7 +149,7 @@ export default defineConfig({
 ### Client Usage
 
 ```typescript
-const room = client.room('game', 'lobby-42');
+const room = client.room('lobby-42');
 await room.join();
 
 // Render the board whenever shared state changes
@@ -194,76 +192,74 @@ Collaborative editing uses a combination of authoritative state for the document
 A practical approach for structured documents is to lock edits at the section level. Only one user can edit a section at a time.
 
 ```typescript
-rooms: {
-  'document': {
-    maxPlayers: 50,
-    handlers: {
-      lifecycle: {
-        onCreate(room) {
-          room.setSharedState(() => ({
-            sections: {},
-            sectionOrder: [],
-            locks: {},   // { sectionId: userId }
-          }));
-        },
+room: {
+  maxPlayers: 50,
+  handlers: {
+    lifecycle: {
+      onCreate(room) {
+        room.setSharedState(() => ({
+          sections: {},
+          sectionOrder: [],
+          locks: {},   // { sectionId: userId }
+        }));
+      },
+    },
+
+    actions: {
+      LOCK_SECTION: (payload, room, sender) => {
+        const locks = room.getSharedState().locks as Record<string, string>;
+        if (locks[payload.sectionId] && locks[payload.sectionId] !== sender.userId) {
+          throw new Error('Section is locked by another user');
+        }
+        room.setSharedState(s => ({
+          ...s,
+          locks: { ...(s.locks as any), [payload.sectionId]: sender.userId },
+        }));
+        // Auto-unlock after 5 minutes of inactivity
+        room.setTimer(`unlock-${payload.sectionId}`, 300000, {
+          sectionId: payload.sectionId,
+        });
+        return { locked: true };
       },
 
-      actions: {
-        LOCK_SECTION: (payload, room, sender) => {
-          const locks = room.getSharedState().locks as Record<string, string>;
-          if (locks[payload.sectionId] && locks[payload.sectionId] !== sender.userId) {
-            throw new Error('Section is locked by another user');
-          }
-          room.setSharedState(s => ({
-            ...s,
-            locks: { ...(s.locks as any), [payload.sectionId]: sender.userId },
-          }));
-          // Auto-unlock after 5 minutes of inactivity
-          room.setTimer(`unlock-${payload.sectionId}`, 300000, {
-            sectionId: payload.sectionId,
-          });
-          return { locked: true };
-        },
-
-        UPDATE_SECTION: (payload, room, sender) => {
-          const locks = room.getSharedState().locks as Record<string, string>;
-          if (locks[payload.sectionId] !== sender.userId) {
-            throw new Error('You do not hold the lock for this section');
-          }
-          room.setSharedState(s => ({
-            ...s,
-            sections: {
-              ...(s.sections as any),
-              [payload.sectionId]: {
-                content: payload.content,
-                lastEditedBy: sender.userId,
-                updatedAt: Date.now(),
-              },
+      UPDATE_SECTION: (payload, room, sender) => {
+        const locks = room.getSharedState().locks as Record<string, string>;
+        if (locks[payload.sectionId] !== sender.userId) {
+          throw new Error('You do not hold the lock for this section');
+        }
+        room.setSharedState(s => ({
+          ...s,
+          sections: {
+            ...(s.sections as any),
+            [payload.sectionId]: {
+              content: payload.content,
+              lastEditedBy: sender.userId,
+              updatedAt: Date.now(),
             },
-          }));
-          // Reset the auto-unlock timer
-          room.setTimer(`unlock-${payload.sectionId}`, 300000, {
-            sectionId: payload.sectionId,
-          });
-          return { updated: true };
-        },
-
-        UNLOCK_SECTION: (payload, room, sender) => {
-          const locks = room.getSharedState().locks as Record<string, string>;
-          if (locks[payload.sectionId] !== sender.userId) {
-            throw new Error('You do not hold the lock');
-          }
-          const newLocks = { ...(locks as any) };
-          delete newLocks[payload.sectionId];
-          room.setSharedState(s => ({ ...s, locks: newLocks }));
-          room.clearTimer(`unlock-${payload.sectionId}`);
-        },
+          },
+        }));
+        // Reset the auto-unlock timer
+        room.setTimer(`unlock-${payload.sectionId}`, 300000, {
+          sectionId: payload.sectionId,
+        });
+        return { updated: true };
       },
 
-      timers: {
-        // Timer names are dynamic: 'unlock-{sectionId}'
-        // Timer handler names must match exactly, so use a single handler:
+      UNLOCK_SECTION: (payload, room, sender) => {
+        const locks = room.getSharedState().locks as Record<string, string>;
+        if (locks[payload.sectionId] !== sender.userId) {
+          throw new Error('You do not hold the lock');
+        }
+        const newLocks = { ...(locks as any) };
+        delete newLocks[payload.sectionId];
+        room.setSharedState(s => ({ ...s, locks: newLocks }));
+        room.clearTimer(`unlock-${payload.sectionId}`);
       },
+    },
+
+    timers: {
+      // Timer names are dynamic: 'unlock-{sectionId}'
+      // Timer handler names must match exactly, so use a single handler:
     },
   },
 }
@@ -272,7 +268,7 @@ rooms: {
 ### Client Usage
 
 ```typescript
-const room = client.room('document', 'doc-abc');
+const room = client.room('doc-abc');
 await room.join();
 
 // Watch document changes
@@ -397,7 +393,7 @@ Understanding the full lifecycle of a Room connection helps you build robust rec
 ### Connection Flow
 
 ```
-client.room('ns', 'id')          Create room reference (no connection yet)
+client.room('id')          Create room reference (no connection yet)
      |
 room.join()                      Open WebSocket, authenticate, join
      |
@@ -428,7 +424,7 @@ room.session.onConnectionStateChange('disconnected')
 ### Handling Reconnection
 
 ```typescript
-const room = client.room('game', 'lobby-1', {
+const room = client.room('lobby-1', {
   autoReconnect: true,
   maxReconnectAttempts: 10,
   reconnectBaseDelay: 1000,
@@ -509,7 +505,7 @@ handlers: {
     async onDestroy(room, ctx) {
       // Last player left -- persist results, clean up
       const state = room.getSharedState();
-      await ctx.admin.db('app').table('game_results').insert({
+      await ctx.admin.table('game_results').insert({
         finalState: state,
         endedAt: new Date().toISOString(),
       });

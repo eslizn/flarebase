@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineConfig } from '@flarebase/shared';
-import { setConfig } from '../lib/do-router.js';
+import { setConfig } from '../lib/runtime-config.js';
 import { OpenAPIHono, type HonoEnv } from '../lib/hono.js';
 import { pushRoute } from '../routes/push.js';
 import type { Env } from '../types.js';
@@ -11,8 +11,9 @@ const sendMock = vi.fn();
 const subscribeTokenToTopicMock = vi.fn();
 const unsubscribeTokenFromTopicMock = vi.fn();
 
-vi.mock('../lib/push-provider.js', () => ({
-  createPushProvider: vi.fn(() => ({
+vi.mock('../lib/request-ports.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../lib/request-ports.js')>(),
+  getPushPort: vi.fn(() => ({
     send: sendMock,
     sendToTopic: sendToTopicMock,
     broadcast: broadcastMock,

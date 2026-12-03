@@ -27,7 +27,7 @@
       "tag": "Extend",
       "title": "Plugins",
       "path": "/docs/plugins",
-      "description": "Install, configure, or author plugins with lifecycle hooks, config injection, migrations, and runtime APIs."
+      "description": "Install, configure, or author plugins with lifecycle hooks, config injection, and runtime APIs."
     },
     {
       "tag": "Operate",

@@ -11,7 +11,7 @@ description: Room client and admin surface comparison.
 This feature is in **beta**. Core behavior is stable and ready to try, but some APIs or configuration may still evolve before general availability.
 :::
 
-Room is the main exception in the product lineup: it has a **first-class client SDK surface**, but **no standalone Admin SDK room surface**. The server half of Room lives in `rooms.*.handlers`.
+Room is the main exception in the product lineup: it has a **first-class client SDK surface**, but **no standalone Admin SDK room surface**. The server half of Room lives in `room.handlers`.
 
 :::info Scope
 This table compares the Room capability split across the Client SDK and the Admin SDK. For exact runtime availability, see [SDK Layer Matrix](/docs/sdks/layer-matrix).
@@ -22,7 +22,7 @@ This table compares the Room capability split across the Client SDK and the Admi
 | Join and leave rooms | Yes | No | Room connections are client-facing realtime sessions. |
 | Send actions and receive results | Yes | No | Clients call `room.send(...)`; the server validates in `handlers.actions`. |
 | Subscribe to shared and player state deltas | Yes | No | Delta sync is part of the client Room SDK. |
-| Server-authoritative lifecycle hooks, actions, and timers | No | No | These are defined in [`rooms.*.handlers`](/docs/room/server), not exposed as an SDK surface. |
+| Server-authoritative lifecycle hooks, actions, and timers | No | No | These are defined in [`room.handlers`](/docs/room/server), not exposed as an SDK surface. |
 | Privileged persistence and backend access from room logic | No | No | Use `ctx.admin.*` inside Room server handlers rather than a separate Admin SDK room API. |
 
 :::note

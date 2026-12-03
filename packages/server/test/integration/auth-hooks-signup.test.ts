@@ -63,14 +63,14 @@ function rejectOncePhone() {
 
 // D1 email/phone index 직접 조회 — pending 엔트리 잔존 여부 확인용
 async function emailIndexRow(email: string) {
-  return (globalThis as any).env.AUTH_DB
+  return (globalThis as any).env.DB
     .prepare('SELECT email, status FROM _email_index WHERE email = ?')
     .bind(email)
     .first();
 }
 
 async function phoneIndexRow(phone: string) {
-  return (globalThis as any).env.AUTH_DB
+  return (globalThis as any).env.DB
     .prepare('SELECT phone, status FROM _phone_index WHERE phone = ?')
     .bind(phone)
     .first();

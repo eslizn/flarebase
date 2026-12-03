@@ -13,23 +13,11 @@ const {
   verifyPasswordMock: vi.fn(),
 }));
 
-vi.mock('../lib/auth-d1.js', async () => {
-  const actual = await vi.importActual<typeof import('../lib/auth-d1.js')>('../lib/auth-d1.js');
-  return {
-    ...actual,
-    lookupEmail: lookupEmailMock,
-    ensureAuthSchema: ensureAuthSchemaMock,
-  };
-});
-
-vi.mock('../lib/auth-d1-service.js', async () => {
-  const actual = await vi.importActual<typeof import('../lib/auth-d1-service.js')>('../lib/auth-d1-service.js');
-  return { ...actual, getUserById: getUserByIdMock };
-});
-
 vi.mock('../lib/auth-db-adapter.js', async () => {
   const actual = await vi.importActual<typeof import('../lib/auth-db-adapter.js')>('../lib/auth-db-adapter.js');
-  return { ...actual, resolveAuthDb: () => ({ kind: 'synthetic-auth-db' }) };
+  return { ...actual, resolveAuthDb: () => ({
+    lookupEmail: lookupEmailMock, ensureAuthSchema: ensureAuthSchemaMock, getUserById: getUserByIdMock,
+  }) };
 });
 
 vi.mock('../lib/password.js', async () => {
@@ -38,7 +26,7 @@ vi.mock('../lib/password.js', async () => {
 });
 
 import { authRoute } from '../routes/auth.js';
-import { setConfig } from '../lib/do-router.js';
+import { setConfig } from '../lib/runtime-config.js';
 import { counter } from '../middleware/rate-limit.js';
 
 const GENERIC_INVALID_CREDENTIALS = {
@@ -54,7 +42,7 @@ async function signin(email: string): Promise<{ status: number; body: unknown }>
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ email, password: 'WrongPassword123!' }),
     }),
-    { AUTH_DB: {} } as never,
+    { DB: {} } as never,
   );
   return { status: response.status, body: await response.json() };
 }
@@ -100,7 +88,7 @@ describe('password signin account-enumeration privacy', () => {
     expect(hashes[1]).toBe(hashes[0]);
     expect(hashes[2]).toBe(realHash);
     expect(getUserByIdMock).toHaveBeenCalledTimes(3);
-    expect(getUserByIdMock.mock.calls[0]?.[1])
+    expect(getUserByIdMock.mock.calls[0]?.[0])
       .toBe('00000000-0000-0000-0000-000000000000');
   });
 });

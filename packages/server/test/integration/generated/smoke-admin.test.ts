@@ -180,30 +180,6 @@ describe('Smoke: admin', () => {
     expect(status).toBeLessThan(500);
   });
 
-  it('executeSql: POST /api/sql → not 5xx', async () => {
-    const { status, data } = await api('POST', '/api/sql', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { namespace: "shared", sql: "SELECT 1" },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('executeSql: no auth → 401/403', async () => {
-    const { status } = await api('POST', '/api/sql', {
-      body: { namespace: "shared", sql: "SELECT 1" },
-    });
-    expect([401, 403]).toContain(status);
-  });
-
-  it('executeSql: bad input → 400', async () => {
-    const { status } = await api('POST', '/api/sql', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
-    });
-    expect(status).toBeGreaterThanOrEqual(400);
-    expect(status).toBeLessThan(500);
-  });
-
   it('kvOperation: POST /api/kv/{namespace} → not 5xx', async () => {
     const { status, data } = await api('POST', '/api/kv/test', {
       headers: { 'X-FlareBase-Service-Key': SK },
@@ -221,30 +197,6 @@ describe('Smoke: admin', () => {
 
   it('kvOperation: bad input → 400', async () => {
     const { status } = await api('POST', '/api/kv/test', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
-    });
-    expect(status).toBeGreaterThanOrEqual(400);
-    expect(status).toBeLessThan(500);
-  });
-
-  it('executeD1Query: POST /api/d1/{database} → not 5xx', async () => {
-    const { status, data } = await api('POST', '/api/d1/analytics', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { query: "SELECT 1" },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('executeD1Query: no auth → 401/403', async () => {
-    const { status } = await api('POST', '/api/d1/analytics', {
-      body: { query: "SELECT 1" },
-    });
-    expect([401, 403]).toContain(status);
-  });
-
-  it('executeD1Query: bad input → 400', async () => {
-    const { status } = await api('POST', '/api/d1/analytics', {
       headers: { 'X-FlareBase-Service-Key': SK },
       body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
     });
@@ -817,20 +769,6 @@ describe('Smoke: admin', () => {
     expect(status).toBeLessThan(500);
   });
 
-  it('adminListNamespaceInstances: GET /admin/api/data/namespaces/{namespace}/instances → not 5xx', async () => {
-    const { status, data } = await api('GET', '/admin/api/data/namespaces/test/instances', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('adminExportTable: GET /admin/api/data/tables/{name}/export → not 5xx', async () => {
-    const { status, data } = await api('GET', '/admin/api/data/tables/posts/export', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
   it('adminGetLogs: GET /admin/api/data/logs → not 5xx', async () => {
     const { status, data } = await api('GET', '/admin/api/data/logs', {
       headers: { 'X-FlareBase-Service-Key': SK },
@@ -873,27 +811,10 @@ describe('Smoke: admin', () => {
     expect(status).toBeLessThan(500);
   });
 
-  it('adminExecuteSql: POST /admin/api/data/sql → not 5xx', async () => {
-    const { status, data } = await api('POST', '/admin/api/data/sql', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { namespace: "shared", sql: "SELECT 1" },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('adminExecuteSql: bad input → 400', async () => {
-    const { status } = await api('POST', '/admin/api/data/sql', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
-    });
-    expect(status).toBeGreaterThanOrEqual(400);
-    expect(status).toBeLessThan(500);
-  });
-
   it('adminImportTable: POST /admin/api/data/tables/{name}/import → not 5xx', async () => {
     const { status, data } = await api('POST', '/admin/api/data/tables/posts/import', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { records: [] },
+      body: { records: [{ title: "smoke-import" }] },
     });
     expect(status).toBeLessThan(500);
   });
@@ -1029,112 +950,6 @@ describe('Smoke: admin', () => {
     });
   });
 
-  it('adminBackupListDOs: POST /admin/api/data/backup/list-dos → not 5xx', async () => {
-    const { status, data } = await api('POST', '/admin/api/data/backup/list-dos', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('adminBackupDumpDO: POST /admin/api/data/backup/dump-do → not 5xx', async () => {
-    const { status, data } = await api('POST', '/admin/api/data/backup/dump-do', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: {},
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('adminBackupDumpDO: bad input → 400', async () => {
-    const { status } = await api('POST', '/admin/api/data/backup/dump-do', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
-    });
-    expect(status).toBeGreaterThanOrEqual(400);
-    expect(status).toBeLessThan(500);
-  });
-
-  it('adminBackupRestoreDO: POST /admin/api/data/backup/restore-do → not 5xx', async () => {
-    const { status, data } = await api('POST', '/admin/api/data/backup/restore-do', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: {},
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('adminBackupRestoreDO: bad input → 400', async () => {
-    const { status } = await api('POST', '/admin/api/data/backup/restore-do', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
-    });
-    expect(status).toBeGreaterThanOrEqual(400);
-    expect(status).toBeLessThan(500);
-  });
-
-  it('adminBackupDumpD1: POST /admin/api/data/backup/dump-d1 → not 5xx', async () => {
-    const { status, data } = await api('POST', '/admin/api/data/backup/dump-d1', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('adminBackupRestoreD1: POST /admin/api/data/backup/restore-d1 → not 5xx', async () => {
-    const { status, data } = await api('POST', '/admin/api/data/backup/restore-d1', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: {},
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('adminBackupRestoreD1: bad input → 400', async () => {
-    const { status } = await api('POST', '/admin/api/data/backup/restore-d1', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
-    });
-    expect(status).toBeGreaterThanOrEqual(400);
-    expect(status).toBeLessThan(500);
-  });
-
-  it('adminBackupDumpData: POST /admin/api/data/backup/dump-data → not 5xx', async () => {
-    const { status, data } = await api('POST', '/admin/api/data/backup/dump-data', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: {},
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('adminBackupDumpData: bad input → 400', async () => {
-    const { status } = await api('POST', '/admin/api/data/backup/dump-data', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
-    });
-    expect(status).toBeGreaterThanOrEqual(400);
-    expect(status).toBeLessThan(500);
-  });
-
-  it('adminBackupRestoreData: POST /admin/api/data/backup/restore-data → not 5xx', async () => {
-    const { status, data } = await api('POST', '/admin/api/data/backup/restore-data', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: {},
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('adminBackupRestoreData: bad input → 400', async () => {
-    const { status } = await api('POST', '/admin/api/data/backup/restore-data', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
-    });
-    expect(status).toBeGreaterThanOrEqual(400);
-    expect(status).toBeLessThan(500);
-  });
-
-  it('adminBackupGetConfig: GET /admin/api/data/backup/config → not 5xx', async () => {
-    const { status, data } = await api('GET', '/admin/api/data/backup/config', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
   it('adminListAdmins: GET /admin/api/data/admins → not 5xx', async () => {
     const { status, data } = await api('GET', '/admin/api/data/admins', {
       headers: { 'X-FlareBase-Service-Key': SK },
@@ -1197,216 +1012,6 @@ describe('Smoke: admin', () => {
       body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
-    expect(status).toBeLessThan(500);
-  });
-
-  it('backupRestorePreflight: POST /admin/api/backup/restore-preflight → not 5xx', async () => {
-    const { status, data } = await api('POST', '/admin/api/backup/restore-preflight', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { databaseDOs: [], authShards: false, dataNamespaces: [], storage: false },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('backupRestorePreflight: bad input → 400', async () => {
-    const { status } = await api('POST', '/admin/api/backup/restore-preflight', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
-    });
-    expect(status).toBeGreaterThanOrEqual(400);
-    expect(status).toBeLessThan(500);
-  });
-
-  it('backupListDOs: POST /admin/api/backup/list-dos → not 5xx', async () => {
-    const { status, data } = await api('POST', '/admin/api/backup/list-dos', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { namespaces: ["shared"] },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('backupGetConfig: GET /admin/api/backup/config → not 5xx', async () => {
-    const { status, data } = await api('GET', '/admin/api/backup/config', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('backupCleanupPlugin: POST /admin/api/backup/cleanup-plugin → not 5xx', async () => {
-    const { status, data } = await api('POST', '/admin/api/backup/cleanup-plugin', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: {},
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('backupCleanupPlugin: bad input → 400', async () => {
-    const { status } = await api('POST', '/admin/api/backup/cleanup-plugin', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
-    });
-    expect(status).toBeGreaterThanOrEqual(400);
-    expect(status).toBeLessThan(500);
-  });
-
-  it('backupWipeDO: POST /admin/api/backup/wipe-do → not 5xx', async () => {
-    const { status, data } = await api('POST', '/admin/api/backup/wipe-do', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { namespace: "shared", instanceId: "default" },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('backupWipeDO: bad input → 400', async () => {
-    const { status } = await api('POST', '/admin/api/backup/wipe-do', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
-    });
-    expect(status).toBeGreaterThanOrEqual(400);
-    expect(status).toBeLessThan(500);
-  });
-
-  it('backupDumpDO: POST /admin/api/backup/dump-do → not 5xx', async () => {
-    const { status, data } = await api('POST', '/admin/api/backup/dump-do', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { namespace: "shared", instanceId: "default" },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('backupDumpDO: bad input → 400', async () => {
-    const { status } = await api('POST', '/admin/api/backup/dump-do', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
-    });
-    expect(status).toBeGreaterThanOrEqual(400);
-    expect(status).toBeLessThan(500);
-  });
-
-  it('backupRestoreDO: POST /admin/api/backup/restore-do → not 5xx', async () => {
-    const { status, data } = await api('POST', '/admin/api/backup/restore-do', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { namespace: "shared", instanceId: "default", data: {} },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('backupRestoreDO: bad input → 400', async () => {
-    const { status } = await api('POST', '/admin/api/backup/restore-do', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
-    });
-    expect(status).toBeGreaterThanOrEqual(400);
-    expect(status).toBeLessThan(500);
-  });
-
-  it('backupDumpD1: POST /admin/api/backup/dump-d1 → not 5xx', async () => {
-    const { status, data } = await api('POST', '/admin/api/backup/dump-d1', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('backupRestoreD1: POST /admin/api/backup/restore-d1 → not 5xx', async () => {
-    const { status, data } = await api('POST', '/admin/api/backup/restore-d1', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { tables: {} },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('backupRestoreD1: bad input → 400', async () => {
-    const { status } = await api('POST', '/admin/api/backup/restore-d1', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
-    });
-    expect(status).toBeGreaterThanOrEqual(400);
-    expect(status).toBeLessThan(500);
-  });
-
-  it('backupDumpControlD1: POST /admin/api/backup/dump-control-d1 → not 5xx', async () => {
-    const { status, data } = await api('POST', '/admin/api/backup/dump-control-d1', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('backupRestoreControlD1: POST /admin/api/backup/restore-control-d1 → not 5xx', async () => {
-    const { status, data } = await api('POST', '/admin/api/backup/restore-control-d1', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: {},
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('backupRestoreControlD1: bad input → 400', async () => {
-    const { status } = await api('POST', '/admin/api/backup/restore-control-d1', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
-    });
-    expect(status).toBeGreaterThanOrEqual(400);
-    expect(status).toBeLessThan(500);
-  });
-
-  it('backupDumpData: POST /admin/api/backup/dump-data → not 5xx', async () => {
-    const { status, data } = await api('POST', '/admin/api/backup/dump-data', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: {},
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('backupDumpData: bad input → 400', async () => {
-    const { status } = await api('POST', '/admin/api/backup/dump-data', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
-    });
-    expect(status).toBeGreaterThanOrEqual(400);
-    expect(status).toBeLessThan(500);
-  });
-
-  it('backupRestoreData: POST /admin/api/backup/restore-data → not 5xx', async () => {
-    const { status, data } = await api('POST', '/admin/api/backup/restore-data', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: {},
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('backupRestoreData: bad input → 400', async () => {
-    const { status } = await api('POST', '/admin/api/backup/restore-data', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
-    });
-    expect(status).toBeGreaterThanOrEqual(400);
-    expect(status).toBeLessThan(500);
-  });
-
-  it('backupDumpStorage: POST /admin/api/backup/dump-storage → not 5xx', async () => {
-    const { status, data } = await api('POST', '/admin/api/backup/dump-storage', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('backupRestoreStorage: POST /admin/api/backup/restore-storage → not 5xx', async () => {
-    const { status, data } = await api('POST', '/admin/api/backup/restore-storage', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('backupResyncUsersPublic: POST /admin/api/backup/resync-users-public → not 5xx', async () => {
-    const { status, data } = await api('POST', '/admin/api/backup/resync-users-public', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
-  it('backupExportTable: GET /admin/api/backup/export/{name} → not 5xx', async () => {
-    const { status, data } = await api('GET', '/admin/api/backup/export/posts', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-    });
     expect(status).toBeLessThan(500);
   });
 

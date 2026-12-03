@@ -1,6 +1,6 @@
 {
     "name": "@flarebase/web",
-    "version": "0.5.0",
+    "version": "1.0.0",
     "description": "FlareBase web SDK — browser client with database-live subscriptions, room, and auth persistence",
     "license": "MIT",
     "repository": {

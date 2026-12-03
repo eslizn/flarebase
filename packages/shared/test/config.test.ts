@@ -5,68 +5,103 @@ import {
   FlareBaseError,
   createErrorResponse,
   materializeConfig,
+  resolveDatabaseTables,
   getRoomActionHandlers,
   getRoomHooks,
   getRoomStateConfig,
   resolveCaptchaHostnames,
+  type FlareBaseConfig,
 } from '../src/index.js';
 
 describe('defineConfig', () => {
-  it('should return the config object — databases block (#133 §1)', () => {
+  it.each([
+    [{ databases: { shared: {} } }, 'config.databases'],
+    [{ d1: { extra: { binding: 'EXTRA' } } }, 'config.d1'],
+  ])('rejects a retired database layout in both typed and raw config', (value, field) => {
+    const config = value as unknown as FlareBaseConfig;
+    expect(() => defineConfig(config)).toThrow(`${field} has been removed`);
+    expect(() => materializeConfig(config)).toThrow(`${field} has been removed`);
+  });
+
+  it('rejects a PostgreSQL migration on the primary database', () => {
+    const config = { database: { tables: { posts: { migrations: [{
+      version: 2, description: 'Test migration', up: 'SELECT 1', upPg: 'SELECT 2',
+    }] } } } };
+    expect(() => defineConfig(config)).toThrow(/database.tables.posts.migrations\[0\].upPg/);
+  });
+  it.each([{ provider: 'd1' }, { provider: 'postgres' }, { connectionString: 'AUTH_OLD_URL' }])(
+    'rejects removed authentication storage selectors at runtime (%o)',
+    (auth) => {
+      const config = { auth } as unknown as Parameters<typeof defineConfig>[0];
+      expect(() => materializeConfig(config)).toThrow(/Authentication uses the primary DB binding/);
+      expect(() => defineConfig(config)).toThrow(/Authentication uses the primary DB binding/);
+    },
+  );
+  it('resolves plugin tables in the flat catalog without adding a namespace or mutating app tables', () => {
     const config = defineConfig({
-      databases: {
-        shared: {
-          tables: {
-            posts: {
-              schema: {
-                title: { type: 'string', required: true },
-              },
-              access: {
-                read: (auth) => true,
-                insert: (auth) => auth !== null,
-              },
+      database: { tables: { reports: {} } },
+      plugins: [{ name: 'example', pluginApiVersion: 1, config: {}, tables: { events: {} } }],
+    });
+    expect(resolveDatabaseTables(config)).toEqual({ reports: {}, events: {} });
+    expect(config.database?.tables).toEqual({ reports: {} });
+    expect(config).not.toHaveProperty('databases');
+  });
+
+  it('rejects internal names, case aliases, collisions with FTS objects, and mixed layouts', () => {
+    expect(() => defineConfig({ database: { tables: { _users: {} } } })).toThrow(/reserved/);
+    expect(() => defineConfig({ database: { tables: { Posts: {}, posts: {} } } })).toThrow(/duplicate/);
+    expect(() => defineConfig({
+      database: { tables: { posts: { fts: ['title'] }, posts_fts_data: {} } },
+    })).toThrow(/FTS/);
+    expect(() => defineConfig({
+      database: { tables: { posts: { schema: { id: { type: 'number' } } } } },
+    })).toThrow(/cannot be type-overridden/);
+    expect(() => defineConfig({ database: {}, databases: {} } as FlareBaseConfig)).toThrow(/config.databases has been removed/);
+  });
+
+  it('should return the config object — primary table catalog', () => {
+    const config = defineConfig({
+      database: {
+        tables: {
+          posts: {
+            schema: {
+              title: { type: 'string', required: true },
+            },
+            access: {
+              read: (auth) => true,
+              insert: (auth) => auth !== null,
             },
           },
         },
       },
     });
 
-    expect(config.databases?.shared?.tables?.posts).toBeDefined();
-    expect(config.databases?.shared?.tables?.posts).toHaveProperty('schema');
-    expect(config.databases?.shared?.tables?.posts).toHaveProperty('access');
+    expect(config.database?.tables?.posts).toBeDefined();
+    expect(config.database?.tables?.posts).toHaveProperty('schema');
+    expect(config.database?.tables?.posts).toHaveProperty('access');
   });
 
   it('should accept a complete config with all sections', () => {
     const config = defineConfig({
-      databases: {
-        shared: {
-          tables: {
-            posts: {
-              schema: {
-                title: { type: 'string', required: true },
-                content: { type: 'text' },
-                authorId: { type: 'string' },
-              },
-              access: {
-                read: (_auth, _row) => true,
-                insert: (auth) => auth !== null,
-                update: (auth, row) => auth?.id === row['authorId'],
-                delete: (auth, row) => auth?.id === row['authorId'],
-              },
-              indexes: [{ fields: ['authorId'] }],
-              fts: ['title', 'content'],
+      database: {
+        tables: {
+          posts: {
+            schema: {
+              title: { type: 'string', required: true },
+              content: { type: 'text' },
+              authorId: { type: 'string' },
             },
-          },
-        },
-        workspace: {
-          access: {
-            canCreate: (auth, id) => auth !== null,
-            access: (auth, id) => auth !== null,
-          },
-          tables: {
-            docs: {
-              schema: { title: { type: 'string', required: true } },
+            access: {
+              read: (_auth, _row) => true,
+              insert: (auth) => auth !== null,
+              update: (auth, row) => auth?.id === row['authorId'],
+              delete: (auth, row) => auth?.id === row['authorId'],
             },
+            indexes: [{ fields: ['authorId'] }],
+            fts: ['title', 'content'],
+          },
+          docs: {
+            schema: { title: { type: 'string', required: true } },
           },
         },
       },
@@ -113,97 +148,11 @@ describe('defineConfig', () => {
     expect(config.cloudflare?.extraCrons).toEqual(['15 * * * *']);
   });
 
-  it('should accept admin instance discovery on dynamic namespaces', () => {
-    const config = defineConfig({
-      databases: {
-        shared: {
-          tables: {
-            workspaces: {
-              schema: {
-                name: { type: 'string', required: true },
-              },
-            },
-          },
-        },
-        workspace: {
-          instance: true,
-          admin: {
-            instances: {
-              source: 'table',
-              targetLabel: 'Workspace',
-              namespace: 'shared',
-              table: 'workspaces',
-              idField: 'id',
-              labelField: 'name',
-              helperText: 'Pick a workspace to inspect.',
-            },
-          },
-          tables: {
-            docs: {
-              schema: {
-                title: { type: 'string', required: true },
-              },
-            },
-          },
-        },
-      },
-    });
-
-    expect(config.databases?.workspace?.admin?.instances).toMatchObject({
-      source: 'table',
-      targetLabel: 'Workspace',
-      namespace: 'shared',
-      table: 'workspaces',
-      labelField: 'name',
-    });
-  });
-
-  it('should reject admin instance discovery on static namespaces', () => {
-    expect(() =>
-      defineConfig({
-        databases: {
-          shared: {
-            admin: {
-              instances: {
-                source: 'manual',
-              },
-            },
-            tables: {
-              posts: {
-                schema: {
-                  title: { type: 'string', required: true },
-                },
-              },
-            },
-          },
-        },
-      }),
-    ).toThrow(/admin\.instances is only supported on dynamic namespaces/);
-  });
-
-  it('should reject non-string admin instance target labels', () => {
-    expect(() =>
-      defineConfig({
-        databases: {
-          workspace: {
-            instance: true,
-            admin: {
-              instances: {
-                source: 'manual',
-                targetLabel: 123 as never,
-              },
-            },
-            tables: {
-              docs: {
-                schema: {
-                  title: { type: 'string', required: true },
-                },
-              },
-            },
-          },
-        },
-      }),
-    ).toThrow(/admin\.instances\.targetLabel must be a string/);
+  it.each([false, true])('rejects instance discovery on a retired database block (instance=%s)', (instance) => {
+    const config = { databases: { workspace: { instance, admin: { instances: {
+      source: 'manual', targetLabel: 'Workspace',
+    } } } } };
+    expect(() => defineConfig(config as FlareBaseConfig)).toThrow(/config.databases has been removed/);
   });
 
   it('should reject non-string cloudflare.extraCrons entries', () => {
@@ -346,37 +295,21 @@ describe('defineConfig', () => {
   it('should reject removed rules aliases', () => {
     expect(() =>
       defineConfig({
-        databases: {
-          shared: {
-            rules: {
-              access: () => true,
-            },
-          } as any,
-        },
-      }),
-    ).toThrow(
-      /Legacy config syntax is no longer supported at databases\.shared\.rules\. Use databases\.shared\.access instead\./,
-    );
-
-    expect(() =>
-      defineConfig({
-        databases: {
-          shared: {
-            tables: {
-              posts: {
-                access: {
-                  read: () => true,
-                },
-                rules: {
-                  read: () => true,
-                },
-              } as any,
-            },
+        database: {
+          tables: {
+            posts: {
+              access: {
+                read: () => true,
+              },
+              rules: {
+                read: () => true,
+              },
+            } as any,
           },
         },
       }),
     ).toThrow(
-      /Legacy config syntax is no longer supported at databases\.shared\.tables\.posts\.rules\. Use databases\.shared\.tables\.posts\.access instead\./,
+      /Legacy config syntax is no longer supported at database\.tables\.posts\.rules\. Use database\.tables\.posts\.access instead\./,
     );
 
     expect(() =>
@@ -399,14 +332,12 @@ describe('defineConfig', () => {
   it('should reject removed room handler aliases', () => {
     expect(() =>
       defineConfig({
-        rooms: {
-          game: {
-            onCreate: () => {},
-          } as any,
-        },
+        room: {
+          onCreate: () => {},
+        } as any,
       }),
     ).toThrow(
-      /Legacy config syntax is no longer supported at rooms\.game\.onCreate\. Move it to rooms\.game\.handlers\.lifecycle\.onCreate\./,
+      /Legacy config syntax is no longer supported at room\.onCreate\. Move it to room\.handlers\.lifecycle\.onCreate\./,
     );
   });
 
@@ -416,34 +347,32 @@ describe('defineConfig', () => {
     const beforeSend = () => {};
 
     const config = defineConfig({
-      rooms: {
-        workspace: {
-          access: {
-            join: (auth) => auth !== null,
-            signal: (auth, _roomId, event) => auth !== null && event.length > 0,
-            admin: (auth) => auth?.role === 'admin',
+      room: {
+        access: {
+          join: (auth) => auth !== null,
+          signal: (auth, _roomId, event) => auth !== null && event.length > 0,
+          admin: (auth) => auth?.role === 'admin',
+        },
+        state: {
+          actions: {
+            RENAME: action,
           },
-          state: {
-            actions: {
-              RENAME: action,
-            },
+        },
+        hooks: {
+          lifecycle: {
+            onJoin,
           },
-          hooks: {
-            lifecycle: {
-              onJoin,
-            },
-            signals: {
-              beforeSend,
-            },
+          signals: {
+            beforeSend,
           },
         },
       },
     });
 
-    expect(getRoomStateConfig(config.rooms?.workspace)?.actions?.RENAME).toBe(action);
-    expect(getRoomActionHandlers(config.rooms?.workspace)?.RENAME).toBe(action);
-    expect(getRoomHooks(config.rooms?.workspace)?.lifecycle?.onJoin).toBe(onJoin);
-    expect(config.rooms?.workspace?.hooks?.signals?.beforeSend).toBe(beforeSend);
+    expect(getRoomStateConfig(config.room)?.actions?.RENAME).toBe(action);
+    expect(getRoomActionHandlers(config.room)?.RENAME).toBe(action);
+    expect(getRoomHooks(config.room)?.lifecycle?.onJoin).toBe(onJoin);
+    expect(config.room?.hooks?.signals?.beforeSend).toBe(beforeSend);
   });
 
   it('should normalize legacy room handlers into canonical room state/hooks', () => {
@@ -451,65 +380,59 @@ describe('defineConfig', () => {
     const onCreate = () => {};
 
     const config = defineConfig({
-      rooms: {
-        game: {
-          handlers: {
-            actions: {
-              START: action,
-            },
-            lifecycle: {
-              onCreate,
-            },
+      room: {
+        handlers: {
+          actions: {
+            START: action,
+          },
+          lifecycle: {
+            onCreate,
           },
         },
       },
     });
 
-    expect(config.rooms?.game?.state?.actions?.START).toBe(action);
-    expect(config.rooms?.game?.hooks?.lifecycle?.onCreate).toBe(onCreate);
-    expect(getRoomActionHandlers(config.rooms?.game)?.START).toBe(action);
-    expect(getRoomHooks(config.rooms?.game)?.lifecycle?.onCreate).toBe(onCreate);
+    expect(config.room?.state?.actions?.START).toBe(action);
+    expect(config.room?.hooks?.lifecycle?.onCreate).toBe(onCreate);
+    expect(getRoomActionHandlers(config.room)?.START).toBe(action);
+    expect(getRoomHooks(config.room)?.lifecycle?.onCreate).toBe(onCreate);
   });
 
   it('should allow room handler normalization to be materialized more than once', () => {
     const action = () => 'ok';
     const config = defineConfig({
-      rooms: {
-        game: {
-          handlers: {
-            actions: {
-              START: action,
-            },
+      room: {
+        handlers: {
+          actions: {
+            START: action,
           },
         },
       },
     });
 
     expect(() => materializeConfig(config)).not.toThrow();
-    expect(config.rooms?.game?.state?.actions?.START).toBe(action);
-    expect(config.rooms?.game?.handlers?.actions?.START).toBe(action);
+    expect(config.room?.state?.actions?.START).toBe(action);
+    expect(config.room?.handlers?.actions?.START).toBe(action);
   });
 
   it('should reject conflicting canonical and legacy room config for the same behavior', () => {
     expect(() =>
       defineConfig({
-        rooms: {
-          game: {
-            state: {
-              actions: {
-                START: () => 'state',
-              },
+        room: {
+          state: {
+            actions: {
+              START: () => 'state',
             },
-            handlers: {
-              actions: {
-                START: () => 'legacy',
-              },
+          },
+          handlers: {
+            actions: {
+              START: () => 'legacy',
             },
           },
         },
       }),
     ).toThrow(
-      /rooms\.game cannot define both handlers\.actions and state\.actions\. Use the canonical state\.actions shape only once\./,
+      /room cannot define both handlers\.actions and state\.actions\. Use the canonical state\.actions shape only once\./,
     );
   });
 
@@ -528,39 +451,35 @@ describe('defineConfig', () => {
   it('should reject removed schema aliases and missing migration descriptions', () => {
     expect(() =>
       defineConfig({
-        databases: {
-          shared: {
-            tables: {
-              posts: {
-                schema: {
-                  authorId: { type: 'string', ref: 'users' },
-                },
+        database: {
+          tables: {
+            posts: {
+              schema: {
+                authorId: { type: 'string', ref: 'users' },
               },
             },
           },
         },
       }),
     ).toThrow(
-      /Legacy config syntax is no longer supported at databases\.shared\.tables\.posts\.schema\.authorId\.ref\. Use references instead\./,
+      /Legacy config syntax is no longer supported at database\.tables\.posts\.schema\.authorId\.ref\. Use references instead\./,
     );
 
     expect(() =>
       defineConfig({
-        databases: {
-          shared: {
-            tables: {
-              posts: {
-                schema: {
-                  authorId: { type: 'string', references: 'users' },
-                },
-                migrations: [{ version: 2, description: '', up: 'ALTER TABLE posts ADD COLUMN authorId TEXT;' }],
+        database: {
+          tables: {
+            posts: {
+              schema: {
+                authorId: { type: 'string', references: 'users' },
               },
+              migrations: [{ version: 2, description: '', up: 'ALTER TABLE posts ADD COLUMN authorId TEXT;' }],
             },
           },
         },
       }),
     ).toThrow(
-      /databases\.shared\.tables\.posts\.migrations\[0\]\.description is required\. Add a short summary such as "Add slug column"\./,
+      /database\.tables\.posts\.migrations\[0\]\.description is required\. Add a short summary such as "Add slug column"\./,
     );
   });
 
@@ -595,47 +514,34 @@ describe('defineConfig', () => {
 
   it('should accept table without schema (schemaless CRUD)', () => {
     const config = defineConfig({
-      databases: {
-        shared: {
-          tables: {
-            posts: {},
-          },
+      database: {
+        tables: {
+          posts: {},
         },
       },
     });
-    expect(config.databases?.shared?.tables?.posts).toBeDefined();
+    expect(config.database?.tables?.posts).toBeDefined();
   });
 
-  it('should accept static shared DB (no id) and dynamic user DB', () => {
-    const config = defineConfig({
-      databases: {
-        shared: {
-          tables: { posts: { schema: { title: { type: 'string' } } } },
-        },
-        user: {
-          access: {
-            access: (auth, id) => auth?.id === id,
-          },
-          tables: {
-            profile: { schema: { bio: { type: 'text' } } },
-          },
-        },
-      },
-    });
-
-    expect(config.databases?.shared).toBeDefined();
-    expect(config.databases?.user?.access?.access).toBeTypeOf('function');
-    expect(config.databases?.user?.tables?.profile).toBeDefined();
+  it('preserves independent table Rules inside the primary catalog', async () => {
+    const config = defineConfig({ database: { tables: {
+      posts: { access: { read: true } },
+      profiles: { access: { read: (auth, row) => auth?.id === row.owner } },
+    } } });
+    const tables = resolveDatabaseTables(config);
+    expect(tables.posts?.access?.read).toBe(true);
+    const read = tables.profiles?.access?.read;
+    if (typeof read !== 'function') throw new Error('Missing profile rule.');
+    expect(await read({ id: 'me' }, { owner: 'me' })).toBe(true);
+    expect(await read({ id: 'other' }, { owner: 'me' })).toBe(false);
   });
 
   it('should throw on invalid field type value', () => {
     expect(() =>
       defineConfig({
-        databases: {
-          shared: {
-            tables: {
-              posts: { schema: { title: { type: 'blah' as any } } },
-            },
+        database: {
+          tables: {
+            posts: { schema: { title: { type: 'blah' as any } } },
           },
         },
       }),
@@ -647,11 +553,9 @@ describe('defineConfig', () => {
   it('should throw when auto-field id is type-overridden', () => {
     expect(() =>
       defineConfig({
-        databases: {
-          shared: {
-            tables: {
-              posts: { schema: { id: { type: 'number', primaryKey: true } as any } },
-            },
+        database: {
+          tables: {
+            posts: { schema: { id: { type: 'number', primaryKey: true } as any } },
           },
         },
       }),
@@ -661,11 +565,9 @@ describe('defineConfig', () => {
   it('should throw when auto-field createdAt is type-overridden', () => {
     expect(() =>
       defineConfig({
-        databases: {
-          shared: {
-            tables: {
-              posts: { schema: { createdAt: { type: 'string' } as any } },
-            },
+        database: {
+          tables: {
+            posts: { schema: { createdAt: { type: 'string' } as any } },
           },
         },
       }),
@@ -675,11 +577,9 @@ describe('defineConfig', () => {
   it('should throw when auto-field updatedAt is type-overridden', () => {
     expect(() =>
       defineConfig({
-        databases: {
-          shared: {
-            tables: {
-              posts: { schema: { updatedAt: { type: 'number' } as any } },
-            },
+        database: {
+          tables: {
+            posts: { schema: { updatedAt: { type: 'number' } as any } },
           },
         },
       }),
@@ -688,55 +588,46 @@ describe('defineConfig', () => {
 
   it('should allow auto-field set to false (disable)', () => {
     const config = defineConfig({
-      databases: {
-        shared: {
-          tables: {
-            logs: { schema: { updatedAt: false, message: { type: 'text' } } },
-          },
+      database: {
+        tables: {
+          logs: { schema: { updatedAt: false, message: { type: 'text' } } },
         },
       },
     });
-    expect(config.databases?.shared?.tables?.logs).toBeDefined();
+    expect(config.database?.tables?.logs).toBeDefined();
   });
 
   it('should allow all auto-fields disabled with false', () => {
     const config = defineConfig({
-      databases: {
-        shared: {
-          tables: {
-            raw: {
-              schema: { id: false, createdAt: false, updatedAt: false, data: { type: 'json' } },
-            },
+      database: {
+        tables: {
+          raw: {
+            schema: { id: false, createdAt: false, updatedAt: false, data: { type: 'json' } },
           },
         },
       },
     });
-    expect(config.databases?.shared?.tables?.raw).toBeDefined();
+    expect(config.database?.tables?.raw).toBeDefined();
   });
 
   it('should allow schema without mentioning auto-fields at all', () => {
     const config = defineConfig({
-      databases: {
-        shared: {
-          tables: {
-            posts: { schema: { title: { type: 'string' } } },
-          },
+      database: {
+        tables: {
+          posts: { schema: { title: { type: 'string' } } },
         },
       },
     });
-    expect(config.databases?.shared?.tables?.posts?.schema?.title).toEqual({ type: 'string' });
+    expect(config.database?.tables?.posts?.schema?.title).toEqual({ type: 'string' });
   });
 
   it.each(['_fts', '_fts_text'])('rejects reserved internal search field %s', (field) => {
     expect(() => defineConfig({
-      databases: {
-        shared: {
-          provider: 'postgres',
-          tables: {
-            blocks: {
-              schema: {
-                [field]: { type: field === '_fts' ? 'json' : 'string' },
-              },
+      database: {
+        tables: {
+          blocks: {
+            schema: {
+              [field]: { type: field === '_fts' ? 'json' : 'string' },
             },
           },
         },
@@ -746,13 +637,11 @@ describe('defineConfig', () => {
 
   it.each(['_fts', '_fts_text'])('rejects reserved internal FTS source %s', (field) => {
     expect(() => defineConfig({
-      databases: {
-        shared: {
-          tables: {
-            blocks: {
-              schema: { title: { type: 'string' } },
-              fts: [field],
-            },
+      database: {
+        tables: {
+          blocks: {
+            schema: { title: { type: 'string' } },
+            fts: [field],
           },
         },
       },
@@ -763,58 +652,38 @@ describe('defineConfig', () => {
     'rejects SQLite table name collision with managed FTS artifact %s',
     (artifactName) => {
       expect(() => defineConfig({
-        databases: {
-          shared: {
-            provider: 'd1',
-            tables: {
-              docs: {
-                schema: { title: { type: 'string' } },
-                fts: ['title'],
-              },
-              [artifactName]: { schema: { value: { type: 'string' } } },
+        database: {
+          tables: {
+            docs: {
+              schema: { title: { type: 'string' } },
+              fts: ['title'],
             },
+            [artifactName]: { schema: { value: { type: 'string' } } },
           },
         },
-      })).toThrow(/collides with the provider-managed FTS artifact/);
+      })).toThrow(/collides with the FTS objects/);
     },
   );
 
-  it.each(['idx_docs_fts', 'idx_docs_fts_text_trgm'])(
-    'rejects PostgreSQL table name collision with managed FTS index %s',
-    (artifactName) => {
-      expect(() => defineConfig({
-        databases: {
-          shared: {
-            provider: 'postgres',
-            tables: {
-              docs: {
-                schema: { title: { type: 'string' } },
-                fts: ['title'],
-              },
-              [artifactName]: { schema: { value: { type: 'string' } } },
-            },
-          },
-        },
-      })).toThrow(/collides with the provider-managed FTS artifact/);
-    },
-  );
+  it('does not reserve index names from the retired PostgreSQL provider', () => {
+    const config = defineConfig({ database: { tables: {
+      docs: { schema: { title: { type: 'string' } }, fts: ['title'] },
+      idx_docs_fts_text_trgm: {},
+    } } });
+    expect(Object.keys(resolveDatabaseTables(config))).toEqual(['docs', 'idx_docs_fts_text_trgm']);
+  });
 
   it('should preserve access and handlers across runtime config surfaces', () => {
     const config = defineConfig({
-      databases: {
-        shared: {
-          access: {
-            access: (auth) => auth !== null,
-          },
-          tables: {
-            posts: {
-              access: {
-                read: () => true,
-              },
-              handlers: {
-                hooks: {
-                  onEnrich: (_auth, record) => record,
-                },
+      database: {
+        tables: {
+          posts: {
+            access: {
+              read: () => true,
+            },
+            handlers: {
+              hooks: {
+                onEnrich: (_auth, record) => record,
               },
             },
           },
@@ -864,26 +733,23 @@ describe('defineConfig', () => {
           },
         },
       },
-      rooms: {
-        game: {
-          handlers: {
-            lifecycle: {
-              onJoin: () => {},
-            },
-            actions: {
-              MOVE: () => ({ ok: true }),
-            },
-            timers: {
-              tick: () => {},
-            },
+      room: {
+        handlers: {
+          lifecycle: {
+            onJoin: () => {},
+          },
+          actions: {
+            MOVE: () => ({ ok: true }),
+          },
+          timers: {
+            tick: () => {},
           },
         },
       },
     });
 
-    expect(config.databases?.shared?.access?.access).toBeTypeOf('function');
-    expect(config.databases?.shared?.tables?.posts?.access?.read).toBeTypeOf('function');
-    expect(config.databases?.shared?.tables?.posts?.handlers?.hooks?.onEnrich).toBeTypeOf(
+    expect(config.database?.tables?.posts?.access?.read).toBeTypeOf('function');
+    expect(config.database?.tables?.posts?.handlers?.hooks?.onEnrich).toBeTypeOf(
       'function',
     );
     expect(config.storage?.buckets?.uploads?.access?.write).toBeTypeOf('function');
@@ -898,12 +764,12 @@ describe('defineConfig', () => {
     expect(config.auth?.handlers?.hooks?.enrich).toBeTypeOf('function');
     expect(config.auth?.handlers?.email?.onSend).toBeTypeOf('function');
     expect(config.auth?.handlers?.sms?.onSend).toBeTypeOf('function');
-    expect(config.rooms?.game?.handlers?.lifecycle?.onJoin).toBeTypeOf('function');
-    expect(config.rooms?.game?.handlers?.actions?.MOVE).toBeTypeOf('function');
-    expect(config.rooms?.game?.handlers?.timers?.tick).toBeTypeOf('function');
+    expect(config.room?.handlers?.lifecycle?.onJoin).toBeTypeOf('function');
+    expect(config.room?.handlers?.actions?.MOVE).toBeTypeOf('function');
+    expect(config.room?.handlers?.timers?.tick).toBeTypeOf('function');
   });
 
-  it('should merge plugin tables into databases and preserve plugin table config', () => {
+  it('resolves plugin-only tables and preserves their access rules and hooks', () => {
     const config = defineConfig({
       plugins: [
         {
@@ -932,15 +798,39 @@ describe('defineConfig', () => {
       ],
     });
 
-    expect(config.databases?.shared?.tables?.['plugin-a/events']).toBeDefined();
-    expect(config.databases?.shared?.tables?.['plugin-a/events']?.access?.read).toBeTypeOf(
+    expect(config).not.toHaveProperty('databases');
+    expect(config.database).toBeUndefined();
+    const tables = resolveDatabaseTables(config);
+    expect(Object.keys(tables)).toEqual(['events']);
+    expect(tables.events?.access?.read).toBeTypeOf(
       'function',
     );
     expect(
-      config.databases?.shared?.tables?.['plugin-a/events']?.handlers?.hooks?.onEnrich,
+      tables.events?.handlers?.hooks?.onEnrich,
     ).toBeTypeOf('function');
     expect(config.plugins?.[0]?.manifest?.description).toBe('Example plugin');
     expect(config.plugins?.[0]?.manifest?.configTemplate).toEqual({ apiKey: 'CHANGE_ME' });
+  });
+
+  it('rejects collisions between plugin and app tables, plugin tables, and plugin functions', () => {
+    const tablePlugin = { name: 'audit-plugin', pluginApiVersion: 1, config: {}, tables: { events: {} } };
+    expect(() => defineConfig({ database: { tables: { Events: {} } }, plugins: [tablePlugin] })).toThrow(/duplicate business table 'events'/);
+    expect(() => defineConfig({ plugins: [tablePlugin, { ...tablePlugin, name: 'second-plugin' }] })).toThrow(/duplicate business table 'events'/);
+    const report = defineFunction({ trigger: { type: 'http', method: 'GET' }, handler: async () => 'example' });
+    const otherReport = defineFunction({ trigger: { type: 'http', method: 'POST' }, handler: async () => 'other' });
+    const functionPlugin = { name: 'audit-plugin', pluginApiVersion: 1, config: {}, functions: { report } };
+    expect(() => defineConfig({ plugins: [
+      functionPlugin, { ...functionPlugin, name: 'second-plugin', functions: { report: otherReport } },
+    ] })).toThrow(/Duplicate function name 'report'.*second-plugin.*audit-plugin/);
+  });
+
+  it('rejects reserved plugin table and function names', () => {
+    const base = { name: 'audit-plugin', pluginApiVersion: 1, config: {} };
+    const report = defineFunction({ trigger: { type: 'http' }, handler: async () => 'example' });
+    expect(() => defineConfig({ plugins: [{ ...base, tables: { _users: {} } }] })).toThrow(/reserved table/);
+    for (const name of ['__hook__/probe', 'report#run', '/report', 'reports/../secret']) {
+      expect(() => defineConfig({ plugins: [{ ...base, functions: { [name]: report } }] })).toThrow(/reserved function name/);
+    }
   });
 
   it('should reject plugins built against a different plugin API version', () => {
@@ -998,6 +888,22 @@ describe('defineConfig', () => {
         },
       }),
     ).toThrow(/Duplicate Service Key kid 'backend'/);
+  });
+
+  it.each(['d1:database:analytics:exec', 'd1:*'])('rejects removed Service Key scope %s', (scope) => {
+    expect(() => defineConfig({
+      serviceKeys: {
+        keys: [{ kid: 'backend', tier: 'scoped', scopes: [scope], secretSource: 'dashboard', secretRef: 'BACKEND_KEY' }],
+      },
+    })).toThrow(/standalone D1 scopes were removed/);
+  });
+
+  it.each(['sql:namespace:shared:exec', 'sql:*'])('rejects removed Service Key scope %s', (scope) => {
+    expect(() => defineConfig({
+      serviceKeys: {
+        keys: [{ kid: 'backend', tier: 'scoped', scopes: [scope], secretSource: 'dashboard', secretRef: 'BACKEND_KEY' }],
+      },
+    })).toThrow(/application SQL scopes were removed/);
   });
 
   it('should reject dashboard service keys without secretRef', () => {
@@ -1123,19 +1029,17 @@ describe('FlareBaseError', () => {
 describe('Config serialization pipeline', () => {
   it('defineConfig → JSON.stringify → JSON.parse preserves non-function fields', () => {
     const config = defineConfig({
-      databases: {
-        shared: {
-          tables: {
-            posts: {
-              schema: {
-                title: { type: 'string', required: true, min: 3, max: 200 },
-                content: { type: 'text' },
-                views: { type: 'number', default: 0 },
-              },
-              // Function-based rules are dropped by JSON.stringify (esbuild bundle is source-of-truth)
-              fts: ['title', 'content'],
-              indexes: [{ fields: ['views'] }],
+      database: {
+        tables: {
+          posts: {
+            schema: {
+              title: { type: 'string', required: true, min: 3, max: 200 },
+              content: { type: 'text' },
+              views: { type: 'number', default: 0 },
             },
+            // Function-based rules are dropped by JSON.stringify (esbuild bundle is source-of-truth)
+            fts: ['title', 'content'],
+            indexes: [{ fields: ['views'] }],
           },
         },
       },
@@ -1146,19 +1050,17 @@ describe('Config serialization pipeline', () => {
     const serialized = JSON.stringify(config);
     const parsed = JSON.parse(serialized);
 
-    expect(parsed.databases.shared.tables.posts.schema.title.type).toBe('string');
-    expect(parsed.databases.shared.tables.posts.fts).toEqual(['title', 'content']);
+    expect(parsed.database.tables.posts.schema.title.type).toBe('string');
+    expect(parsed.database.tables.posts.fts).toEqual(['title', 'content']);
     expect(parsed.auth.emailAuth).toBe(true);
   });
 
   it('config with function references → JSON.stringify drops functions silently', () => {
     const config = defineConfig({
-      databases: {
-        shared: {
-          tables: {
-            posts: {
-              schema: { title: { type: 'string', required: true } },
-            },
+      database: {
+        tables: {
+          posts: {
+            schema: { title: { type: 'string', required: true } },
           },
         },
       },
@@ -1172,7 +1074,7 @@ describe('Config serialization pipeline', () => {
     // Functions are silently dropped by JSON.stringify
     expect(parsed.customHook).toBeUndefined();
     // But the rest of the config survives
-    expect(parsed.databases.shared.tables.posts.schema.title.type).toBe('string');
+    expect(parsed.database.tables.posts.schema.title.type).toBe('string');
   });
 });
 

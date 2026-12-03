@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { defineConfig } from '@flarebase/shared';
 import { OpenAPIHono, type HonoEnv } from '../lib/hono.js';
-import { setConfig } from '../lib/do-router.js';
-import { resolveRoomRuntime } from '../lib/room-runtime.js';
+import { setConfig } from '../lib/runtime-config.js';
+import {
+  isRoomId, MAX_ROOM_ID_BYTES, resolveRoomRuntime, ROOM_ACTOR_PREFIX, roomActorName,
+} from '../lib/room-runtime.js';
 import { roomRoute } from '../routes/room.js';
 import type { Env } from '../types.js';
 
@@ -38,20 +40,30 @@ describe('room runtime selection', () => {
     setConfig({});
   });
 
+  it('uses an exact, bounded ID for actor and socket identity', () => {
+    expect(ROOM_ACTOR_PREFIX).toBe('room:');
+    expect(isRoomId('商店/货架:一 🎮')).toBe(true);
+    expect(roomActorName('商店/货架:一 🎮')).toBe('room:商店/货架:一 🎮');
+    expect(roomActorName('room:one')).not.toBe(roomActorName('one'));
+    expect(isRoomId('a'.repeat(MAX_ROOM_ID_BYTES))).toBe(true);
+    expect(isRoomId('a'.repeat(MAX_ROOM_ID_BYTES + 1))).toBe(false);
+    expect(isRoomId('店'.repeat(MAX_ROOM_ID_BYTES / 3))).toBe(true);
+    expect(isRoomId('店'.repeat(MAX_ROOM_ID_BYTES / 3 + 1))).toBe(false);
+    for (const id of ['', '  ', ' x', 'x ', 'x'+String.fromCharCode(0), String.fromCharCode(0xd800)]) expect(isRoomId(id)).toBe(false);
+  });
+
   it('always resolves to the rooms runtime', () => {
     const env = createRoomRuntimeEnv();
     const resolved = resolveRoomRuntime(env);
 
     expect(resolved.target).toBe('rooms');
-    expect(resolved.binding).toBe(env.ROOMS);
+    expect(resolved.actor?.capabilities).toEqual({ webSocket: true, hibernation: true, alarm: true });
   });
 
-  it('resolves the ROOMS binding regardless of namespace config', () => {
+  it('does not advertise an actor without the ROOMS binding', () => {
     const env = createRoomRuntimeEnv();
-    const resolved = resolveRoomRuntime(env);
-
-    expect(resolved.target).toBe('rooms');
-    expect(resolved.binding).toBe(env.ROOMS);
+    delete (env as unknown as Record<string, unknown>).ROOMS;
+    expect(resolveRoomRuntime(env)).toEqual({ target: 'rooms', actor: undefined });
   });
 });
 
@@ -62,20 +74,18 @@ describe('room route runtime routing', () => {
 
   it('routes metadata requests to the rooms runtime', async () => {
     setConfig(defineConfig({
-      rooms: {
-        game: {
-          runtime: {
-            target: 'rooms',
-          },
-          public: {
-            metadata: true,
-          },
+      room: {
+        runtime: {
+          target: 'rooms',
+        },
+        public: {
+          metadata: true,
         },
       },
     }));
 
     const app = createRoomApp();
-    const response = await app.request('/api/room/metadata?namespace=game&id=room-1', {
+    const response = await app.request('/api/room/metadata?id=room-1', {
       method: 'GET',
     }, createRoomRuntimeEnv());
 
@@ -85,20 +95,18 @@ describe('room route runtime routing', () => {
 
   it('routes summary requests to the rooms runtime', async () => {
     setConfig(defineConfig({
-      rooms: {
-        game: {
-          runtime: {
-            target: 'rooms',
-          },
-          public: {
-            metadata: true,
-          },
+      room: {
+        runtime: {
+          target: 'rooms',
+        },
+        public: {
+          metadata: true,
         },
       },
     }));
 
     const app = createRoomApp();
-    const response = await app.request('/api/room/summary?namespace=game&id=room-1', {
+    const response = await app.request('/api/room/summary?id=room-1', {
       method: 'GET',
     }, createRoomRuntimeEnv());
 
@@ -108,17 +116,15 @@ describe('room route runtime routing', () => {
 
   it('routes websocket upgrades to the rooms runtime', async () => {
     setConfig(defineConfig({
-      rooms: {
-        game: {
-          runtime: {
-            target: 'rooms',
-          },
+      room: {
+        runtime: {
+          target: 'rooms',
         },
       },
     }));
 
     const app = createRoomApp();
-    const response = await app.request('/api/room?namespace=game&id=room-1', {
+    const response = await app.request('/api/room?id=room-1', {
       method: 'GET',
       headers: {
         Upgrade: 'websocket',
@@ -131,14 +137,12 @@ describe('room route runtime routing', () => {
 
   it('returns an error when ROOMS binding is missing', async () => {
     setConfig(defineConfig({
-      rooms: {
-        game: {
-          runtime: {
-            target: 'rooms',
-          },
-          public: {
-            metadata: true,
-          },
+      room: {
+        runtime: {
+          target: 'rooms',
+        },
+        public: {
+          metadata: true,
         },
       },
     }));
@@ -147,7 +151,7 @@ describe('room route runtime routing', () => {
     delete (env as unknown as Record<string, unknown>).ROOMS;
 
     const app = createRoomApp();
-    const response = await app.request('/api/room/metadata?namespace=game&id=room-1', {
+    const response = await app.request('/api/room/metadata?id=room-1', {
       method: 'GET',
     }, env);
 
@@ -159,17 +163,15 @@ describe('room route runtime routing', () => {
 
   it('reports the rooms runtime in connect-check diagnostics', async () => {
     setConfig(defineConfig({
-      rooms: {
-        game: {
-          runtime: {
-            target: 'rooms',
-          },
+      room: {
+        runtime: {
+          target: 'rooms',
         },
       },
     }));
 
     const app = createRoomApp();
-    const response = await app.request('/api/room/connect-check?namespace=game&id=room-1', {
+    const response = await app.request('/api/room/connect-check?id=room-1', {
       method: 'GET',
     }, createRoomRuntimeEnv());
 

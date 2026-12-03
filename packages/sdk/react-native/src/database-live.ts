@@ -1,4 +1,4 @@
-import type { ContextManager, IDatabaseLiveSubscriber, Subscription as CoreSubscription } from '@flarebase/core';
+import type { IDatabaseLiveSubscriber, Subscription as CoreSubscription } from '@flarebase/core';
 import { FlareBaseError, createSubscription } from '@flarebase/core';
 import type { TokenManager, TokenUser } from './token-manager.js';
 import { refreshAccessToken } from './auth-refresh.js';
@@ -52,17 +52,12 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
     private baseUrl: string,
     private tokenManager: TokenManager,
     options?: DatabaseLiveOptions,
-    contextManager?: ContextManager,
   ) {
     this.options = {
       autoReconnect: options?.autoReconnect ?? true,
       maxReconnectAttempts: options?.maxReconnectAttempts ?? 10,
       reconnectBaseDelay: options?.reconnectBaseDelay ?? 1000,
     };
-
-    if (contextManager) {
-      contextManager.onContextChange(() => this.handleContextChange());
-    }
 
     this.unsubAuthState = this.tokenManager.onAuthStateChange((user) => {
       this.handleAuthStateChange(user);
@@ -223,7 +218,7 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
       refreshAccessToken(this.baseUrl, refreshToken),
     );
     if (!token) throw new FlareBaseError(401, 'No access token available. Sign in first.');
-    this.sendRaw({ type: 'auth', token, sdkVersion: '0.5.0' });
+    this.sendRaw({ type: 'auth', token, sdkVersion: '1.0.0' });
 
     return new Promise<void>((resolve, reject) => {
       const timeout = setTimeout(() => reject(new FlareBaseError(401, 'Auth timeout')), 10000);
@@ -355,7 +350,7 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
   private refreshAuth(): void {
     const token = this.tokenManager.currentAccessToken;
     if (!token || !this.ws || !this.connected) return;
-    this.sendRaw({ type: 'auth', token, sdkVersion: '0.5.0' });
+    this.sendRaw({ type: 'auth', token, sdkVersion: '1.0.0' });
   }
 
   private handleAuthStateChange(user: TokenUser | null): void {
@@ -489,18 +484,6 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
     if (this.heartbeatTimer) { clearInterval(this.heartbeatTimer); this.heartbeatTimer = null; }
   }
 
-  private handleContextChange(): void {
-    if (!this.ws || !this.connected) return;
-    if (this.connectedChannels.size === 0) return;
-    this.stopHeartbeat();
-    this.ws.close(1000, 'Context change');
-    this.ws = null;
-    this.connected = false;
-    this.authenticated = false;
-    this.reconnectAttempts = 0;
-    const firstChannel = this.connectedChannels.values().next().value as string | undefined;
-    if (firstChannel) this.connect(firstChannel).catch(() => {});
-  }
 }
 
 function matchesClientFilter(data: Record<string, unknown>, filters: Record<string, unknown>): boolean {
@@ -512,14 +495,7 @@ function matchesClientFilter(data: Record<string, unknown>, filters: Record<stri
 
 function matchesDatabaseLiveChannel(channel: string, change: DbChange, messageChannel?: string): boolean {
   if (messageChannel) return channel === messageChannel;
-  const parts = channel.split(':');
-  if (parts[0] !== 'dblive') return false;
-  if (parts.length === 2) return parts[1] === change.table;
-  if (parts.length === 3) return parts[2] === change.table;
-  if (parts.length === 4) {
-    // Could be dblive:ns:table:docId or dblive:ns:instanceId:table
-    if (parts[2] === change.table && change.docId === parts[3]) return true;
-    return parts[3] === change.table;
-  }
-  return parts[3] === change.table && change.docId === parts[4];
+  const [prefix, table, docId, extra] = channel.split(':');
+  if (prefix !== 'dblive' || !table || table.startsWith('$') || extra !== undefined || table !== change.table) return false;
+  return docId === undefined || docId === change.docId;
 }

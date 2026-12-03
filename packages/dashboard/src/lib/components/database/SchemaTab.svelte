@@ -57,12 +57,7 @@
 	let fields = $derived(tableDef?.fields ?? {});
 	let indexes = $derived<IndexConfig[]>(tableDef?.indexes ?? []);
 	let ftsFields = $derived(tableDef?.fts ?? []);
-	let dbKey = $derived(tableDef?.namespace ?? 'default');
-	let renameBlockedReason = $derived(
-		tableDef?.dynamic
-			? 'Table rename is unavailable for per-tenant databases because each tenant instance has its own physical database.'
-			: ''
-	);
+	let canEdit = $derived(isDevMode && !tableDef?.managedByPlugin);
 
 	let eligibleFtsFields = $derived(
 		Object.entries(fields)
@@ -118,13 +113,13 @@
 			if (editorMode === 'create') {
 				await api.schemaMutation(`schema/tables/${encodeURIComponent(tableName)}/columns`, {
 					method: 'POST',
-					body: { dbKey, columnName: name, fieldDef: field },
+					body: { columnName: name, fieldDef: field },
 				});
 				toastSuccess(`Column "${name}" added`);
 			} else {
 				await api.schemaMutation(`schema/tables/${encodeURIComponent(tableName)}/columns/${name}`, {
 					method: 'PUT',
-					body: { dbKey, fieldDef: field },
+					body: { fieldDef: field },
 				});
 				toastSuccess(`Column "${name}" updated`);
 			}
@@ -142,7 +137,6 @@
 		try {
 			await api.schemaMutation(`schema/tables/${encodeURIComponent(tableName)}/columns/${pendingDeleteColumn}`, {
 				method: 'DELETE',
-				body: { dbKey },
 			});
 			toastSuccess(`Column "${pendingDeleteColumn}" deleted`);
 			await schemaStore.waitForSchema((schema) => {
@@ -160,7 +154,7 @@
 			const expectedIndexes = [...indexes, indexDef];
 			await api.schemaMutation(`schema/tables/${encodeURIComponent(tableName)}/indexes`, {
 				method: 'POST',
-				body: { dbKey, indexDef },
+				body: { indexDef },
 			});
 			toastSuccess('Index added');
 			await schemaStore.waitForSchema((schema) => {
@@ -177,7 +171,6 @@
 			const expectedIndexes = indexes.filter((_, currentIdx) => currentIdx !== idx);
 			await api.schemaMutation(`schema/tables/${encodeURIComponent(tableName)}/indexes/${idx}`, {
 				method: 'DELETE',
-				body: { dbKey },
 			});
 			toastSuccess('Index removed');
 			await schemaStore.waitForSchema((schema) => {
@@ -194,7 +187,7 @@
 		try {
 			await api.schemaMutation(`schema/tables/${encodeURIComponent(tableName)}/fts`, {
 				method: 'PUT',
-				body: { dbKey, fields: newFields },
+				body: { fields: newFields },
 			});
 			toastSuccess('FTS configuration updated');
 			await schemaStore.waitForSchema((schema) => {
@@ -212,10 +205,9 @@
 		try {
 			await api.schemaMutation(`schema/tables/${encodeURIComponent(tableName)}`, {
 				method: 'DELETE',
-				body: { dbKey },
 			});
 			toastSuccess(`Table "${tableName}" deleted`);
-			await schemaStore.waitForSchema((schema) => !(tableName in schema));
+			await schemaStore.waitForSchema((schema) => !Object.hasOwn(schema, tableName));
 			goto(`${base}/database/tables`);
 		} catch (err) {
 			toastError(describeActionError(err, 'Failed to delete table.'));
@@ -228,14 +220,14 @@
 		try {
 			await api.schemaMutation(`schema/tables/${encodeURIComponent(tableName)}/rename`, {
 				method: 'PUT',
-				body: { dbKey, newName: nextTableName },
+				body: { newName: nextTableName },
 			});
 			toastSuccess(`Table renamed to "${nextTableName}"`);
 			await schemaStore.waitForSchema(
-				(schema) => !(tableName in schema) && Boolean(schema[nextTableName]),
+				(schema) => !Object.hasOwn(schema, tableName) && Object.hasOwn(schema, nextTableName),
 				{ timeoutMessage: `Table rename to "${nextTableName}" did not propagate in time.` }
 			);
-			await schemaStore.waitForTableReady(nextTableName, { namespace: dbKey });
+			await schemaStore.waitForTableReady(nextTableName);
 			goto(`${base}/database/tables/${encodeURIComponent(nextTableName)}`);
 		} catch (err) {
 			toastError(describeActionError(err, 'Failed to rename table.'));
@@ -251,13 +243,13 @@
 	{:else if !tableDef}
 		<div class="schema-empty">Table "{tableName}" not found.</div>
 	{:else}
-		{#if !isDevMode}
+		{#if !canEdit}
 			<div class="readonly-banner">
-				Schema editing requires dev mode. Viewing in read-only mode.
+				{tableDef.managedByPlugin ? 'Edit this table in its plugin source.' : 'Schema editing requires dev mode. Viewing in read-only mode.'}
 			</div>
 		{/if}
 
-		{#if isDevMode}
+		{#if canEdit}
 			<div class="schema-actions">
 				{#if renaming}
 					<div class="rename-inline">
@@ -274,7 +266,6 @@
 					<Button
 						variant="secondary"
 						size="sm"
-						disabled={Boolean(renameBlockedReason)}
 						onclick={() => {
 							renaming = true;
 							newTableName = tableName;
@@ -285,20 +276,14 @@
 					<Button variant="danger" size="sm" onclick={() => (confirmTableDeleteOpen = true)}>Delete Table</Button>
 				{/if}
 			</div>
-			{#if renameBlockedReason}
-				<div class="schema-note">{renameBlockedReason}</div>
-			{/if}
-		{/if}
 
-		<div class="schema-namespace">
-			Namespace: <code>{dbKey}</code>
-		</div>
+		{/if}
 
 		<Tabs {tabs} bind:activeTab>
 			{#if activeTab === 'columns'}
 				<ColumnList
 					{fields}
-					readonly={!isDevMode}
+					readonly={!canEdit}
 					onaddclick={openAddColumn}
 					oneditclick={openEditColumn}
 					ondeleteclick={confirmDeleteColumn}
@@ -307,7 +292,7 @@
 				<IndexEditor
 					{indexes}
 					availableFields={Object.keys(fields)}
-					readonly={!isDevMode}
+					readonly={!canEdit}
 					onadd={handleAddIndex}
 					ondelete={handleDeleteIndex}
 				/>
@@ -315,7 +300,7 @@
 				<FtsEditor
 					{ftsFields}
 					availableFields={eligibleFtsFields}
-					readonly={!isDevMode}
+					readonly={!canEdit}
 					onsave={handleSaveFts}
 				/>
 			{/if}
@@ -377,22 +362,8 @@
 		gap: var(--space-2);
 	}
 
-	.schema-note {
-		font-size: 12px;
-		color: var(--color-text-secondary);
-	}
 
-	.schema-namespace {
-		font-size: 12px;
-		color: var(--color-text-secondary);
-	}
 
-	.schema-namespace code {
-		font-family: var(--font-mono);
-		padding: 1px 6px;
-		background: var(--color-bg-secondary);
-		border-radius: var(--radius-sm);
-	}
 
 	.rename-inline {
 		display: flex;

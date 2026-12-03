@@ -47,17 +47,12 @@ function createGameRoomConfig() {
                 },
             },
             actions: {
-                TEST_MUTATION: async (payload, room, sender, ctx) => {
+                TEST_MUTATION: (payload, room, sender) => {
                     room.setSharedState(s => ({
                         ...s,
                         lastMessage: payload.message,
                         senderId: sender.userId,
                     }));
-                    // Fire-and-forget DB write (cross-DO latency can be > 5s)
-                    void ctx.admin.db('shared').table('posts').insert({
-                        title: `Room action by ${sender.userId}`,
-                        authorId: sender.userId,
-                    }).catch(err => console.error(`[TEST_MUTATION] DB error: ${err.message}`));
                     return { ok: true };
                 },
                 SET_SCORE: (payload, room) => {
@@ -294,6 +289,395 @@ const signOutRotationGatePlugin = definePlugin<Record<string, never>>({
     },
 });
 
+export const testRoomProfiles = {
+    'test-game': createGameRoomConfig(),
+    game: createGameRoomConfig(),
+    'test-player': {
+        public: true,
+        runtime: {
+            target: 'rooms',
+        },
+        handlers: {
+            actions: {
+                SET_HP: (payload, room, sender) => {
+                    room.setPlayerState(sender.userId, s => ({
+                        ...s,
+                        hp: payload.hp,
+                    }));
+                    return { hp: payload.hp };
+                },
+                GET_ALL_PLAYERS: (_payload, room) => {
+                    return room.players();
+                },
+            },
+        },
+    },
+    'test-server-state': {
+        public: true,
+        runtime: {
+            target: 'rooms',
+        },
+        handlers: {
+            lifecycle: {
+                onCreate(room) {
+                    room.setServerState(() => ({ secret: 'hidden-value', seed: 42 }));
+                },
+            },
+            actions: {
+                GET_SECRET: (_payload, room) => {
+                    return { secret: room.getServerState().secret };
+                },
+                SET_SECRET: (payload, room) => {
+                    room.setServerState(s => ({ ...s, secret: payload.secret }));
+                },
+            },
+        },
+    },
+    'test-lifecycle': {
+        public: true,
+        runtime: {
+            target: 'rooms',
+        },
+        handlers: {
+            lifecycle: {
+                onJoin(sender) {
+                    // Throw to reject specific users
+                    if (sender.userId === 'blocked-user') {
+                        throw new Error('You are blocked');
+                    }
+                },
+                onLeave(sender, room, _ctx, reason) {
+                    // Track leave reason in shared state
+                    room.setSharedState(s => ({
+                        ...s,
+                        lastLeave: { userId: sender.userId, reason },
+                    }));
+                },
+            },
+            actions: {
+                KICK: (payload, room) => {
+                    room.kick(payload.userId);
+                },
+                SEND_MSG: (payload, room) => {
+                    room.sendMessage(payload.type, payload.data);
+                },
+            },
+        },
+    },
+
+    // ─── Timer Namespace ──────────────────────────────────────────────
+    'test-timer': {
+        public: true,
+        runtime: {
+            target: 'rooms',
+        },
+        handlers: {
+            timers: {
+                turnEnd: (room) => {
+                    room.setSharedState(s => ({ ...s, timerFired: 'turnEnd', firedAt: Date.now() }));
+                },
+                countdown: (room, _ctx, data) => {
+                    room.setSharedState(s => ({ ...s, countdownData: data }));
+                },
+            },
+            actions: {
+                START_TIMER: (payload, room) => {
+                    room.setTimer(payload.name, payload.ms, payload.data);
+                    return { started: true };
+                },
+                CANCEL_TIMER: (payload, room) => {
+                    room.clearTimer(payload.name);
+                    return { cancelled: true };
+                },
+                GET_STATE: (_payload, room) => {
+                    return room.getSharedState();
+                },
+            },
+        },
+    },
+
+    // ─── Metadata Namespace ──────────────────────────────────────────
+    'test-metadata': {
+        public: true,
+        runtime: {
+            target: 'rooms',
+        },
+        handlers: {
+            lifecycle: {
+                onCreate(room) {
+                    room.setMetadata({ mode: 'classic', playerCount: 0 });
+                },
+                onJoin(_sender, room) {
+                    const meta = room.getMetadata();
+                    room.setMetadata({ ...meta, playerCount: (meta.playerCount || 0) + 1 });
+                },
+                onLeave(_sender, room) {
+                    const meta = room.getMetadata();
+                    room.setMetadata({ ...meta, playerCount: Math.max(0, (meta.playerCount || 0) - 1) });
+                },
+            },
+            actions: {
+                SET_MODE: (payload, room) => {
+                    room.setMetadata({ ...room.getMetadata(), mode: payload.mode });
+                    return { mode: payload.mode };
+                },
+            },
+        },
+    },
+
+    // ─── Broadcast Exclude Namespace ─────────────────────────────────
+    'test-broadcast': {
+        public: true,
+        runtime: {
+            target: 'rooms',
+        },
+        handlers: {
+            actions: {
+                SEND_EXCLUDE: (payload, room) => {
+                    room.sendMessage(payload.type, payload.data, { exclude: payload.exclude });
+                },
+                SEND_ALL: (payload, room) => {
+                    room.sendMessage(payload.type, payload.data);
+                },
+            },
+        },
+    },
+
+    'test-signals': {
+        public: true,
+        runtime: {
+            target: 'rooms',
+        },
+        access: {
+            signal: (_auth, _roomId, event) => event !== 'denied.by.access',
+        },
+        state: {
+            actions: {
+                SERVER_SIGNAL: (payload, room) => {
+                    room.sendMessage(payload.event, payload.data, payload.exclude ? {
+                        exclude: payload.exclude,
+                    } : undefined);
+                    return { ok: true };
+                },
+                SERVER_SIGNAL_TO: (payload, room) => {
+                    room.sendMessageTo(payload.memberId, payload.event, payload.data);
+                    return { ok: true };
+                },
+            },
+        },
+        hooks: {
+            signals: {
+                beforeSend: (event, payload) => {
+                    if (event === 'blocked.by.hook') {
+                        return false;
+                    }
+                    if (event === 'transform.payload') {
+                        return {
+                            ...(payload as Record<string, unknown>),
+                            transformed: true,
+                        };
+                    }
+                },
+                onSend: (event, payload, sender, room) => {
+                    room.setMetadata({
+                        lastSignal: {
+                            event,
+                            payload,
+                            senderUserId: sender.userId,
+                            senderConnectionId: sender.connectionId,
+                        },
+                    });
+                },
+            },
+        },
+    },
+
+    'test-members': {
+        public: true,
+        runtime: {
+            target: 'rooms',
+        },
+        reconnectTimeout: 250,
+        state: {
+            actions: {
+                KICK_MEMBER: async (payload, room) => {
+                    await room.kick(payload.memberId);
+                    return { ok: true };
+                },
+                SET_TOPIC: (payload, room) => {
+                    room.setSharedState((state) => ({
+                        ...state,
+                        topic: payload.topic,
+                    }));
+                    return { ok: true, topic: payload.topic };
+                },
+            },
+        },
+        hooks: {
+            members: {
+                onJoin: (member, room) => {
+                    room.setMetadata({
+                        ...room.getMetadata(),
+                        lastMemberEvent: {
+                            type: 'join',
+                            memberId: member.memberId,
+                            connectionCount: member.connectionCount,
+                        },
+                    });
+                },
+                onLeave: (member, room, _ctx, reason) => {
+                    room.setMetadata({
+                        ...room.getMetadata(),
+                        lastMemberEvent: {
+                            type: 'leave',
+                            memberId: member.memberId,
+                            connectionCount: member.connectionCount,
+                            reason,
+                        },
+                    });
+                },
+                onStateChange: (member, state, room) => {
+                    room.setMetadata({
+                        ...room.getMetadata(),
+                        lastMemberEvent: {
+                            type: 'state',
+                            memberId: member.memberId,
+                            state,
+                        },
+                    });
+                },
+            },
+            state: {
+                onStateChange: (delta, room) => {
+                    room.setMetadata({
+                        ...room.getMetadata(),
+                        lastStateDelta: delta,
+                    });
+                },
+            },
+            session: {
+                onReconnect: (sender, room) => {
+                    room.setMetadata({
+                        ...room.getMetadata(),
+                        lastSessionEvent: {
+                            type: 'reconnect',
+                            userId: sender.userId,
+                            connectionId: sender.connectionId,
+                        },
+                    });
+                },
+                onDisconnectTimeout: (sender, room) => {
+                    room.setMetadata({
+                        ...room.getMetadata(),
+                        lastSessionEvent: {
+                            type: 'disconnect-timeout',
+                            userId: sender.userId,
+                            connectionId: sender.connectionId,
+                        },
+                    });
+                },
+            },
+        },
+    },
+
+    'test-signal-rate-limit': {
+        public: true,
+        runtime: {
+            target: 'rooms',
+        },
+        rateLimit: {
+            actions: 8,
+            signals: 1,
+            admin: 2,
+        },
+        access: {
+            signal: (_auth, _roomId, event) => event !== 'denied.by.access',
+        },
+    },
+
+    // ─── Full Simulation Namespace (Phase 4) ─────────────────────────
+    'test-simulation': {
+        maxPlayers: 4,
+        reconnectTimeout: 1000,
+        rateLimit: { actions: 20 },
+        public: true,
+        runtime: {
+            target: 'rooms',
+        },
+        handlers: {
+            lifecycle: {
+                onCreate(room) {
+                    room.setSharedState(() => ({
+                        phase: 'waiting', turn: 0, board: {}, players: [],
+                    }));
+                    room.setServerState(() => ({
+                        seed: Math.random(), actionLog: [],
+                    }));
+                },
+                onJoin(sender, room) {
+                    room.setSharedState(s => ({
+                        ...s,
+                        players: [...(s.players || []), { id: sender.userId, joinedAt: Date.now() }],
+                    }));
+                    room.setPlayerState(sender.userId, () => ({
+                        hp: 100, score: 0, inventory: [],
+                    }));
+                },
+                onLeave(sender, room, _ctx, reason) {
+                    room.setSharedState(s => ({
+                        ...s,
+                        players: (s.players || []).filter(p => p.id !== sender.userId),
+                        lastLeave: { userId: sender.userId, reason },
+                    }));
+                },
+            },
+            actions: {
+                START_GAME: (_payload, room) => {
+                    room.setSharedState(s => ({ ...s, phase: 'playing', turn: 1 }));
+                    return { started: true };
+                },
+                PLACE_PIECE: (payload, room, sender) => {
+                    room.setSharedState(s => ({
+                        ...s,
+                        board: { ...s.board, [`${payload.x},${payload.y}`]: sender.userId },
+                        turn: (s.turn) + 1,
+                    }));
+                    room.setPlayerState(sender.userId, s => ({
+                        ...s, score: (s.score) + 10,
+                    }));
+                    room.setServerState(s => ({
+                        ...s, actionLog: [...(s.actionLog || []), { user: sender.userId, x: payload.x, y: payload.y }],
+                    }));
+                    return { placed: true, position: { x: payload.x, y: payload.y } };
+                },
+                GET_SERVER_INFO: (_payload, room) => {
+                    const ss = room.getServerState();
+                    return { seed: ss.seed, logCount: (ss.actionLog || []).length };
+                },
+                HEAL: (payload, room, sender) => {
+                    room.setPlayerState(sender.userId, s => ({
+                        ...s, hp: Math.min(100, (s.hp) + payload.amount),
+                    }));
+                    return { healed: payload.amount };
+                },
+                BROADCAST_MSG: (payload, room) => {
+                    room.sendMessage(payload.type, payload.data);
+                },
+                SEND_MSG_TO: (payload, room) => {
+                    room.sendMessageTo(payload.targetUserId, payload.type, payload.data);
+                },
+                KICK_PLAYER: (payload, room) => {
+                    room.kick(payload.targetUserId);
+                    return { kicked: true };
+                },
+                BAD_ACTION: () => {
+                    throw new Error('Intentional error for testing');
+                },
+            },
+        },
+    },
+};
+
 export default defineConfig({
     release: true,
     api: { schemaEndpoint: 'authenticated' },
@@ -422,18 +806,13 @@ export default defineConfig({
         },
     },
 
-    // ─── KV / D1 / Vectorize ───────────────────────────────────────────────
+    // ─── KV / Vectorize ────────────────────────────────────────────────────
     kv: {
         cache: { binding: 'TEST_KV' },
         // 'test' namespace used by SDK integration tests (admin.kv('test'))
         test: { binding: 'TEST_KV' },
         // 'default' namespace used by Rust SDK tests
         default: { binding: 'TEST_KV' },
-    },
-    d1: {
-        analytics: { binding: 'TEST_D1' },
-        // 'test' database used by C# SDK tests
-        test: { binding: 'TEST_D1' },
     },
     vectorize: { embeddings: { dimensions: 1536, metric: 'cosine' } },
 
@@ -480,704 +859,241 @@ export default defineConfig({
         signOutRotationGatePlugin({}),
     ],
 
-    // ─── Rooms v2 ────────────────────────────────────────
-    rooms: {
-        'test-game': createGameRoomConfig(),
-        game: createGameRoomConfig(),
-        'test-player': {
-            public: true,
-            runtime: {
-                target: 'rooms',
-            },
-            handlers: {
-                actions: {
-                    SET_HP: (payload, room, sender) => {
-                        room.setPlayerState(sender.userId, s => ({
-                            ...s,
-                            hp: payload.hp,
-                        }));
-                        return { hp: payload.hp };
-                    },
-                    GET_ALL_PLAYERS: (_payload, room) => {
-                        return room.players();
-                    },
-                },
-            },
-        },
-        'test-server-state': {
-            public: true,
-            runtime: {
-                target: 'rooms',
-            },
-            handlers: {
-                lifecycle: {
-                    onCreate(room) {
-                        room.setServerState(() => ({ secret: 'hidden-value', seed: 42 }));
-                    },
-                },
-                actions: {
-                    GET_SECRET: (_payload, room) => {
-                        return { secret: room.getServerState().secret };
-                    },
-                    SET_SECRET: (payload, room) => {
-                        room.setServerState(s => ({ ...s, secret: payload.secret }));
-                    },
-                },
-            },
-        },
-        'test-lifecycle': {
-            public: true,
-            runtime: {
-                target: 'rooms',
-            },
-            handlers: {
-                lifecycle: {
-                    onJoin(sender) {
-                        // Throw to reject specific users
-                        if (sender.userId === 'blocked-user') {
-                            throw new Error('You are blocked');
-                        }
-                    },
-                    onLeave(sender, room, _ctx, reason) {
-                        // Track leave reason in shared state
-                        room.setSharedState(s => ({
-                            ...s,
-                            lastLeave: { userId: sender.userId, reason },
-                        }));
-                    },
-                },
-                actions: {
-                    KICK: (payload, room) => {
-                        room.kick(payload.userId);
-                    },
-                    SEND_MSG: (payload, room) => {
-                        room.sendMessage(payload.type, payload.data);
-                    },
-                },
-            },
-        },
+    room: testRoomProfiles["test-game"],
 
-        // ─── Timer Namespace ──────────────────────────────────────────────
-        'test-timer': {
-            public: true,
-            runtime: {
-                target: 'rooms',
-            },
-            handlers: {
-                timers: {
-                    turnEnd: (room) => {
-                        room.setSharedState(s => ({ ...s, timerFired: 'turnEnd', firedAt: Date.now() }));
-                    },
-                    countdown: (room, _ctx, data) => {
-                        room.setSharedState(s => ({ ...s, countdownData: data }));
-                    },
-                },
-                actions: {
-                    START_TIMER: (payload, room) => {
-                        room.setTimer(payload.name, payload.ms, payload.data);
-                        return { started: true };
-                    },
-                    CANCEL_TIMER: (payload, room) => {
-                        room.clearTimer(payload.name);
-                        return { cancelled: true };
-                    },
-                    GET_STATE: (_payload, room) => {
-                        return room.getSharedState();
-                    },
-                },
-            },
-        },
-
-        // ─── Metadata Namespace ──────────────────────────────────────────
-        'test-metadata': {
-            public: true,
-            runtime: {
-                target: 'rooms',
-            },
-            handlers: {
-                lifecycle: {
-                    onCreate(room) {
-                        room.setMetadata({ mode: 'classic', playerCount: 0 });
-                    },
-                    onJoin(_sender, room) {
-                        const meta = room.getMetadata();
-                        room.setMetadata({ ...meta, playerCount: (meta.playerCount || 0) + 1 });
-                    },
-                    onLeave(_sender, room) {
-                        const meta = room.getMetadata();
-                        room.setMetadata({ ...meta, playerCount: Math.max(0, (meta.playerCount || 0) - 1) });
-                    },
-                },
-                actions: {
-                    SET_MODE: (payload, room) => {
-                        room.setMetadata({ ...room.getMetadata(), mode: payload.mode });
-                        return { mode: payload.mode };
-                    },
-                },
-            },
-        },
-
-        // ─── Broadcast Exclude Namespace ─────────────────────────────────
-        'test-broadcast': {
-            public: true,
-            runtime: {
-                target: 'rooms',
-            },
-            handlers: {
-                actions: {
-                    SEND_EXCLUDE: (payload, room) => {
-                        room.sendMessage(payload.type, payload.data, { exclude: payload.exclude });
-                    },
-                    SEND_ALL: (payload, room) => {
-                        room.sendMessage(payload.type, payload.data);
-                    },
-                },
-            },
-        },
-
-        'test-signals': {
-            public: true,
-            runtime: {
-                target: 'rooms',
+    database: {
+        tables: {
+        // Public CRUD, FTS, expand refs
+        posts: {
+            schema: {
+                title: { type: 'string', required: true, max: 200 },
+                content: { type: 'text' },
+                body: { type: 'text' },
+                description: { type: 'text' },
+                views: { type: 'number', default: 0 },
+                viewCount: { type: 'number', default: 0 },
+                score: { type: 'number' },
+                rating: { type: 'number' },
+                extra: { type: 'string' },
+                extra1: { type: 'string' },
+                extra2: { type: 'string' },
+                extraKey: { type: 'string' },
+                status: { type: 'string' },
+                tag: { type: 'string' },
+                category: { type: 'string' },
+                tempData: { type: 'string' },
+                temp: { type: 'string' },
+                tempField: { type: 'string' },
+                extraField: { type: 'string' },
+                attachment: { type: 'string' },
+                count: { type: 'number' },
+                likes: { type: 'number', default: 0 },
+                index: { type: 'number' },
+                tags: { type: 'json' },
+                isPublished: { type: 'boolean', default: false },
+                published: { type: 'boolean' },
+                metadata: { type: 'json' },
+                nested: { type: 'json' },
+                authorId: { type: 'string', references: 'users' },
+                categoryId: { type: 'string', references: 'categories' },
+                secureRef: { type: 'string', references: 'secure_posts' },
+                deniedRef: { type: 'string', references: 'denied_notes' },
+                authRequiredRef: { type: 'string', references: 'auth_required_notes' },
             },
             access: {
-                signal: (_auth, _roomId, event) => event !== 'denied.by.access',
+                read: () => true,
+                insert: () => true,
+                update: () => true,
+                delete: (auth) => auth !== null,
             },
-            state: {
-                actions: {
-                    SERVER_SIGNAL: (payload, room) => {
-                        room.sendMessage(payload.event, payload.data, payload.exclude ? {
-                            exclude: payload.exclude,
-                        } : undefined);
-                        return { ok: true };
-                    },
-                    SERVER_SIGNAL_TO: (payload, room) => {
-                        room.sendMessageTo(payload.memberId, payload.event, payload.data);
-                        return { ok: true };
-                    },
-                },
-            },
-            hooks: {
-                signals: {
-                    beforeSend: (event, payload) => {
-                        if (event === 'blocked.by.hook') {
-                            return false;
-                        }
-                        if (event === 'transform.payload') {
-                            return {
-                                ...(payload as Record<string, unknown>),
-                                transformed: true,
-                            };
-                        }
-                    },
-                    onSend: (event, payload, sender, room) => {
-                        room.setMetadata({
-                            lastSignal: {
-                                event,
-                                payload,
-                                senderUserId: sender.userId,
-                                senderConnectionId: sender.connectionId,
-                            },
-                        });
-                    },
-                },
-            },
+            fts: ['title', 'content'],
+            indexes: [
+                { fields: ['authorId'] },
+                { fields: ['isPublished', 'createdAt'] },
+            ],
         },
 
-        'test-members': {
-            public: true,
-            runtime: {
-                target: 'rooms',
-            },
-            reconnectTimeout: 250,
-            state: {
-                actions: {
-                    KICK_MEMBER: async (payload, room) => {
-                        await room.kick(payload.memberId);
-                        return { ok: true };
-                    },
-                    SET_TOPIC: (payload, room) => {
-                        room.setSharedState((state) => ({
-                            ...state,
-                            topic: payload.topic,
-                        }));
-                        return { ok: true, topic: payload.topic };
-                    },
-                },
-            },
-            hooks: {
-                members: {
-                    onJoin: (member, room) => {
-                        room.setMetadata({
-                            ...room.getMetadata(),
-                            lastMemberEvent: {
-                                type: 'join',
-                                memberId: member.memberId,
-                                connectionCount: member.connectionCount,
-                            },
-                        });
-                    },
-                    onLeave: (member, room, _ctx, reason) => {
-                        room.setMetadata({
-                            ...room.getMetadata(),
-                            lastMemberEvent: {
-                                type: 'leave',
-                                memberId: member.memberId,
-                                connectionCount: member.connectionCount,
-                                reason,
-                            },
-                        });
-                    },
-                    onStateChange: (member, state, room) => {
-                        room.setMetadata({
-                            ...room.getMetadata(),
-                            lastMemberEvent: {
-                                type: 'state',
-                                memberId: member.memberId,
-                                state,
-                            },
-                        });
-                    },
-                },
-                state: {
-                    onStateChange: (delta, room) => {
-                        room.setMetadata({
-                            ...room.getMetadata(),
-                            lastStateDelta: delta,
-                        });
-                    },
-                },
-                session: {
-                    onReconnect: (sender, room) => {
-                        room.setMetadata({
-                            ...room.getMetadata(),
-                            lastSessionEvent: {
-                                type: 'reconnect',
-                                userId: sender.userId,
-                                connectionId: sender.connectionId,
-                            },
-                        });
-                    },
-                    onDisconnectTimeout: (sender, room) => {
-                        room.setMetadata({
-                            ...room.getMetadata(),
-                            lastSessionEvent: {
-                                type: 'disconnect-timeout',
-                                userId: sender.userId,
-                                connectionId: sender.connectionId,
-                            },
-                        });
-                    },
-                },
-            },
-        },
-
-        'test-signal-rate-limit': {
-            public: true,
-            runtime: {
-                target: 'rooms',
-            },
-            rateLimit: {
-                actions: 8,
-                signals: 1,
-                admin: 2,
+        // Public read, auth write/delete (SK bypasses rules —)
+        categories: {
+            schema: {
+                name: { type: 'string', required: true, unique: true },
+                description: { type: 'text' },
+                slug: { type: 'string' },
+                sortOrder: { type: 'number', default: 0 },
             },
             access: {
-                signal: (_auth, _roomId, event) => event !== 'denied.by.access',
+                read: () => true,
+                insert: (auth) => auth !== null,
+                update: (auth) => auth !== null,
+                delete: (auth) => auth !== null,
+            },
+            migrations: [
+                { version: 2, description: 'Add slug column', up: 'ALTER TABLE categories ADD COLUMN slug TEXT;' },
+                { version: 3, description: 'Add sortOrder column', up: 'ALTER TABLE categories ADD COLUMN sortOrder REAL DEFAULT 0;' },
+            ],
+        },
+
+        articles: {
+            schema: {
+                title: { type: 'string', required: true },
+                body: { type: 'text' },
+                status: { type: 'string', default: 'draft' },
+            },
+            access: {
+                read: () => true,
+                insert: () => true,
+                update: () => true,
+                delete: () => true,
             },
         },
 
-        // ─── Full Simulation Namespace (Phase 4) ─────────────────────────
-        'test-simulation': {
-            maxPlayers: 4,
-            reconnectTimeout: 1000,
-            rateLimit: { actions: 20 },
-            public: true,
-            runtime: {
-                target: 'rooms',
+        enriched_notes: {
+            schema: {
+                title: { type: 'string', required: true },
+                content: { type: 'text' },
+                status: { type: 'string', default: 'draft' },
+            },
+            access: {
+                read: () => true,
+                insert: () => true,
+                update: () => true,
+                delete: () => true,
             },
             handlers: {
-                lifecycle: {
-                    onCreate(room) {
-                        room.setSharedState(() => ({
-                            phase: 'waiting', turn: 0, board: {}, players: [],
-                        }));
-                        room.setServerState(() => ({
-                            seed: Math.random(), actionLog: [],
-                        }));
-                    },
-                    onJoin(sender, room) {
-                        room.setSharedState(s => ({
-                            ...s,
-                            players: [...(s.players || []), { id: sender.userId, joinedAt: Date.now() }],
-                        }));
-                        room.setPlayerState(sender.userId, () => ({
-                            hp: 100, score: 0, inventory: [],
-                        }));
-                    },
-                    onLeave(sender, room, _ctx, reason) {
-                        room.setSharedState(s => ({
-                            ...s,
-                            players: (s.players || []).filter(p => p.id !== sender.userId),
-                            lastLeave: { userId: sender.userId, reason },
-                        }));
-                    },
-                },
-                actions: {
-                    START_GAME: (_payload, room) => {
-                        room.setSharedState(s => ({ ...s, phase: 'playing', turn: 1 }));
-                        return { started: true };
-                    },
-                    PLACE_PIECE: (payload, room, sender) => {
-                        room.setSharedState(s => ({
-                            ...s,
-                            board: { ...s.board, [`${payload.x},${payload.y}`]: sender.userId },
-                            turn: (s.turn) + 1,
-                        }));
-                        room.setPlayerState(sender.userId, s => ({
-                            ...s, score: (s.score) + 10,
-                        }));
-                        room.setServerState(s => ({
-                            ...s, actionLog: [...(s.actionLog || []), { user: sender.userId, x: payload.x, y: payload.y }],
-                        }));
-                        return { placed: true, position: { x: payload.x, y: payload.y } };
-                    },
-                    GET_SERVER_INFO: (_payload, room) => {
-                        const ss = room.getServerState();
-                        return { seed: ss.seed, logCount: (ss.actionLog || []).length };
-                    },
-                    HEAL: (payload, room, sender) => {
-                        room.setPlayerState(sender.userId, s => ({
-                            ...s, hp: Math.min(100, (s.hp) + payload.amount),
-                        }));
-                        return { healed: payload.amount };
-                    },
-                    BROADCAST_MSG: (payload, room) => {
-                        room.sendMessage(payload.type, payload.data);
-                    },
-                    SEND_MSG_TO: (payload, room) => {
-                        room.sendMessageTo(payload.targetUserId, payload.type, payload.data);
-                    },
-                    KICK_PLAYER: (payload, room) => {
-                        room.kick(payload.targetUserId);
-                        return { kicked: true };
-                    },
-                    BAD_ACTION: () => {
-                        throw new Error('Intentional error for testing');
-                    },
-                },
-            },
-        },
-    },
-
-    // ─── Databases ─────────────────────────────────────────────────────────
-    databases: {
-        shared: {
-            tables: {
-                // Public CRUD, FTS, expand refs
-                posts: {
-                    schema: {
-                        title: { type: 'string', required: true, max: 200 },
-                        content: { type: 'text' },
-                        body: { type: 'text' },
-                        description: { type: 'text' },
-                        views: { type: 'number', default: 0 },
-                        viewCount: { type: 'number', default: 0 },
-                        score: { type: 'number' },
-                        rating: { type: 'number' },
-                        extra: { type: 'string' },
-                        extra1: { type: 'string' },
-                        extra2: { type: 'string' },
-                        extraKey: { type: 'string' },
-                        status: { type: 'string' },
-                        tag: { type: 'string' },
-                        category: { type: 'string' },
-                        tempData: { type: 'string' },
-                        temp: { type: 'string' },
-                        tempField: { type: 'string' },
-                        extraField: { type: 'string' },
-                        attachment: { type: 'string' },
-                        count: { type: 'number' },
-                        likes: { type: 'number', default: 0 },
-                        index: { type: 'number' },
-                        tags: { type: 'json' },
-                        isPublished: { type: 'boolean', default: false },
-                        published: { type: 'boolean' },
-                        metadata: { type: 'json' },
-                        nested: { type: 'json' },
-                        authorId: { type: 'string', references: 'users' },
-                        categoryId: { type: 'string', references: 'categories' },
-                        secureRef: { type: 'string', references: 'secure_posts' },
-                        deniedRef: { type: 'string', references: 'denied_notes' },
-                        authRequiredRef: { type: 'string', references: 'auth_required_notes' },
-                    },
-                    access: {
-                        read: () => true,
-                        insert: () => true,
-                        update: () => true,
-                        delete: (auth) => auth !== null,
-                    },
-                    fts: ['title', 'content'],
-                    indexes: [
-                        { fields: ['authorId'] },
-                        { fields: ['isPublished', 'createdAt'] },
-                    ],
-                },
-
-                // Public read, auth write/delete (SK bypasses rules —)
-                categories: {
-                    schema: {
-                        name: { type: 'string', required: true, unique: true },
-                        description: { type: 'text' },
-                        slug: { type: 'string' },
-                        sortOrder: { type: 'number', default: 0 },
-                    },
-                    access: {
-                        read: () => true,
-                        insert: (auth) => auth !== null,
-                        update: (auth) => auth !== null,
-                        delete: (auth) => auth !== null,
-                    },
-                    migrations: [
-                        { version: 2, description: 'Add slug column', up: 'ALTER TABLE categories ADD COLUMN slug TEXT;' },
-                        { version: 3, description: 'Add sortOrder column', up: 'ALTER TABLE categories ADD COLUMN sortOrder REAL DEFAULT 0;' },
-                    ],
-                },
-
-                articles: {
-                    schema: {
-                        title: { type: 'string', required: true },
-                        body: { type: 'text' },
-                        status: { type: 'string', default: 'draft' },
-                    },
-                    access: {
-                        read: () => true,
-                        insert: () => true,
-                        update: () => true,
-                        delete: () => true,
-                    },
-                },
-
-                enriched_notes: {
-                    schema: {
-                        title: { type: 'string', required: true },
-                        content: { type: 'text' },
-                        status: { type: 'string', default: 'draft' },
-                    },
-                    access: {
-                        read: () => true,
-                        insert: () => true,
-                        update: () => true,
-                        delete: () => true,
-                    },
-                    handlers: {
-                        hooks: {
-                            onEnrich: (_auth, record) => ({
-                                titleLength: String(record.title ?? '').length,
-                                hasContent: Boolean(record.content),
-                            }),
-                        },
-                    },
-                },
-
-                // Owner-only rules (access rule tests + expand security target)
-                secure_posts: {
-                    schema: {
-                        title: { type: 'string', required: true },
-                        content: { type: 'text' },
-                        authorId: { type: 'string' },
-                    },
-                    access: {
-                        // read covers both list and get (TableRules type)
-                        read: (auth, row) => auth?.id === row?.authorId,
-                        insert: (auth) => auth !== null,
-                        update: (auth, row) => auth?.id === row?.authorId,
-                        delete: (auth, row) => auth?.id === row?.authorId,
-                    },
-                },
-
-                // Deny-all
-                denied_notes: {
-                    schema: {
-                        title: { type: 'string', required: true },
-                        content: { type: 'text' },
-                    },
-                    access: {
-                        read: () => false,
-                        insert: () => true,
-                        update: () => false,
-                        delete: () => false,
-                    },
-                },
-
-                // Auth-required
-                auth_required_notes: {
-                    schema: {
-                        title: { type: 'string', required: true },
-                        content: { type: 'text' },
-                    },
-                    access: {
-                        read: (auth) => auth !== null,
-                        insert: () => true,
-                        update: (auth) => auth !== null,
-                        delete: (auth) => auth !== null,
-                    },
-                },
-
-                bad_migration: {
-                    schema: {
-                        name: { type: 'string', required: true },
-                    },
-                    access: {
-                        read: () => true,
-                        insert: () => true,
-                    },
-                    migrations: [
-                        { version: 2, description: 'Intentionally broken migration', up: 'INVALID SQL SYNTAX HERE ;;;' },
-                    ],
-                },
-
-                workspace_tasks: {
-                    schema: {
-                        title: { type: 'string', required: true },
-                        assignedTo: { type: 'string' },
-                    },
-                    access: {
-                        read: () => true,
-                        insert: () => true,
-                        update: () => true,
-                        delete: () => true,
-                    },
-                },
-
-                workspaceIdMembers: {
-                    schema: {
-                        userId: { type: 'string', required: true },
-                        workspaceId: { type: 'string', required: true },
-                        role: { type: 'string', default: 'member' },
-                    },
-                    access: {
-                        read: () => true,
-                        insert: () => true,
-                        update: () => true,
-                        delete: () => true,
-                    },
-                },
-
-                private_notes: {
-                    schema: {
-                        title: { type: 'string', required: true },
-                        content: { type: 'text' },
-                    },
-                    access: {
-                        read: (auth) => auth !== null,
-                        insert: (auth) => auth !== null,
-                        update: (auth) => auth !== null,
-                        delete: (auth) => auth !== null,
-                    },
-                },
-
-                // Batch rules parity coverage (batch-rules.test.ts): row-dependent
-                // update/delete rules that pass on an empty row but deny rows with
-                // status 'locked', exercising per-row batch and batch-by-filter
-                // rule evaluation on the D1 path.
-                batch_rule_rows: {
-                    schema: {
-                        title: { type: 'string', required: true },
-                        status: { type: 'string', default: 'open' },
-                    },
-                    access: {
-                        read: () => true,
-                        insert: () => true,
-                        update: (_auth, row) => row?.status !== 'locked',
-                        delete: (_auth, row) => row?.status !== 'locked',
-                    },
+                hooks: {
+                    onEnrich: (_auth, record) => ({
+                        titleLength: String(record.title ?? '').length,
+                        hasContent: Boolean(record.content),
+                    }),
                 },
             },
         },
 
-        // Dynamic (per-instance) DO coverage for multi-table transact
-        // (transact.test.ts): each instanceId gets its own DatabaseDO,
-        // exercising the /{ns}/{id}/transact route and the needsCreate
-        // first-touch bootstrap path.
-        txws: {
-            instance: true,
+        // Owner-only rules (access rule tests + expand security target)
+        secure_posts: {
+            schema: {
+                title: { type: 'string', required: true },
+                content: { type: 'text' },
+                authorId: { type: 'string' },
+            },
             access: {
-                canCreate: () => true,
-            },
-            tables: {
-                ws_pages: {
-                    schema: {
-                        title: { type: 'string', required: true },
-                        status: { type: 'string' },
-                    },
-                    access: {
-                        read: () => true,
-                        insert: () => true,
-                        update: () => true,
-                        delete: (auth) => auth !== null,
-                    },
-                },
-                ws_audit: {
-                    schema: {
-                        action: { type: 'string', required: true },
-                    },
-                    access: {
-                        read: () => true,
-                        insert: () => true,
-                        update: () => false,
-                        delete: () => false,
-                    },
-                },
+                // read covers both list and get (TableRules type)
+                read: (auth, row) => auth?.id === row?.authorId,
+                insert: (auth) => auth !== null,
+                update: (auth, row) => auth?.id === row?.authorId,
+                delete: (auth, row) => auth?.id === row?.authorId,
             },
         },
 
-        // Durable Object provider coverage for multi-table transact (transact.test.ts).
-        // 'shared' defaults to D1 routing, so this block pins provider: 'do'.
-        txdo: {
-            provider: 'do',
-            tables: {
-                tx_posts: {
-                    schema: {
-                        title: { type: 'string', required: true },
-                        status: { type: 'string' },
-                        tag: { type: 'string' },
-                    },
-                    access: {
-                        read: () => true,
-                        insert: () => true,
-                        update: () => true,
-                        delete: (auth) => auth !== null,
-                    },
-                },
-                tx_audit: {
-                    schema: {
-                        action: { type: 'string', required: true },
-                    },
-                    access: {
-                        read: () => true,
-                        insert: () => true,
-                        update: () => false,
-                        delete: () => false,
-                    },
-                },
-
-                // Batch rules parity coverage (batch-rules.test.ts): same rules as
-                // shared.batch_rule_rows so DO-vs-D1 batch semantics can be pinned
-                // side by side (table names must be unique across DB blocks).
-                tx_rule_rows: {
-                    schema: {
-                        title: { type: 'string', required: true },
-                        status: { type: 'string', default: 'open' },
-                    },
-                    access: {
-                        read: () => true,
-                        insert: () => true,
-                        update: (_auth, row) => row?.status !== 'locked',
-                        delete: (_auth, row) => row?.status !== 'locked',
-                    },
-                },
+        // Deny-all
+        denied_notes: {
+            schema: {
+                title: { type: 'string', required: true },
+                content: { type: 'text' },
             },
+            access: {
+                read: () => false,
+                insert: () => true,
+                update: () => false,
+                delete: () => false,
+            },
+        },
+
+        // Auth-required
+        auth_required_notes: {
+            schema: {
+                title: { type: 'string', required: true },
+                content: { type: 'text' },
+            },
+            access: {
+                read: (auth) => auth !== null,
+                insert: () => true,
+                update: (auth) => auth !== null,
+                delete: (auth) => auth !== null,
+            },
+        },
+
+        workspace_tasks: {
+            schema: {
+                title: { type: 'string', required: true },
+                assignedTo: { type: 'string' },
+            },
+            access: {
+                read: () => true,
+                insert: () => true,
+                update: () => true,
+                delete: () => true,
+            },
+        },
+
+        workspaceIdMembers: {
+            schema: {
+                userId: { type: 'string', required: true },
+                workspaceId: { type: 'string', required: true },
+                role: { type: 'string', default: 'member' },
+            },
+            access: {
+                read: () => true,
+                insert: () => true,
+                update: () => true,
+                delete: () => true,
+            },
+        },
+
+        private_notes: {
+            schema: {
+                title: { type: 'string', required: true },
+                content: { type: 'text' },
+            },
+            access: {
+                read: (auth) => auth !== null,
+                insert: (auth) => auth !== null,
+                update: (auth) => auth !== null,
+                delete: (auth) => auth !== null,
+            },
+        },
+
+        // Batch rules parity coverage (batch-rules.test.ts): row-dependent
+        // update/delete rules that pass on an empty row but deny rows with
+        // status 'locked', exercising per-row batch and batch-by-filter
+        // rule evaluation on the D1 path.
+        batch_rule_rows: {
+            schema: {
+                title: { type: 'string', required: true },
+                status: { type: 'string', default: 'open' },
+            },
+            access: {
+                read: () => true,
+                insert: () => true,
+                update: (_auth, row) => row?.status !== 'locked',
+                delete: (_auth, row) => row?.status !== 'locked',
+            },
+        },
+        tx_posts: {
+            schema: {
+                title: { type: 'string', required: true },
+                status: { type: 'string' },
+                tag: { type: 'string' },
+            },
+            access: {
+                read: () => true,
+                insert: () => true,
+                update: () => true,
+                delete: (auth) => auth !== null,
+            },
+        },
+        tx_rule_rows: {
+            schema: {
+                title: { type: 'string', required: true },
+                status: { type: 'string', default: 'open' },
+            },
+            access: {
+                read: () => true,
+                insert: () => true,
+                update: (_auth, row) => row?.status !== 'locked',
+                delete: (_auth, row) => row?.status !== 'locked',
+            },
+        },
         },
     },
 });

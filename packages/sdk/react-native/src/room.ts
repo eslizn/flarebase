@@ -6,7 +6,7 @@
  *   - Client can only read + subscribe + send(). All writes are server-only.
  *   - send() returns a Promise resolved by requestId matching
  *   - Subscription returns { unsubscribe() } object
- *   - namespace + roomId identification (replaces single roomId)
+ *   - one room ID per connection
  */
 import type { TokenManager, TokenUser } from './token-manager.js';
 import {
@@ -91,7 +91,6 @@ export interface RoomConnectDiagnostic {
   type: string;
   category: string;
   message: string;
-  namespace?: string;
   roomId?: string;
   runtime?: string;
   pendingCount?: number;
@@ -99,7 +98,6 @@ export interface RoomConnectDiagnostic {
 }
 
 export interface RoomSummary {
-  namespace: string;
   roomId: string;
   metadata: Record<string, unknown>;
   occupancy: {
@@ -110,7 +108,6 @@ export interface RoomSummary {
 }
 
 export interface RoomSummaryCollection {
-  namespace: string;
   items: RoomSummary[];
   deniedIds: string[];
   updatedAt: string;
@@ -189,9 +186,7 @@ export class RoomClient {
   private tokenManager: TokenManager;
   private options: Required<RoomOptions>;
 
-  /** Room namespace (e.g. 'game', 'chat') */
-  public readonly namespace: string;
-  /** Room instance ID within the namespace */
+  /** Room instance ID within the project */
   public readonly roomId: string;
 
   // ─── State ───
@@ -367,13 +362,11 @@ export class RoomClient {
 
   constructor(
     baseUrl: string,
-    namespace: string,
     roomId: string,
     tokenManager: TokenManager,
     options?: RoomOptions,
   ) {
     this.baseUrl = baseUrl;
-    this.namespace = namespace;
     this.roomId = roomId;
     this.tokenManager = tokenManager;
     this.options = {
@@ -427,15 +420,15 @@ export class RoomClient {
    * Returns developer-defined metadata set by room.setMetadata() on the server.
    */
   async getMetadata(): Promise<Record<string, unknown>> {
-    return RoomClient.getMetadata(this.baseUrl, this.namespace, this.roomId);
+    return RoomClient.getMetadata(this.baseUrl, this.roomId);
   }
 
   async getSummary(): Promise<RoomSummary> {
-    return RoomClient.getSummary(this.baseUrl, this.namespace, this.roomId);
+    return RoomClient.getSummary(this.baseUrl, this.roomId);
   }
 
   async checkConnection(): Promise<RoomConnectDiagnostic> {
-    return RoomClient.checkConnection(this.baseUrl, this.namespace, this.roomId);
+    return RoomClient.checkConnection(this.baseUrl, this.roomId);
   }
 
   /**
@@ -444,13 +437,11 @@ export class RoomClient {
    */
   static async getMetadata(
     baseUrl: string,
-    namespace: string,
     roomId: string,
   ): Promise<Record<string, unknown>> {
     return RoomClient.requestPublicRoomResource<Record<string, unknown>>(
       baseUrl,
       'metadata',
-      namespace,
       roomId,
       'Failed to get room metadata',
     );
@@ -458,13 +449,11 @@ export class RoomClient {
 
   static async getSummary(
     baseUrl: string,
-    namespace: string,
     roomId: string,
   ): Promise<RoomSummary> {
     return RoomClient.requestPublicRoomResource<RoomSummary>(
       baseUrl,
       'summary',
-      namespace,
       roomId,
       'Failed to get room summary',
     );
@@ -472,7 +461,6 @@ export class RoomClient {
 
   static async getSummaries(
     baseUrl: string,
-    namespace: string,
     roomIds: string[],
   ): Promise<RoomSummaryCollection> {
     const url = `${baseUrl.replace(/\/$/, '')}/api/room/summaries`;
@@ -482,7 +470,7 @@ export class RoomClient {
       res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ namespace, ids: roomIds }),
+        body: JSON.stringify({ ids: roomIds }),
       });
     } catch (error) {
       throw networkError(
@@ -503,10 +491,9 @@ export class RoomClient {
 
   static async checkConnection(
     baseUrl: string,
-    namespace: string,
     roomId: string,
   ): Promise<RoomConnectDiagnostic> {
-    const url = `${baseUrl.replace(/\/$/, '')}/api/room/connect-check?namespace=${encodeURIComponent(namespace)}&id=${encodeURIComponent(roomId)}`;
+    const url = `${baseUrl.replace(/\/$/, '')}/api/room/connect-check?id=${encodeURIComponent(roomId)}`;
     let response: Response;
 
     try {
@@ -542,7 +529,6 @@ export class RoomClient {
       type: diagnostic.type,
       category: diagnostic.category,
       message: diagnostic.message,
-      namespace: typeof diagnostic.namespace === 'string' ? diagnostic.namespace : undefined,
       roomId: typeof diagnostic.roomId === 'string' ? diagnostic.roomId : undefined,
       runtime: typeof diagnostic.runtime === 'string' ? diagnostic.runtime : undefined,
       pendingCount: typeof diagnostic.pendingCount === 'number' ? diagnostic.pendingCount : undefined,
@@ -553,11 +539,10 @@ export class RoomClient {
   private static async requestPublicRoomResource<T>(
     baseUrl: string,
     resource: 'metadata' | 'summary',
-    namespace: string,
     roomId: string,
     failureMessage: string,
   ): Promise<T> {
-    const url = `${baseUrl.replace(/\/$/, '')}/api/room/${resource}?namespace=${encodeURIComponent(namespace)}&id=${encodeURIComponent(roomId)}`;
+    const url = `${baseUrl.replace(/\/$/, '')}/api/room/${resource}?id=${encodeURIComponent(roomId)}`;
     let res: Response;
 
     try {
@@ -1747,7 +1732,7 @@ export class RoomClient {
   private buildWsUrl(): string {
     const httpUrl = this.baseUrl.replace(/\/$/, '');
     const wsUrl = httpUrl.replace(/^http/, 'ws');
-    return `${wsUrl}/api/room?namespace=${encodeURIComponent(this.namespace)}&id=${encodeURIComponent(this.roomId)}`;
+    return `${wsUrl}/api/room?id=${encodeURIComponent(this.roomId)}`;
   }
 
   private attachBrowserNetworkListeners(): void {

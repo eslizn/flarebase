@@ -19,12 +19,11 @@ This table is about **what you can do from each SDK surface**, not package layou
 
 | Capability | Client SDK | Admin SDK | Notes |
 | --- | --- | --- | --- |
-| CRUD and query builders | Yes | Yes | `client.db()` respects access rules. `admin.db()` uses a Service Key and bypasses them. |
+| CRUD and query builders | Yes | Yes | `client.table()` respects access rules. `admin.table()` uses Service Key scopes. |
 | Batch operations | Yes | Yes | Both surfaces expose batch helpers, but exact helper coverage can vary by language. |
 | Database Subscriptions (`onSnapshot()`) | Yes | No | Live query subscriptions ride the client database subscription WebSocket surface. |
 | Access rule enforcement | Yes | No | Admin requests bypass app-level database access rules by design. |
-| Raw SQL | No | Yes | Use [`admin.sql()`](/docs/server/raw-sql) for privileged SQL access. |
-| Direct DB block and privileged cross-tenant access | No | Yes | Intended for backend jobs, migrations, moderation, and server workflows. |
+| Privileged access to configured tables | No | Yes | Intended for backend jobs, migrations, moderation, and server workflows. |
 
 ## Use Client SDK When
 
@@ -35,7 +34,7 @@ This table is about **what you can do from each SDK surface**, not package layou
 ## Use Admin SDK When
 
 - you need Service Key-backed backend jobs
-- you need raw SQL or privileged DB block access
+- you need trusted server-side record access
 - you are running moderation, migrations, or maintenance tasks
 
 ## Related Docs

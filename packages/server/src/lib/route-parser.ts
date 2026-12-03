@@ -11,7 +11,7 @@
 // ─── Types ───
 
 export interface ParsedRoute {
-  /** Top-level feature area: auth | db | storage | databaseLive | push | room | function | kv | sql | admin | other */
+  /** Top-level feature area: auth | db | storage | databaseLive | push | room | function | kv | admin | other */
   category: string;
   /** Feature sub-action: signup | signin | upload | download | connect | broadcast ... */
   subcategory: string;
@@ -73,8 +73,8 @@ const AUTH_SUBCATEGORY_MAP: Record<string, string> = {
  *   parseRoute('POST', '/api/auth/signup')
  *     → { category: 'auth', subcategory: 'signup', target1: '', target2: '', operation: 'signup' }
  *
- *   parseRoute('GET', '/api/db/app/tables/posts/123')
- *     → { category: 'db', subcategory: '', target1: 'app', target2: 'posts', operation: 'getOne' }
+ *   parseRoute('GET', '/api/db/tables/posts/123')
+ *     → { category: 'db', subcategory: '', target1: '', target2: 'posts', operation: 'getOne' }
  *
  *   parseRoute('POST', '/api/storage/avatars/upload')
  *     → { category: 'storage', subcategory: 'upload', target1: 'avatars', target2: '', operation: 'upload' }
@@ -207,35 +207,21 @@ export function parseRoute(method: string, path: string): ParsedRoute {
         break;
       }
 
-      // Single-instance: /api/db/:namespace/tables/:name[/:id][/:action]
-      if (segments[3] === 'tables') {
-        result.target1 = segments[2] || '';
-        result.target2 = segments[4] ? decodeURIComponent(segments[4]) : ''; // table name
-        const recordId = segments[5];
-        const action = segments[6];
-        if (action) {
-          result.operation = action; // e.g., 'export', custom action
-        } else {
-          result.operation = methodToOperation(m, !!recordId);
+      if (segments[2] === 'tables' && segments[3]) {
+        try {
+          result.target2 = decodeURIComponent(segments[3]);
+        } catch {
+          // Malformed request paths are still logged, without a table label.
         }
+        const suffix = segments[4];
+        result.operation = (m === 'GET' && (suffix === 'count' || suffix === 'search'))
+          || (m === 'POST' && (suffix === 'batch' || suffix === 'batch-by-filter'))
+          ? suffix
+          : methodToOperation(m, !!suffix);
         break;
       }
 
-      // Dynamic: /api/db/:namespace/:instanceId/tables/:name[/:id][/:action]
-      if (segments[4] === 'tables') {
-        result.target1 = segments[2]; // namespace
-        result.target2 = segments[5] ? decodeURIComponent(segments[5]) : ''; // table name
-        const recordId = segments[6];
-        const action = segments[7];
-        if (action) {
-          result.operation = action;
-        } else {
-          result.operation = methodToOperation(m, !!recordId);
-        }
-        break;
-      }
-
-      result.operation = methodToOperation(m, false);
+      result.operation = 'unknown';
       break;
     }
 
@@ -363,6 +349,9 @@ export function parseRoute(method: string, path: string): ParsedRoute {
       } else if (segments[2] === 'summary') {
         result.subcategory = 'summary';
         result.operation = 'getSummary';
+      } else if (segments[2] === 'summaries') {
+        result.subcategory = 'summaries';
+        result.operation = 'getSummaries';
       } else if (segments[2] === 'connect-check') {
         result.subcategory = 'connect-check';
         result.operation = 'connectCheck';
@@ -386,20 +375,6 @@ export function parseRoute(method: string, path: string): ParsedRoute {
     case 'kv': {
       result.category = 'kv';
       result.target1 = segments[2] || ''; // namespace
-      result.operation = 'execute';
-      break;
-    }
-
-    // ─── SQL ───
-    case 'sql': {
-      result.category = 'sql';
-      result.operation = 'execute';
-      break;
-    }
-
-    // ─── D1 ───
-    case 'd1': {
-      result.category = 'd1';
       result.operation = 'execute';
       break;
     }

@@ -9,13 +9,11 @@ const ensureWranglerToml = vi.fn();
 const ensureRuntimeScaffold = vi.fn();
 const loadConfigSafe = vi.fn(() => ({
   release: true,
-  databases: {
-    shared: {
-      tables: {
-        posts: {
-          schema: {
-            id: { type: 'string' },
-          },
+  database: {
+    tables: {
+      posts: {
+        schema: {
+          title: { type: 'string' },
         },
       },
     },
@@ -25,24 +23,11 @@ const buildSnapshot = vi.fn(() => ({ version: 'test-snapshot' }));
 const saveSnapshot = vi.fn();
 const loadSnapshot = vi.fn(() => ({ version: 'saved-snapshot' }));
 const detectDestructiveChanges = vi.fn(() => [{
-  namespace: 'shared',
   table: 'posts',
-  action: 'drop_table',
+  type: 'table_deleted',
+  detail: 'posts was deleted',
 }]);
 const filterAutoPassChanges = vi.fn((changes) => changes);
-const handleDestructiveChanges = vi.fn(async () => {
-  const { CliStructuredError } = await import('../src/lib/agent-contract.js');
-  throw new CliStructuredError({
-    status: 'needs_input',
-    code: 'destructive_confirmation_required',
-    field: 'ifDestructive',
-    message: 'Choose how deploy should handle destructive schema changes.',
-    choices: [
-      { label: 'Reject deploy', value: 'reject', args: ['--if-destructive', 'reject'] },
-      { label: 'Reset data', value: 'reset', args: ['--if-destructive', 'reset'] },
-    ],
-  });
-});
 
 vi.mock('../src/lib/cf-auth.js', () => ({
   ensureCloudflareAuth,
@@ -69,7 +54,6 @@ vi.mock('../src/lib/schema-check.js', async (importOriginal) => {
     loadSnapshot,
     detectDestructiveChanges,
     filterAutoPassChanges,
-    handleDestructiveChanges,
   };
 });
 
@@ -112,21 +96,18 @@ describe('deploy command agent mode', () => {
     rmSync(testDir, { recursive: true, force: true });
   });
 
-  it('rethrows structured destructive-change prompts instead of converting them into generic failures', async () => {
+  it('rejects a destructive change before asking for a release admin email', async () => {
     const { deployCommand } = await import('../src/commands/deploy.js');
 
-    await expect(deployCommand.parseAsync([
-      '--bootstrap-admin-email',
-      'admin@example.com',
-    ], { from: 'user' })).rejects.toMatchObject({
+    await expect(deployCommand.parseAsync([], { from: 'user' })).rejects.toMatchObject({
       payload: expect.objectContaining({
-        status: 'needs_input',
-        code: 'destructive_confirmation_required',
+        status: 'error',
+        code: 'destructive_schema_migration_required',
         field: 'ifDestructive',
       }),
     });
 
-    expect(handleDestructiveChanges).toHaveBeenCalledTimes(1);
+    expect(saveSnapshot).not.toHaveBeenCalled();
     expect(ensureCloudflareAuth).not.toHaveBeenCalled();
     expect(process.exit).not.toHaveBeenCalled();
   });

@@ -1,13 +1,42 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  cleanupLegacyTurnstileWidgets,
   finalizeTurnstileProvision,
   injectCaptchaSiteKey,
-  provisionTurnstile,
+  provisionTurnstile as provision,
 } from '../src/lib/turnstile-provision.js';
+
+import { deleteOwnedTurnstile } from '@flarebase/shared';
+import { finalizeTurnstileOwnership, openTurnstileOwnership, ownedTurnstileFromManifest, turnstileManifestRecord } from '../src/lib/cloudflare-turnstile-ownership.js';
+import { writeCloudflareDeployManifest, type CloudflareDeployManifest } from '../src/lib/cloudflare-deploy-manifest.js';
+import { resolveProjectWorkerName } from '../src/lib/project-runtime.js';
+
+const createdOn = '2026-12-03T00:02:03.123456Z';
+const accountId = '0123456789abcdef0123456789abcdef';
+const workerId = 'a'.repeat(32);
+let ownedSiteKey: string | undefined;
+const identity = (siteKey: string, workerName = 'synthetic-app') => ({
+  name: workerName + '-captcha', siteKey, createdOn, workerId,
+});
+const makeManifest = (resources: CloudflareDeployManifest['resources'], workerName = 'synthetic-app'): CloudflareDeployManifest => ({
+  version: 2, deployedAt: '2026-12-03T00:02:03.123Z', accountId,
+  worker: { name: workerName, url: '', ownership: { format: 'lean-core-v1', id: workerId, createdOn } }, resources,
+});
+const provisionTurnstile = (
+  captcha: Parameters<typeof provision>[0], dir: string, config: Record<string, unknown>,
+  account?: string, beforeMutation?: () => Promise<void>,
+) => {
+  const workerName = resolveProjectWorkerName(dir);
+  const context = captcha === true ? openTurnstileOwnership(
+    dir, { accountId, workerId, workerName },
+    ownedSiteKey ? makeManifest([turnstileManifestRecord(identity(ownedSiteKey, workerName), ['api.example.test'])], workerName) : null,
+    true,
+  ) : undefined;
+  if (account !== undefined && account !== accountId) throw new Error('Unexpected synthetic account');
+  return provision(captcha, config, context, beforeMutation);
+};
 
 let projectDir: string;
 let originalApiToken: string | undefined;
@@ -42,6 +71,7 @@ const captchaBindingsResponse = (siteKey: string, hostnames: string[]) => new Re
 }));
 
 beforeEach(() => {
+  ownedSiteKey = undefined;
   projectDir = mkdtempSync(join(tmpdir(), 'flarebase-turnstile-'));
   writeFileSync(join(projectDir, 'wrangler.toml'), 'name = "synthetic-app"\n[vars]\nEXISTING = "yes"\n');
   originalApiToken = process.env.CLOUDFLARE_API_TOKEN;
@@ -90,6 +120,15 @@ describe('Turnstile deployment contract', () => {
     });
   });
 
+  it('never reclassifies an owned widget as a manual key', async () => {
+    const managed = identity('site-live');
+    const owned = openTurnstileOwnership(projectDir, { accountId, workerId, workerName: 'synthetic-app' },
+      makeManifest([turnstileManifestRecord(managed, ['api.example.test'])]), false);
+    await expect(provision({ siteKey: managed.siteKey, secretKey: 'test-secret' }, {
+      baseUrl: 'https://api.example.test',
+    }, owned)).rejects.toThrow(/cannot be reclassified as manual/);
+  });
+
   it('creates a managed widget with exact domains instead of an Any Hostname wildcard', async () => {
     process.env.CLOUDFLARE_API_TOKEN = 'synthetic-api-token';
     process.env.CLOUDFLARE_ACCOUNT_ID = '0123456789abcdef0123456789abcdef';
@@ -101,7 +140,9 @@ describe('Turnstile deployment contract', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({
         success: true,
         result: {
+          name: 'synthetic-app-captcha',
           sitekey: 'managed-site',
+          created_on: createdOn,
           secret: 'managed-secret',
           domains: ['api.example.test'],
         },
@@ -124,12 +165,13 @@ describe('Turnstile deployment contract', () => {
     });
   });
 
-  it('removes its own widget and aborts if a same-name widget is created concurrently', async () => {
+  it('keeps its recorded widget and stops if a same-name widget is created concurrently', async () => {
     process.env.CLOUDFLARE_API_TOKEN = 'synthetic-api-token';
     process.env.CLOUDFLARE_ACCOUNT_ID = '0123456789abcdef0123456789abcdef';
     const own = {
       name: 'synthetic-app-captcha',
       sitekey: 'site-own',
+      created_on: createdOn,
       secret: 'secret-own',
       domains: ['api.example.test'],
       mode: 'managed',
@@ -145,16 +187,16 @@ describe('Turnstile deployment contract', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({
         success: true,
         result: [other, own],
-      })))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, result: {} })));
+      })));
     vi.stubGlobal('fetch', fetchMock);
 
     await expect(provisionTurnstile(true, projectDir, {
       baseUrl: 'https://api.example.test',
       captcha: true,
-    })).rejects.toThrow(/concurrent stable Turnstile widget.*removed its own duplicate/i);
-    expect(String(fetchMock.mock.calls[7]![0])).toContain('/widgets/site-own');
-    expect((fetchMock.mock.calls[7]![1] as RequestInit).method).toBe('DELETE');
+    })).rejects.toThrow(/same-name Turnstile widget appeared.*without deleting/i);
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
+    expect(JSON.parse(readFileSync(join(projectDir, '.flarebase', 'cloudflare-turnstile.pending.json'), 'utf8')))
+      .toMatchObject({ state: 'pending', widget: { siteKey: 'site-own' } });
   });
 
   it('treats an existing Worker script with no deployment as a safe first-live path', async () => {
@@ -168,7 +210,9 @@ describe('Turnstile deployment contract', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({
         success: true,
         result: {
+          name: 'synthetic-app-captcha',
           sitekey: 'stable-site',
+          created_on: createdOn,
           secret: 'stable-secret',
           domains: ['api.example.test'],
         },
@@ -194,6 +238,7 @@ describe('Turnstile deployment contract', () => {
   });
 
   it('uses the canonical literal Worker name and follows paginated widget listings', async () => {
+    ownedSiteKey = 'managed-site';
     writeFileSync(
       join(projectDir, 'wrangler.toml'),
       "   name = 'literal-app'\n[vars]\nEXISTING = 'yes'\n",
@@ -203,6 +248,7 @@ describe('Turnstile deployment contract', () => {
     const target = {
       name: 'literal-app-captcha',
       sitekey: 'managed-site',
+      created_on: createdOn,
       domains: ['api.example.test'],
       mode: 'managed',
     };
@@ -241,11 +287,13 @@ describe('Turnstile deployment contract', () => {
   });
 
   it('preserves a concurrently pre-staged stable domain before a first live deployment', async () => {
+    ownedSiteKey = 'managed-site';
     process.env.CLOUDFLARE_API_TOKEN = 'synthetic-api-token';
     process.env.CLOUDFLARE_ACCOUNT_ID = '0123456789abcdef0123456789abcdef';
     const existing = {
       name: 'synthetic-app-captcha',
       sitekey: 'managed-site',
+      created_on: createdOn,
       secret: 'managed-secret',
       domains: ['old.example.test'],
       mode: 'managed',
@@ -330,11 +378,13 @@ describe('Turnstile deployment contract', () => {
   });
 
   it('reuses the stable exact tuple on a first-live deploy', async () => {
+    ownedSiteKey = 'managed-site';
     process.env.CLOUDFLARE_API_TOKEN = 'synthetic-api-token';
     process.env.CLOUDFLARE_ACCOUNT_ID = '0123456789abcdef0123456789abcdef';
     const listItem = {
       name: 'synthetic-app-captcha',
       sitekey: 'managed-site',
+      created_on: createdOn,
       domains: ['api.example.test'],
       mode: 'managed',
     };
@@ -363,14 +413,15 @@ describe('Turnstile deployment contract', () => {
   });
 
   it('stages old∪new on the live widget and finalizes exact only for its own live Worker version', async () => {
+    ownedSiteKey = 'site-live';
     process.env.CLOUDFLARE_API_TOKEN = 'synthetic-api-token';
     process.env.CLOUDFLARE_ACCOUNT_ID = '0123456789abcdef0123456789abcdef';
     const live = {
-      name: 'synthetic-app-captcha-live',
+      name: 'synthetic-app-captcha',
       sitekey: 'site-live',
+      created_on: createdOn,
       domains: ['old.example.test'],
       mode: 'managed',
-      created_on: '2026-07-11T10:00:00.000Z',
     };
     const oldVersion = '11111111-1111-4111-8111-111111111111';
     const newVersion = '22222222-2222-4222-8222-222222222222';
@@ -451,7 +502,7 @@ describe('Turnstile deployment contract', () => {
       domains: ['new.example.test', 'old.example.test'],
       mode: 'managed',
     });
-    expect(beforeManagedMutation).toHaveBeenCalledOnce();
+    expect(beforeManagedMutation).toHaveBeenCalledTimes(2);
 
     await finalizeTurnstileProvision(
       result,
@@ -464,6 +515,7 @@ describe('Turnstile deployment contract', () => {
   });
 
   it('aborts before staging when the live Worker changes after the lease renewal', async () => {
+    ownedSiteKey = 'site-live';
     process.env.CLOUDFLARE_API_TOKEN = 'synthetic-api-token';
     process.env.CLOUDFLARE_ACCOUNT_ID = '0123456789abcdef0123456789abcdef';
     const oldVersion = '11111111-1111-4111-8111-111111111111';
@@ -471,6 +523,7 @@ describe('Turnstile deployment contract', () => {
     const live = {
       name: 'synthetic-app-captcha',
       sitekey: 'site-live',
+      created_on: createdOn,
       secret: 'same-secret',
       domains: ['old.example.test'],
       mode: 'managed',
@@ -499,6 +552,7 @@ describe('Turnstile deployment contract', () => {
   });
 
   it('restores replacement live hostnames when ownership changes during staging', async () => {
+    ownedSiteKey = 'site-live';
     process.env.CLOUDFLARE_API_TOKEN = 'synthetic-api-token';
     process.env.CLOUDFLARE_ACCOUNT_ID = '0123456789abcdef0123456789abcdef';
     const oldVersion = '11111111-1111-4111-8111-111111111111';
@@ -506,6 +560,7 @@ describe('Turnstile deployment contract', () => {
     const live = {
       name: 'synthetic-app-captcha',
       sitekey: 'site-live',
+      created_on: createdOn,
       secret: 'same-secret',
       domains: ['old.example.test'],
       mode: 'managed',
@@ -556,54 +611,25 @@ describe('Turnstile deployment contract', () => {
     expect(restoreBody.domains).toContain('replacement.example.test');
   });
 
-  it('migrates a truncated long-name legacy widget without creating a generation', async () => {
-    process.env.CLOUDFLARE_API_TOKEN = 'synthetic-api-token';
-    process.env.CLOUDFLARE_ACCOUNT_ID = '0123456789abcdef0123456789abcdef';
-    const workerName = 'w'.repeat(246);
-    writeFileSync(join(projectDir, 'wrangler.toml'), `name = "${workerName}"\n[vars]\n`);
-    const stableName = `${workerName}-captcha`;
-    const legacyName = `${stableName.slice(0, 224)}-${'a'.repeat(16)}-${'b'.repeat(12)}`;
+  it('does not adopt an unregistered widget even when a live deployment refers to its site key', async () => {
+    process.env.CLOUDFLARE_API_TOKEN = 'test-token';
     const version = '11111111-1111-4111-8111-111111111111';
-    const legacy = {
-      name: legacyName,
-      sitekey: 'site-live',
-      secret: 'same-secret',
-      domains: ['api.example.test'],
-      mode: 'managed',
-    };
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(deploymentResponse([{ version_id: version, percentage: 100 }]))
-      .mockResolvedValueOnce(captchaBindingsResponse('site-live', ['api.example.test']))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, result: [legacy] })))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, result: legacy })))
-      .mockResolvedValueOnce(deploymentResponse([{ version_id: version, percentage: 100 }]))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, result: legacy })))
-      .mockResolvedValueOnce(new Response(JSON.stringify({
-        success: true,
-        result: { ...legacy, name: stableName },
-      })))
-      .mockResolvedValueOnce(deploymentResponse([{ version_id: version, percentage: 100 }]));
-    vi.stubGlobal('fetch', fetchMock);
-
-    const result = await provisionTurnstile(true, projectDir, {
-      baseUrl: 'https://api.example.test',
-      captcha: true,
-    });
-
-    expect(result).toMatchObject({ siteKey: 'site-live', widgetName: stableName });
-    const updateBody = JSON.parse(String((fetchMock.mock.calls[6]![1] as RequestInit).body));
-    expect(updateBody.name).toBe(stableName);
-    expect(fetchMock.mock.calls.some((call) =>
-      (call[1] as RequestInit | undefined)?.method === 'POST',
-    )).toBe(false);
+    const mock = vi.fn().mockResolvedValueOnce(deploymentResponse([{ version_id: version, percentage: 100 }]))
+      .mockResolvedValueOnce(captchaBindingsResponse('unowned-live', ['api.example.test']));
+    vi.stubGlobal('fetch', mock);
+    await expect(provisionTurnstile(true, projectDir, { baseUrl: 'https://api.example.test' }))
+      .rejects.toThrow(/without recorded ownership/);
+    expect(mock).toHaveBeenCalledTimes(2);
   });
 
   it('rejects an old∪new hostname transition above ten before mutating the widget', async () => {
+    ownedSiteKey = 'site-live';
     process.env.CLOUDFLARE_API_TOKEN = 'synthetic-api-token';
     process.env.CLOUDFLARE_ACCOUNT_ID = '0123456789abcdef0123456789abcdef';
     const live = {
-      name: 'synthetic-app-captcha-live',
+      name: 'synthetic-app-captcha',
       sitekey: 'site-live',
+      created_on: createdOn,
       domains: Array.from({ length: 10 }, (_, index) => `old-${index}.example.test`),
       mode: 'managed',
     };
@@ -646,13 +672,14 @@ describe('Turnstile deployment contract', () => {
     await expect(finalizeTurnstileProvision({
       siteKey: 'site-live',
       secretKey: 'same-secret',
-      widgetName: 'synthetic-app-captcha-live',
+      widgetName: 'synthetic-app-captcha',
       hostnames: ['new.example.test'],
       managed: true,
       source: 'existing',
+      ownership: identity('site-live'),
       managedFinalize: {
         workerName: 'synthetic-app',
-        widgetName: 'synthetic-app-captcha-live',
+        widgetName: 'synthetic-app-captcha',
         widgetMode: 'managed',
         desiredHostnames: ['new.example.test'],
         stagedHostnames: ['new.example.test', 'old.example.test'],
@@ -675,6 +702,7 @@ describe('Turnstile deployment contract', () => {
         result: {
           name: 'synthetic-app-captcha',
           sitekey: 'site-live',
+          created_on: createdOn,
           mode: 'managed',
           domains: ['new.example.test', 'old.example.test'],
         },
@@ -689,6 +717,7 @@ describe('Turnstile deployment contract', () => {
       hostnames: ['new.example.test'],
       managed: true,
       source: 'existing',
+      ownership: identity('site-live'),
       managedFinalize: {
         workerName: 'synthetic-app',
         widgetName: 'synthetic-app-captcha',
@@ -715,6 +744,7 @@ describe('Turnstile deployment contract', () => {
         result: {
           name: 'synthetic-app-captcha',
           sitekey: 'site-live',
+          created_on: createdOn,
           mode: 'managed',
           domains: ['new.example.test', 'old.example.test', 'other.example.test'],
         },
@@ -728,6 +758,7 @@ describe('Turnstile deployment contract', () => {
       hostnames: ['new.example.test'],
       managed: true,
       source: 'existing',
+      ownership: identity('site-live'),
       managedFinalize: {
         workerName: 'synthetic-app',
         widgetName: 'synthetic-app-captcha',
@@ -749,6 +780,7 @@ describe('Turnstile deployment contract', () => {
     const widget = {
       name: 'synthetic-app-captcha',
       sitekey: 'site-live',
+      created_on: createdOn,
       mode: 'managed',
     };
     const replacementVersion = '99999999-8888-4777-8666-555555555555';
@@ -796,6 +828,7 @@ describe('Turnstile deployment contract', () => {
       hostnames: ['new.example.test'],
       managed: true,
       source: 'existing',
+      ownership: identity('site-live'),
       managedFinalize: {
         workerName: 'synthetic-app',
         widgetName: widget.name,
@@ -822,6 +855,7 @@ describe('Turnstile deployment contract', () => {
     const widget = {
       name: 'synthetic-app-captcha',
       sitekey: 'site-live',
+      created_on: createdOn,
       mode: 'managed',
     };
     const gradualDeployment = [
@@ -861,6 +895,7 @@ describe('Turnstile deployment contract', () => {
       hostnames: ['new.example.test'],
       managed: true,
       source: 'existing',
+      ownership: identity('site-live'),
       managedFinalize: {
         workerName: 'synthetic-app',
         widgetName: widget.name,
@@ -902,90 +937,56 @@ describe('Turnstile deployment contract', () => {
     )).toBe(false);
   });
 
-  it('cleans only old unreferenced legacy widgets after a successful Worker deploy', async () => {
-    process.env.CLOUDFLARE_API_TOKEN = 'synthetic-api-token';
-    const now = Date.parse('2026-07-11T12:00:00.000Z');
-    const widget = (sitekey: string, ageMs: number) => ({
-      name: `synthetic-app-captcha-${sitekey}`,
-      sitekey,
-      domains: ['api.example.test'],
-      created_on: new Date(now - ageMs).toISOString(),
-    });
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify({
-        success: true,
-        result: [
-          widget('site-new', 60_000),
-          widget('site-concurrent', 5 * 60_000),
-          widget('site-rollback', 24 * 60 * 60_000),
-          widget('site-protected-old', 2 * 24 * 60 * 60_000),
-          widget('site-retired', 3 * 24 * 60 * 60_000),
-        ],
-      })))
-      .mockResolvedValueOnce(new Response(JSON.stringify({
-        success: true,
-        result: [{ id: 'version-current' }],
-      })))
-      .mockResolvedValueOnce(new Response(JSON.stringify({
-        success: true,
-        result: {
-          resources: {
-            bindings: [{
-              name: 'CAPTCHA_SITE_KEY',
-              type: 'plain_text',
-              text: 'site-protected-old',
-            }],
-          },
-        },
-      })))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, result: {} })));
-    vi.stubGlobal('fetch', fetchMock);
-
-    const deleted = await cleanupLegacyTurnstileWidgets({
-      siteKey: 'site-new',
-      secretKey: 'synthetic-secret',
-      widgetName: 'synthetic-app-captcha-site-new',
-      hostnames: ['api.example.test'],
-      managed: true,
-      source: 'created',
-      managedLegacyCleanup: {
-        baseWidgetName: 'synthetic-app-captcha',
-        workerName: 'synthetic-app',
-      },
-    }, '0123456789abcdef0123456789abcdef', now);
-
-    expect(deleted).toEqual([{
-      name: 'synthetic-app-captcha-site-retired',
-      siteKey: 'site-retired',
-    }]);
-    expect(fetchMock).toHaveBeenCalledTimes(4);
-    expect(String(fetchMock.mock.calls[3]![0])).toContain('/widgets/site-retired');
-    expect((fetchMock.mock.calls[3]![1] as RequestInit).method).toBe('DELETE');
+  it('does not claim an unregistered same-name widget from a first-live listing', async () => {
+    process.env.CLOUDFLARE_API_TOKEN = 'test-token';
+    const mock = vi.fn().mockResolvedValueOnce(noDeploymentResponse()).mockResolvedValueOnce(Response.json({
+      success: true, result: [{ name: 'synthetic-app-captcha', sitekey: 'external-site' }],
+    }));
+    vi.stubGlobal('fetch', mock);
+    await expect(provisionTurnstile(true, projectDir, { baseUrl: 'https://api.example.test' }))
+      .rejects.toThrow(/exists without ownership proof/);
+    expect(mock).toHaveBeenCalledTimes(2);
   });
 
-  it('fails safe without deleting when recent Worker version authority is unavailable', async () => {
-    process.env.CLOUDFLARE_API_TOKEN = 'synthetic-api-token';
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, result: [] })))
-      .mockResolvedValueOnce(new Response(JSON.stringify({
-        success: false,
-        errors: [{ message: 'synthetic outage' }],
-      }), { status: 503 }));
-    vi.stubGlobal('fetch', fetchMock);
+  it('keeps the exact returned identity durably without persisting the widget secret', () => {
+    const target = { accountId, workerId, workerName: 'synthetic-app' };
+    const state = join(projectDir, '.flarebase', 'cloudflare-turnstile.pending.json');
+    const candidate = openTurnstileOwnership(projectDir, target, null, true);
+    candidate.beginCreation();
+    expect(JSON.parse(readFileSync(state, 'utf8'))).toEqual({ ...target, version: 1, state: 'creating' });
+    expect(() => openTurnstileOwnership(projectDir, target, null, true)).toThrow(/creation result is unknown/);
+    const providerWidget = { name: identity('site-live').name, sitekey: 'site-live', created_on: createdOn, secret: 'not-persisted' };
+    const proof = candidate.recordCreation({ name: providerWidget.name, siteKey: providerWidget.sitekey, createdOn: providerWidget.created_on });
+    expect(JSON.parse(readFileSync(state, 'utf8'))).toEqual({ ...target, version: 1, state: 'pending', widget: proof });
+    expect(readFileSync(state, 'utf8')).not.toContain(providerWidget.secret);
+    expect(openTurnstileOwnership(projectDir, target, null, true, true).proof).toEqual(proof);
+    expect(() => openTurnstileOwnership(projectDir, { ...target, workerId: 'c'.repeat(32) }, null, true)).toThrow(/another account or Worker/);
+    expect(() => openTurnstileOwnership(projectDir, target, null, false)).toThrow(/Restore managed CAPTCHA/);
+    expect(() => finalizeTurnstileOwnership(projectDir, target, proof)).toThrow(/matching manifest/);
+    const record = turnstileManifestRecord(proof, ['api.example.test']);
+    writeCloudflareDeployManifest(projectDir, makeManifest([record]));
+    finalizeTurnstileOwnership(projectDir, target, proof);
+    expect(existsSync(state)).toBe(false);
+    expect(() => openTurnstileOwnership(projectDir, target, null, true, true)).toThrow(/without its Turnstile ownership record/);
+    expect(ownedTurnstileFromManifest(makeManifest([record]), { id: workerId, name: target.workerName })).toEqual(proof);
+    expect(() => ownedTurnstileFromManifest(makeManifest([{ ...record, metadata: { siteKey: proof.siteKey } }]),
+      { id: workerId, name: target.workerName })).toThrow(/unverified/);
+  });
 
-    await expect(cleanupLegacyTurnstileWidgets({
-      siteKey: 'site-new',
-      secretKey: 'synthetic-secret',
-      hostnames: ['api.example.test'],
-      managed: true,
-      source: 'created',
-      managedLegacyCleanup: {
-        baseWidgetName: 'synthetic-app-captcha',
-        workerName: 'synthetic-app',
-      },
-    }, '0123456789abcdef0123456789abcdef'))
-      .rejects.toThrow(/Worker version list failed.*synthetic outage/i);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+  it('verifies the exact widget before DELETE and stops on a mismatched generation', async () => {
+    const proof = identity('site-live');
+    const widget = (created_on: string) => Response.json({ success: true, result: {
+      name: proof.name, sitekey: proof.siteKey, created_on, secret: 'never-used-for-deletion',
+    } });
+    const mock = vi.fn().mockResolvedValueOnce(widget('2026-12-03T00:02:03.123457Z'))
+      .mockResolvedValueOnce(widget(createdOn)).mockResolvedValueOnce(Response.json({ success: true }));
+    vi.stubGlobal('fetch', mock);
+    await expect(deleteOwnedTurnstile(accountId, 'test-token', proof)).rejects.toThrow(/recorded Turnstile widget identity/);
+    await deleteOwnedTurnstile(accountId, 'test-token', proof);
+    const path = `https://api.cloudflare.com/client/v4/accounts/${accountId}/challenges/widgets/site-live`;
+    expect(mock.mock.calls.map(([url, init]) => [url, init.method ?? 'GET'])).toEqual([[path, 'GET'], [path, 'GET'], [path, 'DELETE']]);
+    await expect(deleteOwnedTurnstile(accountId, 'test-token', { ...proof, siteKey: 'unsafe/other' })).rejects.toThrow(/Invalid account or ownership/);
+    expect(mock).toHaveBeenCalledTimes(3);
   });
 
   it('fails instead of continuing when managed provisioning credentials are absent', async () => {

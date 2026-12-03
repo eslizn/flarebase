@@ -9,7 +9,8 @@
  */
 import type { Context, Next } from 'hono';
 import type { Env } from '../types.js';
-import { parseConfig } from '../lib/do-router.js';
+import { cloudflareCaptcha } from '@flarebase/platform-cloudflare';
+import { parseConfig } from '../lib/runtime-config.js';
 import { resolveServiceKeyCandidate, validateKey, buildConstraintCtx } from '../lib/service-key.js';
 import { getTrustedClientIp } from '../lib/client-ip.js';
 import { FlareBaseError, resolveCaptchaHostnames } from '@flarebase/shared';
@@ -25,16 +26,8 @@ interface CaptchaConfig {
 type HonoContext = Context<{ Bindings: Env }>;
 const captchaWarnings = new Set<string>();
 
-interface SiteverifyResponse {
-  success: boolean;
-  action?: string;
-  hostname?: string;
-  'error-codes'?: string[];
-}
-
 const MAX_CAPTCHA_TOKEN_LENGTH = 2048;
 const MAX_CAPTCHA_JSON_BODY_BYTES = 64 * 1024;
-const MAX_SITEVERIFY_RESPONSE_BYTES = 64 * 1024;
 
 function normalizeHostname(value: string): string | null {
   const trimmed = value.trim();
@@ -203,47 +196,6 @@ async function readBoundedJson(request: Request): Promise<Record<string, unknown
   }
 }
 
-async function readBoundedResponseJson(
-  response: Response,
-): Promise<Record<string, unknown> | null> {
-  const contentLength = Number(response.headers.get('content-length') ?? '0');
-  if (Number.isFinite(contentLength) && contentLength > MAX_SITEVERIFY_RESPONSE_BYTES) return null;
-  if (!response.body) return null;
-
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > MAX_SITEVERIFY_RESPONSE_BYTES) {
-        await reader.cancel();
-        return null;
-      }
-      chunks.push(value);
-    }
-  } catch {
-    return null;
-  }
-
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  try {
-    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? parsed as Record<string, unknown>
-      : null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Extract captcha token from request.
  * Query tokens are accepted only for the OAuth browser-navigation route. They
@@ -277,60 +229,6 @@ async function extractCaptchaToken(
     }
   }
   return null;
-}
-
-/**
- * Call Cloudflare Turnstile siteverify API.
- */
-async function siteverify(
-  secretKey: string,
-  token: string,
-  remoteip: string | undefined,
-  timeout: number,
-): Promise<SiteverifyResponse> {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeout);
-
-  try {
-    const response = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-      method: 'POST',
-      redirect: 'manual',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        secret: secretKey,
-        response: token,
-        ...(remoteip ? { remoteip } : {}),
-      }),
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      return {
-        success: false,
-        'error-codes': response.status >= 500 || response.status === 429
-          ? ['timeout-or-network-error']
-          : ['siteverify-service-error'],
-      };
-    }
-    const record = await readBoundedResponseJson(response);
-    if (!record) {
-      return { success: false, 'error-codes': ['siteverify-service-error'] };
-    }
-    return {
-      success: record.success === true,
-      ...(typeof record.action === 'string' ? { action: record.action } : {}),
-      ...(typeof record.hostname === 'string' ? { hostname: record.hostname } : {}),
-      ...(
-        Array.isArray(record['error-codes'])
-          ? { 'error-codes': record['error-codes'].filter((value): value is string => typeof value === 'string') }
-          : {}
-      ),
-    };
-  } catch {
-    // Timeout or network error
-    return { success: false, 'error-codes': ['timeout-or-network-error'] };
-  } finally {
-    clearTimeout(timeoutId);
-  }
 }
 
 /**
@@ -410,13 +308,11 @@ export function captchaMiddleware(expectedAction: string, requestOverride?: Requ
     const failMode = captchaConfig.failMode ?? 'closed';
     const remoteip = getTrustedClientIp(c.env, c.req);
 
-    const result = await siteverify(captchaConfig.secretKey, token, remoteip, timeout);
+    const result = await cloudflareCaptcha({ secret: captchaConfig.secretKey, timeoutMs: timeout })
+      .verify({ token, clientIp: remoteip });
 
-    // Handle siteverify API failure (timeout, network error)
-    if (
-      result['error-codes']?.includes('timeout-or-network-error')
-    ) {
-      if (failMode === 'open') {
+    if (result.status === 'unavailable') {
+      if (result.transient && failMode === 'open') {
         if (!captchaWarnings.has('siteverify-fail-open')) {
           captchaWarnings.add('siteverify-fail-open');
           console.warn(
@@ -430,15 +326,7 @@ export function captchaMiddleware(expectedAction: string, requestOverride?: Requ
       return c.json({ code: 503, message: 'Captcha service unavailable.' }, 503);
     }
 
-    if (
-      result['error-codes']?.includes('siteverify-service-error')
-      || result['error-codes']?.includes('internal-error')
-    ) {
-      return c.json({ code: 503, message: 'Captcha service unavailable.' }, 503);
-    }
-
-    // Step 7: Verify success + action
-    if (result.success !== true) {
+    if (result.status === 'rejected') {
       return c.json({ code: 403, message: 'Captcha verification failed.', data: { captcha_required: true } }, 403);
     }
 
@@ -487,6 +375,4 @@ export const _test = {
   resolveCaptchaConfig,
   extractCaptchaToken,
   hasValidServiceKey,
-  siteverify,
-  readBoundedResponseJson,
 };

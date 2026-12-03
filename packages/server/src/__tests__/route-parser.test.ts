@@ -152,45 +152,28 @@ describe('parseRoute — auth sessions', () => {
 // ─── F. Database routes ─────────────────────────────────────────────────────
 
 describe('parseRoute — db', () => {
-  it('GET /api/db/app/tables/posts → getList', () => {
-    const r = parseRoute('GET', '/api/db/app/tables/posts');
-    expect(r.category).toBe('db');
-    expect(r.target1).toBe('app');
-    expect(r.target2).toBe('posts');
-    expect(r.operation).toBe('getList');
+  it.each([
+    ['GET', '', 'getList'],
+    ['POST', '', 'insert'],
+    ['GET', '/r1', 'getOne'],
+    ['PATCH', '/r1', 'update'],
+    ['DELETE', '/r1', 'delete'],
+    ['GET', '/count', 'count'],
+    ['GET', '/search', 'search'],
+    ['POST', '/batch', 'batch'],
+    ['POST', '/batch-by-filter', 'batch-by-filter'],
+    ['GET', '/batch', 'getOne'],
+  ])('parses the flat table endpoint %s %s as %s', (verb, suffix, operation) => {
+    expect(parseRoute(verb, '/api/db/tables/posts' + suffix)).toMatchObject({
+      category: 'db', target1: '', target2: 'posts', operation,
+    });
   });
 
-  it('GET /api/db/shared/tables/posts/123 → getOne', () => {
-    const r = parseRoute('GET', '/api/db/shared/tables/posts/123');
-    expect(r.operation).toBe('getOne');
-  });
-
-  it('POST /api/db/shared/tables/posts → insert', () => {
-    const r = parseRoute('POST', '/api/db/shared/tables/posts');
-    expect(r.operation).toBe('insert');
-  });
-
-  it('PUT /api/db/shared/tables/posts/123 → update', () => {
-    const r = parseRoute('PUT', '/api/db/shared/tables/posts/123');
-    expect(r.operation).toBe('update');
-  });
-
-  it('DELETE /api/db/shared/tables/posts/123 → delete', () => {
-    const r = parseRoute('DELETE', '/api/db/shared/tables/posts/123');
-    expect(r.operation).toBe('delete');
-  });
-
-  it('dynamic namespace: /api/db/workspace/ws-1/tables/tasks/t-1', () => {
-    const r = parseRoute('GET', '/api/db/workspace/ws-1/tables/tasks/t-1');
-    expect(r.category).toBe('db');
-    expect(r.target1).toBe('workspace');
-    expect(r.target2).toBe('tasks');
-    expect(r.operation).toBe('getOne');
-  });
-
-  it('action after record ID', () => {
-    const r = parseRoute('POST', '/api/db/shared/tables/posts/123/export');
-    expect(r.operation).toBe('export');
+  it.each([
+    '/api/db/app/tables/posts',
+    '/api/db/workspace/ws-1/tables/posts/123',
+  ])('does not label retired table routes as successful CRUD: %s', (path) => {
+    expect(parseRoute('GET', path)).toMatchObject({ category: 'db', target1: '', target2: '', operation: 'unknown' });
   });
 });
 
@@ -361,6 +344,11 @@ describe('parseRoute — room', () => {
     expect(r.operation).toBe('getMetadata');
   });
 
+  it('POST /api/room/summaries has its own operation', () => {
+    const r = parseRoute('POST', '/api/room/summaries');
+    expect(r).toMatchObject({ category: 'room', subcategory: 'summaries', operation: 'getSummaries' });
+  });
+
   it('GET /api/room/summary', () => {
     const r = parseRoute('GET', '/api/room/summary');
     expect(r.subcategory).toBe('summary');
@@ -390,16 +378,16 @@ describe('parseRoute — other features', () => {
     expect(r.operation).toBe('execute');
   });
 
-  it('POST /api/sql', () => {
-    const r = parseRoute('POST', '/api/sql');
-    expect(r.category).toBe('sql');
-    expect(r.operation).toBe('execute');
+  it('treats removed application SQL requests as unknown operations', () => {
+    expect(parseRoute('POST', '/api/sql')).toEqual({
+      category: 'other', subcategory: 'sql', target1: '', target2: '', operation: 'unknown',
+    });
   });
 
-  it('POST /api/d1', () => {
-    const r = parseRoute('POST', '/api/d1');
-    expect(r.category).toBe('d1');
-    expect(r.operation).toBe('execute');
+  it('treats removed D1 proxy requests as unknown operations', () => {
+    expect(parseRoute('POST', '/api/d1/analytics')).toEqual({
+      category: 'other', subcategory: 'd1', target1: '', target2: '', operation: 'unknown',
+    });
   });
 
   it('POST /api/vectorize/my-index/upsert', () => {
@@ -485,12 +473,12 @@ describe('parseRoute — edge cases', () => {
   });
 
   it('PATCH method → update', () => {
-    const r = parseRoute('PATCH', '/api/db/shared/tables/posts/123');
+    const r = parseRoute('PATCH', '/api/db/tables/posts/123');
     expect(r.operation).toBe('update');
   });
 
   it('OPTIONS method → unknown', () => {
-    const r = parseRoute('OPTIONS', '/api/db/shared/tables/posts');
+    const r = parseRoute('OPTIONS', '/api/db/tables/posts');
     expect(r.operation).toBe('unknown');
   });
 });

@@ -301,8 +301,8 @@ describe('1-20 rate-limit — parseWindow 확장', () => {
 
 describe('1-20 rate-limit — getGroup', () => {
   // Import getGroup is re-exported
-  it('/api/db/shared/tables/posts → db', () => {
-    expect(getGroup('/api/db/shared/tables/posts')).toBe('db');
+  it('/api/db/tables/posts → db', () => {
+    expect(getGroup('/api/db/tables/posts')).toBe('db');
   });
 
   it('/api/db/workspace/tables/tasks → db', () => {
@@ -384,14 +384,14 @@ describe('1-20 rate-limit — getLimit', () => {
 // ─── 12. SK 요청 → global only ─────────────────────────────────────────────
 
 describe('1-20 rate-limit — SK 요청 rate limit', () => {
-  it('SK로 /api/db/shared/tables/posts → 200 (db group skip, global only)', async () => {
-    const res = await (globalThis as any).SELF.fetch('http://localhost/api/db/shared/tables/posts', {
+  it('SK로 /api/db/tables/posts → 200 (configured Service Key bypasses app limits)', async () => {
+    const res = await (globalThis as any).SELF.fetch('http://localhost/api/db/tables/posts', {
       headers: { 'X-FlareBase-Service-Key': 'test-service-key-for-admin' },
     });
     expect(res.status).toBe(200);
   });
 
-  it('SK로 storage 접근 → rate limit group skip (global only)', async () => {
+  it('SK로 storage 접근 → configured Service Key bypasses app limits', async () => {
     const res = await (globalThis as any).SELF.fetch('http://localhost/api/storage/avatars', {
       headers: { 'X-FlareBase-Service-Key': 'test-service-key-for-admin' },
     });
@@ -466,7 +466,7 @@ function prefillCounter(key: string, count: number, windowSec: number): void {
 }
 
 describe('1-20 rate-limit — HTTP 429 실제 트리거', () => {
-  const url = 'http://localhost/api/db/shared/tables/posts';
+  const url = 'http://localhost/api/db/tables/posts';
   const SK = 'test-service-key-for-admin';
   // flarebase.test.config.js sets db: { requests: 10000, window: '60s' }
   const DB_LIMIT = 10000;

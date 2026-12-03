@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { defineConfig, type AuthContext } from '@flarebase/shared';
-import { setConfig } from '../lib/do-router.js';
+import { setConfig } from '../lib/runtime-config.js';
 import { OpenAPIHono, type HonoEnv } from '../lib/hono.js';
 import { roomRoute } from '../routes/room.js';
 import type { Env } from '../types.js';
@@ -36,13 +36,11 @@ describe('Room route access policy', () => {
   it('denies metadata in release mode without access.metadata or public.metadata', async () => {
     setConfig(defineConfig({
       release: true,
-      rooms: {
-        game: {},
-      },
+      room: {},
     }));
 
     const app = createApp();
-    const response = await app.request('/api/room/metadata?namespace=game&id=room-1', {
+    const response = await app.request('/api/room/metadata?id=room-1', {
       method: 'GET',
     }, createRoomEnv());
 
@@ -55,17 +53,15 @@ describe('Room route access policy', () => {
   it('allows metadata when public.metadata is explicitly enabled', async () => {
     setConfig(defineConfig({
       release: true,
-      rooms: {
-        game: {
-          public: {
-            metadata: true,
-          },
+      room: {
+        public: {
+          metadata: true,
         },
       },
     }));
 
     const app = createApp();
-    const response = await app.request('/api/room/metadata?namespace=game&id=room-1', {
+    const response = await app.request('/api/room/metadata?id=room-1', {
       method: 'GET',
     }, createRoomEnv());
 
@@ -76,11 +72,9 @@ describe('Room route access policy', () => {
   it('passes enriched auth context into metadata access rules', async () => {
     setConfig(defineConfig({
       release: true,
-      rooms: {
-        game: {
-          access: {
-            metadata: (auth, roomId) => auth?.meta?.tenant === 'team-1' && roomId === 'room-1',
-          },
+      room: {
+        access: {
+          metadata: (auth, roomId) => auth?.meta?.tenant === 'team-1' && roomId === 'room-1',
         },
       },
     }));
@@ -91,7 +85,7 @@ describe('Room route access policy', () => {
       isAnonymous: false,
       meta: { tenant: 'team-1' },
     });
-    const response = await app.request('/api/room/metadata?namespace=game&id=room-1', {
+    const response = await app.request('/api/room/metadata?id=room-1', {
       method: 'GET',
     }, createRoomEnv());
 
@@ -102,12 +96,10 @@ describe('Room route access policy', () => {
   it('passes admin context into metadata access rules', async () => {
     setConfig(defineConfig({
       release: true,
-      rooms: {
-        game: {
-          access: {
-            metadata: (_auth, roomId, ctx) =>
-              roomId === 'room-1' && typeof ctx.admin.db === 'function',
-          },
+      room: {
+        access: {
+          metadata: (_auth, roomId, ctx) =>
+            roomId === 'room-1' && typeof ctx.admin.table === 'function' && !Object.hasOwn(ctx.admin, 'db'),
         },
       },
     }));
@@ -117,7 +109,7 @@ describe('Room route access policy', () => {
       role: 'user',
       isAnonymous: false,
     });
-    const response = await app.request('/api/room/metadata?namespace=game&id=room-1', {
+    const response = await app.request('/api/room/metadata?id=room-1', {
       method: 'GET',
     }, createRoomEnv());
 

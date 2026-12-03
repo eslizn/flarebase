@@ -45,7 +45,7 @@ FlareBase uses **Firebase Cloud Messaging (FCM)** as the single delivery provide
 **How it works:**
 
 1. **Token Acquisition** — Your client app uses the Firebase SDK to get an FCM registration token.
-2. **Token Registration** — The client SDK sends this token to your FlareBase server. When `AUTH_DB` is available, tokens are written to the `_push_devices` table in D1 as the primary source of truth, with KV acting as a mirrored cache for fast edge reads. If `AUTH_DB` is not configured, KV is the sole store.
+2. **Token Registration** — The client SDK sends this token to your FlareBase server. Tokens are stored in the internal `_push_devices` table in the deployment’s primary D1 (`DB`).
 3. **Sending** — Your backend calls `admin.push.send(userId, payload)`. FlareBase looks up all devices and sends through FCM.
 4. **Lifecycle** — FlareBase handles token refresh, deduplication, and automatic cleanup of invalid tokens.
 
@@ -74,7 +74,7 @@ Push notification delivery (FCM/APNs) is well-documented. The hard part is every
 
 | Without FlareBase | With FlareBase |
 |---|---|
-| Build a `user_tokens` table, handle schema migrations | `client.push.registerToken()` — stored in KV automatically |
+| Build a `user_tokens` table, handle schema migrations | `client.push.registerToken()` — stored in D1 automatically |
 | Write token refresh logic (FCM tokens expire/rotate) | Automatic — SDK detects changes and re-registers |
 | Handle multi-device (user signs in on phone + tablet) | Built-in — up to 10 devices per user, all receive notifications |
 | Detect and remove invalid tokens (uninstalled apps) | Automatic — invalid tokens are cleaned up on failed sends |
@@ -87,22 +87,8 @@ This is typically 200–500 lines of backend code that every team writes from sc
 
 ## Token Storage
 
-Push tokens use a **dual-write strategy** when `AUTH_DB` is available:
-
-- **D1 (`AUTH_DB._push_devices`)** — The primary source of truth. Token registrations, updates, and deletions are written here first.
-- **Cloudflare KV** — A mirrored cache for fast edge-cached reads at send time. KV is updated after every D1 write.
-
-If `AUTH_DB` is not configured, KV acts as the sole store.
-
-This dual-write design provides:
-
-- **Durability** — D1 is the authoritative store; KV can be rebuilt from it.
-- **Edge-cached reads** — Token lookups are fast at send time via KV.
-- **No backup contamination** — Invalid tokens in KV don't get restored during database backups.
-
-KV key patterns:
-- `push:user:{userId}` → JSON array of all devices for a user (cache, rebuilt from D1)
-- `push:log:{userId}:{timestamp}` → Send log entries (24h TTL)
+- **Primary D1 (`DB`)** — The sole store for device registrations and metadata. Device tokens are not copied to business tables or restored from KV.
+- **Cloudflare KV** — Delivery logs only, with a 24-hour TTL.
 
 Topic subscriptions are managed through FCM directly (via `subscribeToTopic` / `unsubscribeFromTopic`) and are not stored in KV.
 

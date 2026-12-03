@@ -23,7 +23,9 @@
  * Flow: Server SDK → POST /api/vectorize/:index → Worker → Vectorize binding → JSON
  */
 import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
-import { parseConfig } from '../lib/do-router.js';
+import { parseConfig } from '../lib/runtime-config.js';
+import { getVectorPort } from '../lib/request-ports.js';
+import type { VectorQueryOptions, VectorRecord } from '@flarebase/ports';
 import { validateKey, buildConstraintCtx } from '../lib/service-key.js';
 import { zodDefaultHook, vectorizeBodySchema, jsonResponseSchema, errorResponseSchema } from '../lib/schemas.js';
 
@@ -34,7 +36,6 @@ type Action = typeof VALID_ACTIONS[number];
 const READ_ACTIONS: Action[] = ['search', 'getByIds', 'queryById', 'describe'];
 
 const STUB_WARNING = 'Vectorize not available in this environment';
-const VECTOR_BATCH_LIMIT = 20;
 const vectorizeStubWarnings = new Set<string>();
 
 export const vectorizeRoute = new OpenAPIHono<HonoEnv>({ defaultHook: zodDefaultHook });
@@ -70,7 +71,7 @@ vectorizeRoute.openapi(vectorizeOperation, async (c) => {
 
   let body: {
     action?: string;
-    vectors?: Array<{ id: string; values: number[]; metadata?: Record<string, unknown>; namespace?: string }>;
+    vectors?: VectorRecord[];
     vector?: number[];
     vectorId?: string;
     topK?: number;
@@ -165,10 +166,9 @@ vectorizeRoute.openapi(vectorizeOperation, async (c) => {
 
   // ─── Binding access ───────────────────────────────────────────────────
 
-  // §1 Env type — dynamic binding access via type assertion
-  // §7: Vectorize has no local simulation in Cloudflare. FlareBase falls back to stubs.
+  // Without a configured runtime binding the existing local stub stays explicit.
   const bindingName = vectorConfig.binding ?? `VECTORIZE_${nameParam.toUpperCase()}`;
-  const binding = (c.env as unknown as Record<string, unknown>)[bindingName] as VectorizeIndex | undefined;
+  const binding = getVectorPort(c.env, nameParam, vectorConfig);
   if (!binding) {
     const warningKey = `${nameParam}:${bindingName}`;
     if (!vectorizeStubWarnings.has(warningKey)) {
@@ -203,182 +203,51 @@ vectorizeRoute.openapi(vectorizeOperation, async (c) => {
           _stub: true,
           _warning: STUB_WARNING,
         });
+      default:
+        return c.json({ code: 400, message: 'Unknown action' }, 400);
     }
   }
 
-  // ─── Execute Vectorize operation ──────────────────────────────────────
-
+  const queryOptions: VectorQueryOptions = {
+    topK: body.topK ?? 10,
+    filter: body.filter,
+    ...(body.returnValues !== undefined && { returnValues: body.returnValues }),
+    ...(body.returnMetadata !== undefined && { returnMetadata: body.returnMetadata }),
+    ...(body.namespace && { namespace: body.namespace }),
+  };
   switch (action) {
-    case 'upsert': {
-      const vectors = applyNamespace(body.vectors!, body.namespace) as VectorizeVector[];
-      let count = 0;
-      let mutationId: string | undefined;
-      for (const chunk of chunkArray(vectors, VECTOR_BATCH_LIMIT)) {
-        const result = await binding!.upsert(chunk);
-        count += 'count' in result ? result.count : chunk.length;
-        if ('mutationId' in result) {
-          mutationId = (result as { mutationId: string }).mutationId;
-        }
-      }
-      return c.json({
-        ok: true,
-        count,
-        ...(mutationId ? { mutationId } : {}),
-      });
-    }
-
-    case 'insert': {
-      const vectors = applyNamespace(body.vectors!, body.namespace) as VectorizeVector[];
+    case 'upsert':
+      return c.json({ ok: true, ...await binding.upsert(applyNamespace(body.vectors!, body.namespace)) });
+    case 'insert':
       try {
-        let count = 0;
-        let mutationId: string | undefined;
-        for (const chunk of chunkArray(vectors, VECTOR_BATCH_LIMIT)) {
-          const result = await binding!.insert(chunk);
-          count += 'count' in result ? result.count : chunk.length;
-          if ('mutationId' in result) {
-            mutationId = (result as { mutationId: string }).mutationId;
-          }
-        }
-        return c.json({
-          ok: true,
-          count,
-          ...(mutationId ? { mutationId } : {}),
-        });
-      } catch (err: unknown) {
-        // insert() throws on duplicate ID — surface as 409 Conflict
+        return c.json({ ok: true, ...await binding.insert(applyNamespace(body.vectors!, body.namespace)) });
+      } catch (err) {
         const message = err instanceof Error ? err.message : 'Insert failed — duplicate ID';
         return c.json({ code: 409, message }, 409);
       }
-    }
-
-    case 'search': {
-      const queryOpts: VectorizeQueryOptions = {
-        topK: body.topK ?? 10,
-        filter: body.filter as VectorizeVectorMetadataFilter | undefined,
-      };
-      if (body.returnValues !== undefined) queryOpts.returnValues = body.returnValues;
-      if (body.returnMetadata !== undefined) queryOpts.returnMetadata = body.returnMetadata;
-      if (body.namespace) queryOpts.namespace = body.namespace;
-
-      const results = await binding!.query(body.vector!, queryOpts);
-      return c.json({
-        matches: mapMatches(results.matches),
-        count: results.count,
-      });
-    }
-
-    case 'queryById': {
-      // queryById only exists on the new Vectorize class, not legacy VectorizeIndex
-      const asVectorize = binding as unknown as {
-        queryById?: (id: string, opts?: VectorizeQueryOptions) => Promise<VectorizeMatches>;
-      };
-      if (typeof asVectorize.queryById !== 'function') {
+    case 'search':
+      return c.json(await binding.query(body.vector!, queryOptions));
+    case 'queryById':
+      if (!binding.queryById) {
         return c.json({
           code: 501,
           message: 'queryById is not available on this Vectorize binding (requires Vectorize v2)',
         }, 501);
       }
-
-      const queryOpts: VectorizeQueryOptions = {
-        topK: body.topK ?? 10,
-        filter: body.filter as VectorizeVectorMetadataFilter | undefined,
-      };
-      if (body.returnValues !== undefined) queryOpts.returnValues = body.returnValues;
-      if (body.returnMetadata !== undefined) queryOpts.returnMetadata = body.returnMetadata;
-      if (body.namespace) queryOpts.namespace = body.namespace;
-
-      const results = await asVectorize.queryById(body.vectorId!, queryOpts);
-      return c.json({
-        matches: mapMatches(results.matches),
-        count: results.count,
-      });
-    }
-
-    case 'getByIds': {
-      const vectors = (
-        await Promise.all(chunkArray(body.ids!, VECTOR_BATCH_LIMIT).map((chunk) => binding!.getByIds(chunk)))
-      ).flat();
-      return c.json({
-        vectors: vectors.map((v) => ({
-          id: v.id,
-          values: v.values instanceof Float32Array || v.values instanceof Float64Array
-            ? Array.from(v.values)
-            : v.values,
-          ...(v.metadata !== undefined && { metadata: v.metadata }),
-          ...(v.namespace && { namespace: v.namespace }),
-        })),
-      });
-    }
-
-    case 'delete': {
-      let count = 0;
-      let mutationId: string | undefined;
-      for (const chunk of chunkArray(body.ids!, VECTOR_BATCH_LIMIT)) {
-        const result = await binding!.deleteByIds(chunk);
-        count += 'count' in result ? result.count : chunk.length;
-        if ('mutationId' in result) {
-          mutationId = (result as { mutationId: string }).mutationId;
-        }
-      }
-      return c.json({
-        ok: true,
-        count,
-        ...(mutationId ? { mutationId } : {}),
-      });
-    }
-
-    case 'describe': {
-      const info = await binding!.describe();
-      // Handle both VectorizeIndexDetails (beta) and VectorizeIndexInfo (new)
-      const details = info as unknown as Record<string, unknown>;
-      return c.json({
-        vectorCount: details.vectorCount ?? details.vectorsCount ?? 0,
-        dimensions: details.dimensions ?? (details.config as Record<string, unknown>)?.dimensions ?? vectorConfig.dimensions,
-        metric: details.metric ?? (details.config as Record<string, unknown>)?.metric ?? vectorConfig.metric,
-        ...('id' in details && { id: details.id }),
-        ...('name' in details && { name: details.name }),
-        // v2 Vectorize: processedUpTo fields for mutation tracking
-        ...('processedUpToDatetime' in details && { processedUpToDatetime: details.processedUpToDatetime }),
-        ...('processedUpToMutation' in details && { processedUpToMutation: details.processedUpToMutation }),
-      });
-    }
-
+      return c.json(await binding.queryById(body.vectorId!, queryOptions));
+    case 'getByIds':
+      return c.json({ vectors: await binding.getByIds(body.ids!) });
+    case 'delete':
+      return c.json({ ok: true, ...await binding.deleteByIds(body.ids!) });
+    case 'describe':
+      return c.json(await binding.describe());
     default:
       return c.json({ code: 400, message: 'Unknown action' }, 400);
   }
 });
 
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-
 /** Apply a default namespace to vectors that don't have one set. */
-function applyNamespace(
-  vectors: Array<{ id: string; values: number[]; metadata?: Record<string, unknown>; namespace?: string }>,
-  defaultNs?: string,
-): Array<{ id: string; values: number[]; metadata?: Record<string, unknown>; namespace?: string }> {
-  if (!defaultNs) return vectors;
-  return vectors.map((v) => (v.namespace ? v : { ...v, namespace: defaultNs }));
-}
-
-function chunkArray<T>(items: T[], size: number): T[][] {
-  if (items.length === 0) return [];
-  const chunks: T[][] = [];
-  for (let index = 0; index < items.length; index += size) {
-    chunks.push(items.slice(index, index + size));
-  }
-  return chunks;
-}
-
-/** Map VectorizeMatch to a clean JSON-safe response object. */
-function mapMatches(matches: VectorizeMatch[]): Array<Record<string, unknown>> {
-  return matches.map((m) => ({
-    id: m.id,
-    score: m.score,
-    ...(m.values !== undefined && {
-      values: m.values instanceof Float32Array || m.values instanceof Float64Array
-        ? Array.from(m.values)
-        : m.values,
-    }),
-    ...(m.metadata !== undefined && { metadata: m.metadata }),
-    ...(m.namespace && { namespace: m.namespace }),
-  }));
+function applyNamespace(vectors: VectorRecord[], defaultNamespace?: string): VectorRecord[] {
+  if (!defaultNamespace) return vectors;
+  return vectors.map(vector => vector.namespace ? vector : { ...vector, namespace: defaultNamespace });
 }

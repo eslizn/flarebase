@@ -11,7 +11,7 @@ export function gitReleaseDependency(dependency: string, tag: string): string {
     throw new Error('Add a FlareBase Git URL to package.json dependencies before upgrading.');
   }
   if (!/^v\d+\.\d+\.\d+(?:-[\da-z.-]+)?$/i.test(tag)) {
-    throw new Error('Provide a version tag such as v0.5.0.');
+    throw new Error('Provide a version tag such as v1.0.0.');
   }
   return `${dependency.split('#', 1)[0]}#${tag}`;
 }

@@ -6,6 +6,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
+import { resolvePluginFunctions, type PluginInstance } from '@flarebase/shared';
 import { inspectFileFunctionDefinitions, type ScannedScheduleTrigger } from './managed-schedules.js';
 
 /**
@@ -146,8 +147,9 @@ export function scanFunctions(functionsDir: string): ScannedFunction[] {
 /**
  * Validate that route names don't conflict.
  */
-export function validateRouteNames(functions: ScannedFunction[]): void {
+export function validateRouteNames(functions: ScannedFunction[], plugins?: readonly PluginInstance[]): void {
   const seen = new Map<string, string>();
+  const registeredNames = new Set<string>();
   for (const fn of functions) {
     if (fn.isMiddleware) continue;
     const key = fn.name;
@@ -160,7 +162,12 @@ export function validateRouteNames(functions: ScannedFunction[]): void {
       );
     }
     seen.set(key, fn.relativePath);
+    if (fn.methods.length > 0 || fn.hasDefaultExport) registeredNames.add(fn.name || '/');
+    for (const exportName of fn.definedFunctionExports ?? []) {
+      registeredNames.add(`${fn.name || '/'}#${exportName}`);
+    }
   }
+  resolvePluginFunctions(plugins, registeredNames);
 }
 
 /**
@@ -228,9 +235,9 @@ export function generateFunctionRegistry(
  * DO NOT EDIT — regenerated on each deploy.
  * Generated at: ${new Date().toISOString()}
  */
-import type { AuthTrigger, FunctionDefinition, StorageTrigger } from '@flarebase/shared';
-import { registerFunction, registerMiddleware, wrapMethodExport, rebuildCompiledRoutes } from './lib/functions.js';
-import { parseConfig } from './lib/do-router.js';
+import type { FunctionDefinition } from '@flarebase/shared';
+import { registerFunction, registerPluginFunctions, registerMiddleware, wrapMethodExport, rebuildCompiledRoutes } from './lib/functions.js';
+import { parseConfig } from './lib/runtime-config.js';
 import { RoomsDO } from './durable-objects/rooms-do.js';
 import config from '${configImportPath}';
 
@@ -242,46 +249,7 @@ ${registrations.join('\n')}
 
   const keepBundled = [config, registerMiddleware, RoomsDO];
   void keepBundled;
-  const resolvedConfig = parseConfig();
-
-  // ─── Plugin Functions + Hooks Registration (Explicit Import Pattern) ───
-  // Plugin handlers are bundled via esbuild import graph (config imports from plugin packages),
-  // but registration must follow the already-resolved runtime config.
-  // pluginConfig is already injected by the factory closure in definePlugin().
-  if (resolvedConfig?.plugins && Array.isArray(resolvedConfig.plugins)) {
-    for (const plugin of resolvedConfig.plugins) {
-      // Register plugin functions
-      if (plugin.functions) {
-        for (const [funcName, funcDef] of Object.entries(plugin.functions)) {
-          registerFunction(\`\${plugin.name}/\${funcName}\`, funcDef as FunctionDefinition);
-        }
-      }
-      // Register plugin hooks as FunctionDefinition entries
-      // Auth hooks: getFunctionsByTrigger('auth', { event })
-      // Storage hooks: getFunctionsByTrigger('storage', { event })
-      if (plugin.hooks) {
-        const STORAGE_EVENTS = new Set<StorageTrigger['event']>([
-          'beforeUpload',
-          'afterUpload',
-          'beforeDownload',
-          'beforeDelete',
-          'afterDelete',
-          'onMetadataUpdate',
-        ]);
-        for (const [event, hookFn] of Object.entries(plugin.hooks)) {
-          if (typeof hookFn === 'function') {
-            const trigger = STORAGE_EVENTS.has(event as StorageTrigger['event'])
-              ? { type: 'storage' as const, event: event as StorageTrigger['event'] }
-              : { type: 'auth' as const, event: event as AuthTrigger['event'] };
-            registerFunction(\`__hook__/\${plugin.name}/\${event}\`, {
-              trigger,
-              handler: hookFn,
-            });
-          }
-        }
-      }
-    }
-  }
+  registerPluginFunctions(parseConfig().plugins);
 
   // Compile route patterns for file-system routing (dynamic params, catch-all, specificity ordering)
   rebuildCompiledRoutes();

@@ -1,0 +1,24 @@
+{
+  "name": "@flarebase/platform-cloudflare",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+    "./deploy": { "types": "./dist/deploy.d.ts", "import": "./dist/deploy.js" },
+    "./deploy-destroy": { "types": "./dist/deploy-destroy.d.ts", "import": "./dist/deploy-destroy.js" },
+    "./auth-storage": { "types": "./dist/auth-storage.d.ts", "import": "./dist/auth-storage.js" }
+  },
+  "scripts": { "build": "tsc", "test": "tsc && node --test test/*.test.mjs" },
+  "dependencies": {
+    "@flarebase/adapter-email": "workspace:*",
+    "@flarebase/adapter-push": "workspace:*",
+    "@flarebase/adapter-realtime": "workspace:*",
+    "@flarebase/adapter-scheduler": "workspace:*",
+    "@flarebase/adapter-sql": "workspace:*",
+    "@flarebase/adapter-storage": "workspace:*",
+    "@flarebase/ports": "workspace:*",
+    "@flarebase/shared": "workspace:*"
+  },
+  "devDependencies": { "@types/node": "^25.2.3", "typescript": "^5.7.0" }
+}

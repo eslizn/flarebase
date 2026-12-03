@@ -2,9 +2,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defineConfig } from '@flarebase/shared';
 
-import { _resetD1SchemaCache } from '../lib/d1-schema-init.js';
-import { setConfig } from '../lib/do-router.js';
-import { buildAdminDbProxy } from '../lib/functions.js';
+import { _resetD1SchemaCache } from '@flarebase/adapter-sql/d1-schema-init';
+import { setConfig } from '../lib/runtime-config.js';
+import { buildFunctionContext } from '../lib/functions.js';
 import type { Env } from '../types.js';
 
 vi.mock('cloudflare:workers', () => ({
@@ -18,29 +18,6 @@ vi.mock('cloudflare:workers', () => ({
     }
   },
 }));
-
-function createSQLiteCtx(database: DatabaseSync): DurableObjectState {
-  return {
-    storage: {
-      sql: {
-        exec(query: string, ...params: unknown[]) {
-          return database.prepare(query).all(...(params as never[]));
-        },
-      },
-      transactionSync(callback: () => void) {
-        database.exec('BEGIN');
-        try {
-          callback();
-          database.exec('COMMIT');
-        } catch (error) {
-          database.exec('ROLLBACK');
-          throw error;
-        }
-      },
-    },
-    waitUntil: vi.fn(),
-  } as unknown as DurableObjectState;
-}
 
 type SqliteD1Statement = D1PreparedStatement & { sql: string; params: unknown[] };
 
@@ -136,115 +113,23 @@ describe('trusted related-search handler', () => {
     setConfig({});
   });
 
-  it('filters related rows before LIMIT and rejects public or cross-database authority input', async () => {
-    const database = new DatabaseSync(':memory:');
-    setConfig(defineConfig({
-      release: true,
-      databases: {
-        workspace: {
-          provider: 'do',
-          instance: true,
-          tables: relationTables(),
-        },
-      },
-    }));
-    const { DatabaseDO } = await import('../durable-objects/database-do.js');
-    const databaseDo = new DatabaseDO(
-      createSQLiteCtx(database),
-      {
-        DATABASE_LIVE: {} as DurableObjectNamespace,
-        DATABASE: {} as DurableObjectNamespace,
-        AUTH: {} as DurableObjectNamespace,
-      } as never,
-    );
-    const headers = {
-      'Content-Type': 'application/json',
-      'X-DO-Name': 'workspace:ws-1',
-      'X-FlareBase-Internal': 'true',
-      'X-DO-Create-Authorized': 'true',
-    };
-
-    const initialized = await databaseDo.fetch(new Request('http://do/tables/blocks', {
-      headers,
-    }));
-    expect(initialized.status).toBe(200);
-    database.prepare(
-      'INSERT INTO pages (id, workspaceId, parentId, parentType, notionImportStaging, inTrash, title) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    ).run('visible', 'ws-1', null, 'workspace', 0, 0, 'Visible');
-    database.prepare(
-      'INSERT INTO pages (id, workspaceId, parentId, parentType, notionImportStaging, inTrash, title) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    ).run('trashed', 'ws-1', null, 'workspace', 0, 1, 'Trashed');
-    database.prepare(
-      'INSERT INTO pages (id, workspaceId, parentId, parentType, notionImportStaging, inTrash, title) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    ).run('foreign', 'ws-2', null, 'workspace', 0, 0, 'Foreign');
-    const insertBlock = database.prepare(
-      'INSERT INTO blocks (id, pageId, plainText) VALUES (?, ?, ?)',
-    );
-    insertBlock.run('a-denied-foreign', 'foreign', 'needle foreign');
-    insertBlock.run('b-denied-trash', 'trashed', 'needle trash');
-    insertBlock.run('z-visible', 'visible', 'needle visible');
-
-    const trusted = await databaseDo.fetch(new Request(
-      'http://do/tables/blocks/search-related',
-      { method: 'POST', headers, body: JSON.stringify(relatedInput()) },
-    ));
-    expect(trusted.status).toBe(200);
-    await expect(trusted.json()).resolves.toMatchObject({
-      items: [expect.objectContaining({ id: 'z-visible' })],
-      total: 1,
-      hasMore: false,
-      perPage: 10,
-    });
-
-    const publicResponse = await databaseDo.fetch(new Request(
-      'http://do/tables/blocks/search-related',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-DO-Name': 'workspace:ws-1',
-        },
-        body: JSON.stringify(relatedInput()),
-      },
-    ));
-    expect(publicResponse.status).toBe(403);
-
-    const crossDatabase = await databaseDo.fetch(new Request(
-      'http://do/tables/blocks/search-related',
-      {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(relatedInput('central_pages')),
-      },
-    ));
-    expect(crossDatabase.status).toBe(400);
-    await expect(crossDatabase.json()).resolves.toMatchObject({
-      slug: 'invalid-related-search',
-    });
-    database.close();
-  });
-
   it('runs the same validated relation through the internal admin proxy and D1 handler', async () => {
     const database = new DatabaseSync(':memory:');
     const config = defineConfig({
       release: true,
-      databases: {
-        app: {
-          provider: 'd1',
-          tables: relationTables(),
-        },
-      },
+      database: { tables: relationTables() },
     });
     const env = {
       FLAREBASE_CONFIG: config,
-      DB_D1_APP: sqliteD1(database),
+      DB: sqliteD1(database),
     } as unknown as Env;
-    const adminDb = buildAdminDbProxy({
-      databaseNamespace: {} as DurableObjectNamespace,
+    const { admin } = buildFunctionContext({
+      request: new Request('http://internal/functions/related-search'),
+      auth: null,
       config,
       env,
     });
-    await adminDb('app').table('blocks').limit(1).includeTotal(false).getList();
+    await admin.table('blocks').limit(1).includeTotal(false).getList();
     database.prepare(
       'INSERT INTO pages (id, workspaceId, parentId, parentType, notionImportStaging, inTrash, title) VALUES (?, ?, ?, ?, ?, ?, ?)',
     ).run('visible', 'ws-1', null, 'workspace', 0, 0, 'Visible');
@@ -263,7 +148,7 @@ describe('trusted related-search handler', () => {
     database.prepare('INSERT INTO blocks (id, pageId, plainText) VALUES (?, ?, ?)')
       .run('staging-block', 'staging', 'needle hidden');
 
-    const table = adminDb('app').table('blocks') as unknown as {
+    const table = admin.table('blocks') as unknown as {
       searchRelated(input: unknown): Promise<{
         items: Array<{ id: string }>;
         total: number | null;

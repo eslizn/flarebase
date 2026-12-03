@@ -2,13 +2,11 @@ import type { Context } from 'hono';
 import { getCookie, setCookie } from 'hono/cookie';
 import { FlareBaseError } from '@flarebase/shared';
 import type { Env } from '../types.js';
-import { parseConfig } from './do-router.js';
+import { parseConfig } from './runtime-config.js';
 import { parseDuration } from './jwt.js';
 import { matchOrigin } from '../middleware/cors.js';
-import {
-  resolvePublicRequestOrigin,
-  trustsSelfHostedProxyHeaders,
-} from './public-origin.js';
+import { resolvePublicRequestOrigin } from './public-origin.js';
+import { getRuntimePort } from './request-ports.js';
 import { getTrustedClientIp } from './client-ip.js';
 
 const AUTH_TRANSPORT_HEADER = 'X-FlareBase-Auth-Transport';
@@ -30,13 +28,7 @@ function rawTransport(c: AdminAuthContext): string | null {
 }
 
 function isSecureRequest(c: AdminAuthContext): boolean {
-  if (new URL(c.req.url).protocol === 'https:') return true;
-  if (!trustsSelfHostedProxyHeaders(c.env, c.req)) return false;
-  const forwardedProto = c.req.header('X-Forwarded-Proto')
-    ?.split(',')[0]
-    ?.trim()
-    .toLowerCase();
-  return forwardedProto === 'https';
+  return getRuntimePort(c.env).isSecure(c.req);
 }
 
 function isExplicitLocalDevelopmentLoopback(c: AdminAuthContext): boolean {

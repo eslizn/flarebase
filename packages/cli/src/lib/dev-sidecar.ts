@@ -16,17 +16,9 @@ import chalk from 'chalk';
 import * as joseLib from 'jose';
 import * as configEditor from './config-editor.js';
 import { loadConfigSafe } from './load-config.js';
-import { getDefaultPostgresEnvKey, removeEnvValue, upsertEnvValue } from './neon.js';
+import { removeEnvValue, upsertEnvValue } from './local-secrets.js';
 import { execTsxSync } from './node-tools.js';
-import type { FlareBaseConfig, SchemaField, IndexConfig, DbProvider } from '@flarebase/shared';
-import { buildSnapshot, saveSnapshot } from './schema-check.js';
-import {
-  listAvailableNeonProjects,
-  runNeonSetup,
-  type NeonProjectMode,
-  type NeonProjectOption,
-} from '../commands/neon.js';
-
+import { resolveDatabaseTables, type FlareBaseConfig, type SchemaField, type IndexConfig } from '@flarebase/shared';
 // ─── Types ───
 
 export interface SidecarOptions {
@@ -39,71 +31,6 @@ export interface SidecarOptions {
 
 type AuthSettingsTarget = 'development' | 'release';
 
-const NEON_PROJECT_CACHE_TTL_MS = 60_000;
-let neonProjectsCache: {
-  loadedAt: number;
-  items: NeonProjectOption[];
-} | null = null;
-export interface SidecarPostgresQueryResult {
-  fields?: Array<{ name: string }>;
-  rows?: Record<string, unknown>[];
-  rowCount?: number | null;
-}
-
-export type SidecarPostgresExecutor = (
-  sql: string,
-  params?: unknown[],
-) => Promise<{
-  columns: string[];
-  rows: Record<string, unknown>[];
-  rowCount: number;
-}>;
-
-export interface SidecarPostgresClient {
-  query(
-    sql: string,
-    params?: unknown[],
-  ): Promise<SidecarPostgresQueryResult>;
-  release(): void;
-}
-
-export interface SidecarPostgresPool {
-  query(
-    sql: string,
-    params?: unknown[],
-  ): Promise<SidecarPostgresQueryResult>;
-  connect(): Promise<SidecarPostgresClient>;
-  end(): Promise<void>;
-}
-
-type PgModule = {
-  Pool: new (options: { connectionString: string; max: number }) => SidecarPostgresPool;
-};
-
-type SidecarPostgresTables = Record<
-  string,
-  {
-    schema?: Record<string, unknown>;
-    indexes?: unknown[];
-    fts?: unknown[];
-    migrations?: unknown[];
-  }
->;
-
-export type SidecarPostgresSchemaEnsure = (
-  connectionString: string,
-  namespace: string,
-  tables: SidecarPostgresTables,
-  queryExecutor?: SidecarPostgresExecutor,
-) => Promise<void>;
-
-type PgSchemaInitModule = {
-  ensurePgSchema: SidecarPostgresSchemaEnsure;
-};
-
-let pgModulePromise: Promise<PgModule> | null = null;
-let pgSchemaInitModulePromise: Promise<PgSchemaInitModule> | null = null;
-const postgresPoolCache = new Map<string, SidecarPostgresPool>();
 const LOCAL_ENV_HEADER = '# FlareBase local development secrets';
 const RELEASE_ENV_HEADER = '# FlareBase production secrets';
 const MANAGED_AUTH_ENV_KEYS = ['FLAREBASE_AUTH_ALLOWED_OAUTH_PROVIDERS'];
@@ -114,25 +41,28 @@ const MANAGED_AUTH_ENV_PREFIXES = ['FLAREBASE_OAUTH_', 'FLAREBASE_OIDC_'];
 async function verifyAdminJwt(token: string, secret: string): Promise<boolean> {
   try {
     const secretKey = new TextEncoder().encode(secret);
-    await joseLib.jwtVerify(token, secretKey, { issuer: 'flarebase:admin' });
+    await joseLib.jwtVerify(token, secretKey, { issuer: 'flarebase:admin', algorithms: ['HS256'], requiredClaims: ['sub', 'exp'] });
     return true;
   } catch {
     return false;
   }
 }
 
-async function verifyAuth(req: IncomingMessage, adminSecret: string): Promise<boolean> {
-  const internalSecret =
-    req.headers['x-flarebase-internal-secret'] ?? req.headers['X-FlareBase-Internal-Secret'];
-  const internalValue = Array.isArray(internalSecret) ? internalSecret[0] : internalSecret;
-  if (internalValue && internalValue === adminSecret) {
-    return true;
+async function verifyAuth(req: IncomingMessage, opts: SidecarOptions): Promise<boolean> {
+  const authorization = req.headers.authorization;
+  if (!authorization?.startsWith('Bearer ')) return false;
+  if (!(await verifyAdminJwt(authorization.slice(7), opts.adminSecret))) return false;
+  // The Worker holds the session authority and rejects revoked/deleted admins.
+  try {
+    const response = await fetch(`http://127.0.0.1:${opts.workerPort}/admin/api/data/dev-info`, {
+      headers: { Authorization: authorization },
+      signal: AbortSignal.timeout(5_000),
+    });
+    await response.body?.cancel();
+    return response.ok;
+  } catch {
+    return false;
   }
-
-  const auth = req.headers.authorization;
-  if (!auth?.startsWith('Bearer ')) return false;
-  const token = auth.slice(7);
-  return verifyAdminJwt(token, adminSecret);
 }
 
 // ─── HTTP Helpers ───
@@ -142,26 +72,34 @@ function json(res: ServerResponse, status: number, data: unknown): void {
   res.end(JSON.stringify(data));
 }
 
-function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    req.on('data', (chunk: Buffer) => chunks.push(chunk));
-    req.on('end', () => {
-      try {
-        const text = Buffer.concat(chunks).toString('utf-8');
-        resolve(text ? JSON.parse(text) : {});
-      } catch {
-        reject(new Error('Invalid JSON body'));
-      }
-    });
-    req.on('error', reject);
-  });
+async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let received = 0;
+  for await (const chunk of req) {
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    received += bytes.length;
+    if (received > 1024 * 1024) throw new Error('Request body exceeds 1 MiB.');
+    chunks.push(bytes);
+  }
+  const text = Buffer.concat(chunks).toString('utf-8');
+  let data: unknown;
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    throw new Error('Invalid JSON body.');
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error('Expected a JSON object.');
+  }
+  return data as Record<string, unknown>;
 }
 
-/**
- * Parse URL path into segments and extract params.
- * E.g., '/schema/tables/posts/columns/title' → ['schema', 'tables', 'posts', 'columns', 'title']
- */
+function rejectOldSchemaSelectors(body: Record<string, unknown>): void {
+  if (['dbKey', 'namespace', 'instance', 'instanceId'].some(key => Object.hasOwn(body, key))) {
+    throw new Error('Database and instance selectors have been removed.');
+  }
+}
+
 function parsePath(urlPath: string): string[] {
   return urlPath.split('/').filter(Boolean);
 }
@@ -173,29 +111,6 @@ function sanitizeForLog(value: string): string {
     .replace(ansiPattern, '')
     .replace(/[\r\n\t]+/g, ' ');
   return cleaned.replace(/[^ -~]/g, '?');
-}
-
-function isDynamicDbBlock(
-  dbBlock:
-    | {
-        instance?: boolean;
-        access?: {
-          canCreate?: unknown;
-          access?: unknown;
-        };
-      }
-    | undefined,
-): boolean {
-  if (!dbBlock) return false;
-  return !!(dbBlock.instance || dbBlock.access?.canCreate || dbBlock.access?.access);
-}
-
-function quoteIdentifier(identifier: string): string {
-  return `"${identifier.replace(/"/g, '""')}"`;
-}
-
-function isMissingTableError(message: string): boolean {
-  return /no such table|does not exist|unknown table/i.test(message);
 }
 
 function parseAuthSettingsTarget(value: string | null): AuthSettingsTarget {
@@ -243,7 +158,6 @@ function loadSidecarConfig(
 ): FlareBaseConfig {
   syncSidecarProcessEnv(opts.projectDir, target);
   return loadConfigSafe(opts.configPath, opts.projectDir, {
-    allowRegexFallback: false,
   }) as FlareBaseConfig;
 }
 
@@ -474,155 +388,25 @@ function readAuthSettings(config: FlareBaseConfig): Record<string, unknown> {
   };
 }
 
-async function loadPgModule(): Promise<PgModule> {
-  if (!pgModulePromise) {
-    const dynamicImport = new Function('specifier', 'return import(specifier)') as (
-      specifier: string,
-    ) => Promise<unknown>;
-    pgModulePromise = dynamicImport('pg').then((mod) => mod as PgModule);
-  }
-  return pgModulePromise;
-}
-
-async function loadPgSchemaInitModule(opts: SidecarOptions): Promise<PgSchemaInitModule> {
-  if (!pgSchemaInitModulePromise) {
-    const dynamicImport = new Function('specifier', 'return import(specifier)') as (
-      specifier: string,
-    ) => Promise<unknown>;
-    const moduleUrl = pathToFileURL(
-      resolve(opts.projectDir, 'packages/server/src/lib/postgres-schema-init.ts'),
-    ).href;
-    pgSchemaInitModulePromise = dynamicImport(moduleUrl).then((mod) => mod as PgSchemaInitModule);
-  }
-  return pgSchemaInitModulePromise;
-}
-
-async function getSidecarPostgresPool(connectionString: string): Promise<SidecarPostgresPool> {
-  let pool = postgresPoolCache.get(connectionString);
-  if (!pool) {
-    const { Pool } = await loadPgModule();
-    pool = new Pool({
-      connectionString,
-      max: 8,
-    });
-    postgresPoolCache.set(connectionString, pool);
-  }
-  return pool;
-}
-
-/**
- * Schema initialization includes BEGIN/COMMIT and must never run through
- * pool.query(), where consecutive statements may lease different clients.
- */
-export async function ensurePostgresSchemaWithDedicatedClient(
-  pool: SidecarPostgresPool,
-  ensurePgSchema: SidecarPostgresSchemaEnsure,
-  connectionString: string,
-  namespace: string,
-  tables: SidecarPostgresTables,
-): Promise<void> {
-  const client = await pool.connect();
-  try {
-    await ensurePgSchema(
-      connectionString,
-      namespace,
-      tables,
-      async (sql, params = []) => {
-        const result = await client.query(sql, params);
-        const rows = (result.rows ?? []) as Record<string, unknown>[];
-        return {
-          columns: (result.fields ?? []).map((field) => field.name),
-          rows,
-          rowCount: result.rowCount ?? rows.length,
-        };
-      },
-    );
-  } finally {
-    client.release();
-  }
-}
-
-async function ensureSidecarPostgresSchema(opts: SidecarOptions, namespace: string): Promise<void> {
-  const config = loadSidecarConfig(opts);
-  const dbBlock = config.databases?.[namespace];
-  if (!dbBlock) {
-    throw new Error(`Namespace '${namespace}' not found.`);
-  }
-
-  if (isDynamicDbBlock(dbBlock)) {
-    throw new Error(`Namespace '${namespace}' is dynamic and cannot use PostgreSQL schema ensure.`);
-  }
-
-  const connectionString = resolveSidecarPostgresConnectionString(opts, namespace);
-  const pool = await getSidecarPostgresPool(connectionString);
-  const { ensurePgSchema } = await loadPgSchemaInitModule(opts);
-
-  await ensurePostgresSchemaWithDedicatedClient(
-    pool,
-    ensurePgSchema,
-    connectionString,
-    namespace,
-    dbBlock.tables ?? {},
-  );
-}
-
-function resolveSidecarPostgresConnectionString(opts: SidecarOptions, namespace: string): string {
-  const config = loadSidecarConfig(opts);
-  const dbBlock = config.databases?.[namespace];
-  if (!dbBlock) {
-    throw new Error(`Namespace '${namespace}' not found.`);
-  }
-
-  if (isDynamicDbBlock(dbBlock)) {
-    throw new Error(`Namespace '${namespace}' is dynamic and cannot use the PostgreSQL sidecar.`);
-  }
-
-  if (dbBlock.provider !== 'postgres' && dbBlock.provider !== 'neon') {
-    throw new Error(`Namespace '${namespace}' is not PostgreSQL-backed.`);
-  }
-
-  const envValues = parseDevVars(opts.projectDir);
-  const bindingName = `DB_POSTGRES_${namespace.toUpperCase().replace(/-/g, '_')}`;
-  const envKey = dbBlock.connectionString ?? `${bindingName}_URL`;
-  const connectionString = envValues[envKey];
-  if (!connectionString) {
-    throw new Error(`PostgreSQL connection '${envKey}' not found for '${namespace}'.`);
-  }
-
-  return connectionString;
-}
-
-async function executeWorkerSql(
+async function requestBackingTableRename(
   opts: SidecarOptions,
   authorization: string,
-  namespace: string,
-  sql: string,
-  params: unknown[] = [],
-): Promise<void> {
-  const response = await fetch(`http://127.0.0.1:${opts.workerPort}/admin/api/data/sql`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: authorization,
-    },
-    body: JSON.stringify({ namespace, sql, params }),
-  });
-
-  if (response.ok) {
-    return;
-  }
-
-  let message = `SQL execution failed with ${response.status}`;
-  try {
-    const payload = (await response.json()) as { message?: string };
-    if (payload.message) {
-      message = payload.message;
-    }
-  } catch {
-    // Ignore non-JSON responses and fall back to the status-derived message.
-  }
-
-  throw new Error(message);
+  oldName: string,
+  newName: string,
+  rollback = false,
+): Promise<boolean> {
+  const proof = await new joseLib.SignJWT({ oldName, newName, rollback })
+    .setProtectedHeader({ alg: 'HS256' })
+    .setIssuer('flarebase:dev-schema')
+    .setAudience('flarebase:rename-table')
+    .setIssuedAt()
+    .setExpirationTime('30s')
+    .sign(new TextEncoder().encode(opts.adminSecret));
+  const response = await callWorkerAdmin<{ renamed: boolean }>(
+    opts, authorization, 'data/dev/rename-table', { proof },
+  );
+  if (typeof response.renamed !== 'boolean') throw new Error('Invalid table rename response.');
+  return response.renamed;
 }
 
 async function callWorkerAdmin<T>(
@@ -656,120 +440,31 @@ async function callWorkerAdmin<T>(
   return response.json() as Promise<T>;
 }
 
-function getEffectiveSidecarProvider(
-  config: FlareBaseConfig,
-  dbKey: string,
-): 'do' | 'd1' | 'postgres' {
-  const dbBlock = config.databases?.[dbKey];
-  if (!dbBlock) {
-    throw new Error(`Database block '${dbKey}' not found.`);
-  }
-  if (isDynamicDbBlock(dbBlock)) return 'do';
-  if (dbBlock.provider === 'postgres' || dbBlock.provider === 'neon') return 'postgres';
-  if (dbBlock.provider === 'do') return 'do';
-  return 'd1';
-}
-
-function saveCurrentSnapshot(opts: SidecarOptions): void {
+function resolveSidecarTables(opts: SidecarOptions): Record<string, import('@flarebase/shared').TableConfig> {
   const config = loadSidecarConfig(opts);
-  const snapshot = buildSnapshot(config.databases ?? {}, config.auth?.provider);
-  saveSnapshot(opts.projectDir, snapshot);
+  return resolveDatabaseTables(config);
 }
 
-function resolveRequestedPostgresEnvKey(namespace: string, envKey?: string): string {
-  const trimmed = envKey?.trim();
-  return trimmed || getDefaultPostgresEnvKey(namespace);
-}
-
-async function waitForNamespaceProvider(
-  opts: SidecarOptions,
-  authorization: string,
-  dbKey: string,
-  expectedProvider: 'd1' | 'do' | 'postgres',
-  timeoutMs = 45_000,
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  let lastError: Error | null = null;
-
-  while (Date.now() < deadline) {
-    try {
-      const payload = await callWorkerAdmin<{
-        namespaces?: Record<string, { provider?: string }>;
-      }>(opts, authorization, 'data/schema');
-      const provider = payload.namespaces?.[dbKey]?.provider;
-      if (provider === expectedProvider) {
-        return;
-      }
-      lastError = new Error(
-        provider
-          ? `Namespace '${dbKey}' is still running on '${provider}'.`
-          : `Namespace '${dbKey}' is not available yet.`,
-      );
-    } catch (err) {
-      lastError = err instanceof Error ? err : new Error('Worker is not ready yet.');
-    }
-
-    await new Promise((resolve) => setTimeout(resolve, 800));
+function assertAvailableTableName(opts: SidecarOptions, tableName: string): void {
+  if (typeof tableName !== 'string' || !/^[a-z][a-z0-9_]*$/i.test(tableName)
+    || tableName.toLowerCase().startsWith('sqlite_')) {
+    throw new Error('Invalid or reserved table name.');
   }
-
-  throw lastError ?? new Error(`Timed out waiting for namespace '${dbKey}' to restart.`);
+  const tables = resolveSidecarTables(opts);
+  if (Object.keys(tables).some(name => name.toLowerCase() === tableName.toLowerCase())) {
+    throw new Error(`Table '${tableName}' already exists.`);
+  }
+  resolveDatabaseTables({ database: { tables: { ...tables, [tableName]: {} } } });
 }
 
 export async function renameBackingTable(
   opts: SidecarOptions,
   authorization: string,
-  dbKey: string,
   oldName: string,
   newName: string,
-): Promise<void> {
-  const config = loadSidecarConfig(opts);
-  const dbBlock = config.databases?.[dbKey];
-  if (!dbBlock) {
-    throw new Error(`Database block '${dbKey}' not found.`);
-  }
-
-  if (isDynamicDbBlock(dbBlock)) {
-    throw new Error(
-      `Table rename is not supported for dynamic namespace '${dbKey}' because FlareBase cannot rename every tenant instance automatically yet.`,
-    );
-  }
-
-  try {
-    await executeWorkerSql(
-      opts,
-      authorization,
-      dbKey,
-      `ALTER TABLE ${quoteIdentifier(oldName)} RENAME TO ${quoteIdentifier(newName)}`,
-    );
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to rename backing table.';
-    if (!isMissingTableError(message)) {
-      throw err;
-    }
-  }
-}
-
-// ─── Schema Reader ───
-
-function readCurrentSchema(
-  configPath: string,
-): Record<string, { namespace: string; fields: Record<string, unknown>; fts: string[] }> {
-  try {
-    // Use a quick approach: read config via tsx eval
-    const projectDir = resolve(configPath, '..');
-    const moduleUrl = pathToFileURL(resolve(configPath)).href;
-    const result = execTsxSync(
-      [
-        '-e',
-        `(async()=>{const moduleUrl=process.argv[1];const mod=await import(moduleUrl);const d=mod.default??mod;const s={};for(const [ns,b] of Object.entries(d.databases??{})){for(const [t,tc] of Object.entries((b as any).tables??{})){s[t]={namespace:ns,fields:(tc as any).schema??{},fts:(tc as any).fts??[]};}}console.log(JSON.stringify(s));})().catch((error)=>{console.error(error instanceof Error?error.message:String(error));process.exit(1);});`,
-        moduleUrl,
-      ],
-      { cwd: projectDir, encoding: 'utf-8', timeout: 10000, stdio: ['pipe', 'pipe', 'ignore'] },
-    ).trim();
-    return JSON.parse(result);
-  } catch {
-    return {};
-  }
+): Promise<boolean> {
+  assertAvailableTableName(opts, newName);
+  return requestBackingTableRename(opts, authorization, oldName, newName);
 }
 
 // ─── Route Handler ───
@@ -782,6 +477,10 @@ async function handleRoute(
   const url = new URL(req.url!, `http://localhost:${opts.port}`);
   const segments = parsePath(url.pathname);
   const method = req.method!;
+  const schemaPaths = segments[0] === 'schema';
+  if (schemaPaths && ['dbKey', 'namespace', 'instance', 'instanceId'].some(key => url.searchParams.has(key))) {
+    throw new Error('Database and instance selectors have been removed.');
+  }
   const editorOpts = { configPath: opts.configPath };
 
   // GET /dev/status
@@ -790,52 +489,11 @@ async function handleRoute(
     return;
   }
 
-  // POST /postgres/query — pooled local PostgreSQL query bridge for Worker dev mode
-  if (
-    method === 'POST' &&
-    segments[0] === 'postgres' &&
-    segments[1] === 'query' &&
-    segments.length === 2
-  ) {
-    const body = await readBody(req);
-    const namespace = body.namespace as string;
-    const sql = body.sql as string;
-    const params = Array.isArray(body.params) ? body.params : [];
-
-    if (!namespace) throw new Error('namespace is required.');
-    if (!sql) throw new Error('sql is required.');
-
-    const connectionString = resolveSidecarPostgresConnectionString(opts, namespace);
-    const pool = await getSidecarPostgresPool(connectionString);
-    const result = await pool.query(sql, params);
-    const rows = (result.rows ?? []) as Record<string, unknown>[];
-    json(res, 200, {
-      columns: (result.fields ?? []).map((field: { name: string }) => field.name),
-      rows,
-      rowCount: result.rowCount ?? rows.length,
-    });
-    return;
-  }
-
-  // POST /postgres/ensure-schema — persistent local PostgreSQL schema warmup/cache
-  if (
-    method === 'POST' &&
-    segments[0] === 'postgres' &&
-    segments[1] === 'ensure-schema' &&
-    segments.length === 2
-  ) {
-    const body = await readBody(req);
-    const namespace = body.namespace as string;
-    if (!namespace) throw new Error('namespace is required.');
-
-    await ensureSidecarPostgresSchema(opts, namespace);
-    json(res, 200, { ok: true });
-    return;
-  }
-
   // GET /schema — read current schema
   if (method === 'GET' && segments[0] === 'schema' && segments.length === 1) {
-    const schema = readCurrentSchema(opts.configPath);
+    const schema = Object.fromEntries(Object.entries(resolveSidecarTables(opts)).map(([name, table]) => [name, {
+      fields: table.schema ?? {}, indexes: table.indexes ?? [], fts: table.fts ?? [],
+    }]));
     json(res, 200, { ok: true, schema });
     return;
   }
@@ -848,281 +506,15 @@ async function handleRoute(
     segments.length === 2
   ) {
     const body = await readBody(req);
-    const dbKey = (body.dbKey as string) || 'shared';
+    rejectOldSchemaSelectors(body);
     const name = body.name as string;
     const schema = (body.schema as Record<string, SchemaField>) || {};
 
     if (!name) throw new Error('Table name is required.');
 
-    await configEditor.addTable(editorOpts, dbKey, name, schema);
-    json(res, 201, { ok: true, message: `Table '${name}' created in '${dbKey}'.` });
-    return;
-  }
-
-  // POST /schema/databases — create database block
-  if (
-    method === 'POST' &&
-    segments[0] === 'schema' &&
-    segments[1] === 'databases' &&
-    segments.length === 2
-  ) {
-    const body = await readBody(req);
-    const name = body.name as string;
-    const topology = (body.topology as 'single' | 'dynamic' | undefined) ?? 'single';
-    const provider = body.provider as DbProvider | undefined;
-    const connectionString = body.connectionString as string | undefined;
-    const targetLabel = body.targetLabel as string | undefined;
-    const placeholder = body.placeholder as string | undefined;
-    const helperText = body.helperText as string | undefined;
-
-    if (!name) throw new Error('Database block name is required.');
-
-    await configEditor.addDatabaseBlock(editorOpts, name, {
-      topology,
-      provider,
-      connectionString,
-      targetLabel,
-      placeholder,
-      helperText,
-    });
-    json(res, 201, { ok: true, message: `Database block '${name}' created.` });
-    return;
-  }
-
-  // POST /integrations/neon/databases — create postgres DB block + configure Neon envs
-  if (
-    method === 'POST' &&
-    segments[0] === 'integrations' &&
-    segments[1] === 'neon' &&
-    segments[2] === 'databases' &&
-    segments.length === 3
-  ) {
-    const body = await readBody(req);
-    const name = body.name as string;
-    const topology = (body.topology as 'single' | 'dynamic' | undefined) ?? 'single';
-    const envKey = body.envKey as string | undefined;
-    const projectName = body.projectName as string | undefined;
-    const projectId = body.projectId as string | undefined;
-    const mode = (body.mode as NeonProjectMode | undefined) ?? 'reuse';
-    const targetLabel = body.targetLabel as string | undefined;
-    const placeholder = body.placeholder as string | undefined;
-    const helperText = body.helperText as string | undefined;
-
-    if (!name) throw new Error('Database block name is required.');
-    if (topology !== 'single')
-      throw new Error('Neon helper only supports single-instance database blocks.');
-
-    const effectiveEnvKey = resolveRequestedPostgresEnvKey(name, envKey);
-
-    const neonResult = await runNeonSetup({
-      projectDir: opts.projectDir,
-      namespace: name,
-      envKeyOverride: effectiveEnvKey,
-      targetLabelOverride: name,
-      projectName,
-      projectId,
-      projectMode: mode,
-    });
-
-    await configEditor.addDatabaseBlock(editorOpts, name, {
-      topology: 'single',
-      provider: 'postgres',
-      connectionString: neonResult.target.envKey,
-      targetLabel,
-      placeholder,
-      helperText,
-    });
-    neonProjectsCache = null;
-    saveCurrentSnapshot(opts);
-
-    json(res, 201, {
-      ok: true,
-      mode,
-      envKey: neonResult.target.envKey,
-      projectName: neonResult.projectName,
-      message: `Database block '${name}' created and connected to Neon.`,
-    });
-    return;
-  }
-
-  // POST /integrations/neon/connect — configure Neon envs for an existing postgres DB block
-  if (
-    method === 'POST' &&
-    segments[0] === 'integrations' &&
-    segments[1] === 'neon' &&
-    segments[2] === 'connect' &&
-    segments.length === 3
-  ) {
-    const body = await readBody(req);
-    const namespace = body.namespace as string;
-    const envKey = body.envKey as string | undefined;
-    const projectId = body.projectId as string | undefined;
-    const mode = (body.mode as NeonProjectMode | undefined) ?? 'reuse';
-
-    if (!namespace) throw new Error('namespace is required.');
-
-    const config = loadSidecarConfig(opts);
-    const provider = getEffectiveSidecarProvider(config, namespace);
-    if (provider === 'do') {
-      throw new Error(
-        `Namespace '${namespace}' is not eligible for Neon because it uses Durable Objects.`,
-      );
-    }
-    if (provider === 'd1') {
-      throw new Error(
-        `Namespace '${namespace}' still uses D1. Use the D1 upgrade flow instead of reconnect.`,
-      );
-    }
-
-    const neonResult = await runNeonSetup({
-      projectDir: opts.projectDir,
-      namespace,
-      envKeyOverride: envKey,
-      targetLabelOverride: namespace,
-      projectId,
-      projectMode: mode,
-    });
-
-    await configEditor.updateDatabaseBlock(editorOpts, namespace, {
-      provider: 'postgres',
-      connectionString: neonResult.target.envKey,
-    });
-    neonProjectsCache = null;
-    saveCurrentSnapshot(opts);
-
-    json(res, 200, {
-      ok: true,
-      mode,
-      envKey: neonResult.target.envKey,
-      projectName: neonResult.projectName,
-      message: `Neon connection updated for '${namespace}'.`,
-    });
-    return;
-  }
-
-  // POST /integrations/neon/upgrade — migrate a D1 single DB block to Neon-backed postgres
-  if (
-    method === 'POST' &&
-    segments[0] === 'integrations' &&
-    segments[1] === 'neon' &&
-    segments[2] === 'upgrade' &&
-    segments.length === 3
-  ) {
-    const body = await readBody(req);
-    const namespace = body.namespace as string;
-    const envKey = body.envKey as string | undefined;
-    const projectName = body.projectName as string | undefined;
-    const projectId = body.projectId as string | undefined;
-    const mode = (body.mode as NeonProjectMode | undefined) ?? 'reuse';
-    const authorization = req.headers.authorization;
-
-    if (!namespace) throw new Error('namespace is required.');
-    if (!authorization) throw new Error('Admin authentication required.');
-
-    const config = loadSidecarConfig(opts);
-    const provider = getEffectiveSidecarProvider(config, namespace);
-    if (provider !== 'd1') {
-      throw new Error(
-        `Only D1-backed single database blocks can be upgraded automatically. '${namespace}' is on '${provider}'.`,
-      );
-    }
-
-    const effectiveEnvKey = resolveRequestedPostgresEnvKey(namespace, envKey);
-    const namespaceLabel = sanitizeForLog(namespace);
-
-    console.log();
-    console.log(
-      chalk.blue(`📦 Starting D1 -> Postgres migration for database block '${namespaceLabel}'...`),
-    );
-    console.log(chalk.dim('  This migrates every table in the block, not just the current table.'));
-    console.log(chalk.dim('  1/4 Exporting all tables from D1...'));
-
-    const dump = await callWorkerAdmin<{
-      tables: Record<string, Array<Record<string, unknown>>>;
-    }>(opts, authorization, 'data/backup/dump-data', { namespace });
-    const dumpedTableCount = Object.keys(dump.tables ?? {}).length;
-
-    console.log(
-      chalk.dim(
-        `  2/4 Connecting Postgres${mode === 'create' ? ' by creating a Neon project' : ' to the selected Neon project'}...`,
-      ),
-    );
-
-    const neonResult = await runNeonSetup({
-      projectDir: opts.projectDir,
-      namespace,
-      envKeyOverride: effectiveEnvKey,
-      targetLabelOverride: namespace,
-      projectName,
-      projectId,
-      projectMode: mode,
-    });
-
-    await configEditor.updateDatabaseBlock(editorOpts, namespace, {
-      provider: 'postgres',
-      connectionString: neonResult.target.envKey,
-    });
-    saveCurrentSnapshot(opts);
-
-    console.log(chalk.dim('  3/4 Waiting for the dev worker to restart on Postgres...'));
-    await waitForNamespaceProvider(opts, authorization, namespace, 'postgres');
-
-    console.log(
-      chalk.dim(
-        `  4/4 Restoring ${dumpedTableCount} table${dumpedTableCount === 1 ? '' : 's'} into Postgres...`,
-      ),
-    );
-    await callWorkerAdmin(opts, authorization, 'data/backup/restore-data', {
-      namespace,
-      tables: dump.tables,
-      skipWipe: false,
-    });
-
-    console.log(
-      chalk.green(
-        `✓ Database block '${namespaceLabel}' is now running on Postgres (${dumpedTableCount} table${dumpedTableCount === 1 ? '' : 's'} restored).`,
-      ),
-    );
-
-    json(res, 200, {
-      ok: true,
-      mode,
-      envKey: neonResult.target.envKey,
-      projectName: neonResult.projectName,
-      restoredTables: dumpedTableCount,
-      message: `Database block '${namespace}' migrated from D1 to Postgres.`,
-    });
-    return;
-  }
-
-  // GET /integrations/neon/projects — list existing Neon projects for dashboard selection
-  if (
-    method === 'GET' &&
-    segments[0] === 'integrations' &&
-    segments[1] === 'neon' &&
-    segments[2] === 'projects' &&
-    segments.length === 3
-  ) {
-    const forceRefresh = url.searchParams.get('refresh') === '1';
-    const isCacheFresh =
-      !forceRefresh &&
-      neonProjectsCache &&
-      Date.now() - neonProjectsCache.loadedAt < NEON_PROJECT_CACHE_TTL_MS;
-    const items =
-      isCacheFresh && neonProjectsCache
-        ? neonProjectsCache.items
-        : await listAvailableNeonProjects({
-            projectDir: opts.projectDir,
-          });
-
-    if (!isCacheFresh) {
-      neonProjectsCache = {
-        loadedAt: Date.now(),
-        items,
-      };
-    }
-
-    json(res, 200, { ok: true, items });
+    assertAvailableTableName(opts, name);
+    await configEditor.addTable(editorOpts, name, schema);
+    json(res, 201, { ok: true, message: `Table '${name}' created.` });
     return;
   }
 
@@ -1153,9 +545,9 @@ async function handleRoute(
   ) {
     const tableName = segments[2];
     const body = await readBody(req);
-    const dbKey = (body.dbKey as string) || 'shared';
+    rejectOldSchemaSelectors(body);
 
-    await configEditor.removeTable(editorOpts, dbKey, tableName);
+    await configEditor.removeTable(editorOpts, tableName);
     json(res, 200, { ok: true, message: `Table '${tableName}' deleted.` });
     return;
   }
@@ -1170,26 +562,23 @@ async function handleRoute(
   ) {
     const tableName = segments[2];
     const body = await readBody(req);
-    const dbKey = (body.dbKey as string) || 'shared';
+    rejectOldSchemaSelectors(body);
     const newName = body.newName as string;
     const authorization = req.headers.authorization;
 
     if (!newName) throw new Error('newName is required.');
     if (!authorization) throw new Error('Admin authentication required.');
 
-    await renameBackingTable(opts, authorization, dbKey, tableName, newName);
+    const renamed = await renameBackingTable(opts, authorization, tableName, newName);
     try {
-      await configEditor.renameTable(editorOpts, dbKey, tableName, newName);
+      await configEditor.renameTable(editorOpts, tableName, newName);
     } catch (err) {
-      try {
-        await executeWorkerSql(
-          opts,
-          authorization,
-          dbKey,
-          `ALTER TABLE ${quoteIdentifier(newName)} RENAME TO ${quoteIdentifier(tableName)}`,
-        );
-      } catch {
-        // Best-effort rollback only; surface the original config write error.
+      if (renamed) {
+        try {
+          await requestBackingTableRename(opts, authorization, tableName, newName, true);
+        } catch {
+          throw new Error('The config write failed and the backing table could not be restored.', { cause: err });
+        }
       }
       throw err;
     }
@@ -1207,14 +596,14 @@ async function handleRoute(
   ) {
     const tableName = segments[2];
     const body = await readBody(req);
-    const dbKey = (body.dbKey as string) || 'shared';
+    rejectOldSchemaSelectors(body);
     const columnName = body.columnName as string;
     const fieldDef = body.fieldDef as SchemaField;
 
     if (!columnName) throw new Error('columnName is required.');
     if (!fieldDef?.type) throw new Error('fieldDef with type is required.');
 
-    await configEditor.addColumn(editorOpts, dbKey, tableName, columnName, fieldDef);
+    await configEditor.addColumn(editorOpts, tableName, columnName, fieldDef);
     json(res, 201, { ok: true, message: `Column '${columnName}' added to '${tableName}'.` });
     return;
   }
@@ -1230,12 +619,12 @@ async function handleRoute(
     const tableName = segments[2];
     const columnName = segments[4];
     const body = await readBody(req);
-    const dbKey = (body.dbKey as string) || 'shared';
+    rejectOldSchemaSelectors(body);
     const fieldDef = body.fieldDef as Partial<SchemaField>;
 
     if (!fieldDef) throw new Error('fieldDef is required.');
 
-    await configEditor.updateColumn(editorOpts, dbKey, tableName, columnName, fieldDef);
+    await configEditor.updateColumn(editorOpts, tableName, columnName, fieldDef);
     json(res, 200, { ok: true, message: `Column '${columnName}' updated in '${tableName}'.` });
     return;
   }
@@ -1251,9 +640,9 @@ async function handleRoute(
     const tableName = segments[2];
     const columnName = segments[4];
     const body = await readBody(req);
-    const dbKey = (body.dbKey as string) || 'shared';
+    rejectOldSchemaSelectors(body);
 
-    await configEditor.removeColumn(editorOpts, dbKey, tableName, columnName);
+    await configEditor.removeColumn(editorOpts, tableName, columnName);
     json(res, 200, { ok: true, message: `Column '${columnName}' removed from '${tableName}'.` });
     return;
   }
@@ -1268,12 +657,12 @@ async function handleRoute(
   ) {
     const tableName = segments[2];
     const body = await readBody(req);
-    const dbKey = (body.dbKey as string) || 'shared';
+    rejectOldSchemaSelectors(body);
     const indexDef = body.indexDef as IndexConfig;
 
     if (!indexDef?.fields) throw new Error('indexDef with fields is required.');
 
-    await configEditor.addIndex(editorOpts, dbKey, tableName, indexDef);
+    await configEditor.addIndex(editorOpts, tableName, indexDef);
     json(res, 201, { ok: true, message: `Index added to '${tableName}'.` });
     return;
   }
@@ -1289,9 +678,9 @@ async function handleRoute(
     const tableName = segments[2];
     const indexIdx = parseInt(segments[4], 10);
     const body = await readBody(req);
-    const dbKey = (body.dbKey as string) || 'shared';
+    rejectOldSchemaSelectors(body);
 
-    await configEditor.removeIndex(editorOpts, dbKey, tableName, indexIdx);
+    await configEditor.removeIndex(editorOpts, tableName, indexIdx);
     json(res, 200, { ok: true, message: `Index ${indexIdx} removed from '${tableName}'.` });
     return;
   }
@@ -1306,10 +695,10 @@ async function handleRoute(
   ) {
     const tableName = segments[2];
     const body = await readBody(req);
-    const dbKey = (body.dbKey as string) || 'shared';
+    rejectOldSchemaSelectors(body);
     const fields = (body.fields as string[]) || [];
 
-    await configEditor.setFts(editorOpts, dbKey, tableName, fields);
+    await configEditor.setFts(editorOpts, tableName, fields);
     json(res, 200, { ok: true, message: `FTS fields updated for '${tableName}'.` });
     return;
   }
@@ -1524,7 +913,7 @@ export function startSidecar(opts: SidecarOptions): Server {
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Content-Type, Authorization, X-FlareBase-Internal-Secret',
+      'Content-Type, Authorization',
     );
 
     if (req.method === 'OPTIONS') {
@@ -1535,7 +924,7 @@ export function startSidecar(opts: SidecarOptions): Server {
 
     try {
       // Auth: verify Admin JWT
-      const authValid = await verifyAuth(req, opts.adminSecret);
+      const authValid = await verifyAuth(req, opts);
       if (!authValid) {
         json(res, 401, { code: 401, message: 'Admin authentication required.' });
         return;
@@ -1556,15 +945,8 @@ export function startSidecar(opts: SidecarOptions): Server {
     console.log(chalk.dim('  📐 Schema Editor sidecar skipped:'), sanitizeForLog(err.message));
   });
 
-  server.listen(opts.port, () => {
+  server.listen(opts.port, '127.0.0.1', () => {
     console.log(chalk.dim(`  📐 Schema Editor sidecar on :${opts.port}`));
-  });
-
-  server.on('close', () => {
-    for (const pool of postgresPoolCache.values()) {
-      void pool.end().catch(() => undefined);
-    }
-    postgresPoolCache.clear();
   });
 
   return server;

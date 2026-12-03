@@ -57,6 +57,14 @@ describe('Cloudflare deploy manifest trust boundary', () => {
     expect(() => readCloudflareDeployManifest(projectDir)).toThrow(/manifest is invalid/i);
   });
 
+  it.skipIf(process.platform === 'win32')('does not read or write a manifest through a shared state directory', () => {
+    const shared = join(projectDir, 'shared-state');
+    mkdirSync(shared);
+    symlinkSync(shared, join(projectDir, '.flarebase'), 'dir');
+    expect(() => readCloudflareDeployManifest(projectDir)).toThrow(/manifest cannot be inspected/i);
+    expect(() => writeCloudflareDeployManifest(projectDir, manifest())).toThrow(/regular .flarebase directory/i);
+  });
+
   it.skipIf(process.platform === 'win32')('fails closed on a dangling manifest symlink', () => {
     const stateDir = join(projectDir, '.flarebase');
     mkdirSync(stateDir, { recursive: true });

@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { cpSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -52,12 +53,27 @@ function ensure(condition, message) {
   }
 }
 
+function runExpectFailure(command, args, expected, cwd) {
+  const result = spawnSync(command, args, { cwd, encoding: 'utf8', timeout: 60_000 });
+  const output = [result.stdout, result.stderr].filter(Boolean).join('\n');
+  if (result.error) throw result.error;
+  ensure(result.status === 1 && expected.test(output), `Expected rejection (${expected}); exit ${result.status}: ${output}`);
+  log(`Observed rejection (exit ${result.status}): ${expected.source}`);
+}
+
+function smokeFetch(url, options = {}) {
+  // Do not reuse a pooled socket from the container that last owned this port.
+  const headers = new Headers(options.headers);
+  headers.set('connection', 'close');
+  return fetch(url, { ...options, headers, signal: options.signal ?? AbortSignal.timeout(20_000) });
+}
+
 async function waitForHttp(url, predicate, timeoutMs = 120_000) {
   const deadline = Date.now() + timeoutMs;
 
   while (Date.now() < deadline) {
     try {
-      const response = await fetch(url, {
+      const response = await smokeFetch(url, {
         redirect: 'manual',
         signal: AbortSignal.timeout(3_000),
       });
@@ -242,14 +258,15 @@ export class SmokeRoom extends DurableObject {
 
 export default defineConfig({
   release: true,
-  databases: {
-    shared: {
-      provider: 'do',
-      tables: {
-        checks: { schema: { marker: { type: 'string', required: true } } },
-      },
+  serviceKeys: {
+    keys: [{ kid: 'root', tier: 'root', secretSource: 'dashboard', secretRef: 'SERVICE_KEY' }],
+  },
+  database: {
+    tables: {
+      checks: { schema: { marker: { type: 'string', required: true } } },
     },
   },
+  storage: { buckets: { smokefiles: {} } },
   frontend: {
     directory: './web/dist',
     spaFallback: true,
@@ -267,15 +284,16 @@ export default defineConfig({
   writeFileSync(
     join(projectDir, 'functions', 'hello.ts'),
     `export async function GET({ admin }) {
-  const { items } = await admin.db('shared').table('checks').getList();
+  const { items } = await admin.table('checks').getList();
   return Response.json({
     envMatches: process.env.FLAREBASE_DOCKER_SMOKE === ${JSON.stringify(smokeEnvValue)},
+    volumeIdentityIsPrivate: process.env.FLAREBASE_DOCKER_DEPLOYMENT_ID === undefined,
     markers: items.map(({ marker }) => marker),
   });
 }
 
 export async function POST({ admin }) {
-  await admin.db('shared').table('checks').insert({ marker: 'saved in Docker' });
+  await admin.table('checks').insert({ marker: 'saved in Docker' });
   return Response.json({ ok: true });
 }
 `,
@@ -292,17 +310,25 @@ export async function POST({ admin }) {
     || `flarebase-docker-smoke:${Date.now()}`;
   const dockerNetwork = process.env.FLAREBASE_DOCKER_SMOKE_NETWORK?.trim() || null;
   const containerName = `flarebase-docker-smoke-${Date.now()}`;
-  const persistDir = join(tempRoot, 'data');
-  mkdirSync(persistDir, { recursive: true });
+  const volume = `${containerName}-data`;
+  const legacyVolume = `${containerName}-legacy`;
+  const mount = (name, readOnly = false) =>
+    `type=volume,source=${name},target=/data,volume-nocopy${readOnly ? ',readonly' : ''}`;
+  const deploymentId = randomBytes(16).toString('hex');
+  const otherDeploymentId = randomBytes(16).toString('hex');
+  const serviceKey = randomBytes(32).toString('hex');
+  const admin = { email: 'docker-smoke@example.test', password: `Smoke!A${randomBytes(16).toString('hex')}` };
+  const envFile = join(projectDir, '.env.release');
+  const wrongEnvFile = join(tempRoot, 'wrong.env');
+  const envContent = [
+    `SERVICE_KEY=${serviceKey}`,
+    `JWT_USER_SECRET=${randomBytes(32).toString('hex')}`,
+    `JWT_ADMIN_SECRET=${randomBytes(32).toString('hex')}`,
+  ].join('\n');
+  writeFileSync(envFile, `${envContent}\nFLAREBASE_DOCKER_DEPLOYMENT_ID=${deploymentId}\n`, { mode: 0o600 });
+  writeFileSync(wrongEnvFile, `${envContent}\nFLAREBASE_DOCKER_DEPLOYMENT_ID=${otherDeploymentId}\n`, { mode: 0o600 });
   const port = dockerNetwork ? 8787 : allocatePort();
 
-  cleanupTasks.push(() => {
-    try {
-      execFileSync('docker', ['rm', '-f', containerName], { stdio: 'ignore', timeout: 20_000 });
-    } catch {
-      // ignore
-    }
-  });
   if (!keepImage) {
     cleanupTasks.push(() => {
       try {
@@ -312,6 +338,14 @@ export async function POST({ admin }) {
       }
     });
   }
+  cleanupTasks.push(() => {
+    for (const name of [volume, legacyVolume]) {
+      spawnSync('docker', ['volume', 'rm', name], { stdio: 'ignore', timeout: 20_000 });
+    }
+  });
+  cleanupTasks.push(() => {
+    spawnSync('docker', ['rm', '-f', containerName], { stdio: 'ignore', timeout: 20_000 });
+  });
 
   log('Building Docker image through the CLI...');
   const buildRaw = run(
@@ -340,22 +374,46 @@ export async function POST({ admin }) {
     log(`Docker build context size: ${(sizeKb / 1024).toFixed(1)} MB`);
   }
 
-  log('Starting Docker container...');
-  const containerId = run('docker', [
-    'run',
-    '-d',
-    '--name',
-    containerName,
-    ...(dockerNetwork ? ['--network', dockerNetwork] : ['-p', `${port}:8787`]),
-    '-e',
-    `FLAREBASE_DOCKER_SMOKE=${smokeEnvValue}`,
-    '-v',
-    `${persistDir}:/data`,
-    tag,
-  ], {
-    capture: true,
-    timeout: 60_000,
-  }).trim();
+  function startContainer() {
+    return run('docker', [
+      'run', '-d', '--name', containerName,
+      ...(dockerNetwork ? ['--network', dockerNetwork] : ['-p', `127.0.0.1:${port}:8787`]),
+      '--env-file', envFile,
+      '--env', `FLAREBASE_DOCKER_SMOKE=${smokeEnvValue}`,
+      '--mount', mount(volume),
+      tag,
+    ], { timeout: 60_000 }).trim();
+  }
+
+  function readVolume(name, command) {
+    return run('docker', [
+      'run', '--rm', '--network', 'none', '--read-only', '--mount', mount(name, true),
+      '--entrypoint', '/bin/sh', tag, '-ec', command,
+    ]).trim();
+  }
+
+  function expectRefusedStartup(name, id, expected) {
+    runExpectFailure('docker', [
+      'run', '--rm', '--network', 'none', '--mount', mount(name),
+      '--env', `FLAREBASE_DOCKER_DEPLOYMENT_ID=${id}`, tag,
+    ], expected);
+  }
+
+  runExpectFailure('docker', [
+    'run', '--rm', '--network', 'none', '--tmpfs', '/data',
+    '--env', `FLAREBASE_DOCKER_DEPLOYMENT_ID=${deploymentId}`, tag,
+  ], /Mount a persistent Docker volume at \/data/);
+  run('docker', [
+    'run', '--rm', '--network', 'none', '--mount', mount(legacyVolume), '--entrypoint', '/bin/sh',
+    tag, '-ec', 'mkdir /data/v3; printf %s legacy-d1 > /data/v3/legacy.sqlite; chmod 700 /data',
+  ]);
+  const inspectLegacy = 'ls -An /data; stat -c "%u:%g:%a" /data /data/v3/legacy.sqlite; sha256sum /data/v3/legacy.sqlite';
+  const legacyBefore = readVolume(legacyVolume, inspectLegacy);
+  expectRefusedStartup(legacyVolume, deploymentId, /contains data but has no ownership marker/);
+  ensure(readVolume(legacyVolume, inspectLegacy) === legacyBefore, 'The rejected unmarked volume was modified.');
+
+  log('Starting Docker container on an empty named volume...');
+  const containerId = startContainer();
   ensure(containerId.length > 0, 'Docker run did not return a container id.');
   run('docker', [
     'exec',
@@ -395,7 +453,29 @@ export async function POST({ admin }) {
   }
 
   ensure(frontendResponse.ok, 'Frontend route did not return a successful response.');
-  const forgedAnonymous = await fetch(`${baseUrl}/api/auth/signin/anonymous`, {
+  function readIdentity() {
+    return readVolume(volume, 'cat /data/.flarebase-docker-volume.json');
+  }
+  const identity = readIdentity();
+  const marker = JSON.parse(identity);
+  ensure(marker.version === 1 && marker.format === 'lean-core-single-d1' && marker.deploymentId === deploymentId,
+    'Docker did not claim the empty volume with the expected format and deployment ID.');
+  const serviceHeaders = { 'X-FlareBase-Service-Key': serviceKey };
+  const postJson = (path, body, headers = {}) => smokeFetch(`${baseUrl}${path}`, {
+    method: 'POST',
+    headers: { ...headers, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(20_000),
+  });
+  const createdAdmin = await postJson('/admin/api/data/admins', admin, serviceHeaders);
+  ensure(createdAdmin.status === 200, `Could not bootstrap the smoke admin: HTTP ${createdAdmin.status}.`);
+  async function verifyLogin() {
+    const login = await postJson('/admin/api/auth/login', admin);
+    ensure(login.ok && typeof (await login.json()).accessToken === 'string', 'Could not log in as the smoke admin.');
+  }
+  await verifyLogin();
+
+  const forgedAnonymous = await smokeFetch(`${baseUrl}/api/auth/signin/anonymous`, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
@@ -409,28 +489,69 @@ export async function POST({ admin }) {
   );
 
   const functionUrl = `${baseUrl}/api/functions/hello`;
-  const initial = await fetch(functionUrl);
+  const initial = await smokeFetch(functionUrl);
   ensure(initial.ok && (await initial.json()).envMatches, 'Worker did not receive the exact container environment value.');
-  const saved = await fetch(functionUrl, { method: 'POST' });
+  const saved = await smokeFetch(functionUrl, { method: 'POST' });
   ensure(saved.ok, `Could not write the Docker smoke record: HTTP ${saved.status}.`);
 
+  const upload = new FormData();
+  upload.append('key', 'recreate.txt');
+  upload.append('file', new Blob(['persisted object'], { type: 'text/plain' }), 'recreate.txt');
+  const uploaded = await smokeFetch(`${baseUrl}/api/storage/smokefiles/upload`, {
+    method: 'POST', headers: serviceHeaders, body: upload, signal: AbortSignal.timeout(20_000),
+  });
+  ensure(uploaded.status === 201, `Could not write the Docker smoke object: HTTP ${uploaded.status}.`);
+
+  const cliArgs = [
+    cliEntry, '--json', 'docker', 'run', '--tag', tag, '--detach', '--replace', '--name', containerName,
+    '--port', `127.0.0.1:${port}`, '--bootstrap-admin-email', admin.email,
+  ];
+  runExpectFailure(process.execPath, [...cliArgs, '--volume', legacyVolume, '--env-file', envFile],
+    /does not use the requested named volume/, projectDir);
+  runExpectFailure(process.execPath, [...cliArgs, '--volume', volume, '--env-file', wrongEnvFile],
+    /docker_volume_preflight_failed/, projectDir);
+  ensure(run('docker', ['container', 'inspect', '--format', '{{.Id}} {{.State.Running}}', containerName]).trim()
+    === `${containerId} true`, 'CLI removed or stopped the running container after a rejected replacement.');
+
   const roomUrl = `${baseUrl}/api/v1/smoke-room`;
-  const scheduled = await fetch(roomUrl, { method: 'POST' });
+  const scheduled = await smokeFetch(roomUrl, { method: 'POST' });
   ensure(scheduled.ok, 'The business Worker could not schedule a room alarm.');
   const { deadline } = await scheduled.json();
   ensure(Number.isFinite(deadline), 'The business Worker did not persist the room deadline.');
 
-  log('Restarting Docker container to verify Durable Object storage and recovery...');
+  log('Stopping and removing the container, then recreating it on the same volume...');
   run('docker', ['stop', '--time', '2', containerName], { timeout: 60_000 });
+  run('docker', ['container', 'rm', containerName], { timeout: 60_000 });
+  expectRefusedStartup(volume, otherDeploymentId, /belongs to a different deployment/);
+  ensure(readIdentity() === identity, 'A foreign deployment changed the existing volume marker.');
   await new Promise((resolvePromise) => setTimeout(resolvePromise, Math.max(0, deadline - Date.now() + 100)));
-  run('docker', ['start', containerName], { timeout: 60_000 });
+  const recreatedId = startContainer();
+  ensure(recreatedId && recreatedId !== containerId, 'The test did not create a new Docker container.');
   const restored = await waitForHttp(functionUrl, (response) => response.ok);
-  const { envMatches, markers } = await restored.json();
-  ensure(envMatches && markers.includes('saved in Docker'), 'Docker restart did not restore the record and environment.');
-  const recovered = await fetch(roomUrl);
+  const { envMatches, volumeIdentityIsPrivate, markers } = await restored.json();
+  ensure(envMatches && volumeIdentityIsPrivate && markers.includes('saved in Docker'),
+    'Docker recreation did not preserve the record and environment, or exposed the launcher identity.');
+  ensure(readIdentity() === identity, 'Recreation rewrote the volume marker.');
+  await verifyLogin();
+  const restoredFile = await smokeFetch(`${baseUrl}/api/storage/smokefiles/recreate.txt`, { headers: serviceHeaders });
+  ensure(restoredFile.ok && (await restoredFile.text()) === 'persisted object', 'Docker recreation lost the uploaded object.');
+  const recovered = await smokeFetch(roomUrl);
   ensure(recovered.ok && (await recovered.json()).timedOut === 1, 'The business Worker did not recover the expired room alarm at startup.');
   ensure(!readDockerLogs(containerName).includes('FlareBase Docker runtime smoke'), 'Container environment values were printed in logs.');
-  log(`Docker smoke passed: health, frontend, business Worker, bindings, DO storage and alarm recovery on Wrangler/Miniflare ${versions}`);
+  if (!dockerNetwork) {
+    log('Checking the CLI replacement path on the verified volume...');
+    const cliResult = JSON.parse(run(process.execPath, [...cliArgs, '--volume', volume, '--env-file', envFile], {
+      cwd: projectDir,
+      timeout: 150_000,
+    }));
+    const replacedId = run('docker', ['container', 'inspect', '--format', '{{.Id}}', containerName]).trim();
+    ensure(cliResult.status === 'success' && cliResult.bootstrapAdmin === 'already-configured'
+      && replacedId && replacedId !== recreatedId && readIdentity() === identity,
+    'CLI did not replace the container while keeping its verified data and existing admin account.');
+    await verifyLogin();
+    log('CLI --replace reused the verified volume and existing administrator.');
+  }
+  log(`Docker smoke passed: named volume ownership, admin login, D1 row, R2 file and DO alarm after recreation on Wrangler/Miniflare ${versions}`);
   if (keepImage) {
     log(`Retained verified image for follow-up scanning: ${tag}`);
   }

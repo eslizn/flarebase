@@ -6,8 +6,7 @@
  * Actions: get | set | delete | list
  * Security: Service Key required, namespace allowlist
  *
- * 테스트 config에 KV namespace 'user-meta'가 binding='KV'로 정의됨을 가정
- * (없으면 404 응답으로 명시적 확인)
+ * Uses the 'cache' project namespace backed by the dedicated TEST_KV binding.
  */
 import { describe, it, expect, beforeAll } from 'vitest';
 
@@ -37,7 +36,7 @@ async function kvNoAuth(namespace: string, action: string, extras: Record<string
   return { status: res.status, data };
 }
 
-const NS = 'user-meta'; // Should be configured in flarebase.test.config.js
+const NS = 'cache';
 
 // ─── 1. 인증/허용목록 검증 ────────────────────────────────────────────────────
 
@@ -225,5 +224,29 @@ describe('1-23 kv — TTL', () => {
     const { status } = await kv(NS, 'set', { key, value: 'x', ttl: -1 });
     // KV binding may reject negative TTL or ignore it
     expect([200, 400, 404].includes(status)).toBe(true);
+  });
+});
+
+
+describe('typed KV port — actual Worker pagination and authorization', () => {
+  it('round-trips text and passes the provider cursor and limit across pages', async () => {
+    const prefix = `kv-port:${crypto.randomUUID()}:`;
+    for (const key of [prefix + 'a', prefix + 'b']) {
+      expect(await kv(NS, 'set', { key, value: key, ttl: 60 })).toEqual({ status: 200, data: { ok: true } });
+    }
+    expect(await kv(NS, 'get', { key: prefix + 'a' })).toEqual({ status: 200, data: { value: prefix + 'a' } });
+    const first = await kv(NS, 'list', { prefix, limit: 1 });
+    expect(first).toEqual({ status: 200, data: { keys: [prefix + 'a'], cursor: expect.any(String) } });
+    const next = await kv(NS, 'list', { prefix, limit: 1, cursor: first.data.cursor });
+    // A provider may report an extra empty terminal page for an exactly-full last page.
+    expect(next.status).toBe(200);
+    expect(next.data.keys).toEqual([prefix + 'b']);
+    if (next.data.cursor) {
+      expect(next.data.cursor).not.toBe(first.data.cursor);
+      expect(await kv(NS, 'list', { prefix, limit: 1, cursor: next.data.cursor })).toEqual({
+        status: 200, data: { keys: [] },
+      });
+    }
+    expect(await kvNoAuth(NS, 'get', { key: prefix + 'a' })).toMatchObject({ status: 403 });
   });
 });

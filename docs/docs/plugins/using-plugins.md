@@ -73,10 +73,11 @@ npm run flarebase -- deploy
 The CLI automatically:
 
 1. Evaluates `flarebase.config.ts` (resolves plugin factories)
-2. Merges plugin tables into your DB blocks (namespaced)
+2. Validates plugin tables in your primary database alongside app tables
 3. Registers plugin functions and authentication hooks
 4. Bundles everything into a single Worker
-5. Lets the runtime reconcile pending plugin migrations lazily on the first relevant request or scheduled execution
+
+Plugin versions are metadata. Installing or updating a plugin does not trigger automatic data upgrades.
 
 ## Managing Plugins
 
@@ -111,11 +112,7 @@ Shows all configured plugins with their manifest metadata, injected tables, func
 1. Remove it from `flarebase.config.ts`
 2. Uninstall the package: `npm uninstall @flarebase/plugin-stripe`
 3. Redeploy: `npm run flarebase -- deploy`
-4. Remove plugin-owned data: `npm run flarebase -- plugins cleanup @flarebase/plugin-stripe`
-
-`plugins cleanup` deletes namespaced plugin tables plus plugin migration metadata stored in the internal control-plane D1 (`CONTROL_DB`). On Cloudflare Edge, pass `--account-id` and `--api-token` if the plugin ever wrote to dynamic Durable Object instances; otherwise the CLI can only clean currently known namespaces.
-
-The command refuses to run while the plugin is still configured in `flarebase.config.ts`, which prevents accidentally wiping active plugin data.
+Removing a plugin does not delete its stored records. Review retained data as an operator.
 
 ## Using Plugin Client SDKs
 
@@ -129,7 +126,7 @@ import { createStripePlugin } from '@flarebase/plugin-stripe/client';
 const client = createClient({ baseUrl: 'https://your-project.flarebase.app' });
 const stripe = createStripePlugin(client);
 
-// Typed method — calls plugin-stripe/create-checkout under the hood
+// Typed method — calls create-checkout under the hood
 const session = await stripe.createCheckout({ priceId: 'price_xxx' });
 ```
 
@@ -145,7 +142,7 @@ Plugin tables behave exactly like your own tables. They:
 - Are queryable via the Admin SDK
 - Are queryable from all Admin SDKs
 
-At build time, FlareBase merges plugin tables into their target DB block and runs them through the same config materialization path as the rest of the app. That means plugin tables use the same `access + handlers` grammar without any plugin-specific branching.
+At build time, FlareBase merges plugin tables into the primary D1 catalog and runs them through the same config materialization path as the rest of the app. That means plugin tables use the same `access + handlers` grammar without any plugin-specific branching.
 
 Plugins are still trusted server-side code. There is no plugin sandbox or per-plugin binding allowlist today; `npm install` is treated as an explicit trust decision.
 
@@ -168,38 +165,23 @@ tables: {
 }
 ```
 
-The only difference is the namespace prefix:
+Use the declared table name. A duplicate with an app or another plugin fails config validation:
 
 ```typescript
 // In your own code — access plugin tables via admin SDK
-const customers = await admin.db('app').table('plugin-stripe/customers').list();
+const customers = await admin.table('customers').getList();
 ```
 
 Plugin handlers access their own tables the same way:
 
 ```typescript
 // Inside a plugin function handler
-const custs = await ctx.admin.table('plugin-stripe/customers').list({
-  filter: [['userId', '==', ctx.auth!.id]],
-  limit: 1,
-});
-```
-
-## DB Block Targeting
-
-By default, plugin tables go into the `shared` DB block. Plugins can override this:
-
-```typescript
-export const myPlugin = definePlugin({
-  name: 'my-plugin',
-  dbBlock: 'workspace',  // Tables go into the 'workspace' DB block
-  tables: { ... },
-});
+const custs = await ctx.admin.table('customers').where('userId', '==', ctx.auth!.id).limit(1).getList();
 ```
 
 ## HTTP Paths
 
-Plugin HTTP functions default to `/api/functions/{plugin-name}/{function-name}`.
+Plugin HTTP functions default to `/api/functions/{function-name}`.
 
 If you want a cleaner public URL, set `trigger.path`:
 

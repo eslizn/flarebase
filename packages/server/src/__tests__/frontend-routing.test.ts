@@ -34,8 +34,7 @@ function createEnv(overrides: Record<string, unknown> = {}): Record<string, unkn
     LOGS: logsBinding as never,
     STORAGE: {} as never,
     KV: {} as never,
-    AUTH_DB: {} as never,
-    CONTROL_DB: {} as never,
+    DB: {} as never,
     FLAREBASE_CONFIG: {},
     ...overrides,
   };

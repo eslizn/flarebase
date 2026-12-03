@@ -287,7 +287,7 @@ const features = [
     icon: '🗄️',
     title: 'Database',
     description:
-      'SQLite across D1 and Durable Objects — full SQL, JOINs, transactions, FTS5 full-text search (CJK included), automatic schema migrations, UUID v7 cursor pagination, plus PostgreSQL-backed static blocks when you need them.',
+      'SQLite across D1 and Durable Objects — table filters, atomic writes, FTS5 full-text search (CJK included), automatic schema migrations, UUID v7 cursor pagination, plus PostgreSQL-backed static blocks when you need them.',
   },
   {
     icon: '🔐',
@@ -517,7 +517,7 @@ function ComparisonSection() {
             </tr>
             <tr>
               <td>
-                <strong>KV / D1 / Vector</strong>
+                <strong>KV / Vectorize</strong>
               </td>
               <td>❌</td>
               <td>❌</td>

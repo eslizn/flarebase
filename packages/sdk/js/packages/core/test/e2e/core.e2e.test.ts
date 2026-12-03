@@ -35,7 +35,7 @@ afterAll(async () => {
     await Promise.allSettled(
       batch.map(async (id) => {
         try {
-          await admin.db('shared').table('posts').delete(id);
+          await admin.table('posts').delete(id);
         } catch {}
       }),
     );
@@ -55,41 +55,41 @@ afterAll(async () => {
 
 describe('E2E core — CRUD', () => {
   it('insert → id 반환', async () => {
-    const r = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-create` });
+    const r = await admin.table('posts').insert({ title: `${PREFIX}-create` });
     expect((r as any).id).toBeTruthy();
     createdIds.push((r as any).id);
   });
 
   it('getOne → 레코드 조회', async () => {
-    const created = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-getOne` });
+    const created = await admin.table('posts').insert({ title: `${PREFIX}-getOne` });
     const id = (created as any).id;
     createdIds.push(id);
-    const fetched = await admin.db('shared').table('posts').getOne(id);
+    const fetched = await admin.table('posts').getOne(id);
     expect((fetched as any).id).toBe(id);
   });
 
   it('update → title 변경', async () => {
-    const created = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-orig` });
+    const created = await admin.table('posts').insert({ title: `${PREFIX}-orig` });
     const id = (created as any).id;
     createdIds.push(id);
-    const updated = await admin.db('shared').table('posts').update(id, { title: `${PREFIX}-updated` });
+    const updated = await admin.table('posts').update(id, { title: `${PREFIX}-updated` });
     expect((updated as any).title).toBe(`${PREFIX}-updated`);
   });
 
   it('delete → getOne 404 에러', async () => {
-    const created = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-del` });
+    const created = await admin.table('posts').insert({ title: `${PREFIX}-del` });
     const id = (created as any).id;
-    await admin.db('shared').table('posts').delete(id);
-    await expect(admin.db('shared').table('posts').getOne(id)).rejects.toThrow();
+    await admin.table('posts').delete(id);
+    await expect(admin.table('posts').getOne(id)).rejects.toThrow();
   });
 
   it('getList() → items 배열 반환', async () => {
-    const result = await admin.db('shared').table('posts').limit(5).getList();
+    const result = await admin.table('posts').limit(5).getList();
     expect(Array.isArray(result.items)).toBe(true);
   });
 
   it('count() → 숫자 반환', async () => {
-    const count = await admin.db('shared').table('posts').count();
+    const count = await admin.table('posts').count();
     expect(typeof count).toBe('number');
   });
 });
@@ -99,28 +99,28 @@ describe('E2E core — CRUD', () => {
 describe('E2E core — filter', () => {
   it('where == 필터 → 해당 레코드만 반환', async () => {
     const uniqueTitle = `${PREFIX}-filter-${crypto.randomUUID().slice(0, 6)}`;
-    const r = await admin.db('shared').table('posts').insert({ title: uniqueTitle });
+    const r = await admin.table('posts').insert({ title: uniqueTitle });
     createdIds.push((r as any).id);
-    const list = await admin.db('shared').table('posts')
+    const list = await admin.table('posts')
       .where('title', '==', uniqueTitle).getList();
     expect(list.items.length).toBeGreaterThanOrEqual(1);
     expect((list.items[0] as any).title).toBe(uniqueTitle);
   });
 
   it('orderBy + limit → 최대 N개 반환', async () => {
-    const list = await admin.db('shared').table('posts').orderBy('createdAt', 'desc').limit(2).getList();
+    const list = await admin.table('posts').orderBy('createdAt', 'desc').limit(2).getList();
     expect(list.items.length).toBeLessThanOrEqual(2);
   });
 
   it('offset pagination → page1/page2 다름', async () => {
     for (let i = 0; i < 5; i++) {
-      const r = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-page-${i}` });
+      const r = await admin.table('posts').insert({ title: `${PREFIX}-page-${i}` });
       createdIds.push((r as any).id);
     }
-    const p1 = await admin.db('shared').table('posts')
+    const p1 = await admin.table('posts')
       .where('title', 'contains', `${PREFIX}-page-`)
       .orderBy('title', 'asc').limit(2).getList();
-    const p2 = await admin.db('shared').table('posts')
+    const p2 = await admin.table('posts')
       .where('title', 'contains', `${PREFIX}-page-`)
       .orderBy('title', 'asc').limit(2).offset(2).getList();
     if (p1.items.length > 0 && p2.items.length > 0) {
@@ -130,14 +130,14 @@ describe('E2E core — filter', () => {
 
   it('cursor pagination → after(cursor) → 다른 페이지', async () => {
     for (let i = 0; i < 4; i++) {
-      const r = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-cur-${i}` });
+      const r = await admin.table('posts').insert({ title: `${PREFIX}-cur-${i}` });
       createdIds.push((r as any).id);
     }
-    const p1 = await admin.db('shared').table('posts')
+    const p1 = await admin.table('posts')
       .where('title', 'contains', `${PREFIX}-cur-`)
       .orderBy('title', 'asc').limit(2).getList();
     if (p1.cursor) {
-      const p2 = await admin.db('shared').table('posts')
+      const p2 = await admin.table('posts')
         .where('title', 'contains', `${PREFIX}-cur-`)
         .orderBy('title', 'asc').limit(2).after(p1.cursor).getList();
       const ids1 = p1.items.map(i => (i as any).id);
@@ -150,10 +150,10 @@ describe('E2E core — filter', () => {
   it('or() 체인 → 두 조건 중 하나 만족', async () => {
     const title1 = `${PREFIX}-or-A`;
     const title2 = `${PREFIX}-or-B`;
-    const r1 = await admin.db('shared').table('posts').insert({ title: title1 });
-    const r2 = await admin.db('shared').table('posts').insert({ title: title2 });
+    const r1 = await admin.table('posts').insert({ title: title1 });
+    const r2 = await admin.table('posts').insert({ title: title2 });
     createdIds.push((r1 as any).id, (r2 as any).id);
-    const list = await admin.db('shared').table('posts')
+    const list = await admin.table('posts')
       .or(q => q.where('title', '==', title1).where('title', '==', title2)).getList();
     expect(list.items.length).toBeGreaterThanOrEqual(2);
   });
@@ -168,16 +168,16 @@ describe('E2E core — batch', () => {
       { title: `${PREFIX}-batch-2` },
       { title: `${PREFIX}-batch-3` },
     ];
-    const result = await admin.db('shared').table('posts').insertMany(items);
+    const result = await admin.table('posts').insertMany(items);
     expect(result.length).toBe(3);
     for (const r of result) createdIds.push((r as any).id);
   });
 
   it('updateMany → 필터 기반 일괄 업데이트', async () => {
     const title = `${PREFIX}-upd-many`;
-    const r = await admin.db('shared').table('posts').insert({ title });
+    const r = await admin.table('posts').insert({ title });
     createdIds.push((r as any).id);
-    const result = await admin.db('shared').table('posts')
+    const result = await admin.table('posts')
       .where('title', '==', title)
       .updateMany({ content: 'bulk-updated' });
     expect(result.totalProcessed).toBeGreaterThanOrEqual(1);
@@ -185,9 +185,9 @@ describe('E2E core — batch', () => {
 
   it('deleteMany → 필터 기반 일괄 삭제', async () => {
     const title = `${PREFIX}-del-many`;
-    const r = await admin.db('shared').table('posts').insert({ title });
+    const r = await admin.table('posts').insert({ title });
     const id = (r as any).id;
-    const result = await admin.db('shared').table('posts')
+    const result = await admin.table('posts')
       .where('title', '==', title)
       .deleteMany();
     expect(result.totalProcessed).toBeGreaterThanOrEqual(1);
@@ -198,10 +198,14 @@ describe('E2E core — batch', () => {
 // ─── 4. Upsert ─────────────────────────────────────────────────────────────────
 
 describe('E2E core — upsert', () => {
-  it('upsert 새 레코드 → action === "inserted"', async () => {
-    const r = await admin.db('shared').table('posts').upsert({ title: `${PREFIX}-upsert-new` });
-    expect((r as any).action).toBe('inserted');
-    createdIds.push((r as any).id);
+  it('returns the row inserted by a Service Key', async () => {
+    const posts = admin.table('posts');
+    const id = crypto.randomUUID();
+    const title = `${PREFIX}-upsert-new`;
+    const result = await posts.upsert({ id, title });
+    createdIds.push(id);
+    expect(result).toMatchObject({ action: 'inserted', item: { id, title } });
+    await expect(posts.getOne(id)).resolves.toMatchObject({ title });
   });
 });
 
@@ -210,19 +214,19 @@ describe('E2E core — upsert', () => {
 describe('E2E core — fieldOps', () => {
   it('increment → viewCount 증가', async () => {
     const { increment } = await import('@flarebase/core');
-    const created = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-inc`, viewCount: 0 });
+    const created = await admin.table('posts').insert({ title: `${PREFIX}-inc`, viewCount: 0 });
     const id = (created as any).id;
     createdIds.push(id);
-    const updated = await admin.db('shared').table('posts').update(id, { viewCount: increment(5) as any });
+    const updated = await admin.table('posts').update(id, { viewCount: increment(5) as any });
     expect((updated as any).viewCount).toBe(5);
   });
 
   it('deleteField → 필드 null/삭제', async () => {
     const { deleteField } = await import('@flarebase/core');
-    const created = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-del-field`, extra: 'to-delete' });
+    const created = await admin.table('posts').insert({ title: `${PREFIX}-del-field`, extra: 'to-delete' });
     const id = (created as any).id;
     createdIds.push(id);
-    const updated = await admin.db('shared').table('posts').update(id, { extra: deleteField() as any });
+    const updated = await admin.table('posts').update(id, { extra: deleteField() as any });
     expect((updated as any).extra ?? null).toBeNull();
   });
 });
@@ -231,17 +235,17 @@ describe('E2E core — fieldOps', () => {
 
 describe('E2E core — error', () => {
   it('getOne 없는 id → 에러', async () => {
-    await expect(admin.db('shared').table('posts').getOne('nonexistent-js-99999')).rejects.toThrow();
+    await expect(admin.table('posts').getOne('nonexistent-js-99999')).rejects.toThrow();
   });
 
   it('update 없는 id → 에러', async () => {
-    await expect(admin.db('shared').table('posts').update('nonexistent-upd', { title: 'X' })).rejects.toThrow();
+    await expect(admin.table('posts').update('nonexistent-upd', { title: 'X' })).rejects.toThrow();
   });
 
   it('delete 없는 id → 에러 또는 성공', async () => {
     // server may return 200 or 404 for missing id
     try {
-      await admin.db('shared').table('posts').delete('nonexistent-del-js');
+      await admin.table('posts').delete('nonexistent-del-js');
     } catch {
       // 404 is expected
     }
@@ -255,7 +259,7 @@ describe('E2E core — Promise.all 병렬', () => {
   it('Promise.all로 3개 동시 insert', async () => {
     const titles = [`${PREFIX}-parallel-1`, `${PREFIX}-parallel-2`, `${PREFIX}-parallel-3`];
     const results = await Promise.all(
-      titles.map(t => admin.db('shared').table('posts').insert({ title: t }))
+      titles.map(t => admin.table('posts').insert({ title: t }))
     );
     expect(results).toHaveLength(3);
     for (const r of results) {
@@ -266,8 +270,8 @@ describe('E2E core — Promise.all 병렬', () => {
 
   it('Promise.all + count 동시', async () => {
     const [count, list] = await Promise.all([
-      admin.db('shared').table('posts').count(),
-      admin.db('shared').table('posts').limit(3).getList(),
+      admin.table('posts').count(),
+      admin.table('posts').limit(3).getList(),
     ]);
     expect(typeof count).toBe('number');
     expect(Array.isArray(list.items)).toBe(true);
@@ -283,18 +287,18 @@ describe('E2E core — Promise.all 병렬', () => {
 describe('E2E core — CRUD extended', () => {
   it('insert with special characters in title', async () => {
     const title = `${PREFIX}-special-"quotes" & <angle> 'apos'`;
-    const r = await admin.db('shared').table('posts').insert({ title });
+    const r = await admin.table('posts').insert({ title });
     expect((r as any).id).toBeTruthy();
-    const fetched = await admin.db('shared').table('posts').getOne((r as any).id);
+    const fetched = await admin.table('posts').getOne((r as any).id);
     expect((fetched as any).title).toBe(title);
     createdIds.push((r as any).id);
   });
 
   it('insert with unicode/emoji content', async () => {
     const title = `${PREFIX}-unicode-한국어-日本語-🎉`;
-    const r = await admin.db('shared').table('posts').insert({ title });
+    const r = await admin.table('posts').insert({ title });
     expect((r as any).id).toBeTruthy();
-    const fetched = await admin.db('shared').table('posts').getOne((r as any).id);
+    const fetched = await admin.table('posts').getOne((r as any).id);
     expect((fetched as any).title).toBe(title);
     createdIds.push((r as any).id);
   });
@@ -304,20 +308,20 @@ describe('E2E core — CRUD extended', () => {
     for (let i = 0; i < 50; i++) {
       data[`field_${i}`] = `value_${i}_${'x'.repeat(100)}`;
     }
-    const r = await admin.db('shared').table('posts').insert(data);
+    const r = await admin.table('posts').insert(data);
     expect((r as any).id).toBeTruthy();
     createdIds.push((r as any).id);
   });
 
   it('update preserves non-updated fields', async () => {
-    const r = await admin.db('shared').table('posts').insert({
+    const r = await admin.table('posts').insert({
       title: `${PREFIX}-preserve`,
       content: 'original-content',
       viewCount: 42,
     });
     const id = (r as any).id;
     createdIds.push(id);
-    const updated = await admin.db('shared').table('posts').update(id, { title: `${PREFIX}-preserved` });
+    const updated = await admin.table('posts').update(id, { title: `${PREFIX}-preserved` });
     expect((updated as any).title).toBe(`${PREFIX}-preserved`);
     expect((updated as any).content).toBe('original-content');
     expect((updated as any).viewCount).toBe(42);
@@ -325,7 +329,7 @@ describe('E2E core — CRUD extended', () => {
 
   it('concurrent inserts with Promise.all (5 docs)', async () => {
     const promises = Array.from({ length: 5 }, (_, i) =>
-      admin.db('shared').table('posts').insert({ title: `${PREFIX}-concurrent-${i}` })
+      admin.table('posts').insert({ title: `${PREFIX}-concurrent-${i}` })
     );
     const results = await Promise.all(promises);
     expect(results).toHaveLength(5);
@@ -341,9 +345,9 @@ describe('E2E core — CRUD extended', () => {
 describe('E2E core — QueryBuilder extended', () => {
   it('where != filter', async () => {
     const title = `${PREFIX}-neq-${Date.now()}`;
-    const r = await admin.db('shared').table('posts').insert({ title, status: 'draft' });
+    const r = await admin.table('posts').insert({ title, status: 'draft' });
     createdIds.push((r as any).id);
-    const list = await admin.db('shared').table('posts')
+    const list = await admin.table('posts')
       .where('title', '==', title)
       .where('status', '!=', 'published')
       .getList();
@@ -352,9 +356,9 @@ describe('E2E core — QueryBuilder extended', () => {
 
   it('where > filter (numeric)', async () => {
     const title = `${PREFIX}-gt-${Date.now()}`;
-    await admin.db('shared').table('posts').insert({ title, viewCount: 100 }).then(r => createdIds.push((r as any).id));
-    await admin.db('shared').table('posts').insert({ title, viewCount: 5 }).then(r => createdIds.push((r as any).id));
-    const list = await admin.db('shared').table('posts')
+    await admin.table('posts').insert({ title, viewCount: 100 }).then(r => createdIds.push((r as any).id));
+    await admin.table('posts').insert({ title, viewCount: 5 }).then(r => createdIds.push((r as any).id));
+    const list = await admin.table('posts')
       .where('title', '==', title)
       .where('viewCount', '>', 50)
       .getList();
@@ -364,9 +368,9 @@ describe('E2E core — QueryBuilder extended', () => {
 
   it('where contains filter', async () => {
     const unique = `${PREFIX}-contains-${Date.now()}`;
-    const r = await admin.db('shared').table('posts').insert({ title: unique });
+    const r = await admin.table('posts').insert({ title: unique });
     createdIds.push((r as any).id);
-    const list = await admin.db('shared').table('posts')
+    const list = await admin.table('posts')
       .where('title', 'contains', 'contains')
       .where('title', '==', unique)
       .getList();
@@ -376,10 +380,10 @@ describe('E2E core — QueryBuilder extended', () => {
   it('where in filter', async () => {
     const t1 = `${PREFIX}-in-A-${Date.now()}`;
     const t2 = `${PREFIX}-in-B-${Date.now()}`;
-    const r1 = await admin.db('shared').table('posts').insert({ title: t1 });
-    const r2 = await admin.db('shared').table('posts').insert({ title: t2 });
+    const r1 = await admin.table('posts').insert({ title: t1 });
+    const r2 = await admin.table('posts').insert({ title: t2 });
     createdIds.push((r1 as any).id, (r2 as any).id);
-    const list = await admin.db('shared').table('posts')
+    const list = await admin.table('posts')
       .where('title', 'in', [t1, t2])
       .getList();
     expect(list.items.length).toBe(2);
@@ -387,11 +391,11 @@ describe('E2E core — QueryBuilder extended', () => {
 
   it('complex .or() with nested conditions', async () => {
     const base = `${PREFIX}-or-complex-${Date.now()}`;
-    const r1 = await admin.db('shared').table('posts').insert({ title: `${base}-x`, status: 'draft' });
-    const r2 = await admin.db('shared').table('posts').insert({ title: `${base}-y`, status: 'archived' });
-    const r3 = await admin.db('shared').table('posts').insert({ title: `${base}-z`, status: 'published' });
+    const r1 = await admin.table('posts').insert({ title: `${base}-x`, status: 'draft' });
+    const r2 = await admin.table('posts').insert({ title: `${base}-y`, status: 'archived' });
+    const r3 = await admin.table('posts').insert({ title: `${base}-z`, status: 'published' });
     createdIds.push((r1 as any).id, (r2 as any).id, (r3 as any).id);
-    const list = await admin.db('shared').table('posts')
+    const list = await admin.table('posts')
       .where('title', 'contains', base)
       .or(q => q.where('status', '==', 'draft').where('status', '==', 'archived'))
       .getList();
@@ -400,26 +404,26 @@ describe('E2E core — QueryBuilder extended', () => {
 
   it('search FTS query', async () => {
     const unique = `${PREFIX}-fts-${Date.now()}-searchable`;
-    const r = await admin.db('shared').table('posts').insert({ title: unique });
+    const r = await admin.table('posts').insert({ title: unique });
     createdIds.push((r as any).id);
     // FTS may or may not return results depending on indexing
-    const list = await admin.db('shared').table('posts').search('searchable').getList();
+    const list = await admin.table('posts').search('searchable').getList();
     expect(Array.isArray(list.items)).toBe(true);
   });
 
   it('cursor pagination: after → no overlap with page 1', async () => {
     const base = `${PREFIX}-cursor2-${Date.now()}`;
     for (let i = 0; i < 6; i++) {
-      const r = await admin.db('shared').table('posts').insert({ title: `${base}-${String(i).padStart(2, '0')}` });
+      const r = await admin.table('posts').insert({ title: `${base}-${String(i).padStart(2, '0')}` });
       createdIds.push((r as any).id);
     }
-    const p1 = await admin.db('shared').table('posts')
+    const p1 = await admin.table('posts')
       .where('title', 'contains', base)
       .orderBy('title', 'asc')
       .limit(3)
       .getList();
     if (p1.cursor) {
-      const p2 = await admin.db('shared').table('posts')
+      const p2 = await admin.table('posts')
         .where('title', 'contains', base)
         .orderBy('title', 'asc')
         .limit(3)
@@ -433,7 +437,7 @@ describe('E2E core — QueryBuilder extended', () => {
   });
 
   it('ListResult shape: items, total, page, perPage', async () => {
-    const list = await admin.db('shared').table('posts').limit(3).getList();
+    const list = await admin.table('posts').limit(3).getList();
     expect(Array.isArray(list.items)).toBe(true);
     expect('total' in list).toBe(true);
     expect('page' in list).toBe(true);
@@ -445,19 +449,19 @@ describe('E2E core — QueryBuilder extended', () => {
 
 describe('E2E core — batch extended', () => {
   it('insertMany empty array → empty result', async () => {
-    const result = await admin.db('shared').table('posts').insertMany([]);
+    const result = await admin.table('posts').insertMany([]);
     expect(result).toHaveLength(0);
   });
 
   it('insertMany single item', async () => {
-    const result = await admin.db('shared').table('posts').insertMany([{ title: `${PREFIX}-batch-single` }]);
+    const result = await admin.table('posts').insertMany([{ title: `${PREFIX}-batch-single` }]);
     expect(result).toHaveLength(1);
     createdIds.push((result[0] as any).id);
   });
 
   it('insertMany 10 items', async () => {
     const items = Array.from({ length: 10 }, (_, i) => ({ title: `${PREFIX}-batch10-${i}` }));
-    const result = await admin.db('shared').table('posts').insertMany(items);
+    const result = await admin.table('posts').insertMany(items);
     expect(result).toHaveLength(10);
     for (const r of result) createdIds.push((r as any).id);
   });
@@ -465,10 +469,10 @@ describe('E2E core — batch extended', () => {
   it('updateMany returns totalProcessed/totalSucceeded/errors', async () => {
     const unique = `${PREFIX}-updmany2-${Date.now()}`;
     for (let i = 0; i < 3; i++) {
-      const r = await admin.db('shared').table('posts').insert({ title: unique, status: 'draft' });
+      const r = await admin.table('posts').insert({ title: unique, status: 'draft' });
       createdIds.push((r as any).id);
     }
-    const result = await admin.db('shared').table('posts')
+    const result = await admin.table('posts')
       .where('title', '==', unique)
       .updateMany({ status: 'updated' });
     expect(typeof result.totalProcessed).toBe('number');
@@ -479,26 +483,26 @@ describe('E2E core — batch extended', () => {
   it('deleteMany removes matching records', async () => {
     const unique = `${PREFIX}-delmany2-${Date.now()}`;
     for (let i = 0; i < 3; i++) {
-      await admin.db('shared').table('posts').insert({ title: unique });
+      await admin.table('posts').insert({ title: unique });
     }
-    const result = await admin.db('shared').table('posts')
+    const result = await admin.table('posts')
       .where('title', '==', unique)
       .deleteMany();
     expect(result.totalSucceeded).toBeGreaterThanOrEqual(3);
     // Verify deletion
-    const list = await admin.db('shared').table('posts').where('title', '==', unique).getList();
+    const list = await admin.table('posts').where('title', '==', unique).getList();
     expect(list.items).toHaveLength(0);
   });
 
   it('updateMany without where filter → error', async () => {
     await expect(
-      admin.db('shared').table('posts').updateMany({ status: 'x' })
+      admin.table('posts').updateMany({ status: 'x' })
     ).rejects.toThrow();
   });
 
   it('deleteMany without where filter → error', async () => {
     await expect(
-      admin.db('shared').table('posts').deleteMany()
+      admin.table('posts').deleteMany()
     ).rejects.toThrow();
   });
 });
@@ -655,42 +659,42 @@ describe('E2E core — Storage advanced', () => {
 describe('E2E core — FieldOps extended', () => {
   it('increment with decimal', async () => {
     const { increment } = await import('@flarebase/core');
-    const r = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-inc-dec`, score: 10 });
+    const r = await admin.table('posts').insert({ title: `${PREFIX}-inc-dec`, score: 10 });
     const id = (r as any).id;
     createdIds.push(id);
-    const updated = await admin.db('shared').table('posts').update(id, { score: increment(0.5) as any });
+    const updated = await admin.table('posts').update(id, { score: increment(0.5) as any });
     expect((updated as any).score).toBeCloseTo(10.5);
   });
 
   it('increment with negative value', async () => {
     const { increment } = await import('@flarebase/core');
-    const r = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-inc-neg`, viewCount: 100 });
+    const r = await admin.table('posts').insert({ title: `${PREFIX}-inc-neg`, viewCount: 100 });
     const id = (r as any).id;
     createdIds.push(id);
-    const updated = await admin.db('shared').table('posts').update(id, { viewCount: increment(-30) as any });
+    const updated = await admin.table('posts').update(id, { viewCount: increment(-30) as any });
     expect((updated as any).viewCount).toBe(70);
   });
 
   it('multiple increments in sequence', async () => {
     const { increment } = await import('@flarebase/core');
-    const r = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-inc-multi`, viewCount: 0 });
+    const r = await admin.table('posts').insert({ title: `${PREFIX}-inc-multi`, viewCount: 0 });
     const id = (r as any).id;
     createdIds.push(id);
-    await admin.db('shared').table('posts').update(id, { viewCount: increment(3) as any });
-    const final = await admin.db('shared').table('posts').update(id, { viewCount: increment(7) as any });
+    await admin.table('posts').update(id, { viewCount: increment(3) as any });
+    const final = await admin.table('posts').update(id, { viewCount: increment(7) as any });
     expect((final as any).viewCount).toBe(10);
   });
 
   it('deleteField on multiple fields', async () => {
     const { deleteField } = await import('@flarebase/core');
-    const r = await admin.db('shared').table('posts').insert({
+    const r = await admin.table('posts').insert({
       title: `${PREFIX}-delf-multi`,
       extra1: 'a',
       extra2: 'b',
     });
     const id = (r as any).id;
     createdIds.push(id);
-    const updated = await admin.db('shared').table('posts').update(id, {
+    const updated = await admin.table('posts').update(id, {
       extra1: deleteField() as any,
       extra2: deleteField() as any,
     });
@@ -702,15 +706,14 @@ describe('E2E core — FieldOps extended', () => {
 // ─── 13. Upsert extended ────────────────────────────────────────────────────
 
 describe('E2E core — upsert extended', () => {
-  it('upsert existing record → action === "updated"', async () => {
-    const r = await admin.db('shared').table('posts').insert({ title: `${PREFIX}-upsert-exist` });
-    const id = (r as any).id;
+  it('returns an update without replacing the record identity', async () => {
+    const posts = admin.table('posts');
+    const title = `${PREFIX}-upsert-exist`;
+    const row = await posts.insert({ title });
+    const id = String(row.id);
     createdIds.push(id);
-    const upserted = await admin.db('shared').table('posts').upsert({
-      id,
-      title: `${PREFIX}-upsert-exist-updated`,
-    });
-    expect((upserted as any).action).toBe('updated');
-    expect((upserted as any).title).toBe(`${PREFIX}-upsert-exist-updated`);
+    const updated = await posts.upsert({ id, title: title + '-updated' });
+    expect(updated).toMatchObject({ action: 'updated', item: { id, title: title + '-updated', createdAt: row.createdAt } });
+    await expect(posts.getOne(id)).resolves.toMatchObject({ title: title + '-updated' });
   });
 });

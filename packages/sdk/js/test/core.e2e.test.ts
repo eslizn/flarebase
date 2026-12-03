@@ -36,26 +36,26 @@ let createdId: string;
 
 describe('js-core:table — insert / getOne / update / delete', () => {
   it('insert → 반환에 id 있음', async () => {
-    const { data } = await raw('POST', '/api/db/shared/tables/posts', { title: 'JS Unit Create' });
+    const { data } = await raw('POST', '/api/db/tables/posts', { title: 'JS Unit Create' });
     expect(typeof data.id).toBe('string');
     createdId = data.id;
   });
 
   it('getOne → title 일치', async () => {
     if (!createdId) return;
-    const { data } = await raw('GET', `/api/db/shared/tables/posts/${createdId}`);
+    const { data } = await raw('GET', `/api/db/tables/posts/${createdId}`);
     expect(data.title).toBe('JS Unit Create');
   });
 
   it('update (PATCH) → 변경된 title', async () => {
     if (!createdId) return;
-    const { data } = await raw('PATCH', `/api/db/shared/tables/posts/${createdId}`, { title: 'JS Unit Updated' });
+    const { data } = await raw('PATCH', `/api/db/tables/posts/${createdId}`, { title: 'JS Unit Updated' });
     expect(data.title).toBe('JS Unit Updated');
   });
 
   it('delete → 204 / 200', async () => {
     if (!createdId) return;
-    const res = await fetch(`${SERVER}/api/db/shared/tables/posts/${createdId}`, {
+    const res = await fetch(`${SERVER}/api/db/tables/posts/${createdId}`, {
       method: 'DELETE',
       headers: { 'X-FlareBase-Service-Key': SK },
     });
@@ -64,7 +64,7 @@ describe('js-core:table — insert / getOne / update / delete', () => {
 
   it('delete된 record GET → 404', async () => {
     if (!createdId) return;
-    const { status } = await raw('GET', `/api/db/shared/tables/posts/${createdId}`);
+    const { status } = await raw('GET', `/api/db/tables/posts/${createdId}`);
     expect(status).toBe(404);
   });
 });
@@ -81,42 +81,42 @@ describe('js-core:table — list / filter / sort / limit / cursor', () => {
       { title: 'List C', isPublished: true },
     ];
     for (const item of items) {
-      const { data } = await raw('POST', '/api/db/shared/tables/posts', item);
+      const { data } = await raw('POST', '/api/db/tables/posts', item);
       if (data?.id) ids.push(data.id);
     }
   });
 
   afterAll(async () => {
-    for (const id of ids) await raw('DELETE', `/api/db/shared/tables/posts/${id}`);
+    for (const id of ids) await raw('DELETE', `/api/db/tables/posts/${id}`);
   });
 
   it('list → items 배열 반환', async () => {
-    const { data } = await raw('GET', '/api/db/shared/tables/posts');
+    const { data } = await raw('GET', '/api/db/tables/posts');
     expect(Array.isArray(data.items)).toBe(true);
   });
 
   it('limit=2 → 최대 2개', async () => {
-    const { data } = await raw('GET', '/api/db/shared/tables/posts?limit=2');
+    const { data } = await raw('GET', '/api/db/tables/posts?limit=2');
     expect(data.items.length).toBeLessThanOrEqual(2);
   });
 
   it('filter isPublished=true → 모두 isPublished:true', async () => {
     const filter = JSON.stringify([['isPublished', '==', true]]);
-    const { data } = await raw('GET', `/api/db/shared/tables/posts?filter=${encodeURIComponent(filter)}`);
+    const { data } = await raw('GET', `/api/db/tables/posts?filter=${encodeURIComponent(filter)}`);
     for (const item of data.items ?? []) {
       expect(item.isPublished).toBe(true);
     }
   });
 
   it('sort by title asc → 정렬됨', async () => {
-    const { data } = await raw('GET', '/api/db/shared/tables/posts?sort=title:asc&limit=10');
+    const { data } = await raw('GET', '/api/db/tables/posts?sort=title:asc&limit=10');
     const titles = (data.items ?? []).map((i: any) => i.title);
     const sorted = [...titles].sort();
     expect(titles).toEqual(sorted);
   });
 
   it('count endpoint → total 숫자', async () => {
-    const { status, data } = await raw('GET', '/api/db/shared/tables/posts/count');
+    const { status, data } = await raw('GET', '/api/db/tables/posts/count');
     expect(status).toBe(200);
     expect(typeof data.total).toBe('number');
   });
@@ -124,34 +124,21 @@ describe('js-core:table — list / filter / sort / limit / cursor', () => {
 
 // ─── TableRef UPSERT ──────────────────────────────────────────────────────────
 
-describe('js-core:table — upsert', () => {
-  let upsertId: string;
-
-  it('upsert?upsert=true — 새 레코드 → action=inserted', async () => {
-    const res = await fetch(`${SERVER}/api/db/shared/tables/posts?upsert=true`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-FlareBase-Service-Key': SK },
-      body: JSON.stringify({ title: 'Upsert Test' }),
-    });
-    const data = await res.json() as any;
-    expect(data.action).toBe('inserted');
-    upsertId = data.id;
-  });
-
-  it('upsert 같은 id → action=updated', async () => {
-    if (!upsertId) return;
-    const res = await fetch(`${SERVER}/api/db/shared/tables/posts?upsert=true&conflictTarget=id`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-FlareBase-Service-Key': SK },
-      body: JSON.stringify({ id: upsertId, title: 'Upsert Updated' }),
-    });
-    const data = await res.json() as any;
-    expect(data.action).toBe('updated');
-    expect(data.title).toBe('Upsert Updated');
-  });
-
-  afterAll(async () => {
-    if (upsertId) await raw('DELETE', `/api/db/shared/tables/posts/${upsertId}`);
+describe('js-core:table — trusted upsert', () => {
+  it('inserts and then updates a committed record by ID', async () => {
+    const id = crypto.randomUUID();
+    const path = `/api/db/tables/posts/${id}`;
+    const create = await raw('POST', '/api/db/tables/posts?upsert=true', { id, title: 'Created' });
+    expect(create.status).toBe(201);
+    try {
+      expect(create.data).toMatchObject({ action: 'inserted', item: { id, title: 'Created' } });
+      const updated = await raw('POST', '/api/db/tables/posts?upsert=true&conflictTarget=id', { id, title: 'Changed' });
+      expect(updated.status).toBe(200);
+      expect(updated.data).toMatchObject({ action: 'updated', item: { id, title: 'Changed' } });
+      expect((await raw('GET', path)).data.title).toBe('Changed');
+    } finally {
+      await raw('DELETE', path);
+    }
   });
 });
 
@@ -161,7 +148,7 @@ describe('js-core:field-ops — increment / deleteField', () => {
   let postId: string;
 
   beforeAll(async () => {
-    const { data } = await raw('POST', '/api/db/shared/tables/posts', {
+    const { data } = await raw('POST', '/api/db/tables/posts', {
       title: 'FieldOps',
       viewCount: 0,
       extra: 'to-delete',
@@ -170,27 +157,27 @@ describe('js-core:field-ops — increment / deleteField', () => {
   });
 
   afterAll(async () => {
-    if (postId) await raw('DELETE', `/api/db/shared/tables/posts/${postId}`);
+    if (postId) await raw('DELETE', `/api/db/tables/posts/${postId}`);
   });
 
   it('increment(5) → viewCount 증가', async () => {
     if (!postId) return;
     const body = { viewCount: { $op: 'increment', value: 5 } };
-    const { data } = await raw('PATCH', `/api/db/shared/tables/posts/${postId}`, body);
+    const { data } = await raw('PATCH', `/api/db/tables/posts/${postId}`, body);
     expect(data.viewCount).toBe(5);
   });
 
   it('increment(-2) → viewCount 감소', async () => {
     if (!postId) return;
     const body = { viewCount: { $op: 'increment', value: -2 } };
-    const { data } = await raw('PATCH', `/api/db/shared/tables/posts/${postId}`, body);
+    const { data } = await raw('PATCH', `/api/db/tables/posts/${postId}`, body);
     expect(data.viewCount).toBe(3);
   });
 
   it('deleteField → null', async () => {
     if (!postId) return;
     const body = { extra: { $op: 'deleteField' } };
-    const { data } = await raw('PATCH', `/api/db/shared/tables/posts/${postId}`, body);
+    const { data } = await raw('PATCH', `/api/db/tables/posts/${postId}`, body);
     expect(data.extra === null || data.extra === undefined).toBe(true);
   });
 
@@ -218,7 +205,7 @@ describe('js-core:table — insertMany / updateMany / deleteMany', () => {
       { title: 'Batch B' },
       { title: 'Batch C' },
     ];
-    const res = await fetch(`${SERVER}/api/db/shared/tables/posts/batch`, {
+    const res = await fetch(`${SERVER}/api/db/tables/posts/batch`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-FlareBase-Service-Key': SK },
       body: JSON.stringify({ inserts: items }),
@@ -228,35 +215,29 @@ describe('js-core:table — insertMany / updateMany / deleteMany', () => {
     batchIds.push(...data.inserted.map((i: any) => i.id));
   });
 
-  it('batch-by-filter update → processed 반환', async () => {
-    const filter = JSON.stringify([['title', '==', 'Batch A']]);
-    const res = await fetch(`${SERVER}/api/db/shared/tables/posts/batch-by-filter`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-FlareBase-Service-Key': SK },
-      body: JSON.stringify({
-        action: 'update',
-        filter: JSON.parse(filter),
-        update: { title: 'Batch A Updated' },
-        limit: 500,
-      }),
+  it('updates the matching row in one filtered batch', async () => {
+    const result = await raw('POST', '/api/db/tables/posts/batch-by-filter', {
+      action: 'update',
+      filter: [['id', '==', batchIds[0]]],
+      update: { title: 'Batch A Updated' },
     });
-    const data = await res.json() as any;
-    expect(typeof data.processed).toBe('number');
+    expect(result.status).toBe(200);
+    expect(result.data).toEqual({ processed: 1, succeeded: 1 });
+    expect((await raw('GET', `/api/db/tables/posts/${batchIds[0]}`)).data.title).toBe('Batch A Updated');
   });
 
-  it('batch-by-filter delete', async () => {
-    const filter = [['title', '==', 'Batch B']];
-    const res = await fetch(`${SERVER}/api/db/shared/tables/posts/batch-by-filter`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-FlareBase-Service-Key': SK },
-      body: JSON.stringify({ action: 'delete', filter, limit: 500 }),
+  it('deletes the matching row in one filtered batch', async () => {
+    const result = await raw('POST', '/api/db/tables/posts/batch-by-filter', {
+      action: 'delete',
+      filter: [['id', '==', batchIds[1]]],
     });
-    const data = await res.json() as any;
-    expect(typeof data.processed).toBe('number');
+    expect(result.status).toBe(200);
+    expect(result.data).toEqual({ processed: 1, succeeded: 1 });
+    expect((await raw('GET', `/api/db/tables/posts/${batchIds[1]}`)).status).toBe(404);
   });
 
   afterAll(async () => {
-    for (const id of batchIds) await raw('DELETE', `/api/db/shared/tables/posts/${id}`).catch(() => {});
+    for (const id of batchIds) await raw('DELETE', `/api/db/tables/posts/${id}`).catch(() => {});
   });
 });
 
@@ -271,13 +252,13 @@ describe('js-core:table — OR filter', () => {
       ['OR Beta', 'archived'],
       ['OR Gamma', 'published'],
     ] as const) {
-      const { data } = await raw('POST', '/api/db/shared/tables/posts', { title, status });
+      const { data } = await raw('POST', '/api/db/tables/posts', { title, status });
       if (data?.id) orIds.push(data.id);
     }
   });
 
   afterAll(async () => {
-    for (const id of orIds) await raw('DELETE', `/api/db/shared/tables/posts/${id}`).catch(() => {});
+    for (const id of orIds) await raw('DELETE', `/api/db/tables/posts/${id}`).catch(() => {});
   });
 
   it('orFilter — title=OR Alpha OR title=OR Beta → 2개', async () => {
@@ -288,7 +269,7 @@ describe('js-core:table — OR filter', () => {
     ]);
     const { data } = await raw(
       'GET',
-      `/api/db/shared/tables/posts?filter=${encodeURIComponent(filter)}&orFilter=${encodeURIComponent(orFilter)}&limit=10`
+      `/api/db/tables/posts?filter=${encodeURIComponent(filter)}&orFilter=${encodeURIComponent(orFilter)}&limit=10`
     );
     const titles = (data.items ?? []).map((i: any) => i.title);
     expect(data.items).toHaveLength(2);

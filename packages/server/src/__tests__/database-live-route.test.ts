@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { OpenAPIHono, type HonoEnv } from '../lib/hono.js';
-import { setConfig } from '../lib/do-router.js';
+import { setConfig } from '../lib/runtime-config.js';
 import { databaseLiveRoute } from '../routes/database-live.js';
 import { defineConfig } from '@flarebase/shared';
 import type { Env } from '../types.js';
@@ -54,19 +54,13 @@ describe('database live subscription route', () => {
 
   it('reports connect-check readiness for explicit database params', async () => {
     setConfig(defineConfig({
-      databases: {
-        shared: {
-          tables: {
-            posts: { schema: { title: { type: 'string' } } },
-          },
-        },
-      },
+      database: { tables: { posts: { schema: { title: { type: 'string' } } } } },
     }));
 
     const kv = createMockKV();
     const app = createApp();
 
-    const response = await app.request('/api/db/connect-check?namespace=shared&table=posts', {
+    const response = await app.request('/api/db/connect-check?table=posts', {
       method: 'GET',
       headers: {
         'CF-Connecting-IP': '127.0.0.1',
@@ -78,7 +72,7 @@ describe('database live subscription route', () => {
       ok: true,
       type: 'db_connect_ready',
       category: 'ready',
-      channel: 'dblive:shared:posts',
+      channel: 'dblive:posts',
     });
   });
 
@@ -101,16 +95,9 @@ describe('database live subscription route', () => {
     });
   });
 
-  it('rejects structured targets that omit instanceId for dynamic namespaces', async () => {
+  it('rejects namespace parameters even when the table is configured', async () => {
     setConfig(defineConfig({
-      databases: {
-        workspace: {
-          instance: true,
-          tables: {
-            posts: { schema: { title: { type: 'string' } } },
-          },
-        },
-      },
+      database: { tables: { posts: { schema: { title: { type: 'string' } } } } },
     }));
 
     const kv = createMockKV();
@@ -127,26 +114,19 @@ describe('database live subscription route', () => {
     await expect(response.json()).resolves.toMatchObject({
       ok: false,
       type: 'db_connect_invalid_request',
-      message: "instanceId is required for dynamic namespace 'workspace'",
+      message: 'Database Live no longer accepts namespace or instance parameters.',
     });
   });
 
-  it('rejects legacy channels that target dynamic namespaces without an instanceId', async () => {
+  it('rejects table channels not present in the business catalog', async () => {
     setConfig(defineConfig({
-      databases: {
-        workspace: {
-          instance: true,
-          tables: {
-            posts: { schema: { title: { type: 'string' } } },
-          },
-        },
-      },
+      database: { tables: { posts: { schema: { title: { type: 'string' } } } } },
     }));
 
     const kv = createMockKV();
     const app = createApp();
 
-    const response = await app.request('/api/db/connect-check?channel=dblive:workspace:posts', {
+    const response = await app.request('/api/db/connect-check?channel=dblive:unconfigured', {
       method: 'GET',
       headers: {
         'CF-Connecting-IP': '127.0.0.1',
@@ -157,27 +137,20 @@ describe('database live subscription route', () => {
     await expect(response.json()).resolves.toMatchObject({
       ok: false,
       type: 'db_connect_invalid_request',
-      message: "instanceId is required for dynamic namespace 'workspace'",
+      message: "Table 'unconfigured' is not in the business catalog.",
     });
   });
 
   it('proxies websocket subscribe requests through the database-owned path and releases pending slots', async () => {
     setConfig(defineConfig({
-      databases: {
-        workspace: {
-          instance: true,
-          tables: {
-            posts: { schema: { title: { type: 'string' } } },
-          },
-        },
-      },
+      database: { tables: { posts: { schema: { title: { type: 'string' } } } } },
     }));
 
     const kv = createMockKV();
     const app = createApp();
     let forwardedUrl = '';
 
-    const response = await app.request('/api/db/subscribe?namespace=workspace&instanceId=ws-9&table=posts&docId=doc-1', {
+    const response = await app.request('/api/db/subscribe?table=posts&docId=doc-1', {
       method: 'GET',
       headers: {
         Upgrade: 'websocket',
@@ -189,7 +162,7 @@ describe('database live subscription route', () => {
     }));
 
     expect(response.status).toBe(200);
-    expect(forwardedUrl).toContain('/websocket?channel=dblive%3Aworkspace%3Aws-9%3Aposts%3Adoc-1');
+    expect(forwardedUrl).toContain('/primary/websocket?channel=dblive%3Aposts%3Adoc-1');
     expect(kv._store.data['ws:pending:127.0.0.1']).toBeUndefined();
   });
 });

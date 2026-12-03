@@ -42,17 +42,11 @@ For the current page-by-page route map, see [Navigation Map](/docs/admin-dashboa
 
 ### Database Management
 
-- **Create Database Blocks**: In dev mode, the dashboard can add new single-instance or per-tenant DB blocks directly to `flarebase.config.ts`, including PostgreSQL blocks with optional Neon helper flows. See [Schema Editor](/docs/admin-dashboard/schema-editor).
-- **Records + Query**: Table detail pages keep records and query workspaces together for the current database target. Per-tenant databases require an instance ID before browsing records or running queries, and can auto-suggest targets from `flarebase.config.ts` via `databases[namespace].admin.instances`.
+- **Records**: Table detail pages browse, edit, and import records from the primary database. Only configured app and plugin tables are listed; system tables are managed by dedicated pages.
 - **Create Row Drawer**: `+ Add Row` opens a right-side create-record drawer instead of an inline placeholder row, which keeps wider schemas easier to work with.
-- **D1 to Postgres Upgrade**: In dev mode, single-instance D1 blocks can be upgraded from the table view to `provider: 'postgres'`, then connected to an existing Neon project or a newly created one. See [Schema Editor](/docs/admin-dashboard/schema-editor).
-- **Schema ERD**: SVG-based entity-relationship diagram showing tables, fields, and foreign key relationships. Color-coded by namespace (shared, workspace, user). Pan and zoom support.
+- **Schema ERD**: A diagram of the configured tables, fields, and foreign-key relationships in the primary database. Pan, zoom, or open a table from the diagram.
 - **Rules Test**: Simulate access rule evaluation by selecting a user (or providing custom auth context) and testing read/insert/update/delete/access operations per table.
-- **CSV Import/Export**: Export records to CSV or import from CSV with column mapping UI, type inference, and preview.
-
-#### SQL Console
-
-Open **Database → SQL**, select a database, then enter a query and click **Execute**. For a per-tenant database, open a table's **Query** tab and select the target instance before running SQL.
+- **CSV Import**: Import records with column mapping, type inference, and preview.
 
 ### Auth & Users
 
@@ -80,8 +74,7 @@ Open **Database → SQL**, select a database, then enter a query and click **Exe
 ### System
 
 - **API Docs**: Embedded docs surface at `/admin/docs` for fast lookup while you work in the dashboard.
-- **Backup**: Create and restore project backups from the dashboard.
-- **Settings**: Environment overview showing dev/production mode, release status, database configurations, auth settings, storage buckets, and native resource bindings (KV, D1, Vectorize).
+- **Settings**: Environment overview showing dev/production mode, release status, the primary D1 table count, auth settings, storage buckets, and KV and Vectorize bindings.
 
 ## Dashboard Sessions
 

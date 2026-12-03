@@ -41,17 +41,15 @@ await room.state.send('MOVE', { x: 5, y: 3 });
 `room.state.send(...)` maps to `handlers.actions` on the server.
 
 ```ts
-rooms: {
-  game: {
-    state: {
-      actions: {
-        MOVE: (payload, room, sender) => {
-          room.setPlayerState(sender.userId, (state) => ({
-            ...state,
-            position: { x: payload.x, y: payload.y },
-          }));
-          return { ok: true };
-        },
+room: {
+  state: {
+    actions: {
+      MOVE: (payload, room, sender) => {
+        room.setPlayerState(sender.userId, (state) => ({
+          ...state,
+          position: { x: payload.x, y: payload.y },
+        }));
+        return { ok: true };
       },
     },
   },

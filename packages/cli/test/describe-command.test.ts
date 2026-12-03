@@ -33,9 +33,9 @@ describe('describe command', () => {
         name: 'flarebase',
         commands: expect.arrayContaining([
           expect.objectContaining({
-            name: 'backup',
+            name: 'migration',
             subcommands: expect.arrayContaining([
-              expect.objectContaining({ name: 'restore', path: 'backup restore' }),
+              expect.objectContaining({ name: 'create', path: 'migration create' }),
             ]),
           }),
           expect.objectContaining({
@@ -66,7 +66,7 @@ describe('describe command', () => {
         '--json',
         'describe',
         '--command',
-        'backup restore',
+        'migration create',
       ],
       {
         cwd: packageDir,
@@ -85,8 +85,8 @@ describe('describe command', () => {
     expect(payload).toMatchObject({
       status: 'success',
       command: expect.objectContaining({
-        name: 'restore',
-        path: 'backup restore',
+        name: 'create',
+        path: 'migration create',
       }),
     });
     expect(result.stderr).toBe('');

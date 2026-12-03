@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { KvPort } from '@flarebase/ports';
 import type { AuthDb } from '../lib/auth-db-adapter.js';
+import { bindAuthRecords } from '@flarebase/adapter-sql/auth-port';
 
 const {
   confirmEmailMock,
@@ -19,7 +21,6 @@ const {
   buildPublicUserDataMock,
   syncPublicUserProjectionMock,
   deletePublicUserProjectionMock,
-  unregisterAllTokensMock,
   hashPasswordMock,
   isPasswordHashMock,
 } = vi.hoisted(() => ({
@@ -40,39 +41,14 @@ const {
   buildPublicUserDataMock: vi.fn(),
   syncPublicUserProjectionMock: vi.fn(),
   deletePublicUserProjectionMock: vi.fn(),
-  unregisterAllTokensMock: vi.fn(),
   hashPasswordMock: vi.fn(),
   isPasswordHashMock: vi.fn(),
 }));
 
-vi.mock('../lib/auth-d1.js', async () => {
-  const actual = await vi.importActual<typeof import('../lib/auth-d1.js')>('../lib/auth-d1.js');
-  return {
-    ...actual,
-    confirmEmail: confirmEmailMock,
-    confirmPhone: confirmPhoneMock,
-    deleteEmail: deleteEmailMock,
-    deleteEmailForUser: deleteEmailForUserMock,
-    deleteEmailPending: deleteEmailPendingMock,
-    deletePhone: deletePhoneMock,
-    deletePhonePending: deletePhonePendingMock,
-    registerEmailPending: registerEmailPendingMock,
-    registerPhonePending: registerPhonePendingMock,
-  };
-});
-
-vi.mock('../lib/auth-d1-service.js', async () => {
-  const actual = await vi.importActual<typeof import('../lib/auth-d1-service.js')>('../lib/auth-d1-service.js');
-  return {
-    ...actual,
-    buildPublicUserData: buildPublicUserDataMock,
-    createUser: createUserMock,
-    finalizeManagedUserCreation: finalizeManagedUserCreationMock,
-    getUserById: getUserByIdMock,
-    updateUser: updateUserMock,
-    finalizeManagedUserUpdate: finalizeManagedUserUpdateMock,
-  };
-});
+vi.mock('../lib/auth-view.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../lib/auth-view.js')>(),
+  buildPublicUserData: buildPublicUserDataMock,
+}));
 
 vi.mock('../lib/public-user-profile.js', async () => {
   const actual = await vi.importActual<typeof import('../lib/public-user-profile.js')>('../lib/public-user-profile.js');
@@ -80,14 +56,6 @@ vi.mock('../lib/public-user-profile.js', async () => {
     ...actual,
     deletePublicUserProjection: deletePublicUserProjectionMock,
     syncPublicUserProjection: syncPublicUserProjectionMock,
-  };
-});
-
-vi.mock('../lib/push-token.js', async () => {
-  const actual = await vi.importActual<typeof import('../lib/push-token.js')>('../lib/push-token.js');
-  return {
-    ...actual,
-    unregisterAllTokens: unregisterAllTokensMock,
   };
 });
 
@@ -112,8 +80,7 @@ function createMockAuthDb(): AuthDb & {
   _batchStatements: Array<{ sql: string; params?: unknown[] }>;
 } {
   const batchStatements: Array<{ sql: string; params?: unknown[] }> = [];
-  return {
-    dialect: 'sqlite',
+  const records = bindAuthRecords({
     async query<T = Record<string, unknown>>(): Promise<T[]> {
       return [];
     },
@@ -134,20 +101,36 @@ function createMockAuthDb(): AuthDb & {
     async batchWithLock(_lockKey: string | string[], statements: { sql: string; params?: unknown[] }[]): Promise<void> {
       batchStatements.push(...statements);
     },
+  });
+  return Object.assign(records, {
+    confirmEmail: confirmEmailMock,
+    confirmPhone: confirmPhoneMock,
+    deleteEmail: deleteEmailMock,
+    deleteEmailForUser: deleteEmailForUserMock,
+    deleteEmailPending: deleteEmailPendingMock,
+    deletePhone: deletePhoneMock,
+    deletePhonePending: deletePhonePendingMock,
+    registerEmailPending: registerEmailPendingMock,
+    registerPhonePending: registerPhonePendingMock,
+    createUser: createUserMock,
+    finalizeManagedUserCreation: finalizeManagedUserCreationMock,
+    getUserById: getUserByIdMock,
+    updateUser: updateUserMock,
+    finalizeManagedUserUpdate: finalizeManagedUserUpdateMock,
     _batchStatements: batchStatements,
-  };
+  });
 }
 
-function createMockKv(options: { deleteError?: Error } = {}): KVNamespace {
+function createMockKv(options: { deleteError?: Error } = {}): KvPort {
   return {
     get: async () => null,
+    getJson: async () => null,
     put: async () => undefined,
     delete: async () => {
       if (options.deleteError) throw options.deleteError;
     },
-    list: async () => ({ keys: [], list_complete: true, cacheStatus: null }),
-    getWithMetadata: async () => ({ value: null, metadata: null, cacheStatus: null }),
-  } as unknown as KVNamespace;
+    list: async () => ({ keys: [] }),
+  };
 }
 
 beforeEach(() => {
@@ -172,7 +155,6 @@ beforeEach(() => {
   });
   syncPublicUserProjectionMock.mockReset().mockResolvedValue(undefined);
   deletePublicUserProjectionMock.mockReset().mockResolvedValue(undefined);
-  unregisterAllTokensMock.mockReset().mockResolvedValue(undefined);
   hashPasswordMock.mockReset().mockImplementation(async (value: string) => `hashed:${value}`);
   isPasswordHashMock.mockReset().mockImplementation((value: string) => value.startsWith('$2'));
 });
@@ -216,7 +198,6 @@ describe('createManagedAdminUser', () => {
 
     expect(user).toEqual(createdUser);
     expect(finalizeManagedUserCreationMock).toHaveBeenCalledWith(
-      db,
       expect.objectContaining({
         user: expect.objectContaining({ userId: 'user-1', email: 'user@example.com' }),
         emailReservationId: 'email-reservation-test',
@@ -241,7 +222,6 @@ describe('createManagedAdminUser', () => {
     })).rejects.toMatchObject({ code: 500 });
 
     expect(deleteEmailPendingMock).toHaveBeenCalledWith(
-      db,
       'contended@example.com',
       'existing-user-id',
       'email-reservation-test',
@@ -249,7 +229,7 @@ describe('createManagedAdminUser', () => {
     expect(db._batchStatements.some((statement) => (
       statement.sql.includes('DELETE FROM _users WHERE id = ?')
     ))).toBe(false);
-    expect(deleteEmailMock).not.toHaveBeenCalledWith(db, 'contended@example.com');
+    expect(deleteEmailMock).not.toHaveBeenCalledWith('contended@example.com');
   });
 });
 
@@ -258,26 +238,32 @@ describe('deleteManagedAdminUser', () => {
     const db = createMockAuthDb();
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     getUserByIdMock.mockResolvedValue({ id: 'user-1' });
-    unregisterAllTokensMock.mockRejectedValue(new Error('push-cache-down'));
 
-    const deleted = await deleteManagedAdminUser(db, 'user-1', {
-      kv: createMockKv({ deleteError: new Error('profile-cache-down') }),
-    });
+    const cacheError = new Error('profile-cache-down');
+    const tasks: Promise<unknown>[] = [];
+    try {
+      const deleted = await deleteManagedAdminUser(db, 'user-1', {
+        kv: createMockKv({ deleteError: cacheError }),
+        executionCtx: { waitUntil: (task: Promise<unknown>) => { tasks.push(task); } } as ExecutionContext,
+      });
 
-    expect(deleted).toBe(true);
-    expect(db._batchStatements.map((statement) => statement.sql)).toEqual(expect.arrayContaining([
-      'DELETE FROM _email_index WHERE userId = ?',
-      'DELETE FROM _phone_index WHERE userId = ?',
-      'DELETE FROM _oauth_index WHERE userId = ?',
-      'DELETE FROM _anon_index WHERE userId = ?',
-      'DELETE FROM _push_devices WHERE userId = ?',
-      'DELETE FROM _users_public WHERE id = ?',
-      'DELETE FROM _users WHERE id = ?',
-    ]));
+      expect(deleted).toBe(true);
+      expect(db._batchStatements.map((statement) => statement.sql)).toEqual(expect.arrayContaining([
+        'DELETE FROM _email_index WHERE userId = ?',
+        'DELETE FROM _phone_index WHERE userId = ?',
+        'DELETE FROM _oauth_index WHERE userId = ?',
+        'DELETE FROM _anon_index WHERE userId = ?',
+        'DELETE FROM _push_devices WHERE userId = ?',
+        'DELETE FROM _users_public WHERE id = ?',
+        'DELETE FROM _users WHERE id = ?',
+      ]));
 
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(errorSpy).toHaveBeenCalled();
+      expect(tasks).toHaveLength(1);
+      await expect(Promise.all(tasks)).resolves.toEqual([undefined]);
+      expect(errorSpy).toHaveBeenCalledWith('[FlareBase] Failed to invalidate public profile cache for user-1:', cacheError);
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });
 
@@ -311,7 +297,7 @@ describe('updateManagedAdminUser', () => {
     });
 
     expect(updated).toMatchObject({ displayName: 'After' });
-    expect(finalizeManagedUserUpdateMock).toHaveBeenCalledWith(db, {
+    expect(finalizeManagedUserUpdateMock).toHaveBeenCalledWith({
       userId: 'user-1',
       expectedAuthRevision: 4,
       updates: { displayName: 'After' },
@@ -342,9 +328,8 @@ describe('updateManagedAdminUser', () => {
       email: 'new@example.com',
     })).rejects.toMatchObject({ code: 409 });
 
-    expect(registerEmailPendingMock).toHaveBeenCalledWith(db, 'new@example.com', 'user-1');
+    expect(registerEmailPendingMock).toHaveBeenCalledWith('new@example.com', 'user-1');
     expect(finalizeManagedUserUpdateMock).toHaveBeenCalledWith(
-      db,
       expect.objectContaining({
         userId: 'user-1',
         expectedAuthRevision: 0,
@@ -357,7 +342,6 @@ describe('updateManagedAdminUser', () => {
       }),
     );
     expect(deleteEmailPendingMock).toHaveBeenCalledWith(
-      db,
       'new@example.com',
       'user-1',
       'email-reservation-test',

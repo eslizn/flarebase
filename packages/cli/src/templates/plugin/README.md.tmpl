@@ -47,14 +47,14 @@ const items = await plugin.getItems();
 
 ```typescript
 // Inside another server function — inter-function calls
-const result = await ctx.admin.functions.call('{{PLUGIN_NAME}}/hello', {
+const result = await ctx.admin.functions.call('do-something', {
   input: 'hello',
 });
 ```
 
 ### Access Rules
 
-Tables use FlareBase access rules. Common patterns:
+Tables and functions use their declared names, with no package prefix. Choose names that do not collide with app resources or other plugins. Tables use FlareBase access rules. Common patterns:
 
 ```typescript
 access: {

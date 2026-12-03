@@ -1,5 +1,4 @@
 import { resolveAuthDb } from './auth-db-adapter.js';
-import { parseConfig } from './do-router.js';
 
 const SESSION_AUTHORITY_TIMEOUT_MS = 2_000;
 const sessionAuthorityInFlightByBinding = new WeakMap<
@@ -15,26 +14,8 @@ export class AuthSessionAuthorityUnavailableError extends Error {
 }
 
 function authSessionAuthorityBinding(env: Record<string, unknown>): object {
-  let provider = 'd1';
-  try {
-    provider = parseConfig(env).auth?.provider ?? 'd1';
-  } catch {
-    // Preserve the existing wrapped authority-unavailable outcome below; the
-    // environment object is still an isolated in-flight scope for this call.
-    return env;
-  }
-  const candidates = provider === 'd1'
-    ? [env.AUTH_DB]
-    : [env.AUTH_POSTGRES];
-  for (const candidate of candidates) {
-    if (
-      (typeof candidate === 'object' && candidate !== null) ||
-      typeof candidate === 'function'
-    ) {
-      return candidate as object;
-    }
-  }
-  return env;
+  const db = env.DB;
+  return (typeof db === 'object' && db !== null) || typeof db === 'function' ? db : env;
 }
 
 function authSessionAuthorityKey(userId: string, sessionId: string): string {
@@ -50,11 +31,7 @@ async function readAuthSessionActive(
     const db = resolveAuthDb(env);
     let timeout: ReturnType<typeof setTimeout> | undefined;
     const session = await Promise.race([
-      db.first<{ id: string }>(
-        `SELECT id FROM _sessions
-         WHERE id = ? AND userId = ? AND expiresAt > ?`,
-        [sessionId, userId, new Date().toISOString()],
-      ),
+      db.findActiveSessionId(sessionId, userId, new Date().toISOString()),
       new Promise<never>((_, reject) => {
         timeout = setTimeout(
           () => reject(new Error(`session authority timed out after ${SESSION_AUTHORITY_TIMEOUT_MS}ms`)),

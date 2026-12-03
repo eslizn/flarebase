@@ -12,7 +12,9 @@ System-level endpoints for health checks, configuration, and schema introspectio
 
 ### `GET /api/schema`
 
-Returns table metadata (field definitions). Access rules are not included in the response.
+Returns a flat table catalog, for example `{ "tables": { "posts": { "fts": true } } }`.
+It lists only configured business tables, including validated plugin tables. It
+does not return field definitions, namespaces, access rules, or internal tables.
 
 Access is controlled by the `api.schemaEndpoint` config option:
 

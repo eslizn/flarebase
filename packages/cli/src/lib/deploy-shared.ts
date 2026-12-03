@@ -1,16 +1,18 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { PluginInstance } from '@flarebase/shared';
+import { cloudflareScheduler } from '@flarebase/platform-cloudflare';
 import {
   buildManagedD1DatabaseName,
   buildManagedR2BucketName,
   extractWranglerWorkerName,
 } from './managed-resource-names.js';
 import { RESERVED_HOSTED_WORKER_SECRET_NAMES } from './wrangler-secrets.js';
+import { parseWranglerResourceConfig } from './cloudflare-wrangler-resources.js';
+import { readLocalWranglerConfig } from './wrangler.js';
 
 export interface ProvisionedBinding {
-  type: 'kv_namespace' | 'd1_database' | 'vectorize' | 'hyperdrive';
+  type: 'kv_namespace' | 'd1_database' | 'vectorize';
   /** User-facing name from config (e.g. 'cache', 'analytics') */
   name: string;
   /** Wrangler binding name (e.g. 'CACHE_KV', 'ANALYTICS_DB') */
@@ -50,6 +52,8 @@ interface GenerateTempWranglerBaseOptions {
   requiredCompatibilityFlags?: string[];
   /** Restore and validate the finite core binding set used by self-host runtimes. */
   ensureSelfHostRuntimeBindings?: boolean;
+  /** Only a locally managed primary DB is allowed in the flat runtime. */
+  requirePrimaryD1?: boolean;
 }
 
 export type GenerateTempWranglerTomlOptions =
@@ -490,7 +494,6 @@ function ensureManagedAssetsBlock(
 }
 
 const SELF_HOST_DURABLE_OBJECT_BINDINGS = Object.freeze([
-  { name: 'DATABASE', className: 'DatabaseDO' },
   { name: 'AUTH', className: 'AuthDO' },
   { name: 'DATABASE_LIVE', className: 'DatabaseLiveDO' },
   { name: 'ROOMS', className: 'RoomsDO' },
@@ -626,6 +629,11 @@ function ensureSelfHostRuntimeBindings(
       }
     }
   }
+  if (existingDoEntries.some(({ name, className }) => name === 'DATABASE' || className === 'DatabaseDO')
+    || [...masked.matchAll(/\bnew_(?:sqlite_)?classes\s*=\s*\[([^\]]*)\]/g)]
+      .some(match => parseQuotedArray(match[1]).includes('DatabaseDO'))) {
+    throw new Error('DatabaseDO is retired. Use a fresh Lean Core Wrangler configuration with the primary DB binding.');
+  }
   for (const reservedName of ['KV', 'STORAGE']) {
     if (existingDoEntries.some((entry) => entry.name === reservedName)) {
       throw new Error(
@@ -701,47 +709,7 @@ function ensureSelfHostRuntimeBindings(
 }
 
 /**
- * Merge plugin tables into the user's config databases (in-memory).
- * Plugins declare tables in their PluginInstance; CLI adds them to the target DB block.
- *
- * Plugin tables are namespaced: `plugin.name/tableName` (e.g. '@flarebase/plugin-stripe/customers').
- */
-export function mergePluginTables(
-  databases: Record<string, { tables?: Record<string, unknown> }>,
-  plugins: PluginInstance[],
-): void {
-  for (const plugin of plugins) {
-    if (!plugin.tables) continue;
-    const dbKey = plugin.dbBlock ?? 'shared';
-    if (!databases[dbKey]) databases[dbKey] = { tables: {} };
-    if (!databases[dbKey].tables) databases[dbKey].tables = {};
-    for (const [tableName, tableConfig] of Object.entries(plugin.tables)) {
-      databases[dbKey].tables![`${plugin.name}/${tableName}`] = tableConfig;
-    }
-  }
-}
-
-/**
- * Extract database blocks from config.
- */
-export function extractDatabases(
-  config: Record<string, unknown>,
-): Record<string, { tables?: Record<string, unknown> }> | null {
-  let databases =
-    config.databases && typeof config.databases === 'object'
-      ? (config.databases as Record<string, { tables?: Record<string, unknown> }>)
-      : null;
-
-  if (Array.isArray(config.plugins) && config.plugins.length > 0) {
-    databases ??= {};
-    mergePluginTables(databases, config.plugins as PluginInstance[]);
-  }
-
-  return databases;
-}
-
-/**
- * Generate a temporary wrangler.toml with user KV/D1/Vectorize/Hyperdrive bindings appended.
+ * Generate a temporary wrangler.toml with managed KV, D1, and Vectorize bindings.
  * Returns the path to the temp file, or null if no normalization or extra bindings are needed.
  *
  * Source wrangler.toml is NEVER modified (Decision #121 §5 immutability principle).
@@ -750,6 +718,10 @@ export function generateTempWranglerToml(
   wranglerPath: string,
   options: GenerateTempWranglerTomlOptions,
 ): string | null {
+  const supported = new Set<string>(['kv_namespace', 'd1_database', 'vectorize']);
+  if (options.bindings.some(binding => !supported.has(binding.type))) {
+    throw new Error('Invalid or retired Wrangler resource binding type.');
+  }
   const bindings = options.bindings.filter((binding, index, all) =>
     all.findIndex((candidate) =>
       candidate.type === binding.type && candidate.binding === binding.binding) === index,
@@ -767,6 +739,27 @@ export function generateTempWranglerToml(
 
   const original = readFileSync(wranglerPath, 'utf-8');
   assertNoProtectedWranglerRuntimeSelectors(original);
+  if (options.requirePrimaryD1) {
+    const d1 = bindings.filter((binding) => binding.type === 'd1_database');
+    if (d1.length !== 1 || d1[0].binding !== 'DB' || d1[0].id !== 'local') {
+      throw new Error('The local runtime requires exactly one CLI-managed DB binding.');
+    }
+    // Validate with Wrangler, then require the placeholder to be in the
+    // canonical form the section rewriter below can replace.
+    const { rawConfig, redirected } = readLocalWranglerConfig(wranglerPath);
+    const configured = rawConfig.d1_databases ?? [];
+    const rewriterBindings = parseWranglerResourceConfig(original);
+    const envHasDatabase = Object.values(rawConfig.env ?? {}).some(env =>
+      env && typeof env === 'object' && (Object.hasOwn(env, 'd1_databases') || Object.hasOwn(env, 'hyperdrive')));
+    if (redirected || rawConfig.hyperdrive !== undefined || envHasDatabase
+      || !Array.isArray(configured) || configured.length > 1
+      || (rawConfig.d1_databases !== undefined && configured.length !== 1)
+      || configured.length !== rewriterBindings.d1Databases.length
+      || configured.some(db => !db || db.binding !== 'DB' || !db.database_name || db.database_id !== 'local'
+        || Object.keys(db).some(key => !['binding', 'database_name', 'database_id'].includes(key)))) {
+      throw new Error('The local single-D1 runtime cannot reuse legacy or preconfigured database bindings.');
+    }
+  }
   const { normalized: runtimeNormalized, changed: normalizedRuntimeMode } =
     ensureRuntimeModeVar(original, options.runtimeMode);
   const { normalized: compatibilityNormalized, changed: normalizedCompatibilityFlags } =
@@ -844,7 +837,7 @@ export function generateTempWranglerToml(
     sanitizedOriginal = sanitizedOriginal.replace(
       /\n?\[\[d1_databases\]\][\s\S]*?(?=\n\[\[|\n\[|$)/g,
       (block) => {
-        const bindingMatch = block.match(/^\s*binding\s*=\s*"([^"]+)"/m);
+        const bindingMatch = block.match(/^\s*binding\s*=\s*["']([^"']+)["']/m);
         if (bindingMatch && d1BindingNames.has(bindingMatch[1])) {
           return '';
         }
@@ -880,27 +873,8 @@ export function generateTempWranglerToml(
     }
   }
 
-  if (vecBindings.length > 0) {
-    if (original.includes('vectorize')) {
-      for (const b of vecBindings) {
-        if (!original.includes(`binding = "${b.binding}"`)) {
-          appendManagedSection(`[[vectorize]]\nbinding = "${b.binding}"\nindex_name = "${b.id}"`);
-        }
-      }
-    } else {
-      for (const b of vecBindings) {
-        appendManagedSection(`[[vectorize]]\nbinding = "${b.binding}"\nindex_name = "${b.id}"`);
-      }
-    }
-  }
-
-  const hdBindings = bindings.filter((b) => b.type === 'hyperdrive');
-  if (hdBindings.length > 0) {
-    for (const b of hdBindings) {
-      if (!original.includes(`binding = "${b.binding}"`)) {
-        appendManagedSection(`[[hyperdrive]]\nbinding = "${b.binding}"\nid = "${b.id}"`);
-      }
-    }
+  for (const b of vecBindings) {
+    appendManagedSection(`[[vectorize]]\nbinding = "${b.binding}"\nindex_name = "${b.id}"`);
   }
 
   if (rateLimitBindings.length > 0) {
@@ -916,7 +890,8 @@ export function generateTempWranglerToml(
   }
 
   if (replaceTriggers) {
-    appendManagedSection(`[triggers]\ncrons = [${managedCrons.map((c) => `"${c}"`).join(', ')}]`);
+    const { crons } = cloudflareScheduler.registration(managedCrons);
+    appendManagedSection(`[triggers]\ncrons = [${crons.map((cron) => JSON.stringify(cron)).join(', ')}]`);
   }
 
   if (

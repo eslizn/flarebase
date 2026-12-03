@@ -19,10 +19,9 @@ import {
   NewLineKind,
   ts,
 } from 'ts-morph';
-import { copyFileSync, readFileSync, writeFileSync, renameSync, mkdtempSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import type { SchemaField, FieldType, IndexConfig, FkReference, DbProvider } from '@flarebase/shared';
+import { copyFileSync, readFileSync, writeFileSync, renameSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import type { SchemaField, FieldType, IndexConfig, FkReference } from '@flarebase/shared';
 
 // ─── Types ───
 
@@ -163,88 +162,39 @@ function getConfigObject(sourceFile: SourceFile): ObjectLiteralExpression {
   throw new Error('Cannot find config object in flarebase.config.ts. Expected defineConfig({ ... }) or export default { ... }');
 }
 
-/**
- * Get or create the `databases` property, then navigate to `databases.{dbKey}.tables`.
- * Creates missing intermediate structures.
- */
-function ensureTablesBlock(
-  configObj: ObjectLiteralExpression,
-  dbKey: string,
-): ObjectLiteralExpression {
-  // Get or create `databases`
-  let dbsProp = configObj.getProperty('databases') as PropertyAssignment | undefined;
-  if (!dbsProp) {
-    // Insert databases at beginning for prominence
-    configObj.insertPropertyAssignment(0, {
-      name: 'databases',
-      initializer: '{}',
-    });
-    dbsProp = configObj.getProperty('databases') as PropertyAssignment;
+function tablesBlock(config: ObjectLiteralExpression, create: boolean): ObjectLiteralExpression | undefined {
+  if (config.getProperty('databases')) {
+    throw new Error('The Schema Editor requires a single database.tables config; the old databases layout is not supported.');
   }
-
-  const dbsObj = dbsProp.getInitializerIfKindOrThrow(SyntaxKind.ObjectLiteralExpression);
-
-  // Get or create `databases.{dbKey}`
-  let blockProp = dbsObj.getProperty(dbKey) as PropertyAssignment | undefined;
-  if (!blockProp) {
-    dbsObj.addPropertyAssignment({
-      name: dbKey,
-      initializer: '{\n      tables: {},\n    }',
-    });
-    blockProp = dbsObj.getProperty(dbKey) as PropertyAssignment;
-  }
-
-  const blockObj = blockProp.getInitializerIfKindOrThrow(SyntaxKind.ObjectLiteralExpression);
-
-  // Get or create `databases.{dbKey}.tables`
-  let tablesProp = blockObj.getProperty('tables') as PropertyAssignment | undefined;
-  if (!tablesProp) {
-    blockObj.addPropertyAssignment({
-      name: 'tables',
-      initializer: '{}',
-    });
-    tablesProp = blockObj.getProperty('tables') as PropertyAssignment;
-  }
-
-  return tablesProp.getInitializerIfKindOrThrow(SyntaxKind.ObjectLiteralExpression);
+  const getObject = (parent: ObjectLiteralExpression, name: string) => {
+    const property = parent.getProperty(name);
+    if (!property && !create) return undefined;
+    if (property && !property.isKind(SyntaxKind.PropertyAssignment)) {
+      throw new Error(`Expected an inline object for '${name}'.`);
+    }
+    const assignment = property ?? parent.addPropertyAssignment({ name, initializer: '{}' });
+    return assignment.getInitializerIfKindOrThrow(SyntaxKind.ObjectLiteralExpression);
+  };
+  const database = getObject(config, 'database');
+  return database ? getObject(database, 'tables') : undefined;
 }
 
-/**
- * Navigate to an existing table's config object.
- * Returns [tablesBlock, tableBlock, dbKey] or throws.
- */
-function findTable(
-  configObj: ObjectLiteralExpression,
-  tableName: string,
-  expectedDbKey?: string,
-): { tablesBlock: ObjectLiteralExpression; tableBlock: ObjectLiteralExpression; dbKey: string } {
-  const dbsProp = configObj.getProperty('databases') as PropertyAssignment | undefined;
-  if (!dbsProp) throw new Error(`No databases block found in config.`);
-
-  const dbsObj = dbsProp.getInitializerIfKindOrThrow(SyntaxKind.ObjectLiteralExpression);
-
-  for (const prop of dbsObj.getProperties()) {
-    if (!prop.isKind(SyntaxKind.PropertyAssignment)) continue;
-    const dbKey = prop.getName().replace(/['"]/g, '');
-    if (expectedDbKey && dbKey !== expectedDbKey) continue;
-
-    const blockObj = prop.getInitializerIfKindOrThrow(SyntaxKind.ObjectLiteralExpression);
-    const tablesProp = blockObj.getProperty('tables') as PropertyAssignment | undefined;
-    if (!tablesProp) continue;
-
-    const tablesObj = tablesProp.getInitializerIfKindOrThrow(SyntaxKind.ObjectLiteralExpression);
-    const tableProp = tablesObj.getProperty(tableName) as PropertyAssignment | undefined;
-    if (tableProp) {
-      return {
-        tablesBlock: tablesObj,
-        tableBlock: tableProp.getInitializerIfKindOrThrow(SyntaxKind.ObjectLiteralExpression),
-        dbKey,
-      };
-    }
+function findTable(config: ObjectLiteralExpression, name: string) {
+  validateTableName(name);
+  const tables = tablesBlock(config, false);
+  const prop = tables?.getProperty(name);
+  if (!tables || !prop || !prop.isKind(SyntaxKind.PropertyAssignment)) {
+    throw new Error(`Table '${name}' not found in database.tables. Plugin tables must be edited in their own source.`);
   }
+  return { tablesBlock: tables, tableBlock: prop.getInitializerIfKindOrThrow(SyntaxKind.ObjectLiteralExpression), prop };
+}
 
-  const scope = expectedDbKey ? `databases.${expectedDbKey}` : 'any database block';
-  throw new Error(`Table '${tableName}' not found in ${scope}.`);
+function assertUnusedTableName(tables: ObjectLiteralExpression, name: string): void {
+  if (tables.getProperties().some((entry) =>
+    entry.isKind(SyntaxKind.PropertyAssignment) && entry.getName().toLowerCase() === name.toLowerCase()
+  )) {
+    throw new Error(`Table '${name}' already exists in database.tables.`);
+  }
 }
 
 /**
@@ -262,71 +212,35 @@ function ensureSchemaBlock(tableBlock: ObjectLiteralExpression): ObjectLiteralEx
   return schemaProp.getInitializerIfKindOrThrow(SyntaxKind.ObjectLiteralExpression);
 }
 
-/**
- * Collect all table names across all DB blocks for uniqueness check.
- */
-function getAllTableNames(configObj: ObjectLiteralExpression): Map<string, string> {
-  const map = new Map<string, string>(); // tableName → dbKey
-  const dbsProp = configObj.getProperty('databases') as PropertyAssignment | undefined;
-  if (!dbsProp) return map;
-
-  try {
-    const dbsObj = dbsProp.getInitializerIfKindOrThrow(SyntaxKind.ObjectLiteralExpression);
-    for (const prop of dbsObj.getProperties()) {
-      if (!prop.isKind(SyntaxKind.PropertyAssignment)) continue;
-      const dbKey = prop.getName().replace(/['"]/g, '');
-
-      try {
-        const blockObj = prop.getInitializerIfKindOrThrow(SyntaxKind.ObjectLiteralExpression);
-        const tablesProp = blockObj.getProperty('tables') as PropertyAssignment | undefined;
-        if (!tablesProp) continue;
-
-        const tablesObj = tablesProp.getInitializerIfKindOrThrow(SyntaxKind.ObjectLiteralExpression);
-        for (const tProp of tablesObj.getProperties()) {
-          if (!tProp.isKind(SyntaxKind.PropertyAssignment)) continue;
-          const tName = tProp.getName().replace(/['"]/g, '');
-          map.set(tName, dbKey);
-        }
-      } catch {
-        // Skip non-object blocks
-      }
-    }
-  } catch {
-    // No databases block
-  }
-
-  return map;
-}
-
 // ─── Serialization ───
 
 function serializeSchemaField(field: SchemaField): string {
   const parts: string[] = [];
   parts.push(`type: '${field.type}'`);
-  if (field.required !== undefined) parts.push(`required: ${field.required}`);
-  if (field.unique !== undefined) parts.push(`unique: ${field.unique}`);
+  if (field.required !== undefined) parts.push(`required: ${JSON.stringify(field.required)}`);
+  if (field.unique !== undefined) parts.push(`unique: ${JSON.stringify(field.unique)}`);
   if (field.default !== undefined) parts.push(`default: ${JSON.stringify(field.default)}`);
-  if (field.primaryKey !== undefined) parts.push(`primaryKey: ${field.primaryKey}`);
-  if (field.min !== undefined) parts.push(`min: ${field.min}`);
-  if (field.max !== undefined) parts.push(`max: ${field.max}`);
-  if (field.pattern !== undefined) parts.push(`pattern: '${field.pattern}'`);
+  if (field.primaryKey !== undefined) parts.push(`primaryKey: ${JSON.stringify(field.primaryKey)}`);
+  if (field.min !== undefined) parts.push(`min: ${JSON.stringify(field.min)}`);
+  if (field.max !== undefined) parts.push(`max: ${JSON.stringify(field.max)}`);
+  if (field.pattern !== undefined) parts.push(`pattern: ${quoteString(field.pattern)}`);
   if (field.enum !== undefined && field.enum.length > 0) {
-    parts.push(`enum: [${field.enum.map(e => `'${e}'`).join(', ')}]`);
+    parts.push(`enum: [${field.enum.map(quoteString).join(', ')}]`);
   }
-  if (field.onUpdate !== undefined) parts.push(`onUpdate: '${field.onUpdate}'`);
+  if (field.onUpdate !== undefined) parts.push(`onUpdate: ${quoteString(field.onUpdate)}`);
   if (field.references !== undefined) {
     if (typeof field.references === 'string') {
-      parts.push(`references: '${field.references}'`);
+      parts.push(`references: ${quoteString(field.references)}`);
     } else {
       const ref = field.references as FkReference;
-      const refParts = [`table: '${ref.table}'`];
-      if (ref.column) refParts.push(`column: '${ref.column}'`);
-      if (ref.onDelete) refParts.push(`onDelete: '${ref.onDelete}'`);
-      if (ref.onUpdate) refParts.push(`onUpdate: '${ref.onUpdate}'`);
+      const refParts = [`table: ${quoteString(ref.table)}`];
+      if (ref.column) refParts.push(`column: ${quoteString(ref.column)}`);
+      if (ref.onDelete) refParts.push(`onDelete: ${quoteString(ref.onDelete)}`);
+      if (ref.onUpdate) refParts.push(`onUpdate: ${quoteString(ref.onUpdate)}`);
       parts.push(`references: { ${refParts.join(', ')} }`);
     }
   }
-  if (field.check !== undefined) parts.push(`check: '${field.check}'`);
+  if (field.check !== undefined) parts.push(`check: ${quoteString(field.check)}`);
   return `{ ${parts.join(', ')} }`;
 }
 
@@ -341,7 +255,7 @@ function serializeSchema(schema: Record<string, SchemaField>): string {
 
 function serializeIndexConfig(idx: IndexConfig): string {
   const parts: string[] = [];
-  parts.push(`fields: [${idx.fields.map(f => `'${f}'`).join(', ')}]`);
+  parts.push(`fields: [${idx.fields.map(quoteString).join(', ')}]`);
   if (idx.unique) parts.push(`unique: true`);
   return `{ ${parts.join(', ')} }`;
 }
@@ -361,10 +275,16 @@ function atomicSave(sourceFile: SourceFile, configPath: string, formatting: Form
     indentStyle: ts.IndentStyle.Smart,
   });
 
-  const tempDir = mkdtempSync(join(tmpdir(), 'flarebase-config-'));
-  const tempPath = join(tempDir, 'flarebase.config.ts');
-  writeFileSync(tempPath, sourceFile.getFullText(), 'utf-8');
-  renameSync(tempPath, configPath);
+  // Atomic rename needs both paths to be on the same filesystem.
+  const mode = statSync(configPath).mode & 0o777;
+  const tempDir = mkdtempSync(join(dirname(configPath), '.flarebase-config-'));
+  try {
+    const tempPath = join(tempDir, 'flarebase.config.ts');
+    writeFileSync(tempPath, sourceFile.getFullText(), { encoding: 'utf-8', mode });
+    renameSync(tempPath, configPath);
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
 }
 
 function loadAndParse(opts: ConfigEditorOptions): { sourceFile: SourceFile; configObj: ObjectLiteralExpression; formatting: FormattingProfile } {
@@ -400,14 +320,8 @@ function validateColumnName(columnName: string): void {
 }
 
 function validateTableName(name: string): void {
-  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name)) {
-    throw new Error(`Invalid table name '${name}'. Must start with a letter or underscore, followed by alphanumeric or underscore.`);
-  }
-}
-
-function validateDbKey(name: string): void {
-  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name)) {
-    throw new Error(`Invalid database block name '${name}'. Must start with a letter or underscore, followed by alphanumeric or underscore.`);
+  if (typeof name !== 'string' || !/^[a-z][a-z0-9_]*$/i.test(name) || name.toLowerCase().startsWith('sqlite_')) {
+    throw new Error(`Invalid table name '${name}'. Use letters, numbers, and underscores, starting with a letter; sqlite_ is reserved.`);
   }
 }
 
@@ -419,152 +333,6 @@ function validateBucketName(name: string): void {
 
 function toObjectPropertyName(name: string): string {
   return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) ? name : JSON.stringify(name);
-}
-
-export interface AddDatabaseBlockOptions {
-  topology: 'single' | 'dynamic';
-  provider?: DbProvider;
-  connectionString?: string;
-  targetLabel?: string;
-  placeholder?: string;
-  helperText?: string;
-}
-
-export interface UpdateDatabaseBlockOptions {
-  provider?: DbProvider;
-  connectionString?: string | null;
-}
-
-function serializeDatabaseBlock(options: AddDatabaseBlockOptions): string {
-  const lines: string[] = ['{'];
-
-  if (options.topology === 'dynamic') {
-    lines.push(`      instance: true,`);
-    if (options.targetLabel || options.placeholder || options.helperText) {
-      lines.push(`      admin: {`);
-      lines.push(`        instances: {`);
-      lines.push(`          source: 'manual',`);
-      if (options.targetLabel) {
-        lines.push(`          targetLabel: '${options.targetLabel.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}',`);
-      }
-      if (options.placeholder) {
-        lines.push(`          placeholder: '${options.placeholder.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}',`);
-      }
-      if (options.helperText) {
-        lines.push(`          helperText: '${options.helperText.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}',`);
-      }
-      lines.push(`        },`);
-      lines.push(`      },`);
-    }
-  } else if (options.provider && options.provider !== 'd1') {
-    lines.push(`      provider: '${options.provider}',`);
-  }
-
-  if (options.topology === 'single' && (options.provider === 'neon' || options.provider === 'postgres')) {
-    lines.push(`      connectionString: '${(options.connectionString ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'")}',`);
-  }
-
-  lines.push(`      tables: {},`);
-  lines.push(`    }`);
-  return lines.join('\n');
-}
-
-// ─── Public API ───
-
-/**
- * Add a new database block to the config.
- */
-export async function addDatabaseBlock(
-  opts: ConfigEditorOptions,
-  dbKey: string,
-  options: AddDatabaseBlockOptions,
-): Promise<void> {
-  validateDbKey(dbKey);
-
-  if (options.topology === 'dynamic' && options.provider && options.provider !== 'do') {
-    throw new Error(`Dynamic database blocks must use provider 'do'.`);
-  }
-  if (options.topology === 'single' && (options.provider === 'neon' || options.provider === 'postgres') && !options.connectionString) {
-    throw new Error(`connectionString is required when provider is '${options.provider}'.`);
-  }
-
-  const { sourceFile, configObj, formatting } = loadAndParse(opts);
-  const databasesBlock = ensureNestedBlock(configObj, ['databases']);
-  const existing = databasesBlock.getProperty(dbKey);
-  if (existing) {
-    throw new Error(`Database block '${dbKey}' already exists.`);
-  }
-
-  databasesBlock.addPropertyAssignment({
-    name: dbKey,
-    initializer: serializeDatabaseBlock(options),
-  });
-
-  saveWithBackup(opts, sourceFile, formatting);
-}
-
-/**
- * Update a database block's provider settings.
- * Used by dashboard upgrade/setup flows that rewrite a namespace from D1/DO to PostgreSQL.
- */
-export async function updateDatabaseBlock(
-  opts: ConfigEditorOptions,
-  dbKey: string,
-  options: UpdateDatabaseBlockOptions,
-): Promise<void> {
-  validateDbKey(dbKey);
-
-  if (options.provider === 'neon' || options.provider === 'postgres') {
-    if (!options.connectionString) {
-      throw new Error(`connectionString is required when provider is '${options.provider}'.`);
-    }
-  }
-
-  const { sourceFile, configObj, formatting } = loadAndParse(opts);
-  const databasesBlock = ensureNestedBlock(configObj, ['databases']);
-  const dbProp = databasesBlock.getProperty(dbKey) as PropertyAssignment | undefined;
-  if (!dbProp) {
-    throw new Error(`Database block '${dbKey}' not found.`);
-  }
-
-  const dbBlock = dbProp.getInitializerIfKindOrThrow(SyntaxKind.ObjectLiteralExpression);
-  const currentInstance = dbBlock.getProperty('instance');
-  if (currentInstance && options.provider && options.provider !== 'do') {
-    throw new Error(`Dynamic database blocks must use provider 'do'.`);
-  }
-
-  const providerProp = dbBlock.getProperty('provider') as PropertyAssignment | undefined;
-  const connectionStringProp = dbBlock.getProperty('connectionString') as PropertyAssignment | undefined;
-
-  const nextProvider = options.provider;
-  if (!nextProvider || nextProvider === 'd1') {
-    providerProp?.remove();
-  } else if (providerProp) {
-    providerProp.setInitializer(`'${nextProvider}'`);
-  } else {
-    dbBlock.insertPropertyAssignment(0, {
-      name: 'provider',
-      initializer: `'${nextProvider}'`,
-    });
-  }
-
-  const nextConnectionString = options.connectionString ?? undefined;
-  if (nextProvider === 'neon' || nextProvider === 'postgres') {
-    const serialized = `'${nextConnectionString!.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
-    if (connectionStringProp) {
-      connectionStringProp.setInitializer(serialized);
-    } else {
-      const insertIndex = dbBlock.getProperties().findIndex((prop) => prop.getKind() === SyntaxKind.PropertyAssignment && (prop as PropertyAssignment).getName() === 'tables');
-      dbBlock.insertPropertyAssignment(insertIndex >= 0 ? insertIndex : dbBlock.getProperties().length, {
-        name: 'connectionString',
-        initializer: serialized,
-      });
-    }
-  } else {
-    connectionStringProp?.remove();
-  }
-
-  saveWithBackup(opts, sourceFile, formatting);
 }
 
 /**
@@ -596,7 +364,6 @@ export async function addStorageBucket(
  */
 export async function addTable(
   opts: ConfigEditorOptions,
-  dbKey: string,
   tableName: string,
   schema: Record<string, SchemaField>,
 ): Promise<void> {
@@ -608,16 +375,11 @@ export async function addTable(
 
   const { sourceFile, configObj, formatting } = loadAndParse(opts);
 
-  // Check uniqueness across all DB blocks
-  const existing = getAllTableNames(configObj);
-  if (existing.has(tableName)) {
-    throw new Error(`Table '${tableName}' already exists in database block '${existing.get(tableName)}'.`);
-  }
-
-  const tablesBlock = ensureTablesBlock(configObj, dbKey);
+  const tables = tablesBlock(configObj, true)!;
+  assertUnusedTableName(tables, tableName);
 
   const schemaStr = serializeSchema(schema);
-  tablesBlock.addPropertyAssignment({
+  tables.addPropertyAssignment({
     name: tableName,
     initializer: `{\n          schema: ${schemaStr},\n        }`,
   });
@@ -630,11 +392,10 @@ export async function addTable(
  */
 export async function removeTable(
   opts: ConfigEditorOptions,
-  dbKey: string,
   tableName: string,
 ): Promise<void> {
   const { sourceFile, configObj, formatting } = loadAndParse(opts);
-  const { tablesBlock } = findTable(configObj, tableName, dbKey);
+  const { tablesBlock } = findTable(configObj, tableName);
 
   const prop = tablesBlock.getProperty(tableName);
   if (prop) prop.remove();
@@ -647,7 +408,6 @@ export async function removeTable(
  */
 export async function renameTable(
   opts: ConfigEditorOptions,
-  dbKey: string,
   oldName: string,
   newName: string,
 ): Promise<void> {
@@ -655,17 +415,8 @@ export async function renameTable(
 
   const { sourceFile, configObj, formatting } = loadAndParse(opts);
 
-  // Check new name doesn't exist
-  const existing = getAllTableNames(configObj);
-  if (existing.has(newName)) {
-    throw new Error(`Table '${newName}' already exists in database block '${existing.get(newName)}'.`);
-  }
-
-  const { tablesBlock } = findTable(configObj, oldName, dbKey);
-  const prop = tablesBlock.getProperty(oldName) as PropertyAssignment;
-  if (!prop) throw new Error(`Table '${oldName}' not found.`);
-
-  // Rename the property
+  const { tablesBlock: tables, prop } = findTable(configObj, oldName);
+  assertUnusedTableName(tables, newName);
   prop.rename(newName);
 
   saveWithBackup(opts, sourceFile, formatting);
@@ -676,7 +427,6 @@ export async function renameTable(
  */
 export async function addColumn(
   opts: ConfigEditorOptions,
-  dbKey: string,
   tableName: string,
   columnName: string,
   fieldDef: SchemaField,
@@ -685,7 +435,7 @@ export async function addColumn(
   validateFieldType(fieldDef.type);
 
   const { sourceFile, configObj, formatting } = loadAndParse(opts);
-  const { tableBlock } = findTable(configObj, tableName, dbKey);
+  const { tableBlock } = findTable(configObj, tableName);
   const schemaBlock = ensureSchemaBlock(tableBlock);
 
   // Check column doesn't already exist
@@ -706,14 +456,13 @@ export async function addColumn(
  */
 export async function removeColumn(
   opts: ConfigEditorOptions,
-  dbKey: string,
   tableName: string,
   columnName: string,
 ): Promise<void> {
   validateColumnName(columnName);
 
   const { sourceFile, configObj, formatting } = loadAndParse(opts);
-  const { tableBlock } = findTable(configObj, tableName, dbKey);
+  const { tableBlock } = findTable(configObj, tableName);
   const schemaBlock = ensureSchemaBlock(tableBlock);
 
   const prop = schemaBlock.getProperty(columnName);
@@ -731,7 +480,6 @@ export async function removeColumn(
  */
 export async function updateColumn(
   opts: ConfigEditorOptions,
-  dbKey: string,
   tableName: string,
   columnName: string,
   fieldDef: Partial<SchemaField>,
@@ -742,7 +490,7 @@ export async function updateColumn(
   if (fieldDef.type) validateFieldType(fieldDef.type);
 
   const { sourceFile, configObj, formatting } = loadAndParse(opts);
-  const { tableBlock } = findTable(configObj, tableName, dbKey);
+  const { tableBlock } = findTable(configObj, tableName);
   const schemaBlock = ensureSchemaBlock(tableBlock);
 
   const prop = schemaBlock.getProperty(columnName) as PropertyAssignment | undefined;
@@ -784,7 +532,6 @@ export async function updateColumn(
  */
 export async function addIndex(
   opts: ConfigEditorOptions,
-  dbKey: string,
   tableName: string,
   indexDef: IndexConfig,
 ): Promise<void> {
@@ -793,7 +540,7 @@ export async function addIndex(
   }
 
   const { sourceFile, configObj, formatting } = loadAndParse(opts);
-  const { tableBlock } = findTable(configObj, tableName, dbKey);
+  const { tableBlock } = findTable(configObj, tableName);
 
   let indexesProp = tableBlock.getProperty('indexes') as PropertyAssignment | undefined;
   if (!indexesProp) {
@@ -815,12 +562,11 @@ export async function addIndex(
  */
 export async function removeIndex(
   opts: ConfigEditorOptions,
-  dbKey: string,
   tableName: string,
   indexIdx: number,
 ): Promise<void> {
   const { sourceFile, configObj, formatting } = loadAndParse(opts);
-  const { tableBlock } = findTable(configObj, tableName, dbKey);
+  const { tableBlock } = findTable(configObj, tableName);
 
   const indexesProp = tableBlock.getProperty('indexes') as PropertyAssignment | undefined;
   if (!indexesProp) throw new Error(`Table '${tableName}' has no indexes.`);
@@ -841,12 +587,11 @@ export async function removeIndex(
  */
 export async function setFts(
   opts: ConfigEditorOptions,
-  dbKey: string,
   tableName: string,
   fields: string[],
 ): Promise<void> {
   const { sourceFile, configObj, formatting } = loadAndParse(opts);
-  const { tableBlock } = findTable(configObj, tableName, dbKey);
+  const { tableBlock } = findTable(configObj, tableName);
 
   const ftsProp = tableBlock.getProperty('fts') as PropertyAssignment | undefined;
 
@@ -854,7 +599,7 @@ export async function setFts(
     // Remove FTS
     if (ftsProp) ftsProp.remove();
   } else {
-    const ftsStr = `[${fields.map(f => `'${f}'`).join(', ')}]`;
+    const ftsStr = `[${fields.map(quoteString).join(', ')}]`;
     if (ftsProp) {
       ftsProp.setInitializer(ftsStr);
     } else {

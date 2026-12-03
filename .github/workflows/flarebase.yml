@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Create the version tag for the verified Git package
+        description: Publish the candidate only after CI, including Miniflare persistence, passes
         type: boolean
         default: false
 
@@ -22,18 +22,6 @@ jobs:
   unit:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    services:
-      postgres:
-        image: postgres:16.13-alpine
-        env:
-          POSTGRES_PASSWORD: flarebase-ci
-        ports:
-          - 5432/tcp
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,7 +30,6 @@ jobs:
       - run: pnpm build
       - name: Run workspace tests, including CLI distribution
         env:
-          FLAREBASE_TEST_POSTGRES_URL: postgresql://postgres:flarebase-ci@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
           FLAREBASE_RUN_PORTABLE_DISTRIBUTION_SMOKE: '1'
         run: pnpm test:unit
 
@@ -59,7 +46,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-workspace
-      - run: pnpm -r --filter @flarebase/shared --filter @flarebase/core build
+      - run: pnpm --filter @flarebase/server... run build
       - name: Run server integration shard
         id: integration
         env:
@@ -88,7 +75,15 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-workspace
+      - run: pnpm --filter @flarebase/server... run build
       - run: node scripts/sdk-role-contracts.mjs verify && node tools/sdk-codegen/test-wrappers.ts
+      - name: Check committed SDK and HTTP smoke generation
+        run: |
+          pnpm --dir tools/sdk-codegen run generate
+          pnpm --dir tools/smoke-gen run generate
+          mapfile -t generated < <(node tools/sdk-codegen/list-generated-paths.mjs)
+          git diff --exit-code -- "${generated[@]}"
+          test -z "$(git ls-files --others --exclude-standard -- "${generated[@]}")"
       - name: Test SDKs against a local Worker
         run: |
           node scripts/run-with-services.mjs --server --mock-fcm --cwd packages/sdk/js -- pnpm run test:e2e
@@ -129,12 +124,19 @@ jobs:
     outputs:
       release_tag: ${{ steps.release.outputs.tag }}
       bundle_sha256: ${{ steps.release.outputs.bundle_sha256 }}
+      package_tree: ${{ steps.release.outputs.package_tree }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-workspace
       - run: pnpm build
+        env:
+          FLAREBASE_DASHBOARD_BUILD_VERSION: ${{ github.sha }}
+      - name: Verify primary D1 under mixed login and table load
+        run: node scripts/smoke-primary-dev.mjs --load
+      - name: Verify Docker ownership and same-volume recreation
+        run: pnpm --dir packages/cli run test:docker-smoke
       - name: Build and install a candidate Git package
         id: release
         run: |
@@ -147,12 +149,14 @@ jobs:
           git -C "$release_dir" add --force .
           git -C "$release_dir" -c user.name=flarebase-ci -c user.email=flarebase-ci@users.noreply.github.com commit --quiet -m "FlareBase $tag"
           git -C "$release_dir" tag "$tag"
-          node scripts/smoke-git-release.mjs "git+file://$release_dir#$tag" --docker-backup
+          node scripts/smoke-git-release.mjs "git+file://$release_dir#$tag"
+          tree=$(git -C "$release_dir" rev-parse --verify "refs/tags/$tag^{tree}")
+          printf 'Candidate package tree: %s\n' "$tree"
           git -C "$release_dir" bundle create "$bundle" "refs/tags/$tag"
           bundle_sha256="$(sha256sum "$bundle" | cut -d ' ' -f 1)"
-          printf 'tag=%s\nbundle_sha256=%s\n' "$tag" "$bundle_sha256" >> "$GITHUB_OUTPUT"
+          printf 'tag=%s\nbundle_sha256=%s\npackage_tree=%s\n' "$tag" "$bundle_sha256" "$tree" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: flarebase-release
           path: ${{ runner.temp }}/flarebase-release.bundle
@@ -168,6 +172,7 @@ jobs:
     outputs:
       release_tag: ${{ needs.release-smoke.outputs.release_tag }}
       bundle_sha256: ${{ needs.release-smoke.outputs.bundle_sha256 }}
+      package_tree: ${{ needs.release-smoke.outputs.package_tree }}
     steps:
       - name: Require every verification job to pass
         env:
@@ -193,6 +198,7 @@ jobs:
         env:
           RELEASE_TAG: ${{ needs.verify.outputs.release_tag }}
           BUNDLE_SHA256: ${{ needs.verify.outputs.bundle_sha256 }}
+          VERIFIED_PACKAGE_TREE: ${{ needs.verify.outputs.package_tree }}
         run: |
           set -euo pipefail
           bundle="$RUNNER_TEMP/verified-release/flarebase-release.bundle"
@@ -200,4 +206,9 @@ jobs:
           ref="refs/tags/$RELEASE_TAG"
           git check-ref-format "$ref"
           git fetch "$bundle" "$ref:$ref"
+          tree=$(git rev-parse --verify "$ref^{tree}")
+          if [[ ! "$VERIFIED_PACKAGE_TREE" =~ ^[0-9a-f]{40}$ || "$VERIFIED_PACKAGE_TREE" != "$tree" ]]; then
+            printf 'Package tree %s does not match the CI-tested candidate. Tag not pushed.\n' "$tree" >&2
+            exit 1
+          fi
           git push origin "$ref"

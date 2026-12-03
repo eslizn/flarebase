@@ -1,6 +1,10 @@
+import type {
+  SearchRelatedAncestry, SearchRelatedCursor, SearchRelatedGrantSource,
+  SearchRelatedInput, SearchRelatedOrder, SearchRelatedRelation, SearchRelatedWhere,
+} from '@flarebase/ports';
 import type { SchemaField, TableConfig } from '@flarebase/shared';
 import { validationError } from './errors.js';
-import { buildEffectiveSchema } from './schema.js';
+import { buildEffectiveSchema } from '@flarebase/shared/database-schema';
 
 export const MAX_RELATED_SEARCH_PAYLOAD_BYTES = 64 * 1024;
 export const MAX_RELATED_SEARCH_QUERY_LENGTH = 4_096;
@@ -13,66 +17,10 @@ export const MAX_RELATED_SEARCH_PRINCIPAL_BRANCHES = 8;
 export const MAX_RELATED_SEARCH_IN_VALUES = 32;
 export const MAX_RELATED_SEARCH_REQUIRED_ANCESTOR_IDS = 1_000;
 
-export type SearchRelatedWhere =
-  | [field: string, op: '==' | 'in', value: unknown]
-  | [field: string, op: 'is-not-true'];
-
-export type SearchRelatedGroupMembership = {
-  table: string;
-  grantPrincipalField: string;
-  membershipGroupField: string;
-  whereAll: SearchRelatedWhere[];
-};
-
-export type SearchRelatedPrincipalBranch = {
-  whereAll: SearchRelatedWhere[];
-  groupMembership?: SearchRelatedGroupMembership;
-};
-
-export type SearchRelatedGrantSource = {
-  table: string;
-  ancestorField: string;
-  whereAll: SearchRelatedWhere[];
-  principalAny: SearchRelatedPrincipalBranch[];
-};
-
-export type SearchRelatedAncestry = {
-  parentField: string;
-  parentTypeField: string;
-  stopParentType: string;
-  maxDepth: number;
-  whereAll: SearchRelatedWhere[];
-  requiredAncestorIds?: string[];
-  grantSource?: SearchRelatedGrantSource;
-};
-
-export type SearchRelatedRelation = {
-  localField: string;
-  table: string;
-  whereAll: SearchRelatedWhere[];
-  ancestry?: SearchRelatedAncestry;
-};
-
-export type SearchRelatedOrder =
-  | [{ field: 'id'; direction: 'asc' }]
-  | [
-      { field: string; direction: 'asc' },
-      { field: 'id'; direction: 'asc' },
-    ];
-
-export type SearchRelatedCursor = {
-  values: string[];
-};
-
-export type SearchRelatedInput = {
-  query: string;
-  queryVariants?: string[];
-  order: SearchRelatedOrder;
-  after?: SearchRelatedCursor;
-  limit: number;
-  includeTotal: boolean;
-  relation: SearchRelatedRelation;
-};
+export type {
+  SearchRelatedAncestry, SearchRelatedCursor, SearchRelatedGrantSource, SearchRelatedGroupMembership,
+  SearchRelatedInput, SearchRelatedOrder, SearchRelatedPrincipalBranch, SearchRelatedRelation, SearchRelatedWhere,
+} from '@flarebase/ports';
 
 export function createSearchRelatedCursor(
   row: Record<string, unknown>,

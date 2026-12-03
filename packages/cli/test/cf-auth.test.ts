@@ -168,11 +168,12 @@ describe('ensureWranglerToml', () => {
     expect(content).toContain('main = ".flarebase/runtime/server/src/index.ts"');
     expect(content).toContain('directory = ".flarebase/runtime/server/app-assets"');
     expect(content).toContain('compatibility_date');
+    expect(content).toMatch(/^database_id = "local"$/m);
     expect(content).toContain('[durable_objects]');
-    expect(content).toContain('DatabaseDO');
+    expect(content).not.toContain('DatabaseDO');
     expect(content).toContain('AuthDO');
     expect(content).toContain('{ name = "ROOMS", class_name = "RoomsDO" }');
-    expect(content).toContain('new_sqlite_classes = ["DatabaseDO", "AuthDO", "DatabaseLiveDO", "RoomsDO"]');
+    expect(content).toContain('new_sqlite_classes = ["AuthDO", "DatabaseLiveDO", "RoomsDO"]');
   });
 
   it('injects account_id into existing wrangler.toml without account_id', () => {
@@ -219,7 +220,7 @@ compatibility_date = "2025-02-10"
 
 [durable_objects]
 bindings = [
-  { name = "DATABASE", class_name = "DatabaseDO" },
+  { name = "AUTH", class_name = "AuthDO" },
 ]
 
 [[r2_buckets]]
@@ -233,7 +234,7 @@ bucket_name = "my-storage"
     const content = readFileSync(wranglerPath, 'utf-8');
     expect(content).toContain(`account_id = "${testAccountId}"`);
     expect(content).toContain('[durable_objects]');
-    expect(content).toContain('DatabaseDO');
+    expect(content).toContain('AuthDO');
     expect(content).toContain('[[r2_buckets]]');
     expect(content).toContain('my-storage');
   });

@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { resolveAdminJwtAuthority } from '../lib/admin-auth-authority.js';
 import { signAdminAccessToken } from '../lib/jwt.js';
 import type { AuthDb } from '../lib/auth-db-adapter.js';
+import { bindAuthRecords } from '@flarebase/adapter-sql/auth-port';
 
 function authDb(
   firstResult: (sql: string, params?: unknown[]) => Promise<unknown>,
 ): AuthDb {
-  return {
-    dialect: 'sqlite',
+  return bindAuthRecords({
     query: async () => [],
     first: async <T = Record<string, unknown>>(sql: string, params?: unknown[]) => (
       await firstResult(sql, params) as T | null
@@ -18,7 +18,7 @@ function authDb(
     compareAndSwapAdminSession: async () => false,
     compareAndSwapUserSession: async () => false,
     createSessionWithLimit: async () => {},
-  };
+  });
 }
 
 describe('admin JWT authority', () => {

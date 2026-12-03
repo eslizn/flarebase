@@ -2,6 +2,7 @@ import { Command } from 'commander';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import chalk from 'chalk';
+import { materializeConfig, resolveDatabaseTables, type FlareBaseConfig, type PluginInstance } from '@flarebase/shared';
 import { raiseCliError } from '../lib/agent-contract.js';
 import { spin } from '../lib/spinner.js';
 import { isJson, isQuiet } from '../lib/cli-context.js';
@@ -42,17 +43,17 @@ interface TableConfig {
   schema?: Record<string, SchemaField | false>;
 }
 
-interface DbBlock {
+interface PrimaryDatabase {
   tables?: Record<string, TableConfig>;
 }
 
 interface ParsedConfig {
-  databases?: Record<string, DbBlock>;
+  database?: PrimaryDatabase;
+  plugins?: PluginInstance[];
 }
 
 // ─── Config loading ───
 
-const FULL_CONFIG_EVAL = { allowRegexFallback: false } as const;
 
 /**
  * Resolve the config path. Checks for flarebase.config.ts and flarebase.config.js.
@@ -70,7 +71,7 @@ function resolveConfigPath(cwd: string): string | null {
  * fails loudly instead of being silently dropped by regex fallback.
  */
 function loadConfig(configPath: string, cwd: string): ParsedConfig {
-  return loadConfigSafe(configPath, cwd, FULL_CONFIG_EVAL) as ParsedConfig;
+  return materializeConfig(loadConfigSafe(configPath, cwd) as FlareBaseConfig);
 }
 
 // ─── Type Generation ───
@@ -141,9 +142,13 @@ function generateInterface(name: string, config: TableConfig): string {
   return lines.join('\n');
 }
 
+function collectTables(config: ParsedConfig): Record<string, TableConfig> {
+  return resolveDatabaseTables(config as FlareBaseConfig);
+}
+
 /**
  * Generate full type definitions file from a parsed config.
- * Supports the canonical `databases` block.
+ * Uses the same primary table catalog as the Worker.
  */
 export function generateTypes(config: ParsedConfig): string {
   const lines: string[] = [
@@ -155,16 +160,7 @@ export function generateTypes(config: ParsedConfig): string {
     '',
   ];
 
-  // Collect all tables from the databases block
-  const allTables: Record<string, TableConfig> = {};
-
-  if (config.databases) {
-    for (const dbBlock of Object.values(config.databases)) {
-      for (const [tableName, tableConfig] of Object.entries(dbBlock.tables ?? {})) {
-        allTables[tableName] = tableConfig;
-      }
-    }
-  }
+  const allTables = collectTables(config);
 
   if (Object.keys(allTables).length === 0) {
     lines.push('// No tables found in config.');
@@ -221,13 +217,7 @@ export const typegenCommand = new Command('typegen')
       });
     }
 
-    // Count tables from the canonical databases block
-    let tableCount = 0;
-    if (config.databases) {
-      for (const db of Object.values(config.databases)) {
-        tableCount += Object.keys(db.tables ?? {}).length;
-      }
-    }
+    const tableCount = Object.keys(collectTables(config)).length;
 
     if (tableCount === 0) {
       s.warn('No tables found in config.');

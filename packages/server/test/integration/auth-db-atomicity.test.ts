@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { D1AuthDb } from '../../src/lib/auth-db-adapter.js';
+import { createD1AuthPersistence } from '@flarebase/adapter-sql/auth-storage';
 import {
   ensureAuthSchema,
   confirmAnon,
@@ -11,7 +11,7 @@ import {
   registerOAuthPending,
   registerPhonePending,
   resetSchemaInit,
-} from '../../src/lib/auth-d1.js';
+} from '@flarebase/adapter-sql/auth-indexes';
 import {
   createOAuthAccount,
   createPasskeyIdentity,
@@ -40,15 +40,15 @@ import {
   recordAuthChallengeFailure,
   storeWebAuthnChallenge,
   updateUser,
-} from '../../src/lib/auth-d1-service.js';
+} from '@flarebase/adapter-sql/auth-records';
 import { signAccessToken, TokenInvalidError } from '../../src/lib/jwt.js';
 import { resolveAuthContextFromToken } from '../../src/middleware/auth.js';
 
 describe('auth database atomic identity finalization (D1)', () => {
-  let db: D1AuthDb;
+  let db: ReturnType<typeof createD1AuthPersistence>;
 
   beforeAll(async () => {
-    db = new D1AuthDb((globalThis as any).env.AUTH_DB as D1Database);
+    db = createD1AuthPersistence((globalThis as any).env.DB as D1Database);
     resetSchemaInit();
     await ensureAuthSchema(db);
   });

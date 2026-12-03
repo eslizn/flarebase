@@ -24,15 +24,7 @@ import { createClient } from 'flarebase/web';
 const client = createClient('https://my-app.flarebase.example');
 ```
 
-Use `client.db(namespace, id?)` to select a DB block, then `.table(name)` to access a table:
-
-```typescript
-client.db('app')                    // single-instance DB block
-client.db('workspace', 'ws-456')       // workspace-isolated DB block
-client.db('user', userId)              // per-user DB block
-```
-
-Block names (`app`, `workspace`, `user` above) are just config keys — pick whatever describes your data. A single-argument call like `db('app')` targets a single-instance block; a two-argument call like `db('workspace', id)` targets a dynamic block where each ID gets its own isolated database.
+Use `client.table(name)` to access a table configured in `database.tables`.
 
 ### TypeScript Generics
 
@@ -49,7 +41,7 @@ interface Post {
   updatedAt: string;
 }
 
-const posts = client.db('app').table<Post>('posts');
+const posts = client.table<Post>('posts');
 
 // All return types are now typed as Post
 const post = await posts.getOne('post-id');         // Post
@@ -96,7 +88,7 @@ All SDK methods **throw on failure** — there is no `{ data, error }` return pa
 import { FlareBaseError } from 'flarebase/core';
 
 try {
-  await client.db('app').table('posts').getOne('nonexistent');
+  await client.table('posts').getOne('nonexistent');
 } catch (error) {
   if (error instanceof FlareBaseError) {
     console.error(error.status);   // 404
@@ -111,7 +103,7 @@ try {
 ## Insert
 
 ```typescript
-const post = await client.db('app').table('posts').insert({
+const post = await client.table('posts').insert({
   title: 'Hello World',
   content: 'My first post.',
   status: 'published',
@@ -119,9 +111,7 @@ const post = await client.db('app').table('posts').insert({
 // post.id → "0192d3a4-..."  (UUID v7, auto-generated)
 ```
 
-:::tip insert vs upsert
-`insert()` throws an error on duplicate ID (UNIQUE constraint). Use `upsert()` if you want to update the existing record instead of failing.
-:::
+Inserting a duplicate ID fails. Explicit IDs cannot contain a colon or equal `count` or `search`.
 
 The object passed to `insert()` is request data, not the stored row. FlareBase
 may materialize storage-owned fields such as `id`, `createdAt`, and `updatedAt`
@@ -130,43 +120,19 @@ returned by `insertMany()`) as the canonical committed state; do not continue
 from the input object when a later write depends on generated fields or a row
 revision.
 
-## Upsert
-
-Insert a new record, or update it if a record with the same ID (or unique field) already exists:
-
-```typescript
-const result = await client.db('app').table('posts').upsert({
-  id: 'post-001',
-  title: 'Hello World',
-  status: 'published',
-});
-// result.action → "inserted" or "updated"
-```
-
-### conflictTarget
-
-By default, upsert matches on `id`. Use `conflictTarget` to match on a different unique field:
-
-```typescript
-const result = await client.db('app').table('categories').upsert(
-  { name: 'Tech', slug: 'tech', description: 'Technology articles' },
-  { conflictTarget: 'slug' }
-);
-```
-
 ## Read
 
 ### Get a single record
 
 ```typescript
-const post = await client.db('app').table('posts').getOne('record-id');
+const post = await client.table('posts').getOne('record-id');
 ```
 
 :::tip doc() Pattern
 The Client SDK also supports the `doc()` pattern for single-record operations:
 
 ```js
-const ref = client.db('app').table('posts').doc('record-id');
+const ref = client.table('posts').doc('record-id');
 await ref.get();           // Same as getOne('record-id')
 await ref.update({...});   // Same as update('record-id', {...})
 await ref.delete();        // Same as delete('record-id')
@@ -179,7 +145,7 @@ ref.onSnapshot(callback);  // Database subscription for this document
 Retrieve the first record matching query conditions. Returns `null` if no records match.
 
 ```typescript
-const user = await client.db('app').table('users')
+const user = await client.table('users')
   .where('email', '==', 'june@example.com')
   .getFirst();
 // user → T | null
@@ -190,7 +156,7 @@ const user = await client.db('app').table('users')
 ### List records
 
 ```typescript
-const result = await client.db('app').table('posts')
+const result = await client.table('posts')
   .orderBy('createdAt', 'desc')
   .limit(20)
   .getList();
@@ -203,7 +169,7 @@ const result = await client.db('app').table('posts')
 ## Update
 
 ```typescript
-await client.db('app').table('posts').update('record-id', {
+await client.table('posts').update('record-id', {
   title: 'Updated Title',
   status: 'published',
 });
@@ -214,7 +180,7 @@ await client.db('app').table('posts').update('record-id', {
 ```typescript
 import { increment, deleteField } from 'flarebase/core';
 
-await client.db('app').table('posts').update('record-id', {
+await client.table('posts').update('record-id', {
   views: increment(1),           // Atomic increment
   tempField: deleteField(),       // Set to NULL
 });
@@ -223,7 +189,7 @@ await client.db('app').table('posts').update('record-id', {
 ## Delete
 
 ```typescript
-await client.db('app').table('posts').delete('record-id');
+await client.table('posts').delete('record-id');
 ```
 
 ---
@@ -239,12 +205,12 @@ Use `.or()` to combine conditions with OR logic. Conditions inside `.or()` are j
 
 ```typescript
 // OR across different fields
-const results = await client.db('app').table('posts')
+const results = await client.table('posts')
   .or(q => q.where('status', '==', 'draft').where('authorId', '==', userId))
   .getList();
 
 // AND + OR combined
-const results = await client.db('app').table('posts')
+const results = await client.table('posts')
   .where('createdAt', '>', '2025-01-01')
   .or(q => q.where('status', '==', 'draft').where('status', '==', 'archived'))
   .getList();
@@ -255,23 +221,23 @@ For same-field OR, the `in` operator is more efficient: `where('status', 'in', [
 
 ```typescript
 // Simple filter
-const published = await client.db('app').table('posts')
+const published = await client.table('posts')
   .where('status', '==', 'published')
   .getList();
 
 // Multiple filters (AND)
-const myPosts = await client.db('app').table('posts')
+const myPosts = await client.table('posts')
   .where('authorId', '==', currentUser.id)
   .where('status', '==', 'published')
   .getList();
 
 // Contains (partial text match)
-const results = await client.db('app').table('posts')
+const results = await client.table('posts')
   .where('title', 'contains', 'tutorial')
   .getList();
 
 // In (match any of the values)
-const featured = await client.db('app').table('posts')
+const featured = await client.table('posts')
   .where('status', 'in', ['published', 'featured'])
   .getList();
 ```
@@ -280,12 +246,12 @@ const featured = await client.db('app').table('posts')
 
 ```typescript
 // Single sort
-const latest = await client.db('app').table('posts')
+const latest = await client.table('posts')
   .orderBy('createdAt', 'desc')
   .getList();
 
 // Multi-sort
-const sorted = await client.db('app').table('posts')
+const sorted = await client.table('posts')
   .orderBy('status', 'asc')
   .orderBy('createdAt', 'desc')
   .getList();
@@ -297,13 +263,13 @@ const sorted = await client.db('app').table('posts')
 
 ```typescript
 // Using offset
-const page2 = await client.db('app').table('posts')
+const page2 = await client.table('posts')
   .limit(20)
   .offset(20)
   .getList();
 
 // Using page (alias for offset-based pagination)
-const page3 = await client.db('app').table('posts')
+const page3 = await client.table('posts')
   .page(3)
   .limit(20)
   .includeTotal(true)
@@ -321,18 +287,18 @@ const page3 = await client.db('app').table('posts')
 For better performance with large datasets, use cursor pagination with UUID v7 keys:
 
 ```typescript
-const firstPage = await client.db('app').table('posts')
+const firstPage = await client.table('posts')
   .limit(20)
   .getList();
 
 // Next page using cursor (forward)
-const nextPage = await client.db('app').table('posts')
+const nextPage = await client.table('posts')
   .limit(20)
   .after(firstPage.items[firstPage.items.length - 1].id)
   .getList();
 
 // Previous page using cursor (backward)
-const prevPage = await client.db('app').table('posts')
+const prevPage = await client.table('posts')
   .limit(20)
   .before(nextPage.items[0].id)
   .getList();
@@ -351,23 +317,23 @@ state; an empty or short next page terminates the drain without a table-wide
 count.
 
 ```typescript
-const counted = await client.db('app').table('posts')
+const counted = await client.table('posts')
   .limit(20)
   .includeTotal(true)
   .getList();
 
-// GET /api/db/app/tables/posts?limit=20&includeTotal=true
+// GET /api/db/tables/posts?limit=20&includeTotal=true
 // Response: { items: [...], total: 150, hasMore: true, cursor: "last-item-id" }
 ```
 
-This behaves identically across all storage providers (Durable Objects, D1, and PostgreSQL).
+This behavior applies to business tables on the primary D1 database.
 
 #### Bounding exact response bytes (JavaScript)
 
 Long-running maintenance jobs can cap the exact serialized UTF-8 size of each list or search response with `.maxResponseBytes()`. The reported `returnedBytes` includes the complete JSON body, including the digits of `returnedBytes` itself, and never exceeds the requested cap.
 
 ```typescript
-const baseQuery = client.db('app').table('posts')
+const baseQuery = client.table('posts')
   .select('id', 'title')
   .orderBy('id', 'asc')
   .limit(250)
@@ -405,11 +371,11 @@ The option is strictly opt-in. Omitting `.maxResponseBytes()` preserves the exis
 Get the count of records without fetching them:
 
 ```typescript
-const total = await client.db('app').table('posts').count();
+const total = await client.table('posts').count();
 // total → 150
 
 // With filter
-const published = await client.db('app').table('posts')
+const published = await client.table('posts')
   .where('status', '==', 'published')
   .count();
 ```
@@ -423,7 +389,7 @@ const published = await client.db('app').table('posts')
 Insert multiple records in a single atomic transaction (all-or-nothing):
 
 ```typescript
-const posts = await client.db('app').table('posts').insertMany([
+const posts = await client.table('posts').insertMany([
   { title: 'Post 1', status: 'published' },
   { title: 'Post 2', status: 'draft' },
   { title: 'Post 3', status: 'published' },
@@ -436,7 +402,7 @@ const posts = await client.db('app').table('posts').insertMany([
 Update all records matching a filter condition:
 
 ```typescript
-const result = await client.db('app').table('posts')
+const result = await client.table('posts')
   .where('status', '==', 'draft')
   .updateMany({ status: 'archived' });
 // result.totalProcessed → 42, result.totalSucceeded → 42
@@ -447,103 +413,20 @@ const result = await client.db('app').table('posts')
 Delete all records matching a filter condition:
 
 ```typescript
-const result = await client.db('app').table('posts')
+const result = await client.table('posts')
   .where('status', '==', 'archived')
   .deleteMany();
 // result.totalProcessed → 15, result.totalSucceeded → 15
 ```
 
-### upsertMany
-
-Batch upsert — insert or update multiple records atomically:
-
-```typescript
-await client.db('app').table('settings').upsertMany([
-  { id: 'theme', value: 'dark' },
-  { id: 'lang', value: 'ko' },
-]);
-```
-
-You can also upsert by a unique field using `conflictTarget`:
-
-```typescript
-await client.db('app').table('categories').upsertMany(
-  [
-    { name: 'Tech', slug: 'tech' },
-    { name: 'Science', slug: 'science' },
-  ],
-  { conflictTarget: 'slug' }
-);
-```
-
-:::info Transaction Behavior
-- **Maximum 500 items** per server batch call. The REST API returns `400` if a single request exceeds 500 items.
-- **SDK auto-chunking**: When `insertMany` receives more than 500 items, the SDK automatically splits them into 500-item chunks and sends them sequentially. Each chunk is an independent transaction, so partial failures are possible.
-- **`insertMany` (≤ 500)** — All-or-nothing (single transaction)
-- **`updateMany / deleteMany`** — Each batch is an independent transaction
-- **`upsertMany` (≤ 500)** — All-or-nothing (single transaction)
-:::
-
-### transact (multi-table)
-
-Apply ordered write operations **across multiple tables** in one atomic
-transaction. If any operation fails — validation, an access rule, or an unmet
-`expect` assertion — nothing is written.
-
-```typescript
-await client.db('app').transact([
-  // Abort (HTTP 409) unless the acting member still has the admin role:
-  { table: 'members', op: 'expect', id: memberId, where: [['role', '==', 'admin']], exists: true },
-  { table: 'permissions', op: 'insert', data: { pageId, principalId, role: 'edit' } },
-  { table: 'audit_events', op: 'insert', data: { action: 'permission.grant', targetId: pageId } },
-]);
-```
-
-The default response contains one full result entry per operation. An insert's
-`results[index].inserted` value is the canonical committed row after FlareBase
-has materialized storage-owned fields; the corresponding operation's `data`
-object is only input and must not be used as the stored row. For writes that can
-touch very large rows, request the compact acknowledgment before the transaction
-starts:
-
-```typescript
-const acknowledgment = await client.db('app').transact(
-  [
-    { table: 'documents', op: 'update', id: documentId, data: { indexed: true } },
-    { table: 'audit_events', op: 'insert', data: { action: 'document.indexed' } },
-  ],
-  { resultMode: 'compact' },
-);
-
-// { committed: true, operationCount: 2 }
-```
-
-`resultMode: 'compact'` is selected and validated before any write. Its success
-body is exactly `{ committed: true, operationCount: n }` and is at most **39
-UTF-8 bytes** at the 500-operation limit. It does not serialize mutated rows,
-so a committed transaction cannot become an oversized success response. Omit
-the option (or pass `{ resultMode: 'full' }`) to preserve the existing ordered
-`{ results: [...] }` response.
-
-Operation shapes:
-
-| `op` | Fields | Result entry |
-|------|--------|--------------|
-| `insert` | `table`, `data` | `{ inserted: row }` |
-| `update` | `table`, `id`, `data` | `{ updated: row }` |
-| `delete` | `table`, `id` | `{ deleted: true, id }` |
-| `expect` | `table`, `id?`, `where?` (`[field, '==', value]` tuples), `exists` | `{ expected: true }` |
-
-`expect` asserts current row state *inside* the transaction, so a
-check-then-write race with another writer aborts the whole call with `409`
-instead of applying a stale write.
-
-:::info transact support & semantics
-- **Maximum 500 operations** per call; results return in request order.
-- **Compact result**: `{ resultMode: 'compact' }` returns only the bounded commit acknowledgment; transaction, validation, conflict, retry, and access-rule semantics are unchanged.
-- **Providers**: Durable Object (`transactionSync()`), D1 (single `db.batch()` transaction), and PostgreSQL (`BEGIN`/`COMMIT` on a session-scoped connection; the local dev PG sidecar returns an error because its statements run on independent connections).
-- **Access rules**: table-level `insert` rules run before the transaction; `update`/`delete` (and `expect` probes via the `read` rule) are evaluated per row. Service Key requests bypass rules as usual.
-- `expect.where` supports `'=='` comparisons only.
+:::info Batch limits
+The single-database REST routes (`/api/db/tables/{table}/batch` and
+`/api/db/tables/{table}/batch-by-filter`) commit in one transaction, without
+auto-chunking. A mixed batch accepts at most **100** changes. A filtered batch
+rejects more than **100 authorized matches** with `400` and does not count or
+return skipped rows. Both routes cap the JSON request body at **1 MiB** and
+materialized changes plus row snapshots at **8 MiB**.
+Atomicity is limited to one table; there is no public cross-table transaction API.
 :::
 
 ---
@@ -555,7 +438,7 @@ Subscribe to changes in real time using `onSnapshot`:
 ### Table Subscription
 
 ```typescript
-const unsubscribe = client.db('app').table('posts')
+const unsubscribe = client.table('posts')
   .where('status', '==', 'published')
   .orderBy('createdAt', 'desc')
   .limit(20)
@@ -606,7 +489,7 @@ posts: {
 ```
 
 ```typescript
-const results = await client.db('app').table('posts')
+const results = await client.table('posts')
   .search('typescript tutorial')
   .limit(20)
   .getList();
@@ -640,8 +523,7 @@ When exceeded, the server returns `429 Too Many Requests`.
 
 | Limit | Value |
 |-------|-------|
-| Batch size (insertMany, upsertMany) | 500 items per request |
-| SDK auto-chunking | Splits >500 items into sequential 500-item chunks |
+| Batch size | 100 changes per request; no auto-chunking |
 | OR conditions per query | 5 max |
 | Default page size | 20 |
 | Storage file list | 1,000 files max per request |

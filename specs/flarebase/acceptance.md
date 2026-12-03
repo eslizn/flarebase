@@ -1,5 +1,7 @@
 # FlareBase 首版验收记录
 
+> 历史归档：适用于 FlareBase 0.5，不作为 1.0 的实施或验收依据。现行标准见 [Lean Core 计划](lean-core-plan.md)。
+
 2026-11-17。验收依据是[首版需求](requirements.md)。使用 Node.js 24、pnpm 9.15.0、Miniflare、Chromium 和独立的 Docker 测试资源。首次验收时通过 `apisvr.cn` 检查已部署实例。后续本地修复记录见下文。
 
 ## 首次验收结论

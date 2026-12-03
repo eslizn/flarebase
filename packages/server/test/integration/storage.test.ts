@@ -322,32 +322,35 @@ describe('1-15 storage — active content delivery security', () => {
     expectOpaqueAttachment(res.headers, key);
   });
 
-  it('protects service-key backup object downloads', async () => {
-    const key = `active-backup-${crypto.randomUUID().slice(0, 8)}.svg`;
-    const fullKey = `${BUCKET}/${key}`;
+  it('keeps retired storage backup endpoints unavailable without writing objects', async () => {
+    const key = `retired-backup-${crypto.randomUUID().slice(0, 8)}.svg`;
     keys.push(key);
+    const encodedKey = encodeURIComponent(`${BUCKET}/${key}`);
     const restored = await (globalThis as any).SELF.fetch(
-      `${BASE}/admin/api/backup/restore-storage?action=put&key=${encodeURIComponent(fullKey)}`,
+      `${BASE}/admin/api/backup/restore-storage?action=put&key=${encodedKey}`,
       {
         method: 'POST',
         headers: {
           'Content-Type': 'image/svg+xml; charset=utf-8',
           'X-FlareBase-Service-Key': SK,
         },
-        body: '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+        body: '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
       },
     );
-    expect(restored.status).toBe(200);
+    expect(restored.status).toBe(404);
+    expect((await api('GET', `/api/storage/${BUCKET}/${key}`)).status).toBe(404);
 
-    const res = await (globalThis as any).SELF.fetch(
-      `${BASE}/admin/api/backup/dump-storage?action=get&key=${encodeURIComponent(fullKey)}`,
-      {
-        method: 'POST',
-        headers: { 'X-FlareBase-Service-Key': SK },
-      },
+    const uploaded = await upload(key, '<svg xmlns="http://www.w3.org/2000/svg"></svg>', 'image/svg+xml');
+    expect(uploaded.status).toBe(201);
+    const backup = await (globalThis as any).SELF.fetch(
+      `${BASE}/admin/api/backup/dump-storage?action=get&key=${encodedKey}`,
+      { method: 'POST', headers: { 'X-FlareBase-Service-Key': SK } },
     );
-    expect(res.status).toBe(200);
-    expectOpaqueAttachment(res.headers, key);
+    expect(backup.status).toBe(404);
+
+    const ordinary = await (globalThis as any).SELF.fetch(`${BASE}/api/storage/${BUCKET}/${key}`);
+    expect(ordinary.status).toBe(200);
+    expectOpaqueAttachment(ordinary.headers, key);
   });
 });
 

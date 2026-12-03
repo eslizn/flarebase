@@ -56,19 +56,17 @@ Typical leave reasons are:
 Room exposes member-specific hooks so you can mirror presence into metadata or analytics without mixing it into authoritative state.
 
 ```ts
-rooms: {
-  collab: {
-    hooks: {
-      members: {
-        onJoin: (member, room) => {
-          room.setMetadata({ ...room.getMetadata(), lastMemberJoin: member.memberId });
-        },
-        onStateChange: (member, state, room) => {
-          room.setMetadata({
-            ...room.getMetadata(),
-            lastPresenceUpdate: { memberId: member.memberId, state },
-          });
-        },
+room: {
+  hooks: {
+    members: {
+      onJoin: (member, room) => {
+        room.setMetadata({ ...room.getMetadata(), lastMemberJoin: member.memberId });
+      },
+      onStateChange: (member, state, room) => {
+        room.setMetadata({
+          ...room.getMetadata(),
+          lastPresenceUpdate: { memberId: member.memberId, state },
+        });
       },
     },
   },

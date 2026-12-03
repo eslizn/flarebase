@@ -10,7 +10,7 @@ import fc from 'fast-check';
 const BASE = 'http://localhost';
 const SK = 'test-service-key-for-admin';
 const ADMIN_URL = '/admin/api/data/tables/posts/records';
-const DO_URL = '/api/db/shared/tables/posts';
+const DO_URL = '/api/db/tables/posts';
 
 async function api(method: string, path: string, body?: unknown) {
   const headers: Record<string, string> = {

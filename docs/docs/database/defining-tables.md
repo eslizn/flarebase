@@ -10,47 +10,26 @@ This feature is in **beta**. Core behavior is stable and ready to try, but some 
 
 How to define tables, columns, types, and validation rules in your config.
 
-## Start With A DB Block
+## Use the primary table catalog
 
-Tables always live inside a DB block under `databases[blockName].tables`.
-
-If you have not created the block yet, start with [Create Database](/docs/database/create-database). That page covers:
-
-- single-instance vs dynamic blocks
-- D1 / Durable Object / Postgres provider choices
-- local Admin Dashboard creation flow with `+ DB`
-- optional Neon helper setup for Postgres blocks
-- D1-to-Postgres block upgrades
-
-Once the block exists, come back here to define the table schema itself.
-
-## Schemaless Mode
-
-The `schema` property is **optional** in table configuration. When omitted, FlareBase operates in schemaless mode:
+Declare tables under `database.tables` in `flarebase.config.ts`. A project has
+one primary database; you do not create a namespace or select a provider for
+each table.
 
 ```typescript
-// flarebase.config.ts
-databases: {
-  app: {
-    tables: {
-      logs: {},           // No schema — accepts any fields
-      notes: {
-        access: { /* ... */ },         // Access rules still work
-      },
+database: {
+  tables: {
+    logs: {
+      schema: { message: { type: 'text', required: true } },
     },
+    markers: {},
   },
 }
 ```
 
-In schemaless mode:
-- **Dynamic columns** — When you insert or update a record, the server automatically adds `TEXT` columns for any fields that don't exist yet via `ALTER TABLE ADD COLUMN`.
-- **No validation** — No type checking, `required`, `min/max`, or `pattern` constraints are enforced.
-- **Auto fields still apply** — `id`, `createdAt`, and `updatedAt` are injected as usual.
-- **All values stored as TEXT** — Without type hints, booleans and numbers are stored as strings. Define a schema if you need typed queries (e.g., numeric comparisons).
-
-:::tip When to use schemaless mode
-Schemaless mode is useful for prototyping, logging, or tables where the shape of data is unpredictable. For production data with integrity requirements, define a schema.
-:::
+A table with no `schema` has only the automatic fields. The primary table API
+does not alter the schema when a record contains unrecognized fields; define a
+column before storing data in it.
 
 ## How Config Translates to SQL
 
@@ -142,7 +121,9 @@ When validation fails, the server returns `400` with per-field error details:
 
 ## Foreign Keys
 
-The `references` option creates a SQLite foreign key constraint when the target table lives in the same DB block. You can use the short string form or the full object form with cascade options:
+The `references` option creates a SQLite foreign key constraint for a target
+business table in the primary catalog. Use the short string form or the full
+object form with cascade options:
 
 Physical reference fields automatically receive a non-unique single-column
 index so child lookups and parent constraint checks do not scan the whole
@@ -159,10 +140,12 @@ posts: {
     authorId: { type: 'string', required: true, references: 'users' },
   },
 }
-// → logical auth-user reference only (no physical FK, because auth users live in AUTH_DB)
+// Logical auth-user reference. Internal auth tables are not business FK targets.
 ```
 
-When the string-form reference points to a non-auth table (i.e., a table in the same DB block), the generated DDL uses `ON DELETE SET NULL` by default. However, if you use the `table(column)` syntax (e.g., `references: 'posts(id)'`), the generated DDL uses `ON DELETE CASCADE` instead. To use a different cascade action, use the object form below.
+For a business table, a bare table name uses `ON DELETE SET NULL` by default.
+The `table(column)` syntax (for example, `references: 'posts(id)'`) defaults to
+`ON DELETE CASCADE`. Use the object form below to set an explicit action.
 
 ### Object Form (With Cascade Options)
 
@@ -185,7 +168,7 @@ comments: {
 ```
 
 :::note
-Foreign keys only work between tables in the same DB block, because they must share the same backing SQLite database. That means same D1 database for single-instance blocks, or the same Durable Object-backed SQLite instance for dynamic blocks. Cross-block foreign keys, including auth-user references such as `references: 'users'`, are silently excluded from the DDL and remain logical references only; those logical-only references do not receive an automatic index.
+Physical foreign keys apply to business tables in the primary catalog. Auth-user references do not generate physical constraints or automatic foreign-key indexes.
 :::
 
 ## Auto Fields
@@ -234,96 +217,7 @@ posts: {
 
 ## Migrations
 
-FlareBase uses a **Lazy Migration** engine. Each Durable Object runs migrations on its first request after a deploy.
-
-### Automatic (Non-Destructive) Changes
-
-When you add new columns or tables, FlareBase handles them automatically:
-
-1. Schema changes in `flarebase.config.ts` are detected by hash comparison
-2. New tables → `CREATE TABLE`
-3. New columns → `ALTER TABLE ADD COLUMN`
-
-No migration code is needed for these changes.
-
-### Manual (Destructive) Changes
-
-Destructive changes — column deletion, column rename, type change — require explicit migration SQL:
-
-```typescript
-// flarebase.config.ts
-tables: {
-  posts: {
-    schema: { /* current final schema */ },
-    migrations: [
-      {
-        version: 2,
-        description: 'Rename username to displayName',
-        up: 'ALTER TABLE posts RENAME COLUMN username TO displayName',
-      },
-      {
-        version: 3,
-        description: 'Remove legacy field',
-        up: 'ALTER TABLE posts DROP COLUMN legacyField',
-      },
-    ],
-  },
-}
-```
-
-Each migration is executed directly (without an explicit transaction wrapper). If a migration fails, the Durable Object returns 503 and retries on the next request.
-
-:::tip
-Use a single SQL statement per migration. `CREATE TRIGGER` or other `BEGIN...END` blocks should be in separate migration entries.
-:::
-
-## Destructive Change Detection
-
-When you run `flarebase deploy` or `flarebase dev`, the CLI compares your current schema against a saved snapshot (`flarebase-schema.lock.json`) to detect destructive changes before they reach production.
-
-### What Gets Detected
-
-- **Column deleted** — a field was removed from the schema
-- **Column type changed** — a field's type was modified (e.g., `string` → `number`)
-- **Table deleted** — an entire table was removed from config
-
-### How It Works
-
-```
-flarebase deploy / flarebase dev
-  → Load flarebase-schema.lock.json (first deploy = no snapshot, just saves)
-  → Build snapshot from current config
-  → Diff against saved snapshot → list destructive changes
-  → Filter: tables with new migrations auto-pass
-  → If unresolved changes remain → prompt for action
-  → On successful deploy → save updated snapshot
-```
-
-The snapshot file tracks each table's effective schema (including auto fields) and latest migration version.
-
-### Developer Mode (`release: false`)
-
-When destructive changes are detected, you choose:
-
-- **`[r]` Reset** — Delete local database state and start fresh. Data is lost.
-- **`[m]` Migration guide** — Shows suggested SQL for each change. Write a migration and re-run.
-
-### Release Mode (`release: true`)
-
-Database reset is **not available** in release mode. You must write migrations to handle destructive changes. The CLI prints a migration guide and exits.
-
-### CI/CD (Non-Interactive)
-
-Use the `--if-destructive` flag:
-
-```bash
-# Reject destructive changes (default) — exits with error
-flarebase deploy --if-destructive=reject
-
-# Auto-reset in dev (not allowed with release: true)
-flarebase deploy --if-destructive=reset
-```
-
-### Migration Auto-Pass
-
-If you've already written a migration for a table, the destructive change detection is automatically resolved for that table. Each table is evaluated independently — a migration on table A does not affect table B's detection.
+D1 creates new tables and adds compatible columns during schema initialization.
+Explicit SQLite migrations handle changes such as column renames and
+constraint rebuilds. See [Migrations](./migrations.md) for examples, atomic
+execution, and the deployment schema lock.

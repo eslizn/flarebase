@@ -21,33 +21,22 @@ const myPlugin = definePlugin<MyConfig>(definition);
 
 ```typescript
 interface PluginDefinition<TConfig> {
-  /** Unique plugin name (e.g. '@flarebase/plugin-stripe'). Used for namespacing. */
+  /** Unique plugin name (e.g. '@flarebase/plugin-stripe'). */
   name: string;
 
   /** Public plugin contract version. Defaults to the current runtime contract when omitted. */
   pluginApiVersion?: number;
 
-  /** Semantic version string (e.g. '1.0.0'). Required for migration support. */
+  /** Plugin release metadata (e.g. '1.0.0'). */
   version?: string;
 
   /** Serializable metadata used by CLI/docs tooling. */
   manifest?: PluginManifest;
 
-  /** Tables injected into the host project. Keys = table names (auto-prefixed). */
+  /** Tables injected into the host project. Uses declared table names. */
   tables?: Record<string, TableConfig>;
 
-  /** DB block for plugin tables. Default: 'shared'. */
-  dbBlock?: string;
-
-  /**
-   * Database provider required by this plugin.
-   * - 'do' (default): Durable Object + SQLite
-   * - 'neon': Requires Neon PostgreSQL and a configured connection string
-   * - 'postgres': Requires custom PostgreSQL
-   */
-  provider?: DbProvider;
-
-  /** Functions registered in the function system. Keys = function names (auto-prefixed). */
+  /** Functions registered in the function system. Uses declared function names. */
   functions?: Record<
     string,
     {
@@ -58,16 +47,6 @@ interface PluginDefinition<TConfig> {
 
   /** Auth + storage hooks. */
   hooks?: PluginHooks<TConfig>;
-
-  /** Runs once on first deploy with this plugin. Use for initial seed data, external webhook registration, etc. */
-  onInstall?: (ctx: PluginMigrationContext<TConfig>) => Promise<void>;
-
-  /**
-   * Version-keyed migration functions. Run in semver order on deploy when plugin version changes.
-   * Migrations MUST be idempotent — concurrent Worker instances may execute the same migration.
-   * Use either onInstall OR migrations['1.0.0'], not both (onInstall runs first, then migrations).
-   */
-  migrations?: Record<string, (ctx: PluginMigrationContext<TConfig>) => Promise<void>>;
 }
 ```
 
@@ -77,37 +56,24 @@ The resolved object returned by the factory. This is what goes into `config.plug
 
 ```typescript
 interface PluginInstance {
-  /** Plugin unique name (e.g. '@flarebase/plugin-stripe'). Used for namespacing. */
+  /** Plugin unique name (e.g. '@flarebase/plugin-stripe'). */
   name: string;
   /** Public plugin contract version used for compatibility checks. */
   pluginApiVersion: number;
-  /** Semantic version string (e.g. '1.0.0'). Required for migration support. */
+  /** Plugin release metadata (e.g. '1.0.0'). */
   version?: string;
   /** Manifest metadata surfaced by CLI/docs tooling. */
   manifest?: PluginManifest;
   /** Developer-supplied plugin config (captured by factory closure). */
   config: Record<string, unknown>;
-  /** Plugin tables. Keys = table names (plugin.name/ prefix added automatically by CLI). */
+  /** Plugin tables. Uses declared table names. */
   tables?: Record<string, TableConfig>;
-  /** DB block for plugin tables. Default: 'shared'. */
-  dbBlock?: string;
-  /**
-   * Database provider required by this plugin.
-   * - 'do' (default): Durable Object + SQLite
-   * - 'neon': Requires Neon PostgreSQL and a configured connection string
-   * - 'postgres': Requires custom PostgreSQL
-   */
-  provider?: DbProvider;
-  /** Plugin functions. Keys = function names (plugin.name/ prefix added automatically by CLI). */
+  /** Plugin functions. Uses declared function names. */
   functions?: Record<string, FunctionDefinition>;
   /** Auth + storage hooks. Event name -> handler. */
   hooks?: Partial<
     Record<AuthTrigger['event'] | StorageTrigger['event'], (ctx: unknown) => Promise<unknown>>
   >;
-  /** Runs once on first deploy with this plugin (version null -> version). */
-  onInstall?: (context: unknown) => Promise<void>;
-  /** Version-keyed migration functions. Run in semver order on deploy when version changes. */
-  migrations?: Record<string, (context: unknown) => Promise<void>>;
 }
 ```
 
@@ -165,17 +131,11 @@ The `ctx.admin` object provides full server-side access:
 
 ```typescript
 admin: {
-  /** Table access on default namespace. */
+  /** Access a configured table in the primary database. */
   table(name: string): PluginTableProxy;
-
-  /** Access a specific DB namespace instance. */
-  db(namespace: string, id?: string): { table(name: string): PluginTableProxy };
 
   /** Admin user management. */
   auth: PluginAdminAuthContext;
-
-  /** Raw SQL on a DB namespace DO. */
-  sql(namespace: string, id: string | undefined, query: string, params?: unknown[]): Promise<unknown[]>;
 
   /** Server-side broadcast to a database subscription channel. */
   broadcast(channel: string, event: string, payload?: Record<string, unknown>): Promise<void>;
@@ -186,8 +146,6 @@ admin: {
   /** KV namespace access. */
   kv(namespace: string): PluginKvProxy;
 
-  /** D1 database access. */
-  d1(database: string): PluginD1Proxy;
 
   /** Vectorize index access. */
   vector(index: string): PluginVectorProxy;
@@ -204,15 +162,20 @@ admin: {
 CRUD operations on a database table:
 
 ```typescript
-interface PluginTableProxy {
+interface PluginTableQuery {
+  getFirst(): Promise<Record<string, unknown> | null>;
+  getList(): Promise<{ items: Record<string, unknown>[] }>;
+  count(): Promise<number>;
+  where(field: string, operator: string, value: unknown): PluginTableQuery;
+  limit(n: number): PluginTableQuery;
+}
+
+interface PluginTableProxy extends PluginTableQuery {
   insert(data: Record<string, unknown>): Promise<Record<string, unknown>>;
   update(id: string, data: Record<string, unknown>): Promise<Record<string, unknown>>;
-  delete(id: string): Promise<{ deleted: boolean }>;
-  get(id: string): Promise<Record<string, unknown>>;
-  list(options?: {
-    limit?: number;
-    filter?: unknown;
-  }): Promise<{ items: Record<string, unknown>[] }>;
+  delete(id: string): Promise<void>;
+  getOne(id: string): Promise<Record<string, unknown>>;
+  searchRelated(input: unknown): Promise<unknown>;
 }
 ```
 
@@ -258,18 +221,6 @@ interface PluginKvProxy {
     limit?: number;
     cursor?: string;
   }): Promise<{ keys: string[]; cursor?: string }>;
-}
-```
-
----
-
-## PluginD1Proxy
-
-D1 database operations:
-
-```typescript
-interface PluginD1Proxy {
-  exec<T = Record<string, unknown>>(query: string, params?: unknown[]): Promise<T[]>;
 }
 ```
 
@@ -457,29 +408,8 @@ interface PluginStorageHookContext<TConfig> {
   auth: { id: string; email?: string } | null;
   /** Plugin-specific config injected by factory closure. */
   pluginConfig: TConfig;
-  /** Server-side admin client — access to DB, KV, D1, Vectorize, push, etc. */
+  /** Server-side admin client — access to DB, KV, Vectorize, push, etc. */
   admin: PluginAdminContext;
-}
-```
-
----
-
-## PluginMigrationContext\<TConfig\>
-
-Context passed to plugin `onInstall` and `migrations` handlers. Provides admin-level access for schema alterations, data migrations, and service setup.
-
-:::note
-Some admin methods (`kv`, `d1`, `vector`, `broadcast`, `functions`, `push`) require `workerUrl` which is derived from the first incoming request. These will throw if `workerUrl` is unavailable.
-:::
-
-```typescript
-interface PluginMigrationContext<TConfig> {
-  /** Plugin-specific config injected by factory closure. */
-  pluginConfig: TConfig;
-  /** Admin context for DB operations and service access. */
-  admin: PluginAdminContext;
-  /** Previous plugin version (null for onInstall / first deploy). */
-  previousVersion: string | null;
 }
 ```
 
@@ -599,7 +529,7 @@ The mock context provides in-memory implementations for all admin APIs:
 
 - **Tables**: In-memory `Map` per table name (supports insert/update/delete/get/list)
 - **Auth**: No-op stubs
-- **KV/D1/Vectorize**: No-op stubs
+- **KV/Vectorize**: No-op stubs
 - **Push**: No-op stubs returning zero counts
 - **Functions**: No-op stubs
 - **Broadcast/SQL**: No-op stubs

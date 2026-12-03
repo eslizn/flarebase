@@ -47,6 +47,8 @@ const DOCKER_RUNTIME_HEALTH_TIMEOUT_MS = 90_000;
 const DOCKER_RUNTIME_HEALTH_PROBE_TIMEOUT_MS = 20_000;
 const PROTECTED_ENTRYPOINT_PATH = '/usr/local/bin/flarebase-entrypoint.sh';
 const PROTECTED_ENTRYPOINT_MODULE = '/app/.flarebase/self-host/self-host-docker-entrypoint.mjs';
+const DOCKER_DEPLOYMENT_ID = 'FLAREBASE_DOCKER_DEPLOYMENT_ID';
+const DOCKER_DEPLOYMENT_ID_PATTERN = /^[a-f0-9]{32}$/;
 interface DockerProcessResult {
   stdout: string;
   stderr: string;
@@ -85,6 +87,17 @@ function dockerContainerExists(name: string): boolean {
   } catch {
     return false;
   }
+}
+
+function readContainerStorage(name: string): { id: string; volume?: string } {
+  const raw = execFileSync('docker', ['container', 'inspect', name, '--format', '{{.Id}} {{json .Mounts}}'], {
+    encoding: 'utf-8', stdio: 'pipe', timeout: 10_000,
+  });
+  const [id, mountsJson] = raw.trim().split(/ (.+)/s);
+  if (!id || !mountsJson || !/^[a-f0-9]{64}$/.test(id)) throw new Error('Unable to identify the existing Docker container.');
+  const mounts = JSON.parse(mountsJson) as Array<{ Type: string; Destination: string; Name?: string }>;
+  const volume = mounts.find((mount) => mount.Type === 'volume' && mount.Destination === '/data')?.Name;
+  return { id, volume };
 }
 
 async function runDockerProcess(
@@ -224,13 +237,19 @@ function normalizeExecVector(value: unknown, context: string): string[] | null {
   return value as string[];
 }
 
-function consumesProtectedEntrypoint(config: DockerExecutionConfig): boolean {
+function resolveProtectedEntrypoint(config: DockerExecutionConfig): string[] | null {
   const entrypoint = normalizeExecVector(config.Entrypoint, 'Docker ENTRYPOINT');
   const command = normalizeExecVector(config.Cmd, 'Docker CMD');
   const vector = entrypoint && entrypoint.length > 0 ? entrypoint : command;
-  if (!vector) return false;
-  return (vector.length === 1 && vector[0] === PROTECTED_ENTRYPOINT_PATH)
-    || (vector.length === 2 && vector[0] === 'node' && vector[1] === PROTECTED_ENTRYPOINT_MODULE);
+  if (vector && (
+    (vector.length === 1 && vector[0] === PROTECTED_ENTRYPOINT_PATH)
+    || (vector.length === 2 && vector[0] === 'node' && vector[1] === PROTECTED_ENTRYPOINT_MODULE)
+  )) return vector;
+  return null;
+}
+
+function consumesProtectedEntrypoint(config: DockerExecutionConfig): boolean {
+  return resolveProtectedEntrypoint(config) !== null;
 }
 
 function dockerfileLogicalLines(source: string): string[] {
@@ -299,24 +318,56 @@ function assertProtectedDockerfile(source: string): void {
   }
 }
 
+function dockerDataMount(volume?: string, readOnly = false): string {
+  if (volume !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_.-]+$/.test(volume)) {
+    throw new Error('--volume must be a Docker named volume (not a bind path or mount options).');
+  }
+  return `type=volume,${volume === undefined ? '' : `source=${volume},`}target=/data,volume-nocopy${readOnly ? ',readonly' : ''}`;
+}
+
+interface ProtectedDockerImage {
+  id: string;
+  executable: string;
+  args: string[];
+}
+
+function verifyDockerVolume(
+  image: ProtectedDockerImage,
+  deploymentId: string,
+  volume?: string,
+  runner: typeof execFileSync = execFileSync,
+): 'empty' | 'owned' {
+  const output = runner('docker', [
+    'run', '--rm', '--network', 'none', '--read-only',
+    '--mount', dockerDataMount(volume, true),
+    '--env', 'PERSIST_DIR=/data',
+    '--env', `${DOCKER_DEPLOYMENT_ID}=${deploymentId}`,
+    '--entrypoint', image.executable, image.id, ...image.args, '--verify-persistence',
+  ], { encoding: 'utf-8', stdio: 'pipe', timeout: 30_000 }).toString().trim();
+  if (output === 'flarebase-docker-volume-v1:empty') return 'empty';
+  if (output === 'flarebase-docker-volume-v1:owned') return 'owned';
+  throw new Error('Docker image did not report a valid FlareBase volume check result.');
+}
+
 function assertProtectedDockerImage(
   tag: string,
   runner: typeof execFileSync = execFileSync,
-): void {
+): ProtectedDockerImage {
   const raw = runner(
     'docker',
-    ['image', 'inspect', tag, '--format', '{{json .Config}}'],
+    ['image', 'inspect', tag, '--format', '{{json .}}'],
     { encoding: 'utf-8', stdio: 'pipe' },
   );
-  const config = JSON.parse(String(raw)) as DockerExecutionConfig;
-  if (!consumesProtectedEntrypoint(config)) {
+  const { Id, Config } = JSON.parse(String(raw)) as { Id: string; Config: DockerExecutionConfig };
+  const entrypoint = resolveProtectedEntrypoint(Config);
+  if (!entrypoint || !/^sha256:[a-f0-9]{64}$/.test(Id)) {
     throw new Error(`Docker image '${tag}' does not consume the protected self-host entrypoint.`);
   }
-  runner('docker', [
-    'run', '--rm', '--network', 'none', '--read-only',
-    '--entrypoint', '/bin/sh', tag, '-c',
-    `test -x ${PROTECTED_ENTRYPOINT_PATH} && test -f ${PROTECTED_ENTRYPOINT_MODULE}`,
-  ], { stdio: 'ignore', timeout: 30_000 });
+  const image = { id: Id, executable: entrypoint[0]!, args: entrypoint.slice(1) };
+  if (verifyDockerVolume(image, randomBytes(16).toString('hex'), undefined, runner) !== 'empty') {
+    throw new Error('Docker image verification requires an empty anonymous volume.');
+  }
+  return image;
 }
 
 function hasFlareBaseConfig(dir: string): boolean {
@@ -630,12 +681,11 @@ function finalizeDockerWrangler(projectDir: string, outputDir: string): void {
     throw new Error(`No FlareBase config file found in ${projectDir}.`);
   }
 
-  const config = loadConfigSafe(configFile, projectDir, {
-    allowRegexFallback: false,
-  }) as Record<string, unknown>;
+  const config = loadConfigSafe(configFile, projectDir) as Record<string, unknown>;
   const wranglerPath = join(outputDir, 'wrangler.toml');
   const generatedPath = generateTempWranglerToml(wranglerPath, {
     bindings: resolveLocalDevBindings(config),
+    requirePrimaryD1: true,
     triggerMode: 'preserve',
     runtimeMode: 'self-hosted',
     requiredCompatibilityFlags: RUNTIME_PROCESS_ENV_COMPATIBILITY_FLAGS,
@@ -655,18 +705,20 @@ function buildDockerRunArgs(options: {
   detach: boolean;
   name: string;
   envFile?: string;
+  deploymentId: string;
 }): string[] {
   const args = [
     'run',
     '--name', options.name,
     '-p', `${options.port}:8787`,
-    '-v', `${options.volume}:/data`,
+    '--mount', dockerDataMount(options.volume),
     '--restart', 'unless-stopped',
   ];
 
   if (options.envFile) {
     args.push('--env-file', options.envFile);
   }
+  args.push('--env', 'PERSIST_DIR=/data', '--env', `${DOCKER_DEPLOYMENT_ID}=${options.deploymentId}`);
 
   if (options.detach) {
     args.push('-d');
@@ -679,9 +731,19 @@ function buildDockerRunArgs(options: {
 function ensureEnvFileSecrets(filePath: string): {
   created: boolean;
   addedKeys: string[];
+  deploymentId: string;
 } {
   const created = !existsSync(filePath);
+  const content = created ? '' : readFileSync(filePath, 'utf-8');
   const vars = created ? {} : parseEnvFile(filePath);
+  const idLines = content.split(/\r?\n/).filter((line) => /^\s*FLAREBASE_DOCKER_DEPLOYMENT_ID\s*(?:=|$)/.test(line));
+  const existingId = vars[DOCKER_DEPLOYMENT_ID];
+  if (idLines.length > 1 || (idLines.length === 1 && !DOCKER_DEPLOYMENT_ID_PATTERN.test(existingId ?? ''))) {
+    throw new Error(`${DOCKER_DEPLOYMENT_ID} must appear once as a 32-digit lowercase hexadecimal value.`);
+  }
+  if (vars.PERSIST_DIR !== undefined && vars.PERSIST_DIR !== '/data') {
+    throw new Error('Docker persistence must be mounted at /data.');
+  }
   const additions: string[] = [];
   const addedKeys: string[] = [];
 
@@ -705,27 +767,31 @@ function ensureEnvFileSecrets(filePath: string): {
     vars[key] = generatedValue;
     addedKeys.push(key);
   }
+  const deploymentId = existingId ?? randomBytes(16).toString('hex');
+  if (!existingId) {
+    additions.push(`${DOCKER_DEPLOYMENT_ID}=${deploymentId}`);
+    addedKeys.push(DOCKER_DEPLOYMENT_ID);
+  }
 
   if (created) {
-    writeFileSync(filePath, additions.join('\n') + '\n');
-    chmodSync(filePath, 0o600);
-    return { created: true, addedKeys };
+    writeFileSync(filePath, additions.join('\n') + '\n', { flag: 'wx', mode: 0o600 });
+    return { created: true, addedKeys, deploymentId };
   }
 
   if (additions.length > 0) {
-    const existing = readFileSync(filePath, 'utf-8');
-    const separator = existing.endsWith('\n') ? '' : '\n';
-    writeFileSync(filePath, `${existing}${separator}${additions.join('\n')}\n`);
     chmodSync(filePath, 0o600);
+    const separator = !content || content.endsWith('\n') ? '' : '\n';
+    writeFileSync(filePath, `${separator}${additions.join('\n')}\n`, { flag: 'a' });
   }
 
-  return { created: false, addedKeys };
+  return { created: false, addedKeys, deploymentId };
 }
 
 function ensureReleaseEnvFile(projectDir: string, envFile?: string): {
-  envFile?: string;
+  envFile: string;
   generatedEnvFile: boolean;
   generatedKeys: string[];
+  deploymentId: string;
 } {
   if (envFile) {
     const ensured = ensureEnvFileSecrets(envFile);
@@ -733,6 +799,7 @@ function ensureReleaseEnvFile(projectDir: string, envFile?: string): {
       envFile,
       generatedEnvFile: ensured.created,
       generatedKeys: ensured.addedKeys,
+      deploymentId: ensured.deploymentId,
     };
   }
 
@@ -745,6 +812,7 @@ function ensureReleaseEnvFile(projectDir: string, envFile?: string): {
     envFile: envReleasePath,
     generatedEnvFile: ensured.created,
     generatedKeys: ensured.addedKeys,
+    deploymentId: ensured.deploymentId,
   };
 }
 
@@ -763,6 +831,8 @@ export const _internals = {
   findProjectRoot,
   buildDockerBuildArgs,
   buildDockerRunArgs,
+  ensureEnvFileSecrets,
+  verifyDockerVolume,
   assertProtectedDockerfile,
   assertProtectedDockerImage,
   consumesProtectedEntrypoint,
@@ -899,7 +969,7 @@ dockerCommand
     console.log(chalk.dim('  Run with:'));
     console.log(`  ${chalk.cyan('npm run flarebase -- docker run')}`);
     console.log(`  ${chalk.dim('or')}`);
-    console.log(`  ${chalk.cyan(`docker run -p 8787:8787 -v flarebase-data:/data ${options.tag}`)}`);
+    console.log(`  ${chalk.cyan(`docker run --env-file .env.release -p 8787:8787 --mount type=volume,source=flarebase-data,target=/data,volume-nocopy ${options.tag}`)}`);
   });
 
 dockerCommand
@@ -928,7 +998,17 @@ dockerCommand
     bootstrapAdminPasswordStdin?: boolean;
   }) => {
     const projectDir = findProjectRoot();
-    const envInfo = ensureReleaseEnvFile(projectDir, options.envFile);
+    let envInfo: ReturnType<typeof ensureReleaseEnvFile>;
+    try {
+      dockerDataMount(options.volume);
+      envInfo = ensureReleaseEnvFile(projectDir, options.envFile);
+    } catch (error) {
+      raiseCliError({
+        code: 'docker_persistence_configuration_invalid',
+        message: error instanceof Error ? error.message : String(error),
+        hint: 'Use a named volume and keep the original deployment ID in the environment file for recreation.',
+      });
+    }
     options.envFile = envInfo.envFile;
     let bootstrapAdminEmail = options.bootstrapAdminEmail
       ? normalizeAdminEmail(options.bootstrapAdminEmail)
@@ -954,8 +1034,9 @@ dockerCommand
 
     ensureDockerAvailable();
     assertImageExists(options.tag);
+    let image: ProtectedDockerImage;
     try {
-      assertProtectedDockerImage(options.tag);
+      image = assertProtectedDockerImage(options.tag);
     } catch (error) {
       raiseCliError({
         code: 'docker_entrypoint_unprotected',
@@ -964,25 +1045,29 @@ dockerCommand
       });
     }
 
-    if (dockerContainerExists(options.name)) {
-      if (options.replace) {
-        try {
-          execFileSync('docker', ['rm', '-f', options.name], { stdio: 'ignore' });
-        } catch (error) {
-          const failure = extractCommandFailure(error);
-          raiseCliError({
-            code: 'docker_container_replace_failed',
-            message: `Failed to remove existing container "${options.name}": ${failure.message}`,
-            hint: 'Remove it manually with `docker rm -f` and retry.',
-          });
-        }
-      } else {
-        raiseCliError({
-          code: 'docker_container_exists',
-          message: `A container named "${options.name}" already exists.`,
-          hint: 'Stop and remove it, choose a different --name, or pass --replace to recreate it (this deletes the existing container).',
-        });
+    const existing = dockerContainerExists(options.name);
+    if (existing && !options.replace) {
+      raiseCliError({
+        code: 'docker_container_exists',
+        message: `A container named "${options.name}" already exists.`,
+        hint: 'Stop and remove it, choose a different --name, or pass --replace to recreate it on its verified volume.',
+      });
+    }
+    let priorContainer: ReturnType<typeof readContainerStorage> | undefined;
+    try {
+      priorContainer = existing ? readContainerStorage(options.name) : undefined;
+      if (priorContainer && priorContainer.volume !== options.volume) {
+        throw new Error('The existing container does not use the requested named volume at /data.');
       }
+      if (verifyDockerVolume(image, envInfo.deploymentId, options.volume) !== 'owned' && priorContainer) {
+        throw new Error('Replacement requires an existing volume owned by this FlareBase deployment.');
+      }
+    } catch (error) {
+      raiseCliError({
+        code: 'docker_volume_preflight_failed',
+        message: extractCommandFailure(error).message,
+        hint: 'Reuse the deployment’s original env file and volume, or use an empty, dedicated volume for a new deployment. No container was replaced.',
+      });
     }
 
     const envVars = options.envFile ? parseEnvFile(options.envFile) : {};
@@ -995,6 +1080,19 @@ dockerCommand
       });
     }
 
+    if (priorContainer) {
+      try {
+        execFileSync('docker', ['rm', '-f', priorContainer.id], { stdio: 'ignore' });
+      } catch (error) {
+        const failure = extractCommandFailure(error);
+        raiseCliError({
+          code: 'docker_container_replace_failed',
+          message: `Failed to remove existing container "${options.name}": ${failure.message}`,
+          hint: 'Inspect the existing container and retry.',
+        });
+      }
+    }
+
     if (!isQuiet()) {
       console.log(chalk.blue('🐳 Starting FlareBase container...'));
       console.log(chalk.dim(`  Image: ${options.tag}`));
@@ -1005,18 +1103,19 @@ dockerCommand
       }
       if (envInfo.generatedEnvFile || envInfo.generatedKeys.length > 0) {
         const label = envInfo.generatedEnvFile ? 'Created env file with' : 'Added';
-        console.log(chalk.dim(`  ${label} managed secrets: ${envInfo.generatedKeys.join(', ')}`));
+        console.log(chalk.dim(`  ${label} managed values: ${envInfo.generatedKeys.join(', ')}`));
       }
       console.log();
     }
 
     const args = buildDockerRunArgs({
-      tag: options.tag,
+      tag: image.id,
       port: options.port,
       volume: options.volume,
       detach: true,
       name: options.name,
       envFile: options.envFile,
+      deploymentId: envInfo.deploymentId,
     });
 
     try {

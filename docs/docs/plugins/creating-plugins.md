@@ -4,7 +4,7 @@ sidebar_position: 2
 
 # Creating Plugins
 
-This tutorial walks you through building an FlareBase plugin **from zero**. We'll start with the simplest possible plugin (one table, three lines) and add features one at a time until you have a full-featured plugin with functions, authentication hooks, storage hooks, and migrations.
+This tutorial walks you through building an FlareBase plugin **from zero**. We'll start with the simplest possible plugin (one table, three lines) and add features one at a time until you have a full-featured plugin with functions, authentication hooks, and storage hooks.
 
 :::tip TL;DR
 A plugin is just a function that returns tables, functions, and hooks. FlareBase merges them into the project at build time. The server never knows plugins exist.
@@ -20,8 +20,8 @@ Before diving into code, here's what a plugin does:
 You write this:                    FlareBase does this at build time:
 ┌─────────────────────┐            ┌─────────────────────────────────┐
 │ definePlugin({      │            │ 1. Namespace all resources       │
-│   name: 'my-plugin',│  ──────►  │    my-plugin/customers (table)   │
-│   tables: {...},    │            │    my-plugin/sync     (function) │
+│   name: 'my-plugin',│  ──────►  │    customers (table)   │
+│   tables: {...},    │            │    sync     (function) │
 │   functions: {...}, │            │ 2. Merge into the project        │
 │   hooks: {...},     │            │ 3. Bundle into Worker            │
 │ })                  │            │ 4. Deploy                        │
@@ -71,7 +71,7 @@ export const myPlugin = definePlugin({
 });
 ```
 
-**That's it.** This is a valid plugin. When someone installs it and adds it to their config, they get a `my-plugin/items` table in their database.
+**That's it.** This is a valid plugin. When someone installs it and adds it to their config, they get a `items` table in their database.
 
 `definePlugin()` automatically writes the current public `pluginApiVersion` into the resolved plugin instance. That means normal plugin authors do not need to manually keep a compatibility field in sync.
 
@@ -92,7 +92,7 @@ After `npm run flarebase -- deploy`, the table is live. Users can query it:
 
 ```typescript
 // Client-side
-const items = await client.db('app').table('my-plugin/items').getList();
+const items = await client.table('items').getList();
 ```
 
 ---
@@ -221,8 +221,9 @@ tables: {
 },
 ```
 
-:::info Automatic Namespacing
-You write `customers` in your plugin definition, but it becomes `my-plugin/customers` in the database. This prevents name collisions with the user's tables or other plugins. You never need to worry about it — FlareBase handles this transparently.
+:::info Project-wide names
+Use the table keys exactly as declared. Pick names that do not collide with
+app tables or other plugins, for example `payment_customers`.
 :::
 
 ---
@@ -248,7 +249,7 @@ functions: {
       const apiKey = ctx.pluginConfig.apiKey;
 
       // ctx.admin — server-side admin access (bypasses rules)
-      await ctx.admin.table('my-plugin/orders').insert({
+      await ctx.admin.table('orders').insert({
         userId: ctx.auth.id,
         priceId,
         status: 'pending',
@@ -262,7 +263,7 @@ functions: {
 
 Users call this at: `POST /api/functions/checkout/create`
 
-If you omit `trigger.path`, the default route is `/api/functions/my-plugin/create-checkout`.
+If you omit `trigger.path`, the default route is `/api/functions/create-checkout`.
 
 ### Cron Functions — Scheduled Jobs
 
@@ -272,11 +273,9 @@ functions: {
     trigger: { type: 'schedule', cron: '0 3 * * *' },  // 3 AM daily
     handler: async (ctx) => {
       // No request or auth — this runs on a schedule
-      const oldItems = await ctx.admin.table('my-plugin/items').list({
-        filter: [['status', '==', 'expired']],
-      });
+      const oldItems = await ctx.admin.table('items').where('status', '==', 'expired').getList();
       for (const item of oldItems.items) {
-        await ctx.admin.table('my-plugin/items').delete(item.id as string);
+        await ctx.admin.table('items').delete(item.id as string);
       }
     },
   },
@@ -288,7 +287,7 @@ functions: {
 ```typescript
 functions: {
   'on-order-created': {
-    trigger: { type: 'db', event: 'insert', table: 'my-plugin/orders' },
+    trigger: { type: 'db', event: 'insert', table: 'orders' },
     handler: async (ctx) => {
       const newOrder = ctx.data?.after;
       // Send notification, update analytics, etc.
@@ -343,7 +342,7 @@ hooks: {
   // ── Non-blocking: create a profile record for new users ──
   afterSignUp: async (ctx) => {
     const userId = ctx.data.after.id as string;
-    await ctx.admin.table('my-plugin/profiles').insert({
+    await ctx.admin.table('profiles').insert({
       userId,
       plan: 'free',
       createdAt: new Date().toISOString(),
@@ -353,11 +352,8 @@ hooks: {
   // ── Blocking: inject subscription plan into JWT ──
   onTokenRefresh: async (ctx) => {
     const userId = ctx.data.after.id as string;
-    const profile = await ctx.admin.table('my-plugin/profiles').list({
-      filter: [['userId', '==', userId]],
-      limit: 1,
-    });
-    const plan = profile.items[0]?.plan ?? 'free';
+    const profile = await ctx.admin.table('profiles').where('userId', '==', userId).getFirst();
+    const plan = profile?.plan ?? 'free';
 
     // Return claims overrides — they appear in the next JWT as auth.custom.plan
     return { plan };
@@ -366,11 +362,9 @@ hooks: {
   // ── Non-blocking: clean up when a user deletes their account ──
   onDeleteAccount: async (ctx) => {
     const userId = ctx.data.after.id as string;
-    const profiles = await ctx.admin.table('my-plugin/profiles').list({
-      filter: [['userId', '==', userId]],
-    });
+    const profiles = await ctx.admin.table('profiles').where('userId', '==', userId).getList();
     for (const profile of profiles.items) {
-      await ctx.admin.table('my-plugin/profiles').delete(profile.id as string);
+      await ctx.admin.table('profiles').delete(profile.id as string);
     }
   },
 },
@@ -383,7 +377,7 @@ Every authentication hook receives `ctx` with:
 | Property           | Type                      | Description                                    |
 | ------------------ | ------------------------- | ---------------------------------------------- |
 | `ctx.data.after`   | `Record<string, unknown>` | The user object (id, email, role, etc.)        |
-| `ctx.admin`        | `PluginAdminContext`      | Full admin access (tables, auth, KV, D1, etc.) |
+| `ctx.admin`        | `PluginAdminContext`      | Full admin access (tables, auth, KV, etc.) |
 | `ctx.pluginConfig` | `TConfig`                 | Your typed plugin config                       |
 | `ctx.request`      | `Request`                 | The original HTTP request                      |
 
@@ -435,7 +429,7 @@ hooks: {
 
   // ── Non-blocking: trigger a virus scan after upload ──
   afterUpload: async (ctx) => {
-    await ctx.admin.functions.call('my-plugin/scan-file', {
+    await ctx.admin.functions.call('scan-file', {
       bucket: ctx.file.bucket,
       key: ctx.file.key,
     });
@@ -469,100 +463,25 @@ Presigned URL direct uploads bypass the server, so `beforeUpload` and `afterUplo
 
 ---
 
-## Step 7: Add Migrations
+## Initial Data and Schema Changes
 
-When you release a new version of your plugin, you may need to transform existing data. The migration system handles this automatically.
-
-### How It Works
-
-```
-Plugin v1.0.0 deployed  →  v1.1.0 deployed  →  v2.0.0 deployed
-                              │                     │
-                              ▼                     ▼
-                         migrations['1.1.0']   migrations['2.0.0']
-                         runs automatically     runs automatically
-```
-
-FlareBase stores the last deployed version per plugin. On deploy, it compares versions and runs all pending migrations **in semver order**.
-
-### Three Things You Can Define
-
-```typescript
-export const myPlugin = definePlugin<MyConfig>({
-  name: 'my-plugin',
-  version: '2.0.0', // ← current version (enables migration tracking)
-
-  // 1. onInstall — runs once on the very first deploy
-  onInstall: async (ctx) => {
-    await ctx.admin.table('my-plugin/settings').insert({
-      key: 'initialized',
-      value: 'true',
-    });
-    console.log('Plugin installed!');
-  },
-
-  // 2. migrations — version-keyed upgrade scripts
-  migrations: {
-    '1.1.0': async (ctx) => {
-      // Ran when upgrading from any version < 1.1.0
-      const items = await ctx.admin.table('my-plugin/items').list();
-      for (const item of items.items) {
-        await ctx.admin.table('my-plugin/items').update(item.id as string, {
-          migratedAt: new Date().toISOString(),
-        });
-      }
-    },
-    '2.0.0': async (ctx) => {
-      // Ran when upgrading from any version < 2.0.0
-      await ctx.admin.sql(
-        'app',
-        undefined,
-        'ALTER TABLE "my-plugin/items" ADD COLUMN "category" TEXT DEFAULT \'general\'',
-      );
-    },
-  },
-
-  // 3. tables, functions, hooks... (as before)
-  tables: {
-    /* ... */
-  },
-});
-```
-
-### Migration Context
-
-The `ctx` in `onInstall` and `migrations` provides:
-
-| Property              | Description                                                       |
-| --------------------- | ----------------------------------------------------------------- |
-| `ctx.admin`           | Full `PluginAdminContext` — tables, SQL, KV, D1, auth, push, etc. |
-| `ctx.previousVersion` | The version that was deployed before (`null` for first install)   |
-| `ctx.pluginConfig`    | Your typed plugin config                                          |
-
-:::caution Idempotency Required
-Multiple Worker instances may start simultaneously during a deploy, so the same migration could run more than once. Write migrations that are safe to repeat — use `INSERT OR IGNORE`, conditional checks, etc.
-:::
-
-:::tip onInstall vs migrations['1.0.0']
-Use one or the other for first-deploy logic, not both. If both are defined, `onInstall` runs first, then migrations.
-:::
+Use explicit project seed data for initial records. For schema changes, use the
+same table-level schema migration mechanism as application tables. Installing or
+updating a plugin does not run additional setup or data-upgrade callbacks.
 
 ---
 
 ## The Admin Context (`ctx.admin`)
 
-Every plugin context (functions, authentication hooks, storage hooks, migrations) gives you `ctx.admin` — a powerful server-side client that **bypasses all access rules**. Here's what you can do with it:
+Every plugin context (functions, authentication hooks, and storage hooks) gives you `ctx.admin` — a powerful server-side client that **bypasses all access rules**. Here's what you can do with it:
 
 ```typescript
 // ── Tables ──
-await ctx.admin.table('my-plugin/items').insert({ title: 'New item' });
-await ctx.admin.table('my-plugin/items').getOne('item-id');
-await ctx.admin.table('my-plugin/items').update('item-id', { done: true });
-await ctx.admin.table('my-plugin/items').delete('item-id');
-await ctx.admin.table('my-plugin/items').list({ limit: 10, filter: [...] });
-
-// Access tables in a specific DB namespace
-await ctx.admin.db('app').table('my-plugin/items').list();
+await ctx.admin.table('items').insert({ title: 'New item' });
+await ctx.admin.table('items').getOne('item-id');
+await ctx.admin.table('items').update('item-id', { done: true });
+await ctx.admin.table('items').delete('item-id');
+await ctx.admin.table('items').limit(10).getList();
 
 // ── Auth (user management) ──
 await ctx.admin.auth.getUser('user-id');
@@ -573,17 +492,11 @@ await ctx.admin.auth.deleteUser('user-id');
 await ctx.admin.auth.setCustomClaims('user-id', { plan: 'pro' });
 await ctx.admin.auth.revokeAllSessions('user-id');
 
-// ── Raw SQL ──
-await ctx.admin.sql('app', undefined, 'SELECT count(*) FROM "my-plugin/items"');
-
 // ── KV (key-value store) ──
 await ctx.admin.kv('MY_KV').set('key', 'value', { ttl: 3600 });
 await ctx.admin.kv('MY_KV').get('key');
 await ctx.admin.kv('MY_KV').delete('key');
 await ctx.admin.kv('MY_KV').list({ prefix: 'user:' });
-
-// ── D1 (Cloudflare SQL database) ──
-await ctx.admin.d1('MY_DB').exec('SELECT * FROM logs WHERE level = ?', ['error']);
 
 // ── Vectorize (vector search) ──
 await ctx.admin.vector('MY_INDEX').upsert([{ id: '1', values: [0.1, 0.2, ...] }]);
@@ -594,7 +507,7 @@ await ctx.admin.vector('MY_INDEX').delete(['id-1', 'id-2']);
 await ctx.admin.broadcast('my-channel', 'update', { message: 'Hello!' });
 
 // ── Functions (call other functions) ──
-await ctx.admin.functions.call('my-plugin/process-data', { id: '123' });
+await ctx.admin.functions.call('process-data', { id: '123' });
 
 // ── Push Notifications ──
 await ctx.admin.push.send('user-id', { title: 'Hey!', body: 'New item' });
@@ -642,14 +555,14 @@ describe('my-plugin', () => {
     await plugin.hooks!.afterSignUp!(ctx as any);
 
     // Verify — createMockContext provides in-memory table storage
-    const profiles = await ctx.admin.db('app').table('my-plugin/profiles').list();
+    const profiles = await ctx.admin.table('profiles').getList();
     expect(profiles.items.length).toBe(1);
     expect(profiles.items[0].userId).toBe('user-123');
   });
 });
 ```
 
-`createMockContext()` gives you in-memory implementations of all admin APIs (tables, auth, KV, D1, push, etc.), so your tests run instantly without a real server.
+`createMockContext()` gives you in-memory implementations of all admin APIs (tables, auth, KV, push, etc.), so your tests run instantly without a real server.
 
 ---
 
@@ -669,10 +582,10 @@ interface MyPluginClient {
 // Create the factory — it wraps function calls with types
 export const createMyPlugin: PluginClientFactory<MyPluginClient> = (client) => ({
   async createCheckout(params) {
-    return client.functions.call('my-plugin/create-checkout', params) as any;
+    return client.functions.call('create-checkout', params) as any;
   },
   async getStatus() {
-    return client.functions.call('my-plugin/check-status') as any;
+    return client.functions.call('check-status') as any;
   },
 });
 ```
@@ -692,39 +605,12 @@ const result = await plugin.createCheckout({ priceId: 'price_xxx' });
 
 ---
 
-## Advanced: DB Block & Provider
+## Advanced: Plugin Tables
 
-### DB Block Targeting
-
-By default, plugin tables go into the `app` DB block. Override with `dbBlock`:
-
-```typescript
-export const myPlugin = definePlugin<MyConfig>({
-  name: 'my-plugin',
-  dbBlock: 'workspace', // tables go into 'workspace' block instead of 'app'
-  tables: {
-    /* ... */
-  },
-});
-```
-
-### Provider Requirements
-
-If your plugin needs a specific database backend:
-
-```typescript
-export const myPlugin = definePlugin<MyConfig>({
-  name: 'my-plugin',
-  provider: 'postgres', // requires PostgreSQL — optionally run `npm run flarebase -- neon setup` in the host project
-  tables: {
-    /* ... */
-  },
-});
-```
-
-Valid values: `'do'` (default — Durable Object + SQLite), `'d1'`, `'postgres'`. Legacy `'neon'` remains accepted for backward compatibility.
-
----
+Plugin tables join the application's primary D1 catalog. Choose globally unique
+table names: a collision with an application table or another plugin is rejected.
+Use table-level schemas and migrations; plugins do not select a database provider
+or a separate database. See [Migrations](/docs/database/migrations).
 
 ## Publishing
 
@@ -762,7 +648,7 @@ That's it — official and community plugins use the same workflow. No special r
 
 ## Complete Example: Payment Plugin
 
-Here's everything together — a real-world payment plugin with tables, functions, authentication hooks, storage hooks, and migrations:
+Here's everything together — a real-world payment plugin with tables, functions, authentication hooks, and storage hooks:
 
 ```typescript title="server/src/index.ts"
 import { definePlugin } from 'flarebase/plugin';
@@ -839,7 +725,7 @@ export const paymentPlugin = definePlugin<PaymentConfig>({
 
         if (event.type === 'payment.completed') {
           await ctx.admin
-            .table('plugin-payment/invoices')
+            .table('invoices')
             .update(event.data.invoiceId, { status: 'paid', paidAt: new Date().toISOString() });
         }
 
@@ -851,43 +737,22 @@ export const paymentPlugin = definePlugin<PaymentConfig>({
   // ── Authentication Hooks ──
   hooks: {
     afterSignUp: async (ctx) => {
-      await ctx.admin.table('plugin-payment/customers').insert({
+      await ctx.admin.table('customers').insert({
         userId: ctx.data.after.id as string,
         plan: 'free',
       });
     },
     onTokenRefresh: async (ctx) => {
       const userId = ctx.data.after.id as string;
-      const result = await ctx.admin.table('plugin-payment/customers').list({
-        filter: [['userId', '==', userId]],
-        limit: 1,
-      });
-      return { plan: result.items[0]?.plan ?? 'free' };
+      const customer = await ctx.admin.table('customers').where('userId', '==', userId).getFirst();
+      return { plan: customer?.plan ?? 'free' };
     },
     // Storage hook: track receipt uploads
     afterUpload: async (ctx) => {
       if (ctx.file.key.startsWith('receipts/')) {
         await ctx.admin
-          .table('plugin-payment/invoices')
+          .table('invoices')
           .update(ctx.file.customMetadata?.['invoiceId'] ?? '', { receiptKey: ctx.file.key });
-      }
-    },
-  },
-
-  // ── Migrations ──
-  onInstall: async (ctx) => {
-    console.log('Payment plugin installed!');
-  },
-  migrations: {
-    '1.1.0': async (ctx) => {
-      // Backfill currency field for existing invoices
-      const invoices = await ctx.admin.table('plugin-payment/invoices').list();
-      for (const inv of invoices.items) {
-        if (!inv.currency) {
-          await ctx.admin
-            .table('plugin-payment/invoices')
-            .update(inv.id as string, { currency: ctx.pluginConfig.currency ?? 'usd' });
-        }
       }
     },
   },

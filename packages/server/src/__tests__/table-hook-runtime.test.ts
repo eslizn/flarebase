@@ -4,81 +4,60 @@ import type { Env } from '../types.js';
 const {
   ensureAuthSchemaMock,
   resolveAuthDbMock,
-  sendToDatabaseLiveDOMock,
-  createPushProviderMock,
+  getPushPortMock,
   getDevicesForUserMock,
   providerSendMock,
 } = vi.hoisted(() => ({
   ensureAuthSchemaMock: vi.fn(),
   resolveAuthDbMock: vi.fn(),
-  sendToDatabaseLiveDOMock: vi.fn(),
-  createPushProviderMock: vi.fn(),
+  getPushPortMock: vi.fn(),
   getDevicesForUserMock: vi.fn(),
   providerSendMock: vi.fn(),
-}));
-
-vi.mock('../lib/auth-d1.js', () => ({
-  ensureAuthSchema: ensureAuthSchemaMock,
 }));
 
 vi.mock('../lib/auth-db-adapter.js', () => ({
   resolveAuthDb: resolveAuthDbMock,
 }));
 
-vi.mock('../lib/database-live-emitter.js', () => ({
-  sendToDatabaseLiveDO: sendToDatabaseLiveDOMock,
-}));
-
-vi.mock('../lib/push-provider.js', () => ({
-  createPushProvider: createPushProviderMock,
-}));
-
-vi.mock('../lib/push-token.js', () => ({
-  getDevicesForUser: getDevicesForUserMock,
+vi.mock('../lib/request-ports.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../lib/request-ports.js')>(),
+  getPushPort: getPushPortMock,
 }));
 
 describe('buildTableHookRuntimeServices', () => {
   beforeEach(() => {
     vi.resetModules();
     ensureAuthSchemaMock.mockReset().mockResolvedValue(undefined);
-    resolveAuthDbMock.mockReset().mockReturnValue({ kind: 'auth-db' });
-    sendToDatabaseLiveDOMock.mockReset().mockResolvedValue(undefined);
-    createPushProviderMock.mockReset().mockReturnValue({ send: providerSendMock });
+    resolveAuthDbMock.mockReset().mockReturnValue({ ensureAuthSchema: ensureAuthSchemaMock, getDevicesForUser: getDevicesForUserMock });
+    getPushPortMock.mockReset().mockReturnValue({ send: providerSendMock });
     getDevicesForUserMock.mockReset().mockResolvedValue([]);
     providerSendMock.mockReset().mockResolvedValue({ success: true });
   });
 
-  it('broadcasts hook events through DatabaseLiveDO', async () => {
+  it('publishes only custom-channel broadcasts from flat table hooks', async () => {
     const { buildTableHookRuntimeServices } = await import('../lib/table-hook-runtime.js');
-    const env = {
-      DATABASE_LIVE: {} as DurableObjectNamespace,
-    } as Env;
-
-    const services = buildTableHookRuntimeServices({} as never, env);
-    await services.databaseLive.broadcast('posts', 'created', { id: 'post-1' });
-
-    expect(sendToDatabaseLiveDOMock).toHaveBeenCalledWith(
-      env,
-      {
-        channel: 'posts',
-        event: 'created',
-        payload: { id: 'post-1' },
-      },
-      '/internal/broadcast',
-    );
+    const fetch = vi.fn(async (_url: string, _options: { body: string }) => new Response(null, { status: 200 }));
+    const env = { DATABASE_LIVE: { idFromName: vi.fn(), get: () => ({ fetch }) } } as unknown as Env;
+    const service = buildTableHookRuntimeServices({}, env).databaseLive;
+    await expect(service.broadcast('posts', 'create', {})).rejects.toThrow('custom Live channel');
+    await expect(service.broadcast('dblive:posts', 'create', {})).rejects.toThrow('custom Live channel');
+    expect(fetch).not.toHaveBeenCalled();
+    await service.broadcast('dblive:$broadcast:news', 'create', { id: '1' });
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({
+      topic: 'dblive:$broadcast:news', message: { type: 'broadcast', event: 'create', payload: { id: '1' } },
+    });
   });
 
-  it('sends push notifications using auth-backed device lookups when available', async () => {
+  it('sends push notifications using the primary D1 without requiring KV', async () => {
     const { buildTableHookRuntimeServices } = await import('../lib/table-hook-runtime.js');
-    const authDb = { kind: 'auth-db' };
+    const authDb = { ensureAuthSchema: ensureAuthSchemaMock, getDevicesForUser: getDevicesForUserMock };
     resolveAuthDbMock.mockReturnValue(authDb);
     getDevicesForUserMock.mockResolvedValue([
       { token: 'token-1', platform: 'ios' },
       { token: 'token-2', platform: 'android' },
     ]);
     const env = {
-      KV: {} as KVNamespace,
-      AUTH_DB: {} as D1Database,
+      DB: {} as D1Database,
     } as Env;
 
     const pushConfig = {
@@ -91,9 +70,9 @@ describe('buildTableHookRuntimeServices', () => {
     await services.push.send('user-123', { title: 'Hello', body: 'World' });
 
     expect(resolveAuthDbMock).toHaveBeenCalledWith(env);
-    expect(ensureAuthSchemaMock).toHaveBeenCalledWith(authDb);
-    expect(createPushProviderMock).toHaveBeenCalledWith(pushConfig, env);
-    expect(getDevicesForUserMock).toHaveBeenCalledWith({ kv: env.KV, authDb }, 'user-123');
+    expect(ensureAuthSchemaMock).toHaveBeenCalledWith();
+    expect(getPushPortMock).toHaveBeenCalledWith(pushConfig, env);
+    expect(getDevicesForUserMock).toHaveBeenCalledWith( 'user-123');
     expect(providerSendMock).toHaveBeenCalledTimes(2);
     expect(providerSendMock).toHaveBeenNthCalledWith(1, {
       token: 'token-1',
@@ -107,12 +86,12 @@ describe('buildTableHookRuntimeServices', () => {
     });
   });
 
-  it('falls back to KV-only token lookups when auth db resolution fails', async () => {
+  it('does not fall back to KV when primary D1 resolution fails', async () => {
     const { buildTableHookRuntimeServices } = await import('../lib/table-hook-runtime.js');
     resolveAuthDbMock.mockImplementation(() => {
       throw new Error('missing auth db');
     });
-    getDevicesForUserMock.mockResolvedValue([{ token: 'token-1', platform: 'web' }]);
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const env = {
       KV: {} as KVNamespace,
     } as Env;
@@ -124,14 +103,14 @@ describe('buildTableHookRuntimeServices', () => {
       },
     };
     const services = buildTableHookRuntimeServices({ push: pushConfig } as never, env);
-    await services.push.send('user-123', { body: 'Fallback works' });
-
-    expect(ensureAuthSchemaMock).not.toHaveBeenCalled();
-    expect(getDevicesForUserMock).toHaveBeenCalledWith(env.KV, 'user-123');
-    expect(providerSendMock).toHaveBeenCalledWith({
-      token: 'token-1',
-      platform: 'web',
-      payload: { body: 'Fallback works' },
-    });
+    try {
+      await services.push.send('user-123', { body: 'No fallback' });
+      expect(ensureAuthSchemaMock).not.toHaveBeenCalled();
+      expect(getDevicesForUserMock).not.toHaveBeenCalled();
+      expect(providerSendMock).not.toHaveBeenCalled();
+      expect(warning).toHaveBeenCalledWith('[FlareBase] table hook push.send failed:', expect.any(Error));
+    } finally {
+      warning.mockRestore();
+    }
   });
 });

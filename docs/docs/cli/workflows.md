@@ -32,6 +32,21 @@ npm run flarebase -- dev --open
 
 Use `--isolated` when you need a clean local state directory without disturbing your default dev state.
 
+To reset an existing **local** primary database, stop its dev process and use
+the same slot options you normally use to start it:
+
+```bash
+npm run flarebase -- dev --isolated qa-session --reset-local-db
+```
+
+The command prints the state and recovery paths and exits. It moves only
+`v3/d1` into an archive: local users, administrators, and application data will
+start fresh, but the slot's other bindings are unchanged. To recover, stop dev,
+move any newly created `v3/d1` aside, and move the reported recovery directory
+back to `v3/d1` under the reported state directory. Keep the slot's ownership
+marker intact. If a crash left a stale `.flarebase-primary-d1-dev.lock`, verify
+that no dev process is using the slot before removing that lock file.
+
 Use `flarebase dev` as the standard local entrypoint. It reads `flarebase.config.ts` and injects the managed bindings required for local development, including single-instance D1 namespaces.
 
 Config evaluation and the local Worker receive the same values from
@@ -47,7 +62,7 @@ those isolated Worker bindings, so config modules and request handlers see the
 same values. This dev-only secret file is not part of `build-app` or `pack`
 artifacts; do not enable `CLOUDFLARE_INCLUDE_PROCESS_ENV` as a workaround.
 
-The starter project does not create a default `posts` table anymore. Define your first DB block in `flarebase.config.ts`, or use the dev dashboard to create a database block, table, or storage bucket and let it write back to config for you.
+The starter project does not create a default `posts` table anymore. Define your first table under `database.tables` in `flarebase.config.ts`, or use the dev dashboard to create a table or storage bucket and let it write back to config for you.
 
 Raw `wrangler dev` is an advanced/manual path. Use it only when you are intentionally supplying a complete Wrangler config yourself, such as an explicit `--config` test setup.
 
@@ -89,11 +104,11 @@ Preview only:
 npm run flarebase -- deploy --dry-run
 ```
 
-CI-oriented destructive schema behavior:
+Destructive changes without an explicit migration are rejected under either
+deployment profile and in dry runs. CI can specify the default policy explicitly:
 
 ```bash
 npm run flarebase -- deploy --if-destructive reject
-npm run flarebase -- deploy --if-destructive reset
 ```
 
 Automation-oriented form:
@@ -102,7 +117,10 @@ Automation-oriented form:
 flarebase --json --non-interactive deploy
 ```
 
-If deployment needs a destructive-change confirmation, the CLI returns `needs_input` instead of waiting on a prompt. If Cloudflare auth must be completed in a browser, it returns `needs_user_action` with instructions your agent can hand to the user.
+For an uncovered destructive change the CLI returns
+`destructive_schema_migration_required` without prompting or resetting a
+database. If Cloudflare auth must be completed in a browser, it returns
+`needs_user_action` with instructions your agent can hand to the user.
 
 What `deploy` manages for you:
 
@@ -117,14 +135,17 @@ What `deploy` manages for you:
   Restore that mode-0600 file from a private deployment backup or use an
   explicit key rotation/recovery flow; a fresh public checkout alone is not
   credential authority.
-- provisions or reuses managed Cloudflare resources such as KV, D1, R2, Vectorize, Hyperdrive, and Turnstile when the project configuration requires them; managed CAPTCHA hostname changes are serialized by an expiring remote D1 lease and use a same-widget `old∪new` stage, version-owned Worker publish, and exact finalization
+- creates or reuses the Worker, primary D1, and any managed KV, R2, Vectorize
+  and Turnstile resources using recorded identities, never same-name adoption.
+  Managed CAPTCHA hostname changes are serialized by a remote D1 lease and use
+  a same-widget `old∪new` stage, version-owned publish, and exact finalization
 - runs `scripts/flarebase-post-scaffold.mjs`, when present, as a non-interactive project hook with a five-minute hard timeout
 - writes a deploy manifest under `.flarebase/` so later cleanup can target the same project resources
 
 Before you treat the release as healthy, verify more than a public route:
 
 - hit one public App Function such as `GET /api/functions/ping`
-- hit one service-key-backed admin path that exercises managed resources, such as `admin.sql('shared', undefined, 'SELECT 1')` or `admin.auth.listUsers()`
+- hit one service-key-backed admin path that exercises managed resources, such as `admin.auth.listUsers()`
 
 The deploy manifest at `.flarebase/cloudflare-deploy-manifest.json` is also what later `destroy` and cleanup flows use to identify the project's managed Cloudflare resources.
 
@@ -151,87 +172,39 @@ Execute the cleanup:
 npm run flarebase -- destroy --yes
 ```
 
-If the project manages an R2 `STORAGE` bucket, `destroy` can also wipe the bucket before deletion when it has a reachable Worker URL and Service Key:
+For a non-empty managed R2 bucket, stop application writes and explicitly
+enable object cleanup:
 
 ```bash
-npm run flarebase -- destroy --yes --url https://my-worker.workers.dev --service-key <service-key>
+npm run flarebase -- destroy --dry-run --purge-storage
+npm run flarebase -- destroy --yes --purge-storage
 ```
 
-The deploy manifest URL is authoritative. If the manifest has no proven
-`workers.dev` URL or you intentionally use another exact HTTPS origin, add
-`--allow-worker-url-override` only after independently verifying the target.
-`destroy` does not inherit `FLAREBASE_URL`, which could point at another project.
+Cleanup targets the verified R2 bucket in its Cloudflare account and
+jurisdiction, not the Worker's `STORAGE` binding. If Cloudflare starts a
+background job, wait for it before retrying. Without the flag, destroy stops
+on non-empty buckets without erasing their objects.
 
-By default, `destroy` deletes only resources whose managed ownership is recorded
-in the current v2 deploy manifest. Missing or damaged manifests fail closed,
-and v1 ownership remains untrusted. Legacy recovery inferred from
-`wrangler.toml` requires `--allow-untracked-resources` and an exact 32-hex
-account proof; the real delete then compares that proof with the authenticated
-Cloudflare account.
+The completed deploy manifest is required for the Worker and managed resources.
+Wrangler names and bindings are never used to infer deletion authority.
 
-## 5. Move Or Repair Data
+## 5. Seed Test Data
 
 Seed local or remote data:
 
 ```bash
 npm run flarebase -- seed
 npm run flarebase -- seed --file flarebase.seed.json
-npm run flarebase -- seed --namespace shared
-npm run flarebase -- seed --namespace workspace --id demo-tenant
 npm run flarebase -- seed --reset
 ```
 
-`Ctrl+C` is treated as an immediate cancellation for long-running flows such as `seed` and `backup`. Automation should interpret exit code `130` as a user abort rather than as a malformed JSON response.
+`Ctrl+C` is treated as an immediate cancellation for long-running flows such as `seed`. Automation should interpret exit code `130` as a user abort rather than as a malformed JSON response.
 
-Use `--namespace` and `--id` for dynamic DB blocks. For single-instance blocks, the CLI can usually infer the namespace automatically.
+The target always uses the primary database. Namespace and instance selectors are not supported.
 
-Export a table:
+With `--reset`, each table deletes at most 100 visible records atomically before inserting fixtures. If a table exceeds the limit or the reset is rejected, seeding stops; earlier tables may already have changed.
 
-```bash
-npm run flarebase -- export --table posts --url https://my-worker.workers.dev --service-key <service-key>
-npm run flarebase -- export --table posts --output artifacts/posts.json
-```
-
-Create and restore portable backups:
-
-```bash
-npm run flarebase -- backup create --url https://my-worker.workers.dev --service-key <service-key>
-npm run flarebase -- backup create --include-secrets --include-storage
-npm run flarebase -- backup restore --from ./backup/backup.json --url https://my-worker.workers.dev --service-key <service-key> --yes
-```
-
-Config snapshots are structural: namespaces, tables, schemas, and feature
-settings remain available for discovery, while embedded OAuth/email/SMS/DB and
-plugin credentials are always redacted. `--include-secrets` adds only the
-separate explicit secrets payload.
-
-Automation-oriented restore:
-
-```bash
-flarebase --json --non-interactive backup restore --from ./backup/backup.json --url https://my-worker.workers.dev --service-key <service-key> --yes
-```
-
-In non-interactive mode, omit `--yes` only if your caller is prepared to handle a `needs_input` response and retry explicitly.
-
-Use provider migration when auth or data namespaces move between D1 and PostgreSQL/Neon:
-
-```bash
-npm run flarebase -- migrate
-npm run flarebase -- migrate --scope auth
-npm run flarebase -- migrate --scope data
-npm run flarebase -- migrate --namespace shared
-npm run flarebase -- migrate --dry-run --url https://my-worker.workers.dev --service-key <service-key>
-```
-
-`migrate` auto-detects provider changes from the saved schema snapshot when possible. If config evaluation is unavailable, pass `--scope` or `--namespace` explicitly.
-
-If you want FlareBase to create or reconnect a Neon project for a PostgreSQL block, you can also use the optional helper:
-
-```bash
-npm run flarebase -- neon setup --namespace shared
-```
-
-The core runtime model is still `provider: 'postgres'` plus a connection-string env key in `flarebase.config.ts`. `flarebase neon setup` and the dev dashboard's Neon actions just fill those env values for you.
+See [Deployment data recovery](/docs/guides/backup-restore) for operator responsibilities.
 
 ## 6. Manage Secrets, Keys, And Admin Access
 
@@ -289,22 +262,7 @@ npm run flarebase -- create-plugin my-plugin --with-client js
 npm run flarebase -- create-plugin my-plugin --with-client all
 ```
 
-Clean up a removed plugin's namespaced data:
-
-```bash
-npm run flarebase -- plugins cleanup @myorg/plugin-prefix --url https://my-worker.workers.dev --service-key <service-key> -y
-```
-
-If the plugin may have touched dynamic Durable Object-backed namespaces on Cloudflare, also pass account credentials:
-
-```bash
-npm run flarebase -- plugins cleanup @myorg/plugin-prefix \
-  --url https://my-worker.workers.dev \
-  --service-key <service-key> \
-  --account-id <cloudflare-account-id> \
-  --api-token <cloudflare-api-token> \
-  -y
-```
+Removing a plugin does not delete its stored data. Operators decide whether to retain or remove it.
 
 Simulate incoming webhook events during development:
 

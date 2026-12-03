@@ -1,4 +1,5 @@
 import { FlareBaseError } from '@flarebase/shared';
+import type { StoragePort, StoragePutOptions } from '@flarebase/ports';
 
 export const INTERNAL_STORAGE_NAMESPACE = '__flarebase_internal__';
 export const SIGNED_UPLOAD_GRANT_PREFIX = `${INTERNAL_STORAGE_NAMESPACE}/signed-upload-grants/`;
@@ -53,7 +54,7 @@ export function isSignedUploadGrantMarker(key: string): boolean {
 }
 
 export async function assertSignedUploadGrantActive(
-  storage: R2Bucket,
+  storage: StoragePort,
   claims: SignedUploadGrantClaims,
 ): Promise<void> {
   assertUsableGrant(claims);
@@ -64,36 +65,40 @@ export async function assertSignedUploadGrantActive(
 }
 
 /**
- * Atomically consume the grant before an object can become visible. R2
- * conditional writes and reads are strongly consistent, so concurrent replay
- * attempts cannot both create the marker.
+ * Consume the grant before an object can become visible. Atomic conditional
+ * writes prevent concurrent replay attempts from both creating the marker.
  */
 export async function consumeSignedUploadGrant(
-  storage: R2Bucket,
+  storage: StoragePort,
   claims: SignedUploadGrantClaims,
 ): Promise<void> {
   assertUsableGrant(claims);
   const marker = await storage.put(signedUploadGrantMarkerKey(claims), null, {
-    onlyIf: { etagDoesNotMatch: '*' },
+    condition: { kind: 'if-absent' },
   });
   if (!marker) {
     throw grantError('Signed upload token has already been used or revoked.');
   }
 }
 
+// Providers such as R2 may derive the ETag from the body alone. A metadata-only
+// transition with an unchanged body leaves stale conditions valid, so each
+// multipart transition writes a fresh nonce to advance the conditional token.
+function writeMultipartMarker(storage: StoragePort, key: string, options: StoragePutOptions) {
+  return storage.put(key, createSignedUploadGrantId(), options);
+}
+
 /**
  * Claim a grant before creating an R2 multipart session. Only the request that
  * wins this conditional write may incur the cost of creating that session.
- * The random body gives the intermediate marker a claim-specific ETag for the
- * subsequent compare-and-swap transition.
  */
 export async function claimSignedMultipartUploadGrant(
-  storage: R2Bucket,
+  storage: StoragePort,
   claims: SignedUploadGrantClaims,
 ): Promise<SignedMultipartUploadGrantClaim> {
   assertUsableGrant(claims);
-  const marker = await storage.put(signedUploadGrantMarkerKey(claims), createSignedUploadGrantId(), {
-    onlyIf: { etagDoesNotMatch: '*' },
+  const marker = await writeMultipartMarker(storage, signedUploadGrantMarkerKey(claims), {
+    condition: { kind: 'if-absent' },
     customMetadata: {
       [SIGNED_UPLOAD_GRANT_STATE_METADATA_KEY]: 'creating',
     },
@@ -106,7 +111,7 @@ export async function claimSignedMultipartUploadGrant(
 
 /** Atomically transition the winning create claim to its server-issued upload ID. */
 export async function bindSignedMultipartUploadGrant(
-  storage: R2Bucket,
+  storage: StoragePort,
   claims: SignedUploadGrantClaims,
   claim: SignedMultipartUploadGrantClaim,
   uploadId: string,
@@ -127,8 +132,8 @@ export async function bindSignedMultipartUploadGrant(
     customMetadata[SIGNED_MULTIPART_MAX_BYTES_METADATA_KEY] = String(maxBytes);
     customMetadata[SIGNED_MULTIPART_RESERVED_BYTES_METADATA_KEY] = '0';
   }
-  const marker = await storage.put(signedUploadGrantMarkerKey(claims), null, {
-    onlyIf: { etagMatches: claim.etag },
+  const marker = await writeMultipartMarker(storage, signedUploadGrantMarkerKey(claims), {
+    condition: { kind: 'if-match', etag: claim.etag },
     customMetadata,
   });
   if (!marker) {
@@ -137,8 +142,8 @@ export async function bindSignedMultipartUploadGrant(
 }
 
 /**
- * Atomically reserve a signed multipart part's declared bytes before sending
- * its body to R2. Reservations are intentionally monotonic: a retry or part
+ * Atomically reserve a signed multipart part's declared bytes before
+ * sending its body to the object store. Reservations are intentionally monotonic: a retry or part
  * replacement consumes budget again so repeated writes cannot turn one grant
  * into unbounded storage/ingress work.
  *
@@ -146,7 +151,7 @@ export async function bindSignedMultipartUploadGrant(
  * failed marker because the aggregate reservation would exceed maxBytes.
  */
 export async function reserveSignedMultipartUploadBytes(
-  storage: R2Bucket,
+  storage: StoragePort,
   claims: SignedUploadGrantClaims,
   uploadId: string,
   bytes: number,
@@ -194,8 +199,8 @@ export async function reserveSignedMultipartUploadBytes(
       [SIGNED_MULTIPART_RESERVED_BYTES_METADATA_KEY]: String(reservedBytes),
     };
     if (bytes > maxBytes - reservedBytes) {
-      const terminal = await storage.put(markerKey, null, {
-        onlyIf: { etagMatches: marker.etag },
+      const terminal = await writeMultipartMarker(storage, markerKey, {
+        condition: { kind: 'if-match', etag: marker.etag },
         customMetadata: {
           [SIGNED_UPLOAD_GRANT_STATE_METADATA_KEY]: 'failed',
           ...commonMetadata,
@@ -205,8 +210,8 @@ export async function reserveSignedMultipartUploadBytes(
       continue;
     }
 
-    const reserved = await storage.put(markerKey, null, {
-      onlyIf: { etagMatches: marker.etag },
+    const reserved = await writeMultipartMarker(storage, markerKey, {
+      condition: { kind: 'if-match', etag: marker.etag },
       customMetadata: {
         [SIGNED_UPLOAD_GRANT_STATE_METADATA_KEY]: 'multipart',
         ...commonMetadata,
@@ -223,17 +228,17 @@ export async function reserveSignedMultipartUploadBytes(
 
 /**
  * Fail closed after a claimed create cannot be completed. The grant is not
- * released for retry because an R2 failure can be ambiguous about whether a
+ * released for retry because a provider failure can be ambiguous about whether a
  * session was created; callers must request a new signed upload URL.
  */
 export async function terminateSignedMultipartUploadGrant(
-  storage: R2Bucket,
+  storage: StoragePort,
   claims: SignedUploadGrantClaims,
   claim: SignedMultipartUploadGrantClaim,
 ): Promise<boolean> {
   if (!claim.etag) return false;
-  const marker = await storage.put(signedUploadGrantMarkerKey(claims), null, {
-    onlyIf: { etagMatches: claim.etag },
+  const marker = await writeMultipartMarker(storage, signedUploadGrantMarkerKey(claims), {
+    condition: { kind: 'if-match', etag: claim.etag },
     customMetadata: {
       [SIGNED_UPLOAD_GRANT_STATE_METADATA_KEY]: 'failed',
     },
@@ -243,7 +248,7 @@ export async function terminateSignedMultipartUploadGrant(
 
 /** Require a signed multipart continuation to use the session bound at create. */
 export async function assertSignedMultipartUploadGrant(
-  storage: R2Bucket,
+  storage: StoragePort,
   claims: SignedUploadGrantClaims,
   uploadId: string,
 ): Promise<void> {
@@ -259,7 +264,7 @@ export async function assertSignedMultipartUploadGrant(
 
 /** Delete bounded batches of expired internal grant markers on the built-in cron. */
 export async function cleanupExpiredSignedUploadGrants(
-  storage: R2Bucket,
+  storage: StoragePort,
   now = Date.now(),
   maxDeletes = 10_000,
 ): Promise<number> {

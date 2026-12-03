@@ -22,6 +22,12 @@ export default defineWorkersConfig({
           compatibilityFlags: ['nodejs_compat'],
           durableObjectsPersist: false,
           d1Persist: false,
+          // File isolation is off. Keep schema probes independent of each
+          // other and of both the primary DB and the admin rename fixture.
+          d1Databases: {
+            SCHEMA_ORDER_DB: { id: 'test-schema-order-d1-id' },
+            SCHEMA_MIGRATION_DB: { id: 'test-schema-migration-d1-id' },
+          },
           kvPersist: false,
           r2Persist: false,
           ratelimits: {

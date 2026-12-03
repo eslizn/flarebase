@@ -29,7 +29,7 @@ Do not put secrets, tokens, email addresses, or private user data in metadata.
 
 `room.meta.get()` can be used before or after join.
 
-On the JavaScript/TypeScript web SDK, `room.meta.summary()` adds live occupancy counts on top of the metadata payload, `client.getRoomSummary(namespace, roomId)` provides the same HTTP helper without creating a room instance first, and `client.getRoomSummaries(namespace, roomIds)` batches multiple room cards into one request.
+On the Web and React Native SDKs, `room.meta.summary()` adds live occupancy counts on top of the metadata payload, `client.getRoomSummary(roomId)` provides the same HTTP helper without creating a room instance first, and `client.getRoomSummaries(roomIds)` batches multiple room cards into one request.
 
 Assume `room` is an authenticated room client created with `client.room(...)`.
 
@@ -44,13 +44,13 @@ console.log(summary.occupancy.activeMembers);
 The underlying HTTP API is:
 
 ```text
-GET /api/room/metadata?namespace={ns}&id={roomId}
+GET /api/room/metadata?id={roomId}
 ```
 
 For lobby cards and room lists, the occupancy-aware companion endpoint is:
 
 ```text
-GET /api/room/summary?namespace={ns}&id={roomId}
+GET /api/room/summary?id={roomId}
 ```
 
 For list UIs that need multiple room cards at once, use:
@@ -62,21 +62,19 @@ POST /api/room/summaries
 ## Server Surface
 
 ```ts
-rooms: {
-  game: {
-    handlers: {
-      lifecycle: {
-        onCreate(room) {
-          room.setMetadata({ mode: 'classic', playerCount: 0 });
-        },
-        onJoin(_sender, room) {
-          const meta = room.getMetadata();
-          room.setMetadata({ ...meta, playerCount: (meta.playerCount as number) + 1 });
-        },
-        onLeave(_sender, room) {
-          const meta = room.getMetadata();
-          room.setMetadata({ ...meta, playerCount: Math.max(0, (meta.playerCount as number) - 1) });
-        },
+room: {
+  handlers: {
+    lifecycle: {
+      onCreate(room) {
+        room.setMetadata({ mode: 'classic', playerCount: 0 });
+      },
+      onJoin(_sender, room) {
+        const meta = room.getMetadata();
+        room.setMetadata({ ...meta, playerCount: (meta.playerCount as number) + 1 });
+      },
+      onLeave(_sender, room) {
+        const meta = room.getMetadata();
+        room.setMetadata({ ...meta, playerCount: Math.max(0, (meta.playerCount as number) - 1) });
       },
     },
   },

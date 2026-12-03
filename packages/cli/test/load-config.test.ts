@@ -1,17 +1,9 @@
-/**
- * Tests for loadConfigSafe — config loading with tsx / esbuild / regex fallback chain.
- *
- * The function tries three strategies in order: tsx eval, esbuild bundle, regex.
- * When tsx is available (as in this test environment), Strategy 1 succeeds and
- * returns the raw JS config object. When only regex is available, the parser
- * extracts only canonical databases blocks. We test the public API behavior
- * regardless of which strategy wins.
- */
+// Full config evaluation must preserve the primary catalog or report an error.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { loadConfigSafe, parseConfigRegex } from '../src/lib/load-config.js';
+import { loadConfigSafe } from '../src/lib/load-config.js';
 
 let tmpDir: string;
 
@@ -25,30 +17,28 @@ afterEach(() => {
 });
 
 // ======================================================================
-// 1. Parses a valid databases config
+// 1. Parses a valid primary database config
 // ======================================================================
 
-describe('loadConfigSafe — databases block', () => {
-  it('parses config with a databases block containing tables', () => {
+describe('loadConfigSafe — primary catalog', () => {
+  it('parses config with a primary catalog containing tables', () => {
     const configFile = join(tmpDir, 'flarebase.config.ts');
     writeFileSync(
       configFile,
       `
 export default {
-  databases: {
-    main: {
-      tables: {
-        users: {
-          schema: {
-            name: { type: 'string', required: true },
-            email: { type: 'string' },
-          },
+  database: {
+    tables: {
+      users: {
+        schema: {
+          name: { type: 'string', required: true },
+          email: { type: 'string' },
         },
-        posts: {
-          schema: {
-            title: { type: 'string' },
-            body: { type: 'text' },
-          },
+      },
+      posts: {
+        schema: {
+          title: { type: 'string' },
+          body: { type: 'text' },
         },
       },
     },
@@ -60,17 +50,14 @@ export default {
 
     const result = loadConfigSafe(configFile, tmpDir);
 
-    expect(result).toHaveProperty('databases');
-    const databases = result.databases as Record<string, { tables: Record<string, unknown> }>;
-    expect(databases).toHaveProperty('main');
-    expect(databases.main).toHaveProperty('tables');
-
-    const tableNames = Object.keys(databases.main.tables);
-    expect(tableNames).toContain('users');
-    expect(tableNames).toContain('posts');
+    expect(result).toMatchObject({ database: { tables: {
+      users: { schema: { name: { type: 'string', required: true }, email: { type: 'string' } } },
+      posts: { schema: { title: { type: 'string' }, body: { type: 'text' } } },
+    } } });
+    expect(result).not.toHaveProperty('databases');
   });
 
-  it('loads typed config files that import @flarebase/shared without falling back to regex', () => {
+  it('loads typed config files that import @flarebase/shared', () => {
     const configDir = join(tmpDir, 'config');
     mkdirSync(configDir, { recursive: true });
     writeFileSync(
@@ -99,13 +86,11 @@ export default defineConfig({
   cors: {
     origin: ['http://localhost:5174'],
   },
-  databases: {
-    shared: {
-      tables: {
-        posts: {
-          schema: {
-            title: { type: 'string', required: true },
-          },
+  database: {
+    tables: {
+      posts: {
+        schema: {
+          title: { type: 'string', required: true },
         },
       },
     },
@@ -115,9 +100,9 @@ export default defineConfig({
       'utf-8',
     );
 
-    const result = loadConfigSafe(configFile, tmpDir, { allowRegexFallback: false });
+    const result = loadConfigSafe(configFile, tmpDir);
 
-    expect(result.databases).toBeDefined();
+    expect(result.database).toBeDefined();
     expect(result.release).toBe(true);
     expect(result.cors).toEqual({ origin: ['http://localhost:5174'] });
     expect(result.rateLimiting).toEqual({
@@ -161,17 +146,8 @@ export default {
     expect(result).not.toHaveProperty('databases');
     expect(result).not.toHaveProperty('collections');
 
-    if ('todos' in result) {
-      // tsx/esbuild path returns the raw object as authored.
-      expect(result).toHaveProperty('todos');
-      expect(result).toHaveProperty('projects');
-
-      const todos = result.todos as Record<string, unknown>;
-      expect(todos).toHaveProperty('schema');
-    } else {
-      // Regex fallback only understands the canonical databases block.
-      expect(result).toEqual({});
-    }
+    expect(result).not.toHaveProperty('database');
+    expect(result).toMatchObject({ todos: { schema: {} }, projects: { schema: {} } });
   });
 });
 
@@ -186,7 +162,7 @@ describe('loadConfigSafe — error handling', () => {
     expect(() => loadConfigSafe(missingFile, tmpDir)).toThrow();
   });
 
-  it('throws when full evaluation is required and execution fails', () => {
+  it('never falls back to incomplete schema data when execution fails', () => {
     const configFile = join(tmpDir, 'flarebase.config.ts');
     writeFileSync(
       configFile,
@@ -198,13 +174,11 @@ const crash = () => {
 crash();
 
 export default {
-  databases: {
-    shared: {
-      tables: {
-        posts: {
-          schema: {
-            title: { type: 'string' },
-          },
+  database: {
+    tables: {
+      posts: {
+        schema: {
+          title: { type: 'string' },
         },
       },
     },
@@ -214,7 +188,7 @@ export default {
       'utf-8',
     );
 
-    expect(() => loadConfigSafe(configFile, tmpDir, { allowRegexFallback: false })).toThrow(
+    expect(() => loadConfigSafe(configFile, tmpDir)).toThrow(
       /Failed to fully evaluate flarebase\.config\.ts.*boom/,
     );
   });
@@ -225,7 +199,7 @@ export default {
 // ======================================================================
 
 describe('loadConfigSafe — empty config', () => {
-  it('returns an object with no databases for a config without tables', () => {
+  it('returns an object with no primary catalog for a config without tables', () => {
     const configFile = join(tmpDir, 'flarebase.config.ts');
     writeFileSync(
       configFile,
@@ -240,7 +214,7 @@ export default {
 
     const result = loadConfigSafe(configFile, tmpDir);
 
-    // Whether tsx or regex, a config with only scalar values has no canonical tables.
+    expect(result).not.toHaveProperty('database');
     expect(result).not.toHaveProperty('databases');
     expect(result).not.toHaveProperty('collections');
     expect(typeof result).toBe('object');
@@ -249,38 +223,32 @@ export default {
 });
 
 // ======================================================================
-// 5. Handles config with multiple tables across multiple database blocks
+// 5. Handles several business tables in the same database
 // ======================================================================
 
-describe('loadConfigSafe — multiple databases', () => {
-  it('parses config with multiple database blocks each containing tables', () => {
+describe('loadConfigSafe — multiple tables', () => {
+  it('parses config with several tables in the primary catalog', () => {
     const configFile = join(tmpDir, 'flarebase.config.ts');
     writeFileSync(
       configFile,
       `
 export default {
-  databases: {
-    primary: {
-      tables: {
-        accounts: {
-          schema: {
-            username: { type: 'string' },
-          },
+  database: {
+    tables: {
+      accounts: {
+        schema: {
+          username: { type: 'string' },
         },
       },
-    },
-    analytics: {
-      tables: {
-        events: {
-          schema: {
-            name: { type: 'string' },
-            payload: { type: 'json' },
-          },
+      events: {
+        schema: {
+          name: { type: 'string' },
+          payload: { type: 'json' },
         },
-        sessions: {
-          schema: {
-            token: { type: 'string' },
-          },
+      },
+      sessions: {
+        schema: {
+          token: { type: 'string' },
         },
       },
     },
@@ -292,27 +260,17 @@ export default {
 
     const result = loadConfigSafe(configFile, tmpDir);
 
-    expect(result).toHaveProperty('databases');
-    const databases = result.databases as Record<string, { tables: Record<string, unknown> }>;
-
-    // primary DB
-    expect(databases).toHaveProperty('primary');
-    expect(Object.keys(databases.primary.tables)).toContain('accounts');
-
-    // analytics DB
-    expect(databases).toHaveProperty('analytics');
-    const analyticsTables = Object.keys(databases.analytics.tables);
-    expect(analyticsTables).toContain('events');
-    expect(analyticsTables).toContain('sessions');
+    expect(result).toMatchObject({ database: { tables: { accounts: {}, events: {}, sessions: {} } } });
+    expect(result).not.toHaveProperty('databases');
   });
 });
 
 // ======================================================================
-// 6. Regex fallback — directly test parseConfigRegex
+// 6. Evaluated table schema
 // ======================================================================
 
-describe('parseConfigRegex — regex fallback path', () => {
-  it('ignores flat top-level tables without a databases wrapper', () => {
+describe('loadConfigSafe — evaluated schema', () => {
+  it('does not invent a catalog for flat top-level fields', () => {
     const configFile = join(tmpDir, 'flarebase.config.ts');
     writeFileSync(
       configFile,
@@ -329,33 +287,31 @@ export default {
       'utf-8',
     );
 
-    const result = parseConfigRegex(configFile);
+    const result = loadConfigSafe(configFile, tmpDir);
 
     expect(result).not.toHaveProperty('collections');
     expect(result).not.toHaveProperty('databases');
   });
 
-  it('extracts schema fields from databases block with multiple tables', () => {
+  it('loads schema fields from the primary catalog', () => {
     const configFile = join(tmpDir, 'flarebase.config.ts');
     writeFileSync(
       configFile,
       `
 export default {
-  databases: {
-    main: {
-      tables: {
-        users: {
-          schema: {
-            name: { type: 'string', required: true },
-            email: { type: 'string' },
-          },
+  database: {
+    tables: {
+      users: {
+        schema: {
+          name: { type: 'string', required: true },
+          email: { type: 'string' },
         },
-        posts: {
-          schema: {
-            title: { type: 'string' },
-            body: { type: 'text' },
-            authorId: { type: 'string', references: 'users' },
-          },
+      },
+      posts: {
+        schema: {
+          title: { type: 'string' },
+          body: { type: 'text' },
+          authorId: { type: 'string', references: 'users' },
         },
       },
     },
@@ -365,11 +321,11 @@ export default {
       'utf-8',
     );
 
-    const result = parseConfigRegex(configFile);
+    const result = loadConfigSafe(configFile, tmpDir);
 
-    expect(result).toHaveProperty('databases');
-    const databases = result.databases as Record<string, { tables: Record<string, { schema: Record<string, unknown> }> }>;
-    const tables = databases.main.tables;
+    expect(result).toHaveProperty('database');
+    const database = result.database as { tables: Record<string, { schema: Record<string, unknown> }> };
+    const tables = database.tables;
 
     // users table
     expect(tables.users.schema).toHaveProperty('name');
@@ -389,17 +345,15 @@ export default {
       configFile,
       `
 export default {
-  databases: {
-    catalog: {
-      tables: {
-        products: {
-          schema: {
-            name: { type: 'string', required: true },
-            price: { type: 'number', required: true },
-            description: { type: 'text' },
-            sku: { type: 'string' },
-            active: { type: 'boolean' },
-          },
+  database: {
+    tables: {
+      products: {
+        schema: {
+          name: { type: 'string', required: true },
+          price: { type: 'number', required: true },
+          description: { type: 'text' },
+          sku: { type: 'string' },
+          active: { type: 'boolean' },
         },
       },
     },
@@ -409,9 +363,9 @@ export default {
       'utf-8',
     );
 
-    const result = parseConfigRegex(configFile);
-    const databases = result.databases as Record<string, { tables: Record<string, { schema: Record<string, unknown> }> }>;
-    const schema = databases.catalog.tables.products.schema;
+    const result = loadConfigSafe(configFile, tmpDir);
+    const database = result.database as { tables: Record<string, { schema: Record<string, unknown> }> };
+    const schema = database.tables.products.schema;
 
     expect(Object.keys(schema)).toHaveLength(5);
     expect(schema).toHaveProperty('name');
@@ -427,29 +381,17 @@ export default {
       configFile,
       `
 export default {
-  databases: {
-    shared: {
-      tables: {
-        profiles: {
-          schema: {
-            displayName: { type: 'string', required: true },
-          },
+  database: {
+    tables: {
+      profiles: {
+        schema: {
+          displayName: { type: 'string', required: true },
         },
       },
-    },
-    server: {
-      instance: true,
-      access: {
-        canCreate(auth) {
-          return auth !== null;
-        },
-      },
-      tables: {
-        serverMessages: {
-          schema: {
-            channelId: { type: 'string', required: true },
-            content: { type: 'text', required: true },
-          },
+      serverMessages: {
+        schema: {
+          channelId: { type: 'string', required: true },
+          content: { type: 'text', required: true },
         },
       },
     },
@@ -459,14 +401,12 @@ export default {
       'utf-8',
     );
 
-    const result = parseConfigRegex(configFile);
-    const databases = result.databases as Record<string, { tables: Record<string, { schema: Record<string, unknown> }> }>;
+    const result = loadConfigSafe(configFile, tmpDir);
+    const database = result.database as { tables: Record<string, { schema: Record<string, unknown> }> };
 
-    expect(databases).toHaveProperty('shared');
-    expect(databases).toHaveProperty('server');
-    expect(databases.shared.tables).toHaveProperty('profiles');
-    expect(databases.server.tables).toHaveProperty('serverMessages');
-    expect(databases.server.tables.serverMessages.schema).toHaveProperty('channelId');
-    expect(databases.server.tables.serverMessages.schema).toHaveProperty('content');
+    expect(database.tables).toHaveProperty('profiles');
+    expect(database.tables).toHaveProperty('serverMessages');
+    expect(database.tables.serverMessages.schema).toHaveProperty('channelId');
+    expect(database.tables.serverMessages.schema).toHaveProperty('content');
   });
 });

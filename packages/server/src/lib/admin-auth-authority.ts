@@ -1,5 +1,4 @@
 import type { AuthDb } from './auth-db-adapter.js';
-import { getAdminSessionById } from './auth-d1.js';
 import { verifyAdminTokenWithFallback } from './jwt.js';
 
 export interface AdminJwtAuthorityOptions {
@@ -36,7 +35,7 @@ export async function resolveAdminJwtAuthority(
   if (payload.sid === undefined) return payload.sub;
   if (typeof payload.sid !== 'string') return null;
 
-  const session = await getAdminSessionById(db, payload.sid);
+  const session = await db.getAdminSessionById(payload.sid);
   if (!session || session.adminId !== payload.sub) return null;
   return payload.sub;
 }

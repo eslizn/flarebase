@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OpenAPIHono } from '../lib/hono.js';
-import { setConfig } from '../lib/do-router.js';
+import { setConfig } from '../lib/runtime-config.js';
 import { signAccessToken } from '../lib/jwt.js';
 import {
   AuthSessionAuthorityUnavailableError,
@@ -52,7 +52,7 @@ async function requestWithSession(mode: 'active' | 'missing' | 'unavailable') {
     }),
     {
       JWT_USER_SECRET: JWT_SECRET,
-      AUTH_DB: createAuthDb(mode),
+      DB: createAuthDb(mode),
     },
     createExecutionContext(),
   );
@@ -96,7 +96,7 @@ describe('authoritative access-token session validation', () => {
     const gatewaySecret = 'b'.repeat(64);
     const env = {
       JWT_USER_SECRET: JWT_SECRET,
-      AUTH_DB: authDb,
+      DB: authDb,
       FLAREBASE_RUNTIME_MODE: 'self-hosted',
       FLAREBASE_SELF_HOST_GATEWAY_SECRET: gatewaySecret,
     };
@@ -131,7 +131,7 @@ describe('authoritative access-token session validation', () => {
         bind: vi.fn(() => ({ first })),
       })),
     } as unknown as D1Database;
-    const env = { AUTH_DB: authDb } as Record<string, unknown>;
+    const env = { DB: authDb } as Record<string, unknown>;
 
     const concurrent = [
       isAuthSessionActive(env, 'user-1', 'session-1'),
@@ -168,8 +168,8 @@ describe('authoritative access-token session validation', () => {
         bind: vi.fn(() => ({ first: firstB })),
       })),
     } as unknown as D1Database;
-    const envA = { AUTH_DB: authDbA } as Record<string, unknown>;
-    const envB = { AUTH_DB: authDbB } as Record<string, unknown>;
+    const envA = { DB: authDbA } as Record<string, unknown>;
+    const envB = { DB: authDbB } as Record<string, unknown>;
 
     await expect(Promise.all([
       isAuthSessionActive(envA, 'user-1', 'session-a'),
@@ -198,13 +198,13 @@ describe('authoritative access-token session validation', () => {
 
   it('keeps revoked results distinct from authority provider failures', async () => {
     await expect(isAuthSessionActive(
-      { AUTH_DB: createAuthDb('missing') } as Record<string, unknown>,
+      { DB: createAuthDb('missing') } as Record<string, unknown>,
       'user-1',
       'session-1',
     )).resolves.toBe(false);
 
     await expect(isAuthSessionActive(
-      { AUTH_DB: createAuthDb('unavailable') } as Record<string, unknown>,
+      { DB: createAuthDb('unavailable') } as Record<string, unknown>,
       'user-1',
       'session-1',
     )).rejects.toBeInstanceOf(AuthSessionAuthorityUnavailableError);
@@ -214,7 +214,7 @@ describe('authoritative access-token session validation', () => {
     vi.useFakeTimers();
     try {
       const pending = isAuthSessionActive({
-        AUTH_DB: {
+        DB: {
           prepare: () => ({
             bind: () => ({ first: () => new Promise(() => {}) }),
           }),

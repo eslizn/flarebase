@@ -4,10 +4,11 @@
  * Tests the complete lifecycle of a multiplayer room:
  *   join → actions → state sync → kick → disconnect → leave
  *
- * Uses the 'test-simulation' namespace defined in flarebase.test.config.js.
+ * Uses the 'test-simulation' profile defined in flarebase.test.config.js.
  * All tests run sequentially within a single room to simulate a real game session.
  */
 import { describe, it, expect } from 'vitest';
+import { useRoomProfile } from './room-test-profile.js';
 
 const BASE = 'http://localhost';
 
@@ -25,11 +26,12 @@ async function getToken(email?: string): Promise<string> {
 }
 
 let _wsCounter = 10000; // offset from room.test.ts to avoid IP collision
-async function createWS(namespace: string, roomId: string): Promise<WebSocket> {
+async function createWS(profile: string, roomId: string): Promise<WebSocket> {
+  await useRoomProfile(profile);
   const fakeIp = `10.1.${Math.floor(_wsCounter / 256) % 256}.${_wsCounter % 256}`;
   _wsCounter++;
   const res = await (globalThis as any).SELF.fetch(
-    `${BASE}/api/room?namespace=${namespace}&id=${roomId}`,
+    `${BASE}/api/room?id=${encodeURIComponent(roomId)}`,
     { headers: { Upgrade: 'websocket', 'X-Forwarded-For': fakeIp } },
   );
   const ws = (res as any).webSocket;
@@ -75,14 +77,14 @@ function collectMessages(ws: WebSocket, type: string, durationMs = 500): Promise
 }
 
 /** Connect, auth, join a room — returns { ws, token, sync, userId } */
-async function connectToRoom(namespace: string, roomId: string, email?: string): Promise<{
+async function connectToRoom(profile: string, roomId: string, email?: string): Promise<{
   ws: WebSocket;
   token: string;
   sync: any;
   userId: string;
 }> {
   const token = await getToken(email);
-  const ws = await createWS(namespace, roomId);
+  const ws = await createWS(profile, roomId);
 
   // Auth
   ws.send(JSON.stringify({ type: 'auth', token }));

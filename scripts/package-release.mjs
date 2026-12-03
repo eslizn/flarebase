@@ -1,10 +1,19 @@
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repository = fileURLToPath(new URL('../', import.meta.url));
+const { version, engines } = readJson(join(repository, 'package.json'));
 const workspaces = [
+  { path: 'packages/ports', files: ['dist'] },
+  { path: 'packages/adapters/email', files: ['dist'] },
+  { path: 'packages/adapters/push', files: ['dist'] },
+  { path: 'packages/adapters/realtime', files: ['dist'] },
+  { path: 'packages/adapters/scheduler', files: ['dist'] },
+  { path: 'packages/adapters/sql', files: ['dist'] },
+  { path: 'packages/adapters/storage', files: ['dist'] },
+  { path: 'packages/platforms/cloudflare', entry: './platforms/cloudflare', files: ['dist'] },
   { path: 'packages/shared', entry: '.', files: ['dist', 'src'] },
   { path: 'packages/server', files: ['openapi.json'] },
   { path: 'packages/cli', entry: './tooling', files: ['dist'] },
@@ -57,7 +66,8 @@ function writeEntry(output, workspace, exports) {
   if (!entry) return;
 
   const entryName = entry === '.' ? 'index' : entry.slice(2);
-  const filename = `./entries/${entryName}`;
+  const filename = `./payload/entries/${entryName}`;
+  mkdirSync(dirname(join(output, filename)), { recursive: true });
   const specifier = JSON.stringify(manifest.name);
   const upstreamExport = manifest.exports?.['.'];
   const specifiers = workspace.path === 'packages/cli' ? '{ run }' : '*';
@@ -70,7 +80,7 @@ function writeEntry(output, workspace, exports) {
     exports[entry].require = `${filename}.cjs`;
   }
   if (manifest.exports?.['./styles.css']) {
-    const stylesheet = `./entries/${entryName}.css`;
+    const stylesheet = `./payload/entries/${entryName}.css`;
     cpSync(join(repository, workspace.path, manifest.exports['./styles.css']), join(output, stylesheet));
     exports[`${entry}/styles.css`] = stylesheet;
   }
@@ -81,7 +91,10 @@ if (!target) throw new Error('Usage: node scripts/package-release.mjs <empty-out
 const output = resolve(target);
 mkdirSync(output, { recursive: true });
 if (readdirSync(output).length) throw new Error(`Release directory is not empty: ${output}`);
-mkdirSync(join(output, 'entries'));
+// npm's Git installer re-packs the checkout. A top-level node_modules bundle
+// can disappear during that step; keep private modules in a regular payload
+// directory next to their public wrappers, with normal Node resolution.
+const privateModules = join(output, 'payload', 'node_modules');
 
 const workspaceVersions = new Map(workspaces.map(({ manifest }) => [manifest.name, manifest.version]));
 const dependencies = {};
@@ -90,19 +103,21 @@ const exports = { './package.json': './package.json' };
 
 for (const workspace of workspaces) {
   const { manifest } = workspace;
+  if (manifest.version !== version) {
+    throw new Error(`${manifest.name} has version ${manifest.version}; expected release version ${version}.`);
+  }
   const packageDependencies = {};
   for (const name of Object.keys(manifest.dependencies ?? {})) {
     const version = workspaceVersions.get(name)
       ?? readJson(join(repository, workspace.path, 'node_modules', name, 'package.json')).version;
     addVersion(packageDependencies, name, version);
-    addVersion(dependencies, name, version);
+    if (!workspaceVersions.has(name)) addVersion(dependencies, name, version);
   }
   for (const [name, version] of Object.entries(manifest.peerDependencies ?? {})) {
     addVersion(peers, name, version);
   }
 
-  addVersion(dependencies, manifest.name, manifest.version);
-  const destination = join(output, 'node_modules', manifest.name);
+  const destination = join(privateModules, manifest.name);
   mkdirSync(destination, { recursive: true });
   const flarebaseRuntime = copyPackageFiles(workspace, destination);
   writeJson(join(destination, 'package.json'), {
@@ -115,11 +130,12 @@ for (const workspace of workspaces) {
     flarebaseRuntime,
     sideEffects: manifest.sideEffects,
     dependencies: packageDependencies,
+    peerDependencies: manifest.peerDependencies,
+    peerDependenciesMeta: manifest.peerDependenciesMeta,
   });
   writeEntry(output, workspace, exports);
 }
 
-const { version, engines } = readJson(join(repository, 'package.json'));
 writeJson(join(output, 'package.json'), {
   name: 'flarebase',
   version,
@@ -127,10 +143,9 @@ writeJson(join(output, 'package.json'), {
   type: 'module',
   license: 'MIT',
   engines,
-  files: ['entries', 'build-info.json'],
+  files: ['payload', 'build-info.json'],
   exports,
   dependencies,
-  bundleDependencies: [...workspaceVersions.keys()],
   peerDependencies: peers,
   peerDependenciesMeta: Object.fromEntries(Object.keys(peers).map((name) => [name, { optional: true }])),
 });

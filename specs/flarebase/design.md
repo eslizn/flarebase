@@ -1,5 +1,7 @@
 # FlareBase 首版技术设计
 
+> 历史归档：适用于 FlareBase 0.5，不作为 1.0 的实施或验收依据。现行标准见 [Lean Core 计划](lean-core-plan.md)。
+
 本设计落实[首版需求](./requirements.md)，通过同一私有 Git 仓库的预构建发布标签交付 FlareBase。
 
 ## 源码与消费边界

@@ -57,7 +57,7 @@ const admin = createAdminClient('https://your-worker.workers.dev', {
 });
 
 // All operations bypass access rules
-const posts = await admin.db('app').table('posts').getList();
+const posts = await admin.table('posts').getList();
 ```
 
 See [Admin SDK](/docs/sdks/client-vs-server) for full setup instructions for all Admin SDKs.
@@ -105,11 +105,9 @@ This key can only write to the `events` table. Any other operation returns 401.
 | `push:notification:*:send` | Send push notifications |
 | `push:token:*:read` | Read device tokens |
 | `push:log:*:read` | Read push logs |
-| `sql:table:posts:exec` | Run raw SQL on posts |
 | `dblive:channel:*:broadcast` | Broadcast to any channel |
 | `kv:namespace:cache:read` | Read from cache namespace |
 | `kv:namespace:cache:write` | Write to cache namespace |
-| `d1:database:analytics:exec` | Run SQL on analytics D1 |
 | `vectorize:index:embeddings:query` | Query embeddings index |
 
 ## Secret Management
@@ -166,7 +164,7 @@ The `kid` in `jb_{kid}_{...}` must match the `kid` field in your config:
 
 For **root-tier keys**, any plain string works — the `jb_` prefix is optional.
 
-If you use authentication triggers, authentication delivery hooks, storage hooks, plugin migrations, or function admin helpers, keep one dedicated root-tier key for internal self-calls. The recommended setup is `secretRef: 'SERVICE_KEY'` with no `tenant` or `ipCidr` constraint:
+If you use authentication triggers, authentication delivery hooks, storage hooks, or function admin helpers, keep one dedicated root-tier key for internal self-calls. The recommended setup is `secretRef: 'SERVICE_KEY'` with no `tenant` or `ipCidr` constraint:
 
 ```typescript
 {
@@ -195,7 +193,6 @@ Constraints add conditions that must pass **in addition to** scope matching.
     expiresAt: '2025-12-31T23:59:59Z',
     env: ['prod'],
     ipCidr: ['10.0.0.0/8', '172.16.0.0/12'],
-    tenant: 'workspace-123',
   },
 }
 ```
@@ -250,18 +247,10 @@ proxy trust so `ipCidr` matches the real client IP.
 
 ### `tenant`
 
-Restrict to a specific tenant. Matched against the DB instance ID (`namespace:id`) in the request path.
-
-```typescript
-constraints: { tenant: 'workspace-123' }
-```
-
-When using user-namespaced DB blocks, the namespace and instance ID are passed via the URL:
-
-```typescript
-// client.db('workspace', 'workspace-123').table('docs') — namespace+id in URL 
-// This key only works when the instance ID matches 'workspace-123'
-```
+A tenant constraint needs a trusted tenant context. Flat table requests
+do not supply one: putting a tenant ID in a row filter, header or URL does
+not authorize a tenant-constrained Service Key. A trusted backend can enforce
+tenancy explicitly before using a table-scoped key.
 
 ### Behavior When Context is Missing
 
@@ -271,10 +260,10 @@ All constraints except `expiresAt` are **fail-closed**:
 |------------|----------------|--------|
 | `env` | `ENVIRONMENT` not set | ❌ Denied |
 | `ipCidr` | No trusted client IP | ❌ Denied |
-| `tenant` | No instance ID in path | ❌ Denied |
+| `tenant` | No trusted tenant context | ❌ Denied |
 | `expiresAt` | — | Always enforced |
 
-This prevents constrained keys from silently becoming broader when the server cannot prove the required context. In local development, use unconstrained keys or provide matching `ENVIRONMENT`, client IP forwarding, and DB instance IDs.
+This prevents constrained keys from silently becoming broader when the server cannot prove the required context. In local development, use unconstrained keys or provide matching `ENVIRONMENT`, and trusted client IP forwarding; use row rules for tenant isolation.
 
 ## Full Config Example
 

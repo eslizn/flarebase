@@ -20,7 +20,13 @@ trap 'exit 143' TERM
 cd "$PROJECT_DIR"
 cat > flarebase.config.ts <<'EOF'
 import config from '../../packages/server/flarebase.test.config';
-export default { ...config, release: false };
+const { database, ...rest } = config;
+const tables = database?.tables ?? {};
+export default {
+  ...rest,
+  release: false,
+  database: { tables: { posts: tables.posts, categories: tables.categories } },
+};
 EOF
 
 node "$ROOT_DIR/packages/cli/dist/index.js" dev --port "$API_PORT" --host 127.0.0.1 --isolated browser &

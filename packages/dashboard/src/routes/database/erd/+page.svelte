@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { base } from '$app/paths';
-	import { schemaStore, type NamespaceDef, type TableDef } from '$lib/stores/schema';
+	import { schemaStore, type TableDef } from '$lib/stores/schema';
 	import PageShell from '$lib/components/layout/PageShell.svelte';
 	import { adminDashboardErdDocs } from '$lib/docs-links';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
@@ -15,7 +15,6 @@
 
 	interface TableNode {
 		name: string;
-		databaseKey: string;
 		fields: TableField[];
 		x: number;
 		y: number;
@@ -28,37 +27,6 @@
 		fromField: string;
 		to: string;
 		toField: string;
-		fromDatabaseKey: string;
-		toDatabaseKey: string;
-	}
-
-	interface DatabaseBlock {
-		key: string;
-		provider?: TableDef['provider'];
-		dynamic?: boolean;
-		color: string;
-		tableCount: number;
-		relationCount: number;
-		internalRelationCount: number;
-		crossRelationCount: number;
-		x: number;
-		y: number;
-		width: number;
-		height: number;
-		empty: boolean;
-	}
-
-	interface BadgeSpec {
-		label: string;
-		fill: string;
-		stroke: string;
-		color: string;
-	}
-
-	interface BadgeLayout extends BadgeSpec {
-		x: number;
-		y: number;
-		width: number;
 	}
 
 	interface RelationGeometry {
@@ -88,14 +56,6 @@
 		height: number;
 	};
 
-	type BlockBadgeInput = {
-		provider?: TableDef['provider'];
-		dynamic?: boolean;
-		color: string;
-		tableCount: number;
-		relationCount: number;
-	};
-
 	const TABLE_W = 300;
 	const TABLE_HEADER_H = 42;
 	const TABLE_FIELD_H = 26;
@@ -103,18 +63,12 @@
 	const TABLE_OPEN_W = 54;
 	const TABLE_OPEN_H = 22;
 
-	const BLOCK_HEADER_H = 56;
-	const BLOCK_PADDING = 18;
 	const BLOCK_LEVEL_GAP = 72;
 	const BLOCK_LAYER_WRAP_GAP = 24;
 	const BLOCK_TABLE_GAP_Y = 28;
-	const BLOCK_GAP_Y = 40;
 	const BLOCK_TOP_Y = 20;
 	const BLOCK_SIDE_X = 24;
-	const BLOCK_EMPTY_H = 88;
 	const BLOCK_MAX_COLUMN_H = 900;
-	const BLOCK_HEADER_TEXT_GAP = 20;
-	const BLOCK_MIN_READABLE_W = 520;
 
 	const VIEWPORT_BASE_W = 1220;
 	const VIEWPORT_BASE_H = 760;
@@ -124,16 +78,8 @@
 	const MAX_ZOOM = 2.25;
 	const DEFAULT_ZOOM = 1.1;
 
-	const PROVIDER_COLORS: Record<string, string> = {
-		do: '#0f766e',
-		d1: '#2563eb',
-		postgres: '#c2410c',
-		neon: '#c026d3',
-	};
-
 	let tables = $state<TableNode[]>([]);
 	let relations = $state<Relation[]>([]);
-	let databaseBlocks = $state<DatabaseBlock[]>([]);
 	let canvas = $state({ w: VIEWPORT_BASE_W, h: VIEWPORT_BASE_H });
 	let defaultViewBox = $state({ x: 0, y: 0, w: VIEWPORT_BASE_W, h: VIEWPORT_BASE_H });
 	let viewBox = $state({ x: 0, y: 0, w: VIEWPORT_BASE_W, h: VIEWPORT_BASE_H });
@@ -142,67 +88,8 @@
 	let panStart = $state({ x: 0, y: 0 });
 	let containerEl: HTMLDivElement | null = $state(null);
 
-	function withAlpha(hex: string, alpha: number): string {
-		const normalized = hex.replace('#', '');
-		if (normalized.length !== 6) {
-			return `rgba(107, 114, 128, ${alpha})`;
-		}
-
-		const r = Number.parseInt(normalized.slice(0, 2), 16);
-		const g = Number.parseInt(normalized.slice(2, 4), 16);
-		const b = Number.parseInt(normalized.slice(4, 6), 16);
-		return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-	}
-
-	function fallbackColor(key: string): string {
-		const palette = ['#64748b', '#2563eb', '#0f766e', '#c2410c', '#c026d3', '#7c3aed'];
-		let hash = 0;
-		for (const char of key) {
-			hash = (hash * 33 + char.charCodeAt(0)) >>> 0;
-		}
-		return palette[hash % palette.length] ?? '#64748b';
-	}
-
-	function databaseColor(provider: TableDef['provider'], key: string): string {
-		return provider ? (PROVIDER_COLORS[provider] ?? fallbackColor(key)) : fallbackColor(key);
-	}
-
-	function providerLabel(provider?: TableDef['provider']): string {
-		if (provider === 'neon') return 'NEON';
-		if (provider === 'postgres') return 'POSTGRES';
-		if (provider === 'd1') return 'D1';
-		if (provider === 'do') return 'DO';
-		return 'UNKNOWN';
-	}
-
-	function topologyLabel(dynamic?: boolean): string {
-		return dynamic ? 'Per-tenant DB' : 'Single DB';
-	}
-
-	function badgeWidth(label: string): number {
-		return Math.max(60, label.length * 7 + 18);
-	}
-
-	function badgeTotalWidth(badges: BadgeSpec[]): number {
-		return badges.reduce((sum, badge, index) => sum + badgeWidth(badge.label) + (index > 0 ? 8 : 0), 0);
-	}
-
-	function layoutBadges(badges: BadgeSpec[], startX: number, y: number): BadgeLayout[] {
-		let cursor = startX;
-		return badges.map((badge) => {
-			const width = badgeWidth(badge.label);
-			const nextBadge: BadgeLayout = { ...badge, x: cursor, y, width };
-			cursor += width + 8;
-			return nextBadge;
-		});
-	}
-
 	function relationLabelWidth(label: string): number {
 		return Math.max(44, label.length * 7 + 14);
-	}
-
-	function labelWidth(label: string, pxPerChar: number, minWidth = 0): number {
-		return Math.max(minWidth, label.length * pxPerChar + 10);
 	}
 
 	function resolveReference(ref: RawField['references']) {
@@ -322,19 +209,6 @@
 		syncViewport(true);
 	}
 
-	function focusBlock(blockKey: string) {
-		const block = databaseBlocks.find((entry) => entry.key === blockKey);
-		if (!block) return;
-		const targetW = defaultViewBox.w / zoom;
-		const targetH = defaultViewBox.h / zoom;
-		viewBox = clampViewBox({
-			x: Math.max(0, block.x - 24),
-			y: Math.max(0, block.y - 24),
-			w: targetW,
-			h: targetH,
-		});
-	}
-
 	function onWheel(event: WheelEvent) {
 		event.preventDefault();
 		const containerWidth = Math.max(containerEl?.clientWidth ?? 1, 1);
@@ -384,19 +258,6 @@
 
 	function onMouseUp() {
 		isPanning = false;
-	}
-
-	function deriveMetaFromTables(
-		tableDefs: Array<[string, TableDef]>,
-		stateNamespaces: Record<string, NamespaceDef>,
-		key: string,
-	): NamespaceDef {
-		return stateNamespaces[key]
-			?? {
-				provider: tableDefs[0]?.[1].provider,
-				dynamic: tableDefs[0]?.[1].dynamic,
-				instanceDiscovery: tableDefs[0]?.[1].instanceDiscovery,
-			};
 	}
 
 	function buildInternalReferenceMap(tableDefs: Array<[string, TableDef]>): Map<string, string[]> {
@@ -466,7 +327,7 @@
 		for (const [tableName, tableDef] of Object.entries(schema)) {
 			for (const [fieldName, fieldDef] of Object.entries(tableDef.fields || {})) {
 				const reference = resolveReference(fieldDef.references as RawField['references']);
-				if (!reference) continue;
+				if (!reference || !Object.hasOwn(schema, reference.table)) continue;
 
 				relationsFromSchema.push({
 					id: `${tableName}.${fieldName}->${reference.table}.${reference.column}`,
@@ -474,8 +335,6 @@
 					fromField: fieldName,
 					to: reference.table,
 					toField: reference.column,
-					fromDatabaseKey: tableDef.namespace || 'default',
-					toDatabaseKey: schema[reference.table]?.namespace || 'default',
 				});
 			}
 		}
@@ -516,60 +375,6 @@
 		}
 
 		return columns;
-	}
-
-	function databaseSortOrder(
-		databaseKey: string,
-		tablesByDatabase: Map<string, Array<[string, TableDef]>>,
-		allRelations: Relation[],
-	): [number, number, string] {
-		const tableCount = tablesByDatabase.get(databaseKey)?.length ?? 0;
-		const relationCount = allRelations.filter(
-			(relation) => relation.fromDatabaseKey === databaseKey || relation.toDatabaseKey === databaseKey,
-		).length;
-		return [relationCount, tableCount, databaseKey];
-	}
-
-	function blockCopy(internalRelationCount: number, crossRelationCount: number): string {
-		return `${internalRelationCount} internal relation${internalRelationCount === 1 ? '' : 's'}`
-			+ (crossRelationCount > 0 ? ` · ${crossRelationCount} cross-db` : '');
-	}
-
-	function blockBadges(input: BlockBadgeInput): BadgeSpec[] {
-		return [
-			{
-				label: providerLabel(input.provider),
-				fill: withAlpha(input.color, 0.12),
-				stroke: withAlpha(input.color, 0.28),
-				color: input.color,
-			},
-			{
-				label: topologyLabel(input.dynamic),
-				fill: '#f8fafc',
-				stroke: '#cbd5e1',
-				color: '#475569',
-			},
-			{
-				label: `${input.tableCount} table${input.tableCount === 1 ? '' : 's'}`,
-				fill: '#f8fafc',
-				stroke: '#cbd5e1',
-				color: '#475569',
-			},
-			{
-				label: `${input.relationCount} relation${input.relationCount === 1 ? '' : 's'}`,
-				fill: '#f8fafc',
-				stroke: '#cbd5e1',
-				color: '#475569',
-			},
-		];
-	}
-
-	function blockMinWidth(key: string, badges: BadgeSpec[], copy: string): number {
-		const titleWidth = labelWidth(key, 10, 110);
-		const copyWidth = labelWidth(copy, 7, 210);
-		const textWidth = Math.max(titleWidth, copyWidth);
-		const headerWidth = BLOCK_PADDING * 2 + textWidth + BLOCK_HEADER_TEXT_GAP + badgeTotalWidth(badges);
-		return Math.max(BLOCK_MIN_READABLE_W, headerWidth);
 	}
 
 	function getTableNode(name: string): TableNode | undefined {
@@ -620,7 +425,7 @@
 			};
 		}
 
-		const routeRight = relation.toDatabaseKey !== relation.fromDatabaseKey || toNode.y >= fromNode.y;
+		const routeRight = toNode.y >= fromNode.y;
 		const startX = routeRight ? fromNode.x + TABLE_W : fromNode.x;
 		const endX = routeRight ? toNode.x + TABLE_W : toNode.x;
 		const laneX = routeRight
@@ -641,147 +446,35 @@
 	onMount(() => {
 		void schemaStore.loadSchema();
 
-		const unsubscribe = schemaStore.subscribe((state) => {
-			const tablesByDatabase = new Map<string, Array<[string, TableDef]>>();
-			for (const [tableName, tableDef] of Object.entries(state.schema).sort(([a], [b]) => a.localeCompare(b))) {
-				const databaseKey = tableDef.namespace || 'default';
-				const entries = tablesByDatabase.get(databaseKey) ?? [];
-				entries.push([tableName, tableDef]);
-				tablesByDatabase.set(databaseKey, entries);
+		const unsubscribe = schemaStore.subscribe(({ schema }) => {
+			const defs = Object.entries(schema).sort(([a], [b]) => a.localeCompare(b));
+			const levels = buildTableLevels(defs);
+			const weights = buildTableWeights(defs);
+			const layers = Array.from({ length: Math.max(...levels.values(), 0) + 1 }, () => [] as LayeredTable[]);
+			for (const [name, definition] of defs) {
+				const fields = buildFields(definition.fields as Record<string, RawField>);
+				layers[levels.get(name) ?? 0].push({ name, fields, height: buildTableHeight(fields) });
 			}
-
-			const allRelations = buildRelations(state.schema);
-			const databaseKeys = Array.from(new Set([...Object.keys(state.namespaces), ...tablesByDatabase.keys()]))
-				.sort((a, b) => {
-					const [aRelations, aTables] = databaseSortOrder(a, tablesByDatabase, allRelations);
-					const [bRelations, bTables] = databaseSortOrder(b, tablesByDatabase, allRelations);
-					if (bRelations !== aRelations) return bRelations - aRelations;
-					if (bTables !== aTables) return bTables - aTables;
-					return a.localeCompare(b);
-				});
-
-			const nextTables: TableNode[] = [];
-			const nextBlocks: DatabaseBlock[] = [];
-			let cursorY = BLOCK_TOP_Y;
-			let maxWidth = VIEWPORT_BASE_W;
-
-			for (const databaseKey of databaseKeys) {
-				const defs = tablesByDatabase.get(databaseKey) ?? [];
-				const meta = deriveMetaFromTables(defs, state.namespaces, databaseKey);
-				const color = databaseColor(meta.provider, databaseKey);
-				const tableLevels = buildTableLevels(defs);
-				const tableWeights = buildTableWeights(defs);
-				const tableMap = new Map(defs);
-				const columnCount = defs.length === 0 ? 1 : Math.max(...tableLevels.values(), 0) + 1;
-				const layers = Array.from({ length: columnCount }, () => [] as LayeredTable[]);
-
-				for (const [tableName] of defs) {
-					const level = tableLevels.get(tableName) ?? 0;
-					const tableDef = tableMap.get(tableName);
-					if (!tableDef) continue;
-					const fields = buildFields(tableDef.fields as Record<string, RawField>);
-					layers[level].push({
-						name: tableName,
-						fields,
-						height: buildTableHeight(fields),
-					});
-				}
-
-				for (const layer of layers) {
-					layer.sort((a, b) => {
-						const weightDiff = (tableWeights.get(b.name) ?? 0) - (tableWeights.get(a.name) ?? 0);
-						if (weightDiff !== 0) return weightDiff;
-						return a.name.localeCompare(b.name);
-					});
-				}
-
-				const visualColumns = layers.flatMap((layer, levelIndex) => wrapLayerTables(layer, levelIndex));
-				const contentHeight = defs.length === 0
-					? BLOCK_EMPTY_H
-					: Math.max(...visualColumns.map((column) => column.height), 0);
-				const visualColumnGap = visualColumns.reduce((sum, column, index) => {
-					if (index === 0) return sum;
-					const previous = visualColumns[index - 1];
-					return sum + (previous?.level === column.level ? BLOCK_LAYER_WRAP_GAP : BLOCK_LEVEL_GAP);
-				}, 0);
-
-				const relationCount = allRelations.filter(
-					(relation) => relation.fromDatabaseKey === databaseKey || relation.toDatabaseKey === databaseKey,
-				).length;
-				const internalRelationCount = allRelations.filter(
-					(relation) => relation.fromDatabaseKey === databaseKey && relation.toDatabaseKey === databaseKey,
-				).length;
-				const crossRelationCount = relationCount - internalRelationCount;
-				const badges = blockBadges({
-					provider: meta.provider,
-					dynamic: meta.dynamic,
-					color,
-					tableCount: defs.length,
-					relationCount,
-				});
-				const copy = blockCopy(internalRelationCount, crossRelationCount);
-				const contentWidth = defs.length === 0
-					? TABLE_W
-					: visualColumns.length * TABLE_W + visualColumnGap;
-				const width = Math.max(
-					BLOCK_PADDING * 2 + contentWidth,
-					blockMinWidth(databaseKey, badges, copy),
-				);
-				const height = BLOCK_HEADER_H + BLOCK_PADDING * 2 + contentHeight;
-				const blockX = BLOCK_SIDE_X;
-				const blockY = cursorY;
-				const contentInsetX = blockX + BLOCK_PADDING + Math.max(0, (width - BLOCK_PADDING * 2 - contentWidth) / 2);
-
-				let xCursor = contentInsetX;
-				for (const [columnIndex, column] of visualColumns.entries()) {
-					let yCursor = blockY + BLOCK_HEADER_H + BLOCK_PADDING + (contentHeight - column.height) / 2;
-					for (const table of column.tables) {
-						nextTables.push({
-							name: table.name,
-							databaseKey,
-							fields: table.fields,
-							x: xCursor,
-							y: yCursor,
-							height: table.height,
-						});
-						yCursor += table.height + BLOCK_TABLE_GAP_Y;
-					}
-
-					const nextColumn = visualColumns[columnIndex + 1];
-					if (!nextColumn) continue;
-					xCursor += TABLE_W + (column.level === nextColumn.level ? BLOCK_LAYER_WRAP_GAP : BLOCK_LEVEL_GAP);
-				}
-
-				nextBlocks.push({
-					key: databaseKey,
-					provider: meta.provider,
-					dynamic: meta.dynamic,
-					color,
-					tableCount: defs.length,
-					relationCount,
-					internalRelationCount,
-					crossRelationCount,
-					x: blockX,
-					y: blockY,
-					width,
-					height,
-					empty: defs.length === 0,
-				});
-
-				cursorY += height + BLOCK_GAP_Y;
-				maxWidth = Math.max(maxWidth, width + BLOCK_SIDE_X * 2);
+			for (const layer of layers) {
+				layer.sort((a, b) => (weights.get(b.name) ?? 0) - (weights.get(a.name) ?? 0) || a.name.localeCompare(b.name));
 			}
-
-			tables = nextTables;
-			relations = allRelations;
-			databaseBlocks = nextBlocks;
-			canvas = {
-				w: maxWidth,
-				h: Math.max(cursorY, VIEWPORT_BASE_H),
-			};
-			void tick().then(() => {
-				syncViewport(true);
-			});
+			const columns = layers.flatMap((layer, index) => wrapLayerTables(layer, index));
+			const height = Math.max(...columns.map(column => column.height), 0);
+			let x = BLOCK_SIDE_X + 55;
+			const nodes: TableNode[] = [];
+			for (const [index, column] of columns.entries()) {
+				let y = BLOCK_TOP_Y + (height - column.height) / 2;
+				for (const table of column.tables) {
+					nodes.push({ ...table, x, y });
+					y += table.height + BLOCK_TABLE_GAP_Y;
+				}
+				const next = columns[index + 1];
+				x += TABLE_W + (next?.level === column.level ? BLOCK_LAYER_WRAP_GAP : BLOCK_LEVEL_GAP);
+			}
+			tables = nodes;
+			relations = buildRelations(schema);
+			canvas = { w: Math.max(x, VIEWPORT_BASE_W), h: Math.max(height + BLOCK_TOP_Y * 2, VIEWPORT_BASE_H) };
+			void tick().then(() => syncViewport(true));
 		});
 
 		return unsubscribe;
@@ -818,38 +511,26 @@
 
 <PageShell
 	title="Schema ERD"
-	description="Database blocks come directly from flarebase.config.ts, including provider and single vs per-tenant topology."
+	description="Configured tables and their relationships in the primary database."
 	docsHref={adminDashboardErdDocs}
 >
-	{#if databaseBlocks.length === 0}
-		<EmptyState title="No databases" description="Define database blocks in your config to see the ERD." />
+	{#if tables.length === 0}
+		<EmptyState title="No tables" description="Define tables in database.tables or add a plugin with tables." />
 	{:else}
 		<div class="erd-toolbar">
 			<div class="erd-counts">
-				<span class="erd-count">{databaseBlocks.length} DB</span>
 				<span class="erd-count">{tables.length} Tables</span>
 				<span class="erd-count">{relations.length} Relations</span>
 			</div>
-			<div class="erd-legend">
-				<span class="erd-legend__title">Providers</span>
-				<span class="erd-legend__item"><span class="erd-legend__dot" style="background:#2563eb"></span>D1</span>
-				<span class="erd-legend__item"><span class="erd-legend__dot" style="background:#0f766e"></span>DO</span>
-				<span class="erd-legend__item"><span class="erd-legend__dot" style="background:#c2410c"></span>Postgres</span>
-				<span class="erd-legend__item"><span class="erd-legend__dot" style="background:#c026d3"></span>Neon</span>
+			<div class="erd-controls">
+				<button type="button" class="erd-control erd-control--wide" onclick={resetView}>Reset</button>
+				<button type="button" class="erd-control" onclick={() => applyZoom(zoom * 1.12)}>+</button>
+				<span class="erd-controls__zoom">{Math.round(zoom * 100)}%</span>
+				<button type="button" class="erd-control" onclick={() => applyZoom(zoom / 1.12)}>-</button>
 			</div>
 		</div>
 
-		<div class="erd-jumpbar">
-			<span class="erd-jumpbar__title">Jump to DB</span>
-			{#each databaseBlocks as block (block.key)}
-				<button type="button" class="erd-jump" onclick={() => focusBlock(block.key)}>
-					<span class="erd-jump__dot" style={`background:${block.color}`}></span>
-					{block.key}
-				</button>
-			{/each}
-		</div>
-
-			<div
+		<div
 			bind:this={containerEl}
 			class="erd-container"
 			role="region"
@@ -862,81 +543,6 @@
 			>
 				<rect x="0" y="0" width={canvas.w} height={canvas.h} fill="#f5f5f4" />
 
-				{#each databaseBlocks as block (block.key)}
-					{@const badges = blockBadges(block)}
-					{@const copy = blockCopy(block.internalRelationCount, block.crossRelationCount)}
-					{@const emptyCardX = block.x + (block.width - TABLE_W) / 2}
-					{@const badgeLayouts = layoutBadges(
-						badges,
-						block.x + block.width - BLOCK_PADDING - badgeTotalWidth(badges),
-						block.y + 15,
-					)}
-
-					<g>
-						<rect
-							x={block.x}
-							y={block.y}
-							width={block.width}
-							height={block.height}
-							rx="6"
-							fill="#fbfbfa"
-							stroke="#cfcfc9"
-							stroke-width="1.4"
-						/>
-						<line
-							x1={block.x}
-							y1={block.y + BLOCK_HEADER_H}
-							x2={block.x + block.width}
-							y2={block.y + BLOCK_HEADER_H}
-							stroke="#d8d8d4"
-							stroke-width="1"
-						/>
-						<text x={block.x + 18} y={block.y + 25} class="erd-svg__block-title">{block.key}</text>
-						<text x={block.x + 18} y={block.y + 43} class="erd-svg__block-copy">{copy}</text>
-
-						{#each badgeLayouts as badge (badge.label)}
-							<rect
-								x={badge.x}
-								y={badge.y}
-								width={badge.width}
-								height="24"
-								rx="12"
-								fill={badge.fill}
-								stroke={badge.stroke}
-								stroke-width="1"
-							/>
-							<text
-								x={badge.x + badge.width / 2}
-								y={badge.y + 16}
-								class="erd-svg__badge"
-								text-anchor="middle"
-								fill={badge.color}
-							>
-								{badge.label}
-							</text>
-						{/each}
-
-						{#if block.empty}
-							<rect
-								x={emptyCardX}
-								y={block.y + BLOCK_HEADER_H + BLOCK_PADDING}
-								width={TABLE_W}
-								height={BLOCK_EMPTY_H}
-								rx="4"
-								fill="#ffffff"
-								stroke="#d4d4d8"
-								stroke-dasharray="5,4"
-							/>
-							<text x={emptyCardX + 16} y={block.y + BLOCK_HEADER_H + 50} class="erd-svg__empty-title">
-								No tables yet
-							</text>
-							<text x={emptyCardX + 16} y={block.y + BLOCK_HEADER_H + 72} class="erd-svg__empty-copy">
-								This database block exists in config, but there are no tables to draw.
-							</text>
-						{/if}
-					</g>
-				{/each}
-
 				{#each relations as relation, index (relation.id)}
 					{@const geometry = relationGeometry(relation, index)}
 					{#if geometry}
@@ -944,18 +550,17 @@
 							d={geometry.d}
 							fill="none"
 							stroke="#f8fafc"
-							stroke-width={relation.fromDatabaseKey === relation.toDatabaseKey ? '5.6' : '5'}
+							stroke-width="5.6"
 							stroke-linecap="square"
 							stroke-linejoin="miter"
 						/>
 						<path
 							d={geometry.d}
 							fill="none"
-							stroke={relation.fromDatabaseKey === relation.toDatabaseKey ? '#52525b' : '#64748b'}
-							stroke-width={relation.fromDatabaseKey === relation.toDatabaseKey ? '2.2' : '1.9'}
+							stroke="#52525b"
+							stroke-width="2.2"
 							stroke-linecap="square"
 							stroke-linejoin="miter"
-							stroke-dasharray={relation.fromDatabaseKey === relation.toDatabaseKey ? undefined : '7 5'}
 						/>
 						<circle cx={geometry.startX} cy={geometry.startY} r="2.6" fill="#44403c" />
 						<circle cx={geometry.endX} cy={geometry.endY} r="2.6" fill="#44403c" />
@@ -985,8 +590,6 @@
 				{/each}
 
 				{#each tables as table (table.name)}
-					{@const block = databaseBlocks.find((entry) => entry.key === table.databaseKey)}
-					{@const blockColor = block?.color ?? '#64748b'}
 					{@const openX = table.x + TABLE_W - TABLE_OPEN_W - 12}
 					{@const openY = table.y + 10}
 
@@ -1011,23 +614,11 @@
 						/>
 						<line x1={table.x} y1={table.y + TABLE_HEADER_H} x2={table.x + TABLE_W} y2={table.y + TABLE_HEADER_H} stroke="#585858" stroke-width="1.1" />
 						<text x={table.x + 14} y={table.y + 26} class="erd-svg__table-title">{table.name}</text>
-						<text x={table.x + 14} y={table.y + 39} class="erd-svg__table-meta">{table.databaseKey}</text>
 
-						<a href={`${base}/database/tables/${table.name}`} aria-label={`Open table ${table.name}`}>
-							<rect
-								x={openX}
-								y={openY}
-								width={TABLE_OPEN_W}
-								height={TABLE_OPEN_H}
-								rx="3"
-								fill="#ffffff"
-								stroke={withAlpha(blockColor, 0.45)}
-								stroke-width="1"
-							/>
-							<text x={openX + TABLE_OPEN_W / 2} y={openY + 15} class="erd-svg__open" text-anchor="middle">
-								Open
-							</text>
-						</a>
+						<foreignObject x={openX} y={openY} width={TABLE_OPEN_W} height={TABLE_OPEN_H}>
+							<a class="erd-open" href={`${base}/database/tables/${table.name}`}
+								aria-label={`Open table ${table.name}`}>Open</a>
+						</foreignObject>
 
 						{#each table.fields as field, index}
 							{@const rowY = table.y + TABLE_HEADER_H + index * TABLE_FIELD_H}
@@ -1045,7 +636,7 @@
 							{#if field.pk}
 								<text x={table.x + 12} y={rowY + 17} class="erd-svg__field-flag" fill="#111827">PK</text>
 							{:else if field.fk}
-								<text x={table.x + 12} y={rowY + 17} class="erd-svg__field-flag" fill={blockColor}>FK</text>
+								<text x={table.x + 12} y={rowY + 17} class="erd-svg__field-flag" fill="#2563eb">FK</text>
 							{/if}
 
 							<text
@@ -1069,13 +660,6 @@
 				{/each}
 			</svg>
 
-			<div class="erd-controls">
-				<button type="button" class="erd-control erd-control--wide" onclick={resetView}>Reset</button>
-				<button type="button" class="erd-control" onclick={() => applyZoom(zoom * 1.12)}>+</button>
-				<span class="erd-controls__zoom">{Math.round(zoom * 100)}%</span>
-				<button type="button" class="erd-control" onclick={() => applyZoom(zoom / 1.12)}>-</button>
-			</div>
-
 			<div class="erd-hint">
 				<span>Readable first</span>
 				<span>Wheel to scroll</span>
@@ -1096,21 +680,9 @@
 		margin-bottom: var(--space-3);
 	}
 
-	.erd-counts,
-	.erd-legend,
-	.erd-jumpbar {
+	.erd-counts {
 		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
 		gap: var(--space-2);
-		padding: var(--space-2) var(--space-3);
-		background: var(--color-bg);
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-md);
-	}
-
-	.erd-jumpbar {
-		margin-bottom: var(--space-3);
 	}
 
 	.erd-count {
@@ -1121,45 +693,6 @@
 		font-size: 12px;
 		font-weight: 700;
 		color: var(--color-text-secondary);
-	}
-
-	.erd-legend__title,
-	.erd-jumpbar__title {
-		font-size: 11px;
-		font-weight: 700;
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
-		color: var(--color-text-tertiary);
-	}
-
-	.erd-legend__item,
-	.erd-jump {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		padding: 4px 10px;
-		border: 1px solid var(--color-border);
-		border-radius: 999px;
-		background: #f8fafc;
-		font-size: 12px;
-		color: var(--color-text-secondary);
-	}
-
-	.erd-jump {
-		cursor: pointer;
-		font-family: inherit;
-	}
-
-	.erd-jump:hover {
-		background: #f1f5f9;
-		color: var(--color-text);
-	}
-
-	.erd-legend__dot,
-	.erd-jump__dot {
-		width: 8px;
-		height: 8px;
-		border-radius: 50%;
 	}
 
 	.erd-container {
@@ -1184,9 +717,6 @@
 	}
 
 	.erd-controls {
-		position: absolute;
-		top: var(--space-3);
-		right: var(--space-3);
 		display: flex;
 		align-items: center;
 		gap: 6px;
@@ -1247,53 +777,29 @@
 		color: var(--color-text-secondary);
 	}
 
-	.erd-svg__block-title {
-		font-size: 18px;
-		font-weight: 700;
-		fill: #18181b;
-	}
-
-	.erd-svg__block-copy {
-		font-size: 12px;
-		font-weight: 500;
-		fill: #71717a;
-	}
-
-	.erd-svg__badge {
-		font-size: 11px;
-		font-weight: 700;
-		letter-spacing: 0.04em;
-	}
-
-	.erd-svg__empty-title {
-		font-size: 14px;
-		font-weight: 700;
-		fill: #18181b;
-	}
-
-	.erd-svg__empty-copy {
-		font-size: 12px;
-		fill: #71717a;
-	}
-
 	.erd-svg__table-title {
 		font-size: 14px;
 		font-weight: 700;
 		fill: #18181b;
 	}
 
-	.erd-svg__table-meta {
-		font-size: 10px;
-		font-weight: 600;
-		fill: #71717a;
-		text-transform: uppercase;
-		letter-spacing: 0.04em;
-	}
-
-	.erd-svg__open {
+	.erd-open {
+		display: grid;
+		box-sizing: border-box;
+		height: 100%;
+		place-items: center;
+		background: #ffffff;
+		border: 1px solid rgba(37, 99, 235, 0.45);
+		border-radius: 3px;
 		font-size: 11px;
 		font-weight: 700;
-		fill: #18181b;
+		color: #18181b;
+		text-decoration: none;
+	}
+
+	.erd-open:focus-visible {
+		outline: 2px solid #2563eb;
+		outline-offset: -2px;
 	}
 
 	.erd-svg__field-flag {
@@ -1334,7 +840,6 @@
 			min-height: 680px;
 		}
 
-		.erd-controls,
 		.erd-hint {
 			position: static;
 			margin: var(--space-3);

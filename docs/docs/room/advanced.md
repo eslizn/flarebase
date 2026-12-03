@@ -53,11 +53,9 @@ handlers: {
 ### Configuration
 
 ```typescript
-rooms: {
-  'game': {
-    stateSaveInterval: 30000,   // Save every 30 seconds (default: 60000)
-    stateTTL: 3600000,          // Expire saved state after 1 hour (default: 86400000 = 24h)
-  },
+room: {
+  stateSaveInterval: 30000,   // Save every 30 seconds (default: 60000)
+  stateTTL: 3600000,          // Expire saved state after 1 hour (default: 86400000 = 24h)
 }
 ```
 
@@ -86,29 +84,27 @@ At the default 1-minute interval:
 | **Best for** | RNG seeds, anti-cheat counters, transient computation caches |
 
 ```typescript
-rooms: {
-  'game': {
-    handlers: {
-      lifecycle: {
-        onCreate(room) {
-          room.setServerState(() => ({
-            seed: Math.random(),
-            moveCount: 0,
-          }));
-        },
-      },
-      actions: {
-        MOVE: (_payload, room) => {
-          const server = room.getServerState();
-          room.setServerState(s => ({
-            ...s,
-            moveCount: (s.moveCount as number) + 1,
-          }));
-          return { moveNumber: (server.moveCount as number) + 1 };
-        },
+room: {
+  handlers: {
+    lifecycle: {
+      onCreate(room) {
+        room.setServerState(() => ({
+          seed: Math.random(),
+          moveCount: 0,
+        }));
       },
     },
-  }
+    actions: {
+      MOVE: (_payload, room) => {
+        const server = room.getServerState();
+        room.setServerState(s => ({
+          ...s,
+          moveCount: (s.moveCount as number) + 1,
+        }));
+        return { moveNumber: (server.moveCount as number) + 1 };
+      },
+    },
+  },
 }
 ```
 
@@ -194,7 +190,7 @@ Throwing in `handlers.lifecycle.onJoin` sends `JOIN_DENIED` to the client and cl
 The `ctx.admin` object in handlers bypasses all access rules:
 
 - Never expose raw admin query results to clients without filtering.
-- Never pass unsanitized client input to `ctx.admin.db()` operations.
+- Never pass unsanitized client input to `ctx.admin.table()` operations.
 - Validate `payload` before using it in database operations.
 
 ---
@@ -269,23 +265,19 @@ Named timers let you schedule delayed actions inside a room — turn timers, cou
 
 ```js
 room: {
-  rooms: {
-    'game-room': {
-      handlers: {
-        lifecycle: {
-          onJoin(_sender, room) {
-            room.setTimer('countdown', 30000, { round: 1 });
-          },
-        },
-        timers: {
-          countdown(room, _ctx, data) {
-            room.sendMessage('round-end', { round: data.round });
-            room.setTimer('countdown', 30000, { round: data.round + 1 });
-          }
-        },
+  handlers: {
+    lifecycle: {
+      onJoin(_sender, room) {
+        room.setTimer('countdown', 30000, { round: 1 });
       },
-    }
-  }
+    },
+    timers: {
+      countdown(room, _ctx, data) {
+        room.sendMessage('round-end', { round: data.round });
+        room.setTimer('countdown', 30000, { round: data.round + 1 });
+      }
+    },
+  },
 }
 ```
 

@@ -2,7 +2,6 @@
 	import { api } from '$lib/api';
 	import { describeActionError } from '$lib/error-messages';
 	import { toastError } from '$lib/stores/toast.svelte';
-	import { schemaStore } from '$lib/stores/schema';
 	import Button from '$lib/components/ui/Button.svelte';
 
 	let { tableName }: { tableName: string } = $props();
@@ -10,13 +9,13 @@
 	// ── State ────────────────────────────────────────
 	let users = $state<Array<{ id: string; email: string; role?: string }>>([]);
 	let loading = $state(false);
-	let namespace = $state('shared');
 
 	// Form
 	let authMode = $state<'user' | 'custom' | 'anonymous'>('anonymous');
 	let selectedUserId = $state('');
 	let customAuth = $state('{\n  "id": "",\n  "email": "",\n  "role": ""\n}');
-	let operations = $state(['read', 'insert', 'update', 'delete', 'access']);
+	const operations = ['read', 'insert', 'update', 'delete'];
+	let recordJson = $state('{}');
 
 	// Results
 	interface RuleResult {
@@ -29,19 +28,11 @@
 	let results = $state<RuleResult[]>([]);
 	let tested = $state(false);
 	const userSelectId = `rules-user-${Math.random().toString(36).slice(2, 9)}`;
+	const recordJsonId = `rules-record-json-${Math.random().toString(36).slice(2, 9)}`;
 	const authJsonId = `rules-auth-json-${Math.random().toString(36).slice(2, 9)}`;
 
-	// Sync namespace from schema
 	$effect(() => {
 		if (tableName) {
-			const unsub = schemaStore.subscribe((state) => {
-				const table = state.schema[tableName];
-				if (table) {
-					namespace = (table as { namespace: string }).namespace;
-				}
-			});
-			unsub();
-			// Reset results on table change
 			results = [];
 			tested = false;
 		}
@@ -84,13 +75,23 @@
 			}
 		}
 
+		let record: Record<string, unknown>;
+		try {
+			const parsed: unknown = JSON.parse(recordJson);
+			if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Not an object');
+			record = parsed as Record<string, unknown>;
+		} catch {
+			toastError('Record JSON must be an object');
+			loading = false;
+			return;
+		}
 		try {
 			const res = await api.fetch<{ results: RuleResult[] }>('data/rules-test', {
 				method: 'POST',
 				body: {
-					namespace,
 					table: tableName,
 					auth,
+					record,
 					operations,
 				},
 			});
@@ -147,6 +148,10 @@
 			</div>
 		{/if}
 
+		<div class="rt-field">
+			<label class="rt-label" for={recordJsonId}>Record JSON</label>
+			<textarea id={recordJsonId} class="rt-textarea" bind:value={recordJson} rows="4" spellcheck="false"></textarea>
+		</div>
 		<Button variant="primary" onclick={runTest} {loading}>Test Rules</Button>
 	</div>
 

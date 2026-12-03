@@ -4,6 +4,8 @@
  * All auth operations go directly to D1 via auth-d1-service.
  * No more DO shard routing — single D1 database for all users.
  */
+import type { RuntimeBackground } from '@flarebase/ports';
+import { getInternalKvPort, getEmailPort, getPushPort, getRateLimitCeiling, requireRequestBackground } from '../lib/request-ports.js';
 import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
 import type { Env } from '../types.js';
 import { FlareBaseError, getAuthAccess, getAuthHandlers } from '@flarebase/shared';
@@ -21,14 +23,14 @@ import {
   resolveServiceKeyCandidate,
 } from '../lib/service-key.js';
 import { counter, getLimit } from '../middleware/rate-limit.js';
-import { parseConfig } from '../lib/do-router.js';
+import { parseConfig } from '../lib/runtime-config.js';
 import {
   buildEmailActionUrl,
   parseClientRedirectInput,
 } from '../lib/auth-redirect.js';
 import { completePrivatePasswordResetRequest } from '../lib/password-reset-privacy.js';
 import { isTrustedFlareBaseTestBuild } from '../lib/release-runtime-integrity.js';
-import { hashAuthSecret, hashOtpSecret, verifyOtpSecret } from '../lib/auth-token.js';
+import { hashAuthSecret, hashOtpSecret, verifyOtpSecret } from '@flarebase/shared/auth-secrets';
 import {
   signAccessToken, signRefreshToken, verifyRefreshTokenWithFallback,
   parseDuration, TokenExpiredError,
@@ -37,8 +39,7 @@ import { generateId } from '../lib/uuid.js';
 import { captchaMiddleware } from '../middleware/captcha-verify.js';
 import { hashPassword, isPasswordHash, verifyPassword, needsRehash } from '../lib/password.js';
 import { validatePassword } from '../lib/password-policy.js';
-import { createEmailProvider } from '../lib/email-provider.js';
-import type { EmailProvider } from '../lib/email-provider.js';
+import type { EmailPort } from '@flarebase/ports';
 import { createSmsProvider } from '../lib/sms-provider.js';
 import { getTrustedClientIp } from '../lib/client-ip.js';
 import type { SmsProvider } from '../lib/sms-provider.js';
@@ -50,34 +51,13 @@ import {
 } from '../lib/totp.js';
 import {
   getFunctionsByTrigger,
-  buildFunctionKvProxy,
-  buildFunctionD1Proxy,
-  buildFunctionVectorizeProxy,
-  buildFunctionPushProxy,
-  buildAdminAuthContext,
-  buildAdminDbProxy,
-  executeSqlProviderAware,
+  buildFunctionContext,
   getWorkerUrl,
 } from '../lib/functions.js';
-import * as authService from '../lib/auth-d1-service.js';
-import {
-  ensureAuthSchema,
-  lookupEmail,
-  registerEmailPending,
-  confirmEmail,
-  deleteEmailPending,
-  registerAnonPending,
-  confirmAnon,
-  lookupPhone,
-  registerPhonePending,
-  confirmPhone,
-  deletePhonePending,
-} from '../lib/auth-d1.js';
+import * as authView from '../lib/auth-view.js';
 import { zodDefaultHook, jsonResponseSchema, errorResponseSchema } from '../lib/schemas.js';
 import { resolveAuthDb, type AuthDb } from '../lib/auth-db-adapter.js';
 import { queuePublicUserProjectionSync, syncPublicUserProjection } from '../lib/public-user-profile.js';
-import { getDevicesForUser, unregisterToken } from '../lib/push-token.js';
-import { createPushProvider } from '../lib/push-provider.js';
 import {
   applyAuthNoStore,
   assertAuthTransportAllowed,
@@ -93,7 +73,7 @@ import {
 } from '../lib/auth-session-authority.js';
 
 
-/** Resolve AuthDb from Hono context or raw env. Defaults to D1 (AUTH_DB binding). */
+/** Resolve AuthDb from Hono context or raw env. Defaults to D1 (DB binding). */
 function getAuthDb(c: { env: Env }): AuthDb {
   return resolveAuthDb(c.env as unknown as Record<string, unknown>);
 }
@@ -377,12 +357,12 @@ async function getIdentityState(env: Env, db: AuthDb, userId: string): Promise<{
     oauthCount: number;
   };
 }> {
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   if (!user) {
     throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
   }
 
-  const oauthAccounts = (await authService.listOAuthAccounts(db, userId)).map((row) => ({
+  const oauthAccounts = (await db.listOAuthAccounts(userId)).map((row) => ({
     id: String(row.id),
     provider: String(row.provider),
     providerUserId: String(row.providerUserId),
@@ -390,7 +370,7 @@ async function getIdentityState(env: Env, db: AuthDb, userId: string): Promise<{
   }));
 
   const passkeyCount = getPasskeysConfig(env)?.enabled
-    ? (await authService.listWebAuthnCredentials(db, userId)).length
+    ? (await db.listWebAuthnCredentials(userId)).length
     : 0;
 
   const hasPassword =
@@ -437,7 +417,7 @@ async function getIdentityState(env: Env, db: AuthDb, userId: string): Promise<{
 
 async function issueMfaTicket(db: AuthDb, userId: string): Promise<string> {
   const ticket = crypto.randomUUID();
-  await authService.issueAuthChallenge(db, {
+  await db.issueAuthChallenge({
     kind: 'mfa-ticket',
     lookupKey: ticket,
     userId,
@@ -451,15 +431,15 @@ async function healEmailIndexFromCanonicalUser(
   db: AuthDb,
   email: string,
 ): Promise<{ userId: string; shardId: number } | null> {
-  const user = await authService.getUserByEmail(db, email);
+  const user = await db.getUserByEmail(email);
   if (!user || typeof user.id !== 'string') return null;
   try {
-    const reservationId = await registerEmailPending(db, email, user.id);
-    await confirmEmail(db, email, user.id, reservationId);
+    const reservationId = await db.registerEmailPending(email, user.id);
+    await db.confirmEmail(email, user.id, reservationId);
   } catch (error) {
     if ((error as Error).message !== 'EMAIL_ALREADY_REGISTERED') return null;
   }
-  const repaired = await lookupEmail(db, email);
+  const repaired = await db.lookupEmail(email);
   return repaired?.userId === user.id ? repaired : null;
 }
 
@@ -467,19 +447,16 @@ async function healPhoneIndexFromCanonicalUser(
   db: AuthDb,
   phone: string,
 ): Promise<{ userId: string; shardId: number } | null> {
-  const users = await db.query<{ id: string }>(
-    `SELECT id FROM _users WHERE phone = ? ORDER BY createdAt ASC LIMIT 2`,
-    [phone],
-  );
+  const users = await db.listCanonicalUserIdsByPhone(phone);
   if (users.length !== 1) return null;
   const userId = users[0].id;
   try {
-    const reservationId = await registerPhonePending(db, phone, userId);
-    await confirmPhone(db, phone, userId, reservationId);
+    const reservationId = await db.registerPhonePending(phone, userId);
+    await db.confirmPhone(phone, userId, reservationId);
   } catch (error) {
     if ((error as Error).message !== 'PHONE_ALREADY_REGISTERED') return null;
   }
-  const repaired = await lookupPhone(db, phone);
+  const repaired = await db.lookupPhone(phone);
   return repaired?.userId === userId ? repaired : null;
 }
 
@@ -696,7 +673,7 @@ async function recoverPhoneLinkUpgrade(
   phone: string,
   submittedCode: string,
 ): Promise<RecoveredPhoneLinkUpgrade | null> {
-  const completion = await authService.getPhoneLinkUpgradeCompletion(db, phone);
+  const completion = await db.getPhoneLinkUpgradeCompletion(phone);
   if (!completion || completion.userId !== userId || completion.subject !== phone) return null;
 
   const codeMatches = !!completion.secretHash
@@ -718,16 +695,12 @@ async function recoverPhoneLinkUpgrade(
     throw new FlareBaseError(409, 'Phone linking completion ownership changed.', undefined, 'auth-state-changed');
   }
 
-  const session = await db.first<Record<string, unknown>>(
-    `SELECT id, userId, refreshToken, expiresAt FROM _sessions
-     WHERE id = ? AND userId = ? AND expiresAt > ?`,
-    [payload.sessionId, userId, new Date().toISOString()],
-  );
+  const session = await db.getActiveReplacementSession(payload.sessionId, userId, new Date().toISOString());
   if (!session || session.refreshToken !== payload.refreshToken) {
     throw new FlareBaseError(409, 'Phone linking replacement session is no longer active.', undefined, 'auth-state-changed');
   }
 
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   if (
     !user || user.phone !== phone ||
     Number(user.isAnonymous) !== 0 || Number(user.phoneVerified) !== 1 ||
@@ -752,7 +725,7 @@ async function recoverEmailLinkUpgrade(
   email: string,
   submittedPassword: string,
 ): Promise<RecoveredEmailLinkUpgrade | null> {
-  const completion = await authService.getEmailLinkUpgradeCompletion(db, userId, email);
+  const completion = await db.getEmailLinkUpgradeCompletion(userId, email);
   if (!completion || completion.userId !== userId || completion.subject !== email) return null;
 
   const passwordMatchesProof = !!completion.secretHash
@@ -785,16 +758,12 @@ async function recoverEmailLinkUpgrade(
     throw new FlareBaseError(409, 'Email linking completion ownership changed.', undefined, 'auth-state-changed');
   }
 
-  const session = await db.first<Record<string, unknown>>(
-    `SELECT id, userId, refreshToken, expiresAt FROM _sessions
-     WHERE id = ? AND userId = ? AND expiresAt > ?`,
-    [payload.sessionId, userId, new Date().toISOString()],
-  );
+  const session = await db.getActiveReplacementSession(payload.sessionId, userId, new Date().toISOString());
   if (!session || session.refreshToken !== payload.refreshToken) {
     throw new FlareBaseError(409, 'Email linking replacement session is no longer active.', undefined, 'auth-state-changed');
   }
 
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   const storedPasswordHash = typeof user?.passwordHash === 'string' ? user.passwordHash : '';
   if (
     !user || user.email !== email || Number(user.isAnonymous) !== 0 ||
@@ -894,7 +863,7 @@ export async function createSessionAndTokens(
   options: { sessionId?: string; reuseExisting?: boolean } = {},
 ): Promise<{ accessToken: string; refreshToken: string; sessionId: string }> {
   const db = envAuthDb(env);
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(500, 'Internal error: user record was not found immediately after creation.', undefined, 'internal-error');
   if (Number(user.disabled) === 1) {
     throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
@@ -908,10 +877,7 @@ export async function createSessionAndTokens(
     refreshToken: string;
     sessionId: string;
   } | null> => {
-    const existing = await db.first<Record<string, unknown>>(
-      'SELECT * FROM _sessions WHERE id = ?',
-      [sessionId],
-    );
+    const existing = await db.findSessionRecord(sessionId);
     if (!existing) return null;
     if (existing.userId !== userId) {
       throw new FlareBaseError(409, 'OAuth completion session ownership changed.', undefined, 'auth-state-changed');
@@ -919,7 +885,7 @@ export async function createSessionAndTokens(
     const existingRefreshToken = typeof existing.refreshToken === 'string' ? existing.refreshToken : '';
     const existingExpiresAt = new Date(String(existing.expiresAt ?? '')).getTime();
     if (!existingRefreshToken || !Number.isFinite(existingExpiresAt) || existingExpiresAt <= Date.now()) {
-      await db.run('DELETE FROM _sessions WHERE id = ? AND userId = ?', [sessionId, userId]);
+      await db.deleteSessionForUser(sessionId, userId);
       return null;
     }
     const existingAccessToken = await generateAccessToken(env, user, undefined, sessionId);
@@ -942,7 +908,7 @@ export async function createSessionAndTokens(
   const metadata = JSON.stringify({ ip, userAgent, lastActiveAt: now });
 
   try {
-    await authService.createSession(db, {
+    await db.createSession({
       id: sessionId,
       userId,
       refreshToken,
@@ -959,7 +925,7 @@ export async function createSessionAndTokens(
 
   // Update lastSignedInAt on the user record
   try {
-    await db.run('UPDATE _users SET lastSignedInAt = ? WHERE id = ?', [now, userId]);
+    await db.recordLastSignedIn(userId, now);
   } catch {
     // Non-critical: don't block sign-in if this column doesn't exist yet
   }
@@ -980,13 +946,13 @@ function isWithinRefreshTokenGrace(session: Record<string, unknown>): boolean {
 
 async function rotateRefreshTokenFlow(
   env: Env,
-  ctx: ExecutionContext,
+  ctx: RuntimeBackground,
   session: Record<string, unknown>,
   userId: string,
   workerUrl?: string,
 ): Promise<{ user: Record<string, unknown>; accessToken: string; refreshToken: string; sessionId: string }> {
   const db = envAuthDb(env);
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(401, 'User not found.', undefined, 'invalid-credentials');
 
   if (user.disabled === 1) {
@@ -1001,8 +967,7 @@ async function rotateRefreshTokenFlow(
   const refreshTTLSeconds = parseDuration(getRefreshTokenTTL(env));
   const expiresAt = new Date(Date.now() + refreshTTLSeconds * 1000).toISOString();
 
-  const rotated = await authService.rotateRefreshToken(
-    db,
+  const rotated = await db.rotateRefreshToken(
     session.id as string,
     newRefreshToken,
     session.refreshToken as string,
@@ -1013,8 +978,7 @@ async function rotateRefreshTokenFlow(
     // Another request won the same-token rotation. Preserve the documented
     // grace behavior by returning that winner's token, never our uncommitted
     // token. A deleted/expired/re-rotated session fails closed.
-    const winner = await authService.getSessionByRefreshToken(
-      db,
+    const winner = await db.getSessionByRefreshToken(
       session.refreshToken as string,
       userId,
     );
@@ -1023,7 +987,7 @@ async function rotateRefreshTokenFlow(
     }
     const sessionId = winner.session.id as string;
     return {
-      user: authService.sanitizeUser(user),
+      user: authView.sanitizeUser(user),
       accessToken: await generateAccessToken(env, user, undefined, sessionId),
       refreshToken: winner.session.refreshToken as string,
       sessionId,
@@ -1033,7 +997,7 @@ async function rotateRefreshTokenFlow(
   // onTokenRefresh hook — blocking, returns custom claims
   let hookClaims: Record<string, unknown> | undefined;
   try {
-    const result = await executeAuthHook(env, ctx, 'onTokenRefresh', authService.sanitizeUser(user), { blocking: true, workerUrl });
+    const result = await executeAuthHook(env, ctx, 'onTokenRefresh', authView.sanitizeUser(user), { blocking: true, workerUrl });
     if (result && typeof result === 'object') {
       hookClaims = result;
     }
@@ -1045,7 +1009,7 @@ async function rotateRefreshTokenFlow(
   const accessToken = await generateAccessToken(env, user, hookClaims, sessionId);
 
   return {
-    user: authService.sanitizeUser(user),
+    user: authView.sanitizeUser(user),
     accessToken,
     refreshToken: newRefreshToken,
     sessionId,
@@ -1057,7 +1021,7 @@ async function rotateRefreshTokenFlow(
  */
 function syncUserPublic(
   env: Env,
-  ctx: ExecutionContext,
+  ctx: RuntimeBackground,
   userId: string,
   userData: Record<string, unknown>,
   isSync: boolean = false,
@@ -1066,13 +1030,13 @@ function syncUserPublic(
   if (isSync) {
     return syncPublicUserProjection(authDb, userId, userData, {
       executionCtx: ctx,
-      kv: env.KV,
+      kv: getInternalKvPort(env),
       awaitCacheWrites: true,
     });
   }
   queuePublicUserProjectionSync(authDb, userId, userData, {
     executionCtx: ctx,
-    kv: env.KV,
+    kv: getInternalKvPort(env),
   });
 }
 
@@ -1081,7 +1045,7 @@ function syncUserPublic(
  */
 export async function executeAuthHook(
   env: Env,
-  ctx: ExecutionContext,
+  ctx: RuntimeBackground,
   event: AuthTrigger['event'],
   userData: Record<string, unknown>,
   options: {
@@ -1099,26 +1063,22 @@ export async function executeAuthHook(
   const HOOK_TIMEOUT_MS = 5000;
   const config = parseConfig(env);
   const serviceKey = resolveRootServiceKey(config, env);
-  const adminDb = buildAdminDbProxy({
-    databaseNamespace: env.DATABASE,
+  const request = new Request('http://internal/auth-hook');
+  const admin = buildFunctionContext({
+    request,
+    auth: null,
     config,
-    workerUrl: options.workerUrl,
-    serviceKey,
     env,
     executionCtx: ctx,
-  });
-  const authAdminBase = buildAdminAuthContext({
-    d1Database: env.AUTH_DB,
-    serviceKey,
     workerUrl: options.workerUrl,
-    kvNamespace: env.KV,
-  });
+    serviceKey,
+  }).admin;
   const mergedBlockingResult: Record<string, unknown> = {};
 
   for (const { name, definition } of functions) {
     try {
       const authAdmin = {
-        ...authAdminBase,
+        ...admin.auth,
         async createUser(_data: {
           email: string;
           password: string;
@@ -1139,53 +1099,9 @@ export async function executeAuthHook(
       };
 
       const hookCtx: Record<string, unknown> = {
-        request: new Request('http://internal/auth-hook'),
+        request: request.clone(),
         auth: null,
-        admin: {
-          db: adminDb,
-          table: (name: string) => adminDb('shared').table(name),
-          auth: authAdmin,
-          sqlProviderAware: (namespace: string, id: string | undefined, query: string, params?: unknown[]) =>
-            executeSqlProviderAware(
-              { env, config, databaseNamespace: env.DATABASE, workerUrl: options.workerUrl, serviceKey },
-              namespace, id, query, params,
-            ),
-          sqlWithDirectD1Access: (namespace: string, id: string | undefined, query: string, params?: unknown[]) =>
-            executeSqlProviderAware(
-              { env, config, databaseNamespace: env.DATABASE, workerUrl: options.workerUrl, serviceKey },
-              namespace, id, query, params,
-            ),
-          async broadcast(channel: string, event: string, payload?: Record<string, unknown>) {
-            if (options.workerUrl && serviceKey) {
-              await fetch(`${options.workerUrl}/api/db/broadcast`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-FlareBase-Service-Key': serviceKey },
-                body: JSON.stringify({ channel, event, payload: payload ?? {} }),
-              });
-              return;
-            }
-            throw new Error('admin.broadcast() requires workerUrl in auth hook context.');
-          },
-          functions: {
-            async call(name: string, data?: unknown) {
-              if (options.workerUrl && serviceKey) {
-                const safeName = name.split('/').map(encodeURIComponent).join('/');
-                const res = await fetch(`${options.workerUrl}/api/functions/${safeName}`, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json', 'X-FlareBase-Service-Key': serviceKey },
-                  body: JSON.stringify(data ?? {}),
-                });
-                if (!res.ok) throw new Error(`admin.functions.call('${name}') failed: ${res.status}`);
-                return res.json();
-              }
-              throw new Error('admin.functions.call() requires workerUrl in auth hook context.');
-            },
-          },
-          kv: (namespace: string) => buildFunctionKvProxy(namespace, config, env, options.workerUrl, serviceKey),
-          d1: (database: string) => buildFunctionD1Proxy(database, config, env, options.workerUrl, serviceKey),
-          vector: (index: string) => buildFunctionVectorizeProxy(index, config, env, options.workerUrl, serviceKey),
-          push: buildFunctionPushProxy(options.workerUrl, serviceKey),
-        },
+        admin: { ...admin, auth: authAdmin },
         data: {
           after: userData,
           ...(options.authMethod ? { authMethod: options.authMethod } : {}),
@@ -1232,8 +1148,8 @@ export async function executeAuthHook(
  */
 async function sendMailWithHook(
   env: Env,
-  ctx: ExecutionContext,
-  provider: EmailProvider,
+  ctx: RuntimeBackground,
+  provider: EmailPort,
   type: MailType,
   to: string,
   subject: string,
@@ -1279,7 +1195,7 @@ async function sendMailWithHook(
 
 async function sendSmsWithHook(
   env: Env,
-  ctx: ExecutionContext,
+  ctx: RuntimeBackground,
   provider: SmsProvider,
   type: SmsType,
   to: string,
@@ -1347,7 +1263,7 @@ authRoute.use('*', async (c, next) => {
 });
 
 authRoute.use('*', async (c, next) => {
-  await ensureAuthSchema(getAuthDb(c));
+  await getAuthDb(c).ensureAuthSchema();
   await next();
 });
 
@@ -1390,10 +1306,9 @@ authRoute.use('*', async (c, next) => {
   }
 
   // Layer 2: Binding ceiling
-  const authLimiter = c.env?.AUTH_RATE_LIMITER;
+  const authLimiter = getRateLimitCeiling(c.env, 'auth');
   if (authLimiter) {
-    const { success } = await authLimiter.limit({ key: ip });
-    if (!success) {
+    if (!(await authLimiter.consume(ip))) {
       throw new FlareBaseError(429, 'Too many requests. Try again later.', undefined, 'rate-limited');
     }
   }
@@ -1443,10 +1358,9 @@ authRoute.openapi(signup, async (c) => {
   }
 
   // Layer 2: Binding ceiling
-  const signupLimiter = c.env?.AUTH_SIGNUP_RATE_LIMITER;
+  const signupLimiter = getRateLimitCeiling(c.env, 'authSignup');
   if (signupLimiter) {
-    const { success } = await signupLimiter.limit({ key: ip });
-    if (!success) {
+    if (!(await signupLimiter.consume(ip))) {
       throw new FlareBaseError(429, 'Too many signup attempts. Please try again later.', undefined, 'rate-limited');
     }
   }
@@ -1488,7 +1402,7 @@ authRoute.openapi(signup, async (c) => {
   const userId = generateId();
   const db = getAuthDb(c);
   let emailReservationId: string | null = null;
-  if (await lookupEmail(db, body.email) || await healEmailIndexFromCanonicalUser(db, body.email)) {
+  if (await db.lookupEmail(body.email) || await healEmailIndexFromCanonicalUser(db, body.email)) {
     throw new FlareBaseError(409, 'Email already registered.', undefined, 'email-already-exists');
   }
 
@@ -1501,7 +1415,7 @@ authRoute.openapi(signup, async (c) => {
     }
 
     // beforeSignUp hook — blocking, can cancel signup
-    await executeAuthHook(c.env, c.executionCtx, 'beforeSignUp', {
+    await executeAuthHook(c.env, requireRequestBackground(c), 'beforeSignUp', {
       id: userId,
       email: body.email,
       displayName,
@@ -1510,7 +1424,7 @@ authRoute.openapi(signup, async (c) => {
 
     // Register pending in D1 email index
     try {
-      emailReservationId = await registerEmailPending(db, body.email, userId);
+      emailReservationId = await db.registerEmailPending(body.email, userId);
     } catch (err) {
       if (['EMAIL_ALREADY_REGISTERED', 'EMAIL_RESERVATION_CONFLICT'].includes((err as Error).message)) {
         throw new FlareBaseError(409, 'Email already registered.', undefined, 'email-already-exists');
@@ -1520,7 +1434,7 @@ authRoute.openapi(signup, async (c) => {
 
     const passwordHash = await hashPassword(body.password);
 
-    await authService.createUser(db, {
+    await db.createUser({
       userId,
       email: body.email,
       passwordHash,
@@ -1536,20 +1450,20 @@ authRoute.openapi(signup, async (c) => {
     const session = await createSessionAndTokens(c.env, userId, ip, c.req.header('user-agent') || '');
 
     // Confirm email in D1 index
-    await confirmEmail(db, body.email, userId, emailReservationId!);
+    await db.confirmEmail(body.email, userId, emailReservationId!);
 
     // Sync to _users_public
-    const user = await authService.getUserById(db, userId);
+    const user = await db.getUserById(userId);
     if (user) {
-      syncUserPublic(c.env, c.executionCtx, userId, authService.buildPublicUserData(user));
+      syncUserPublic(c.env, requireRequestBackground(c), userId, authView.buildPublicUserData(user));
 
       // afterSignUp hook — non-blocking
-      c.executionCtx.waitUntil(
-        executeAuthHook(c.env, c.executionCtx, 'afterSignUp', authService.sanitizeUser(user), { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
+      requireRequestBackground(c).waitUntil(
+        executeAuthHook(c.env, requireRequestBackground(c), 'afterSignUp', authView.sanitizeUser(user), { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
       );
 
       return sessionResponse(c, {
-        user: authService.sanitizeUser(user),
+        user: authView.sanitizeUser(user),
         accessToken: session.accessToken,
         refreshToken: session.refreshToken,
         sessionId: session.sessionId,
@@ -1563,7 +1477,7 @@ authRoute.openapi(signup, async (c) => {
     }, 201);
   } catch (err) {
     if (emailReservationId) {
-      await authService.deleteProvisionalUser(db, userId).catch(() => {});
+      await db.deleteProvisionalUser(userId).catch(() => {});
     }
     if (err instanceof FlareBaseError) throw err;
     throw new FlareBaseError(500, 'Signup failed. Please try again.', undefined, 'internal-error');
@@ -1623,24 +1537,22 @@ authRoute.openapi(signin, async (c) => {
   }
 
   // Layer 2: Binding ceiling
-  const signinLimiter = c.env?.AUTH_SIGNIN_RATE_LIMITER;
+  const signinLimiter = getRateLimitCeiling(c.env, 'authSignin');
   if (signinLimiter) {
-    const { success } = await signinLimiter.limit({ key: body.email });
-    if (!success) {
+    if (!(await signinLimiter.consume(body.email))) {
       throw new FlareBaseError(429, 'Too many login attempts. Try again later.', undefined, 'rate-limited');
     }
   }
 
   // Look up email → userId in D1
-  const record = await lookupEmail(getAuthDb(c), body.email);
+  const record = await getAuthDb(c).lookupEmail(body.email);
   const ip = getClientIP(c.env, c.req.raw);
   const db = getAuthDb(c);
 
   // Always perform one recognized password verification. Absent, deleted,
   // OAuth/passwordless, and malformed-hash records use the same PBKDF2 dummy
   // and the exact same public 401 response, preventing email enumeration.
-  const lookedUpUser = await authService.getUserById(
-    db,
+  const lookedUpUser = await db.getUserById(
     record?.userId ?? SIGNIN_DUMMY_USER_ID,
   );
   // Ignore any pathological row at the synthetic ID unless the email index
@@ -1662,7 +1574,7 @@ authRoute.openapi(signin, async (c) => {
   // Lazy re-hash: if password uses non-native format (e.g. imported bcrypt), upgrade to PBKDF2
   if (needsRehash(storedPasswordHash)) {
     const newHash = await hashPassword(body.password);
-    await authService.updateUser(db, userId, { passwordHash: newHash });
+    await db.updateUser(userId, { passwordHash: newHash });
   }
 
   // Disabled user check
@@ -1671,7 +1583,7 @@ authRoute.openapi(signin, async (c) => {
   }
 
   // beforeSignIn hook — blocking, can reject signin
-  await executeAuthHook(c.env, c.executionCtx, 'beforeSignIn', authService.sanitizeUser(user), {
+  await executeAuthHook(c.env, requireRequestBackground(c), 'beforeSignIn', authView.sanitizeUser(user), {
     blocking: true,
     workerUrl: getWorkerUrl(c.req.url, c.env),
     authMethod: 'password',
@@ -1680,7 +1592,7 @@ authRoute.openapi(signin, async (c) => {
   // MFA Check
   const mfaConfig = getMfaConfig(c.env);
   if (mfaConfig?.totp) {
-    const factors = await authService.listVerifiedMfaFactors(db, userId);
+    const factors = await db.listVerifiedMfaFactors(userId);
     if (factors.length > 0) {
       const mfaTicket = await issueMfaTicket(db, userId);
 
@@ -1693,20 +1605,20 @@ authRoute.openapi(signin, async (c) => {
   }
 
   // Lazy cleanup of expired sessions
-  await authService.cleanExpiredSessionsForUser(db, userId);
+  await db.cleanExpiredSessionsForUser(userId);
 
   const session = await createSessionAndTokens(c.env, userId, ip, c.req.header('user-agent') || '');
 
   // afterSignIn hook — non-blocking
-  c.executionCtx.waitUntil(
-    executeAuthHook(c.env, c.executionCtx, 'afterSignIn', authService.sanitizeUser(user), {
+  requireRequestBackground(c).waitUntil(
+    executeAuthHook(c.env, requireRequestBackground(c), 'afterSignIn', authView.sanitizeUser(user), {
       workerUrl: getWorkerUrl(c.req.url, c.env),
       authMethod: 'password',
     }).catch(() => {}),
   );
 
   return sessionResponse(c, {
-    user: authService.sanitizeUser(user),
+    user: authView.sanitizeUser(user),
     accessToken: session.accessToken,
     refreshToken: session.refreshToken,
     sessionId: session.sessionId,
@@ -1746,23 +1658,23 @@ authRoute.openapi(signinAnonymous, async (c) => {
   const db = getAuthDb(c);
 
   // Register in D1 _anon_index
-  await registerAnonPending(db, userId);
+  await db.registerAnonPending(userId);
 
   try {
     // Create anonymous user directly in D1
-    await authService.createAnonymousUser(db, userId);
+    await db.createAnonymousUser(userId);
 
     const session = await createSessionAndTokens(c.env, userId, ip, c.req.header('user-agent') || '');
 
     // Confirm in D1
-    await confirmAnon(db, userId);
+    await db.confirmAnon(userId);
 
-    const user = await authService.getUserById(db, userId);
+    const user = await db.getUserById(userId);
     if (user) {
-      await syncUserPublic(c.env, c.executionCtx, userId, authService.buildPublicUserData(user), true);
+      await syncUserPublic(c.env, requireRequestBackground(c), userId, authView.buildPublicUserData(user), true);
 
       return sessionResponse(c, {
-        user: authService.sanitizeUser(user),
+        user: authView.sanitizeUser(user),
         accessToken: session.accessToken,
         refreshToken: session.refreshToken,
         sessionId: session.sessionId,
@@ -1775,7 +1687,7 @@ authRoute.openapi(signinAnonymous, async (c) => {
       sessionId: session.sessionId,
     }, 201);
   } catch (err) {
-    await authService.deleteProvisionalUser(db, userId).catch(() => {});
+    await db.deleteProvisionalUser(userId).catch(() => {});
     if (err instanceof FlareBaseError) throw err;
     throw new FlareBaseError(500, 'Anonymous signin failed.', undefined, 'internal-error');
   }
@@ -1826,7 +1738,7 @@ authRoute.openapi(signinMagicLink, async (c) => {
   const autoCreate = config.auth.magicLink.autoCreate !== false; // default true
 
   // Look up email in D1
-  let record = await lookupEmail(getAuthDb(c), body.email);
+  let record = await getAuthDb(c).lookupEmail(body.email);
 
   const db = getAuthDb(c);
   if (!record) record = await healEmailIndexFromCanonicalUser(db, body.email);
@@ -1837,7 +1749,7 @@ authRoute.openapi(signinMagicLink, async (c) => {
   if (record) {
     // Existing user — send magic link directly via D1
     const { userId } = record;
-    const user = await authService.getUserById(db, userId);
+    const user = await db.getUserById(userId);
     if (!user) return c.json({ ok: true }); // Don't reveal details
     if (!user.email) return c.json({ ok: true });
 
@@ -1848,14 +1760,14 @@ authRoute.openapi(signinMagicLink, async (c) => {
     const token = crypto.randomUUID();
     const now = new Date();
     const expiresAt = new Date(now.getTime() + ttlMs);
-    await authService.replaceEmailToken(db, {
+    await db.replaceEmailToken({
       token,
       userId,
       type: 'magic-link',
       expiresAt: expiresAt.toISOString(),
     });
 
-    const provider = createEmailProvider(getEmailConfig(c.env), c.env);
+    const provider = getEmailPort(getEmailConfig(c.env), c.env);
     const emailCfg = getEmailConfig(c.env);
     const fallbackMagicLinkUrl = emailCfg?.magicLinkUrl
       ? emailCfg.magicLinkUrl.replace('{token}', token)
@@ -1887,7 +1799,7 @@ authRoute.openapi(signinMagicLink, async (c) => {
 
       const defaultSubject = getDefaultSubject(locale, 'magicLink').replace(/\{\{appName\}\}/g, getAppName(c.env));
       await sendMailWithHook(
-        c.env, c.executionCtx, provider, 'magicLink', user.email as string,
+        c.env, requireRequestBackground(c), provider, 'magicLink', user.email as string,
         resolveSubject(c.env, 'magicLink', defaultSubject, locale), html, locale,
       );
     }
@@ -1899,12 +1811,12 @@ authRoute.openapi(signinMagicLink, async (c) => {
 
     try {
       // beforeSignUp hook
-      await executeAuthHook(c.env, c.executionCtx, 'beforeSignUp', {
+      await executeAuthHook(c.env, requireRequestBackground(c), 'beforeSignUp', {
         id: userId, email: body.email, displayName: null, avatarUrl: null,
       }, { blocking: true, workerUrl: getWorkerUrl(c.req.url, c.env) });
 
       try {
-        emailReservationId = await registerEmailPending(db, body.email, userId);
+        emailReservationId = await db.registerEmailPending(body.email, userId);
       } catch (err) {
         if (['EMAIL_ALREADY_REGISTERED', 'EMAIL_RESERVATION_CONFLICT'].includes((err as Error).message)) {
           return c.json({ ok: true });
@@ -1913,7 +1825,7 @@ authRoute.openapi(signinMagicLink, async (c) => {
       }
 
       // Create user with no password, verified = 1
-      await authService.createUser(db, {
+      await db.createUser({
         userId,
         email: body.email,
         passwordHash: '',
@@ -1924,15 +1836,15 @@ authRoute.openapi(signinMagicLink, async (c) => {
       });
 
       // Sync to _users_public
-      const user = await authService.getUserById(db, userId);
+      const user = await db.getUserById(userId);
       if (user) {
-        syncUserPublic(c.env, c.executionCtx, userId, authService.buildPublicUserData(user));
-        c.executionCtx.waitUntil(
-          executeAuthHook(c.env, c.executionCtx, 'afterSignUp', authService.sanitizeUser(user), { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
+        syncUserPublic(c.env, requireRequestBackground(c), userId, authView.buildPublicUserData(user));
+        requireRequestBackground(c).waitUntil(
+          executeAuthHook(c.env, requireRequestBackground(c), 'afterSignUp', authView.sanitizeUser(user), { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
         );
       }
 
-      await confirmEmail(db, body.email, userId, emailReservationId!);
+      await db.confirmEmail(body.email, userId, emailReservationId!);
 
       // Send magic link token
       const magicLinkConfig = getMagicLinkConfig(c.env);
@@ -1942,14 +1854,14 @@ authRoute.openapi(signinMagicLink, async (c) => {
       const token = crypto.randomUUID();
       const tokenNow = new Date();
       const expiresAt = new Date(tokenNow.getTime() + ttlMs);
-      await authService.createEmailToken(db, {
+      await db.createEmailToken({
         token,
         userId,
         type: 'magic-link',
         expiresAt: expiresAt.toISOString(),
       });
 
-      const provider = createEmailProvider(getEmailConfig(c.env), c.env);
+      const provider = getEmailPort(getEmailConfig(c.env), c.env);
       const emailCfg = getEmailConfig(c.env);
       const fallbackMagicLinkUrl = emailCfg?.magicLinkUrl
         ? emailCfg.magicLinkUrl.replace('{token}', token)
@@ -1975,7 +1887,7 @@ authRoute.openapi(signinMagicLink, async (c) => {
 
         const defaultSubject = getDefaultSubject(locale, 'magicLink').replace(/\{\{appName\}\}/g, getAppName(c.env));
         await sendMailWithHook(
-          c.env, c.executionCtx, provider, 'magicLink', body.email,
+          c.env, requireRequestBackground(c), provider, 'magicLink', body.email,
           resolveSubject(c.env, 'magicLink', defaultSubject, locale), html, locale,
         );
       } else {
@@ -1986,7 +1898,7 @@ authRoute.openapi(signinMagicLink, async (c) => {
       }
     } catch (err) {
       if (emailReservationId) {
-        await authService.deleteProvisionalUser(db, userId).catch(() => {});
+        await db.deleteProvisionalUser(userId).catch(() => {});
       }
       if (err instanceof FlareBaseError) throw err;
       return c.json({ ok: true });
@@ -2025,13 +1937,13 @@ authRoute.openapi(verifyMagicLink, async (c) => {
   const db = getAuthDb(c);
   const ip = getClientIP(c.env, c.req.raw);
 
-  const tokenRow = await authService.consumeEmailToken(db, body.token, 'magic-link');
+  const tokenRow = await db.consumeEmailToken(body.token, 'magic-link');
   if (!tokenRow) {
     throw new FlareBaseError(400, 'Invalid or expired magic link token.', undefined, 'invalid-token');
   }
 
   const userId = tokenRow.userId as string;
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
 
   // Disabled user check
@@ -2041,28 +1953,28 @@ authRoute.openapi(verifyMagicLink, async (c) => {
 
   // Mark email as verified if not already
   if (!user.verified) {
-    await authService.updateUser(db, userId, { verified: true });
+    await db.updateUser(userId, { verified: true });
   }
 
   // beforeSignIn hook
-  await executeAuthHook(c.env, c.executionCtx, 'beforeSignIn', authService.sanitizeUser(user), { blocking: true, workerUrl: getWorkerUrl(c.req.url, c.env) });
+  await executeAuthHook(c.env, requireRequestBackground(c), 'beforeSignIn', authView.sanitizeUser(user), { blocking: true, workerUrl: getWorkerUrl(c.req.url, c.env) });
 
   // Lazy cleanup of expired sessions
-  await authService.cleanExpiredSessionsForUser(db, userId);
+  await db.cleanExpiredSessionsForUser(userId);
 
   // Create session
   const session = await createSessionAndTokens(c.env, userId, ip, c.req.header('user-agent') || '');
 
   // Re-read user (verified flag may have been updated)
-  const updatedUser = await authService.getUserById(db, userId) || user;
+  const updatedUser = await db.getUserById(userId) || user;
 
   // afterSignIn hook — non-blocking
-  c.executionCtx.waitUntil(
-    executeAuthHook(c.env, c.executionCtx, 'afterSignIn', authService.sanitizeUser(updatedUser), { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
+  requireRequestBackground(c).waitUntil(
+    executeAuthHook(c.env, requireRequestBackground(c), 'afterSignIn', authView.sanitizeUser(updatedUser), { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
   );
 
   return sessionResponse(c, {
-    user: authService.sanitizeUser(updatedUser),
+    user: authView.sanitizeUser(updatedUser),
     accessToken: session.accessToken,
     refreshToken: session.refreshToken,
     sessionId: session.sessionId,
@@ -2130,7 +2042,7 @@ authRoute.openapi(signinPhone, async (c) => {
   }
 
   // Look up phone in D1
-  let record = await lookupPhone(getAuthDb(c), phone);
+  let record = await getAuthDb(c).lookupPhone(phone);
 
   const exposeTestSecrets = shouldExposeAuthTestSecrets(c.env);
   let devCode: string | undefined;
@@ -2141,7 +2053,7 @@ authRoute.openapi(signinPhone, async (c) => {
   if (record) {
     // Existing user — send OTP directly
     const { userId } = record;
-    const user = await authService.getUserById(db, userId);
+    const user = await db.getUserById(userId);
     if (!user) return c.json({ ok: true });
 
     const code = generateOTP();
@@ -2149,7 +2061,7 @@ authRoute.openapi(signinPhone, async (c) => {
 
     const codeHash = await hashOtpSecret(code, getUserSecret(c.env));
 
-    await authService.issueAuthChallenge(db, {
+    await db.issueAuthChallenge({
       kind: 'phone-otp',
       lookupKey: phone,
       userId,
@@ -2165,7 +2077,7 @@ authRoute.openapi(signinPhone, async (c) => {
       const appName = getAppName(c.env);
       await sendSmsWithHook(
         c.env,
-        c.executionCtx,
+        requireRequestBackground(c),
         smsProvider,
         'phoneOtp',
         phone,
@@ -2184,12 +2096,12 @@ authRoute.openapi(signinPhone, async (c) => {
 
     try {
       // beforeSignUp hook
-      await executeAuthHook(c.env, c.executionCtx, 'beforeSignUp', {
+      await executeAuthHook(c.env, requireRequestBackground(c), 'beforeSignUp', {
         id: userId, email: null, phone, displayName: null, avatarUrl: null,
       }, { blocking: true, workerUrl: getWorkerUrl(c.req.url, c.env) });
 
       try {
-        phoneReservationId = await registerPhonePending(db, phone, userId);
+        phoneReservationId = await db.registerPhonePending(phone, userId);
       } catch (err) {
         if (['PHONE_ALREADY_REGISTERED', 'PHONE_RESERVATION_CONFLICT'].includes((err as Error).message)) {
           return c.json({ ok: true });
@@ -2198,21 +2110,21 @@ authRoute.openapi(signinPhone, async (c) => {
       }
 
       // Create user with phone in D1
-      await authService.createUser(db, {
+      await db.createUser({
         userId,
         email: null,
         passwordHash: '',
         role: 'user',
         verified: true,
       });
-      await authService.updateUser(db, userId, { phone, phoneVerified: false });
+      await db.updateUser(userId, { phone, phoneVerified: false });
 
       const code = generateOTP();
       if (exposeTestSecrets) devCode = code;
 
       const codeHash = await hashOtpSecret(code, getUserSecret(c.env));
 
-      await authService.issueAuthChallenge(db, {
+      await db.issueAuthChallenge({
         kind: 'phone-otp',
         lookupKey: phone,
         userId,
@@ -2228,7 +2140,7 @@ authRoute.openapi(signinPhone, async (c) => {
         const appName = getAppName(c.env);
         await sendSmsWithHook(
           c.env,
-          c.executionCtx,
+          requireRequestBackground(c),
           smsProvider,
           'phoneOtp',
           phone,
@@ -2241,10 +2153,10 @@ authRoute.openapi(signinPhone, async (c) => {
         }
       }
 
-      await confirmPhone(db, phone, userId, phoneReservationId!);
+      await db.confirmPhone(phone, userId, phoneReservationId!);
     } catch (err) {
       if (phoneReservationId) {
-        await authService.deleteProvisionalUser(db, userId).catch(() => {});
+        await db.deleteProvisionalUser(userId).catch(() => {});
       }
       if (err instanceof FlareBaseError) throw err;
       return c.json({ ok: true });
@@ -2294,7 +2206,7 @@ authRoute.openapi(verifyPhone, async (c) => {
   });
 
   const db = getAuthDb(c);
-  const otpData = await authService.getAuthChallenge(db, 'phone-otp', phone);
+  const otpData = await db.getAuthChallenge('phone-otp', phone);
 
   if (!otpData) {
     throw new FlareBaseError(400, 'Invalid or expired OTP. Please request a new code.', undefined, 'invalid-token');
@@ -2307,14 +2219,14 @@ authRoute.openapi(verifyPhone, async (c) => {
   const otpMatches = !!otpData.secretHash
     && await verifyPhoneCodeWithActiveSecrets(c.env, submittedCode, otpData.secretHash);
   if (!otpMatches) {
-    const failure = await authService.recordAuthChallengeFailure(db, 'phone-otp', phone);
+    const failure = await db.recordAuthChallengeFailure('phone-otp', phone);
     if (!failure || failure.attempts >= failure.maxAttempts) {
       throw new FlareBaseError(429, 'Too many failed OTP attempts. Please request a new code.', undefined, 'rate-limited');
     }
     throw new FlareBaseError(401, 'Invalid OTP code.', undefined, 'invalid-otp');
   }
 
-  const consumedOtp = await authService.consumeAuthChallenge(db, 'phone-otp', phone);
+  const consumedOtp = await db.consumeAuthChallenge('phone-otp', phone);
   if (!consumedOtp) {
     throw new FlareBaseError(400, 'OTP was already used or expired.', undefined, 'invalid-token');
   }
@@ -2323,7 +2235,7 @@ authRoute.openapi(verifyPhone, async (c) => {
   if (!userId) throw new FlareBaseError(400, 'Invalid OTP owner.', undefined, 'invalid-token');
   const ip = getClientIP(c.env, c.req.raw);
 
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
 
   // Disabled user check
@@ -2333,16 +2245,16 @@ authRoute.openapi(verifyPhone, async (c) => {
 
   // Mark phone as verified if not already
   if (user.phoneVerified !== 1) {
-    await authService.updateUser(db, userId, { phoneVerified: true });
+    await db.updateUser(userId, { phoneVerified: true });
   }
 
   // beforeSignIn hook
-  await executeAuthHook(c.env, c.executionCtx, 'beforeSignIn', authService.sanitizeUser(user), { blocking: true, workerUrl: getWorkerUrl(c.req.url, c.env) });
+  await executeAuthHook(c.env, requireRequestBackground(c), 'beforeSignIn', authView.sanitizeUser(user), { blocking: true, workerUrl: getWorkerUrl(c.req.url, c.env) });
 
   // MFA Check
   const mfaConfig = getMfaConfig(c.env);
   if (mfaConfig?.totp) {
-    const factors = await authService.listVerifiedMfaFactors(db, userId);
+    const factors = await db.listVerifiedMfaFactors(userId);
     if (factors.length > 0) {
       const mfaTicket = await issueMfaTicket(db, userId);
       return c.json({
@@ -2357,15 +2269,15 @@ authRoute.openapi(verifyPhone, async (c) => {
   const session = await createSessionAndTokens(c.env, userId, ip, c.req.header('user-agent') || '');
 
   // Re-fetch user after phoneVerified update
-  const updatedUser = await authService.getUserById(db, userId) || user;
+  const updatedUser = await db.getUserById(userId) || user;
 
   // afterSignIn hook — non-blocking
-  c.executionCtx.waitUntil(
-    executeAuthHook(c.env, c.executionCtx, 'afterSignIn', authService.sanitizeUser(updatedUser), { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
+  requireRequestBackground(c).waitUntil(
+    executeAuthHook(c.env, requireRequestBackground(c), 'afterSignIn', authView.sanitizeUser(updatedUser), { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
   );
 
   return sessionResponse(c, {
-    user: authService.sanitizeUser(updatedUser),
+    user: authView.sanitizeUser(updatedUser),
     accessToken: session.accessToken,
     refreshToken: session.refreshToken,
     sessionId: session.sessionId,
@@ -2413,13 +2325,13 @@ authRoute.openapi(linkPhone, async (c) => {
   }
 
   // Check if phone is already registered
-  const existing = await lookupPhone(db, phone);
+  const existing = await db.lookupPhone(phone);
   if (existing) {
     throw new FlareBaseError(409, 'Phone number is already registered to another account.', undefined, 'phone-already-exists');
   }
 
   // Check if user already has a phone
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
   if (user.phone) {
     throw new FlareBaseError(409, 'User already has a phone number linked.', undefined, 'already-exists');
@@ -2430,7 +2342,7 @@ authRoute.openapi(linkPhone, async (c) => {
 
   const codeHash = await hashOtpSecret(code, getUserSecret(c.env));
 
-  await authService.issueAuthChallenge(db, {
+  await db.issueAuthChallenge({
     kind: 'phone-link-otp',
     lookupKey: phone,
     userId,
@@ -2446,7 +2358,7 @@ authRoute.openapi(linkPhone, async (c) => {
     const appName = getAppName(c.env);
     await sendSmsWithHook(
       c.env,
-      c.executionCtx,
+      requireRequestBackground(c),
       smsProvider,
       'phoneLink',
       phone,
@@ -2531,7 +2443,7 @@ authRoute.openapi(verifyLinkPhone, async (c) => {
   if (completed) {
     return sessionResponse(c, {
       ok: true,
-      user: authService.sanitizeUser(completed.user),
+      user: authView.sanitizeUser(completed.user),
       accessToken: completed.accessToken,
       refreshToken: completed.refreshToken,
       sessionId: completed.sessionId,
@@ -2563,12 +2475,12 @@ authRoute.openapi(verifyLinkPhone, async (c) => {
   }
 
   await ensureAuthActionAllowed(c, 'verifyLinkPhone', { phone, code: body.code, userId });
-  const currentUser = await authService.getUserById(db, userId);
+  const currentUser = await db.getUserById(userId);
   if (!currentUser) {
     throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
   }
 
-  const otpData = await authService.getAuthChallenge(db, 'phone-link-otp', phone);
+  const otpData = await db.getAuthChallenge('phone-link-otp', phone);
 
   if (!otpData) {
     // Close the read/commit race with another concurrent completion.
@@ -2576,7 +2488,7 @@ authRoute.openapi(verifyLinkPhone, async (c) => {
     if (racedCompletion) {
       return sessionResponse(c, {
         ok: true,
-        user: authService.sanitizeUser(racedCompletion.user),
+        user: authView.sanitizeUser(racedCompletion.user),
         accessToken: racedCompletion.accessToken,
         refreshToken: racedCompletion.refreshToken,
         sessionId: racedCompletion.sessionId,
@@ -2595,7 +2507,7 @@ authRoute.openapi(verifyLinkPhone, async (c) => {
   const otpMatches = !!otpData.secretHash
     && await verifyPhoneCodeWithActiveSecrets(c.env, submittedCode, otpData.secretHash);
   if (!otpMatches) {
-    const failure = await authService.recordAuthChallengeFailure(db, 'phone-link-otp', phone);
+    const failure = await db.recordAuthChallengeFailure('phone-link-otp', phone);
     if (!failure || failure.attempts >= failure.maxAttempts) {
       throw new FlareBaseError(429, 'Too many failed OTP attempts. Please request a new code.', undefined, 'rate-limited');
     }
@@ -2606,13 +2518,13 @@ authRoute.openapi(verifyLinkPhone, async (c) => {
   if (upgradesAnonymousUser) {
     const { sessionId, reservationId } = await derivePhoneLinkCompletionIds(userId, otpData.key);
     try {
-      await registerPhonePending(db, phone, userId, reservationId);
+      await db.registerPhonePending(phone, userId, reservationId);
     } catch (error) {
       const racedCompletion = await recoverPhoneLinkUpgrade(c.env, db, userId, phone, submittedCode);
       if (racedCompletion) {
         return sessionResponse(c, {
           ok: true,
-          user: authService.sanitizeUser(racedCompletion.user),
+          user: authView.sanitizeUser(racedCompletion.user),
           accessToken: racedCompletion.accessToken,
           refreshToken: racedCompletion.refreshToken,
           sessionId: racedCompletion.sessionId,
@@ -2658,7 +2570,7 @@ authRoute.openapi(verifyLinkPhone, async (c) => {
     );
 
     try {
-      await authService.finalizeAnonymousPhoneUpgrade(db, {
+      await db.finalizeAnonymousPhoneUpgrade({
         userId,
         expectedAuthRevision: Number(currentUser.authRevision ?? 0),
         phone,
@@ -2687,13 +2599,13 @@ authRoute.openapi(verifyLinkPhone, async (c) => {
       if (racedCompletion) {
         return sessionResponse(c, {
           ok: true,
-          user: authService.sanitizeUser(racedCompletion.user),
+          user: authView.sanitizeUser(racedCompletion.user),
           accessToken: racedCompletion.accessToken,
           refreshToken: racedCompletion.refreshToken,
           sessionId: racedCompletion.sessionId,
         });
       }
-      await deletePhonePending(db, phone, userId, reservationId).catch(() => {});
+      await db.deletePhonePending(phone, userId, reservationId).catch(() => {});
       if (error instanceof Error && error.message === 'PHONE_UPGRADE_COMPLETION_CONFLICT') {
         throw new FlareBaseError(409, 'Account changed while linking the phone. Request a new code.', undefined, 'auth-state-changed');
       }
@@ -2706,7 +2618,7 @@ authRoute.openapi(verifyLinkPhone, async (c) => {
     }
     return sessionResponse(c, {
       ok: true,
-      user: authService.sanitizeUser(recovered.user),
+      user: authView.sanitizeUser(recovered.user),
       accessToken: recovered.accessToken,
       refreshToken: recovered.refreshToken,
       sessionId: recovered.sessionId,
@@ -2715,14 +2627,14 @@ authRoute.openapi(verifyLinkPhone, async (c) => {
 
   // Permanent-user phone linking preserves the existing response contract and
   // does not rotate or replace the caller's active session.
-  const consumedOtp = await authService.consumeAuthChallenge(db, 'phone-link-otp', phone);
+  const consumedOtp = await db.consumeAuthChallenge('phone-link-otp', phone);
   if (!consumedOtp || consumedOtp.userId !== userId) {
     throw new FlareBaseError(400, 'OTP was already used or expired.', undefined, 'invalid-token');
   }
 
   let phoneReservationId: string;
   try {
-    phoneReservationId = await registerPhonePending(db, phone, userId);
+    phoneReservationId = await db.registerPhonePending(phone, userId);
   } catch (error) {
     if (['PHONE_ALREADY_REGISTERED', 'PHONE_RESERVATION_CONFLICT'].includes((error as Error).message)) {
       throw new FlareBaseError(409, 'Phone number is already registered.', undefined, 'phone-already-exists');
@@ -2731,7 +2643,7 @@ authRoute.openapi(verifyLinkPhone, async (c) => {
   }
 
   try {
-    await authService.finalizePhoneIdentity(db, {
+    await db.finalizePhoneIdentity({
       userId,
       expectedAuthRevision: Number(currentUser.authRevision ?? 0),
       value: phone,
@@ -2742,7 +2654,7 @@ authRoute.openapi(verifyLinkPhone, async (c) => {
       revokeSessionsOnUpgrade: false,
     });
   } catch (error) {
-    await deletePhonePending(db, phone, userId, phoneReservationId).catch(() => {});
+    await db.deletePhonePending(phone, userId, phoneReservationId).catch(() => {});
     if (error instanceof Error && error.message === 'PHONE_FINALIZATION_CONFLICT') {
       throw new FlareBaseError(409, 'Account changed while linking the phone. Request a new code.', undefined, 'auth-state-changed');
     }
@@ -2806,7 +2718,7 @@ authRoute.openapi(signinEmailOtp, async (c) => {
   }
 
   // Look up email in D1
-  let record = await lookupEmail(getAuthDb(c), email);
+  let record = await getAuthDb(c).lookupEmail(email);
 
   const exposeTestSecrets = shouldExposeAuthTestSecrets(c.env);
   let devCode: string | undefined;
@@ -2817,14 +2729,14 @@ authRoute.openapi(signinEmailOtp, async (c) => {
   if (record) {
     // Existing user — send OTP directly
     const { userId } = record;
-    const user = await authService.getUserById(db, userId);
+    const user = await db.getUserById(userId);
     if (!user) return c.json({ ok: true });
 
     const code = generateOTP();
     if (exposeTestSecrets) devCode = code;
     const codeHash = await hashOtpSecret(code, getUserSecret(c.env));
 
-    await authService.issueAuthChallenge(db, {
+    await db.issueAuthChallenge({
       kind: 'email-otp',
       lookupKey: email,
       userId,
@@ -2835,14 +2747,14 @@ authRoute.openapi(signinEmailOtp, async (c) => {
     });
 
     // Send email
-    const emailProvider = createEmailProvider(getEmailConfig(c.env), c.env);
+    const emailProvider = getEmailPort(getEmailConfig(c.env), c.env);
     if (emailProvider) {
       const appName = getAppName(c.env);
       const locale = resolveEmailLocale(c.env, user.locale as string | null, parseAcceptLanguage(c.req.header('accept-language')));
       const html = renderEmailOtp({ appName, code, expiresInMinutes: 5 }, resolveLocalizedString(getEmailTemplates(c.env)?.emailOtp, locale), locale);
       const defaultSubject = getDefaultSubject(locale, 'emailOtp').replace(/\{\{appName\}\}/g, appName);
       await sendMailWithHook(
-        c.env, c.executionCtx, emailProvider, 'emailOtp', email,
+        c.env, requireRequestBackground(c), emailProvider, 'emailOtp', email,
         resolveSubject(c.env, 'emailOtp', defaultSubject, locale), html, locale,
       );
     } else {
@@ -2865,12 +2777,12 @@ authRoute.openapi(signinEmailOtp, async (c) => {
 
     try {
       // beforeSignUp hook
-      await executeAuthHook(c.env, c.executionCtx, 'beforeSignUp', {
+      await executeAuthHook(c.env, requireRequestBackground(c), 'beforeSignUp', {
         id: userId, email, displayName: null, avatarUrl: null,
       }, { blocking: true, workerUrl: getWorkerUrl(c.req.url, c.env) });
 
       try {
-        emailReservationId = await registerEmailPending(db, email, userId);
+        emailReservationId = await db.registerEmailPending(email, userId);
       } catch (err) {
         if (['EMAIL_ALREADY_REGISTERED', 'EMAIL_RESERVATION_CONFLICT'].includes((err as Error).message)) {
           return c.json({ ok: true });
@@ -2879,7 +2791,7 @@ authRoute.openapi(signinEmailOtp, async (c) => {
       }
 
       // Create user with email, verified = 1
-      await authService.createUser(db, {
+      await db.createUser({
         userId,
         email,
         passwordHash: '',
@@ -2892,7 +2804,7 @@ authRoute.openapi(signinEmailOtp, async (c) => {
       if (exposeTestSecrets) devCode = code;
       const codeHash = await hashOtpSecret(code, getUserSecret(c.env));
 
-      await authService.issueAuthChallenge(db, {
+      await db.issueAuthChallenge({
         kind: 'email-otp',
         lookupKey: email,
         userId,
@@ -2903,14 +2815,14 @@ authRoute.openapi(signinEmailOtp, async (c) => {
       });
 
       // Send email
-      const emailProvider = createEmailProvider(getEmailConfig(c.env), c.env);
+      const emailProvider = getEmailPort(getEmailConfig(c.env), c.env);
       if (emailProvider) {
         const appName = getAppName(c.env);
         const locale = resolveEmailLocale(c.env, otpReqLocale);
         const html = renderEmailOtp({ appName, code, expiresInMinutes: 5 }, resolveLocalizedString(getEmailTemplates(c.env)?.emailOtp, locale), locale);
         const defaultSubject = getDefaultSubject(locale, 'emailOtp').replace(/\{\{appName\}\}/g, appName);
         await sendMailWithHook(
-          c.env, c.executionCtx, emailProvider, 'emailOtp', email,
+          c.env, requireRequestBackground(c), emailProvider, 'emailOtp', email,
           resolveSubject(c.env, 'emailOtp', defaultSubject, locale), html, locale,
         );
       } else {
@@ -2920,10 +2832,10 @@ authRoute.openapi(signinEmailOtp, async (c) => {
         }
       }
 
-      await confirmEmail(db, email, userId, emailReservationId!);
+      await db.confirmEmail(email, userId, emailReservationId!);
     } catch (err) {
       if (emailReservationId) {
-        await authService.deleteProvisionalUser(db, userId).catch(() => {});
+        await db.deleteProvisionalUser(userId).catch(() => {});
       }
       if (err instanceof FlareBaseError) throw err;
       return c.json({ ok: true });
@@ -2973,7 +2885,7 @@ authRoute.openapi(verifyEmailOtp, async (c) => {
   });
 
   const db = getAuthDb(c);
-  const otpData = await authService.getAuthChallenge(db, 'email-otp', email);
+  const otpData = await db.getAuthChallenge('email-otp', email);
 
   if (!otpData) {
     throw new FlareBaseError(400, 'Invalid or expired OTP. Please request a new code.', undefined, 'invalid-token');
@@ -2986,14 +2898,14 @@ authRoute.openapi(verifyEmailOtp, async (c) => {
   const otpMatches = !!otpData.secretHash
     && await verifyOtpSecret(submittedCode, otpData.secretHash, getUserSecret(c.env));
   if (!otpMatches) {
-    const failure = await authService.recordAuthChallengeFailure(db, 'email-otp', email);
+    const failure = await db.recordAuthChallengeFailure('email-otp', email);
     if (!failure || failure.attempts >= failure.maxAttempts) {
       throw new FlareBaseError(429, 'Too many failed OTP attempts. Please request a new code.', undefined, 'rate-limited');
     }
     throw new FlareBaseError(401, 'Invalid OTP code.', undefined, 'invalid-otp');
   }
 
-  const consumedOtp = await authService.consumeAuthChallenge(db, 'email-otp', email);
+  const consumedOtp = await db.consumeAuthChallenge('email-otp', email);
   if (!consumedOtp) {
     throw new FlareBaseError(400, 'OTP was already used or expired.', undefined, 'invalid-token');
   }
@@ -3002,7 +2914,7 @@ authRoute.openapi(verifyEmailOtp, async (c) => {
   if (!userId) throw new FlareBaseError(400, 'Invalid OTP owner.', undefined, 'invalid-token');
   const ip = getClientIP(c.env, c.req.raw);
 
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
 
   // Disabled user check
@@ -3011,12 +2923,12 @@ authRoute.openapi(verifyEmailOtp, async (c) => {
   }
 
   // beforeSignIn hook
-  await executeAuthHook(c.env, c.executionCtx, 'beforeSignIn', authService.sanitizeUser(user), { blocking: true, workerUrl: getWorkerUrl(c.req.url, c.env) });
+  await executeAuthHook(c.env, requireRequestBackground(c), 'beforeSignIn', authView.sanitizeUser(user), { blocking: true, workerUrl: getWorkerUrl(c.req.url, c.env) });
 
   // MFA Check
   const mfaConfig = getMfaConfig(c.env);
   if (mfaConfig?.totp) {
-    const factors = await authService.listVerifiedMfaFactors(db, userId);
+    const factors = await db.listVerifiedMfaFactors(userId);
     if (factors.length > 0) {
       const mfaTicket = await issueMfaTicket(db, userId);
       return c.json({
@@ -3031,12 +2943,12 @@ authRoute.openapi(verifyEmailOtp, async (c) => {
   const session = await createSessionAndTokens(c.env, userId, ip, c.req.header('user-agent') || '');
 
   // afterSignIn hook — non-blocking
-  c.executionCtx.waitUntil(
-    executeAuthHook(c.env, c.executionCtx, 'afterSignIn', authService.sanitizeUser(user), { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
+  requireRequestBackground(c).waitUntil(
+    executeAuthHook(c.env, requireRequestBackground(c), 'afterSignIn', authView.sanitizeUser(user), { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
   );
 
   return sessionResponse(c, {
-    user: authService.sanitizeUser(user),
+    user: authView.sanitizeUser(user),
     accessToken: session.accessToken,
     refreshToken: session.refreshToken,
     sessionId: session.sessionId,
@@ -3067,20 +2979,20 @@ authRoute.openapi(mfaTotpEnroll, async (c) => {
   if (!mfaCfg?.totp) throw new FlareBaseError(404, 'TOTP MFA is not enabled.', undefined, 'feature-not-enabled');
 
   // Check if user already has a verified TOTP factor
-  const existing = await authService.getMfaFactorByUser(db, userId, 'totp');
+  const existing = await db.getMfaFactorByUser(userId, 'totp');
   if (existing && existing.verified) {
     throw new FlareBaseError(409, 'TOTP factor already enrolled. Disable it first to re-enroll.', undefined, 'mfa-already-enrolled');
   }
 
   // Delete any unverified (pending) factors
-  await authService.deleteUnverifiedMfaFactors(db, userId, 'totp');
+  await db.deleteUnverifiedMfaFactors(userId, 'totp');
 
   // Generate TOTP secret
   const secret = generateTOTPSecret();
   const encryptedSecret = await encryptSecret(secret, getUserSecret(c.env));
 
   // Get user email for QR code URI
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
 
   const appName = getAppName(c.env);
@@ -3088,7 +3000,7 @@ authRoute.openapi(mfaTotpEnroll, async (c) => {
 
   // Create factor (unverified)
   const factorId = generateId();
-  await authService.createMfaFactor(db, {
+  await db.createMfaFactor({
     id: factorId,
     userId,
     type: 'totp',
@@ -3101,7 +3013,7 @@ authRoute.openapi(mfaTotpEnroll, async (c) => {
   for (const code of recoveryCodes) {
     hashedCodes.push({ id: generateId(), codeHash: await hashRecoveryCode(code) });
   }
-  await authService.createRecoveryCodes(db, userId, hashedCodes);
+  await db.createRecoveryCodes(userId, hashedCodes);
 
   return c.json({
     factorId,
@@ -3144,7 +3056,7 @@ authRoute.openapi(mfaTotpVerify, async (c) => {
   });
   const db = getAuthDb(c);
 
-  const factor = await authService.getMfaFactorForUser(db, body.factorId, userId);
+  const factor = await db.getMfaFactorForUser(body.factorId, userId);
   if (!factor) throw new FlareBaseError(404, 'TOTP factor not found.', undefined, 'not-found');
   if (factor.verified) throw new FlareBaseError(400, 'TOTP factor is already verified.', undefined, 'mfa-already-enrolled');
 
@@ -3153,7 +3065,7 @@ authRoute.openapi(mfaTotpVerify, async (c) => {
   const { valid, counter } = await verifyTOTPWithCounter(secret, body.code);
   if (!valid) throw new FlareBaseError(400, 'Invalid TOTP code. Please try again.', undefined, 'invalid-totp');
   try {
-    await authService.verifyMfaFactorWithTotpCounter(db, {
+    await db.verifyMfaFactorWithTotpCounter({
       factorId: body.factorId,
       userId,
       replayScope: `enroll:${userId}:${body.factorId}`,
@@ -3200,7 +3112,7 @@ authRoute.openapi(mfaVerify, async (c) => {
   });
 
   const db = getAuthDb(c);
-  const ticketData = await authService.getAuthChallenge(db, 'mfa-ticket', body.mfaTicket);
+  const ticketData = await db.getAuthChallenge('mfa-ticket', body.mfaTicket);
 
   if (!ticketData) {
     throw new FlareBaseError(400, 'Invalid or expired MFA ticket.', undefined, 'invalid-token');
@@ -3211,11 +3123,11 @@ authRoute.openapi(mfaVerify, async (c) => {
   const ip = getClientIP(c.env, c.req.raw);
 
   // Get verified TOTP factor
-  const factor = await authService.getMfaFactorByUser(db, userId, 'totp');
+  const factor = await db.getMfaFactorByUser(userId, 'totp');
   if (!factor || !factor.verified) throw new FlareBaseError(400, 'No verified TOTP factor found.', undefined, 'invalid-input');
 
   // Disabled check
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
   if (user.disabled === 1) {
     throw new FlareBaseError(403, 'Account is disabled.', undefined, 'account-disabled');
@@ -3225,11 +3137,11 @@ authRoute.openapi(mfaVerify, async (c) => {
   const secret = await decryptSecret(factor.secret as string, getUserSecret(c.env));
   const { valid, counter } = await verifyTOTPWithCounter(secret, body.code);
   if (!valid) {
-    await authService.recordAuthChallengeFailure(db, 'mfa-ticket', body.mfaTicket);
+    await db.recordAuthChallengeFailure('mfa-ticket', body.mfaTicket);
     throw new FlareBaseError(401, 'Invalid TOTP code.', undefined, 'invalid-totp');
   }
   try {
-    await authService.completeMfaTotpChallenge(db, {
+    await db.completeMfaTotpChallenge({
       ticket: body.mfaTicket,
       userId,
       replayScope: `login:${userId}:${String(factor.id)}`,
@@ -3243,16 +3155,16 @@ authRoute.openapi(mfaVerify, async (c) => {
   }
 
   // MFA passed — create session
-  await authService.cleanExpiredSessionsForUser(db, userId);
+  await db.cleanExpiredSessionsForUser(userId);
   const session = await createSessionAndTokens(c.env, userId, ip, c.req.header('user-agent') || '');
 
   // afterSignIn hook — non-blocking
-  c.executionCtx.waitUntil(
-    executeAuthHook(c.env, c.executionCtx, 'afterSignIn', authService.sanitizeUser(user), { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
+  requireRequestBackground(c).waitUntil(
+    executeAuthHook(c.env, requireRequestBackground(c), 'afterSignIn', authView.sanitizeUser(user), { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
   );
 
   return sessionResponse(c, {
-    user: authService.sanitizeUser(user),
+    user: authView.sanitizeUser(user),
     accessToken: session.accessToken,
     refreshToken: session.refreshToken,
     sessionId: session.sessionId,
@@ -3290,7 +3202,7 @@ authRoute.openapi(mfaRecovery, async (c) => {
   });
 
   const db = getAuthDb(c);
-  const ticketData = await authService.getAuthChallenge(db, 'mfa-ticket', body.mfaTicket);
+  const ticketData = await db.getAuthChallenge('mfa-ticket', body.mfaTicket);
 
   if (!ticketData) {
     throw new FlareBaseError(400, 'Invalid or expired MFA ticket.', undefined, 'invalid-token');
@@ -3301,14 +3213,14 @@ authRoute.openapi(mfaRecovery, async (c) => {
   const ip = getClientIP(c.env, c.req.raw);
 
   // Disabled check
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
   if (user.disabled === 1) {
     throw new FlareBaseError(403, 'Account is disabled.', undefined, 'account-disabled');
   }
 
   // Find unused recovery codes for this user
-  const codes = await authService.listRecoveryCodes(db, userId);
+  const codes = await db.listRecoveryCodes(userId);
   if (codes.length === 0) {
     throw new FlareBaseError(400, 'No recovery codes available.', undefined, 'invalid-input');
   }
@@ -3324,12 +3236,12 @@ authRoute.openapi(mfaRecovery, async (c) => {
   }
 
   if (!matchedCodeId) {
-    await authService.recordAuthChallengeFailure(db, 'mfa-ticket', body.mfaTicket);
+    await db.recordAuthChallengeFailure('mfa-ticket', body.mfaTicket);
     throw new FlareBaseError(401, 'Invalid recovery code.', undefined, 'invalid-recovery-code');
   }
 
   try {
-    await authService.completeMfaRecoveryChallenge(db, {
+    await db.completeMfaRecoveryChallenge({
       ticket: body.mfaTicket,
       userId,
       recoveryCodeId: matchedCodeId,
@@ -3342,16 +3254,16 @@ authRoute.openapi(mfaRecovery, async (c) => {
   }
 
   // MFA passed — create session
-  await authService.cleanExpiredSessionsForUser(db, userId);
+  await db.cleanExpiredSessionsForUser(userId);
   const session = await createSessionAndTokens(c.env, userId, ip, c.req.header('user-agent') || '');
 
   // afterSignIn hook — non-blocking
-  c.executionCtx.waitUntil(
-    executeAuthHook(c.env, c.executionCtx, 'afterSignIn', authService.sanitizeUser(user), { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
+  requireRequestBackground(c).waitUntil(
+    executeAuthHook(c.env, requireRequestBackground(c), 'afterSignIn', authView.sanitizeUser(user), { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
   );
 
   return sessionResponse(c, {
-    user: authService.sanitizeUser(user),
+    user: authView.sanitizeUser(user),
     accessToken: session.accessToken,
     refreshToken: session.refreshToken,
     sessionId: session.sessionId,
@@ -3390,9 +3302,9 @@ authRoute.openapi(mfaRecoveryCodesRegenerate, async (c) => {
   });
   const db = getAuthDb(c);
 
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
-  const factor = await authService.getMfaFactorByUser(db, userId, 'totp');
+  const factor = await db.getMfaFactorByUser(userId, 'totp');
   if (!factor || !factor.verified) {
     throw new FlareBaseError(400, 'No verified TOTP factor found.', undefined, 'invalid-input');
   }
@@ -3414,7 +3326,7 @@ authRoute.openapi(mfaRecoveryCodesRegenerate, async (c) => {
   for (const code of recoveryCodes) {
     hashedCodes.push({ id: generateId(), codeHash: await hashRecoveryCode(code) });
   }
-  await authService.replaceRecoveryCodes(db, userId, hashedCodes);
+  await db.replaceRecoveryCodes(userId, hashedCodes);
 
   return c.json({ recoveryCodes });
 });
@@ -3451,7 +3363,7 @@ authRoute.openapi(mfaTotpDelete, async (c) => {
   const db = getAuthDb(c);
 
   // Verify identity: require either password or TOTP code
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
 
   if (body.password) {
@@ -3459,7 +3371,7 @@ authRoute.openapi(mfaTotpDelete, async (c) => {
     const valid = await verifyPassword(body.password, user.passwordHash as string);
     if (!valid) throw new FlareBaseError(401, 'Invalid password.', undefined, 'invalid-password');
   } else if (body.code) {
-    const factor = await authService.getMfaFactorByUser(db, userId, 'totp');
+    const factor = await db.getMfaFactorByUser(userId, 'totp');
     if (!factor || !factor.verified) throw new FlareBaseError(400, 'No TOTP factor found.', undefined, 'invalid-input');
     const secret = await decryptSecret(factor.secret as string, getUserSecret(c.env));
     const valid = await verifyTOTP(secret, body.code);
@@ -3469,7 +3381,7 @@ authRoute.openapi(mfaTotpDelete, async (c) => {
   }
 
   // Delete all MFA factors and recovery codes
-  await authService.disableMfa(db, userId);
+  await db.disableMfa(userId);
 
   return c.json({ ok: true });
 });
@@ -3492,7 +3404,7 @@ authRoute.openapi(mfaFactors, async (c) => {
   await ensureAuthActionAllowed(c, 'mfaFactors', { userId });
   const db = getAuthDb(c);
 
-  const factors = await authService.listMfaFactors(db, userId);
+  const factors = await db.listMfaFactors(userId);
 
   return c.json({
     factors: factors.map((f) => ({
@@ -3567,7 +3479,7 @@ authRoute.openapi(refresh, async (c) => {
     const userId = tokenPayload.sub;
 
     // Use getSessionByRefreshToken which checks both current and previous tokens
-    const result = await authService.getSessionByRefreshToken(db, refreshToken, userId);
+    const result = await db.getSessionByRefreshToken(refreshToken, userId);
 
     if (!result) {
       throw new FlareBaseError(401, 'Invalid refresh token.', undefined, 'invalid-refresh-token');
@@ -3579,18 +3491,18 @@ authRoute.openapi(refresh, async (c) => {
       // Normal rotation
       return sessionResponse(
         c,
-        await rotateRefreshTokenFlow(c.env, c.executionCtx, session, userId, getWorkerUrl(c.req.url, c.env)),
+        await rotateRefreshTokenFlow(c.env, requireRequestBackground(c), session, userId, getWorkerUrl(c.req.url, c.env)),
       );
     }
 
     // matchType === 'previous' — Grace Period check
     if (isWithinRefreshTokenGrace(session)) {
       // Within grace period — return current tokens without re-rotation
-      const user = await authService.getUserById(db, userId);
+      const user = await db.getUserById(userId);
       if (!user) throw new FlareBaseError(401, 'User not found.', undefined, 'invalid-credentials');
       const sessionId = session.id as string;
       return sessionResponse(c, {
-        user: authService.sanitizeUser(user),
+        user: authView.sanitizeUser(user),
         accessToken: await generateAccessToken(c.env, user, undefined, sessionId),
         refreshToken: session.refreshToken as string,
         sessionId,
@@ -3598,7 +3510,7 @@ authRoute.openapi(refresh, async (c) => {
     }
 
     // Beyond grace period — token theft suspected! Revoke session
-    await authService.deleteSession(db, session.id as string);
+    await db.deleteSession(session.id as string);
     throw new FlareBaseError(401, 'Refresh token reuse detected. Session revoked.', undefined, 'refresh-token-reused');
   } catch (err) {
     if (
@@ -3679,30 +3591,29 @@ authRoute.openapi(signout, async (c) => {
     }
 
     const userId = tokenPayload.sub;
-    const sessionResult = await authService.getSessionByRefreshToken(db, refreshToken, userId);
+    const sessionResult = await db.getSessionByRefreshToken(refreshToken, userId);
     if (!sessionResult) {
       throw new FlareBaseError(401, 'Invalid refresh token.', undefined, 'invalid-refresh-token');
     }
 
     // beforeSignOut hook — blocking
-    await executeAuthHook(c.env, c.executionCtx, 'beforeSignOut', { userId }, { blocking: true, workerUrl: getWorkerUrl(c.req.url, c.env) });
+    await executeAuthHook(c.env, requireRequestBackground(c), 'beforeSignOut', { userId }, { blocking: true, workerUrl: getWorkerUrl(c.req.url, c.env) });
 
     // Optional push cleanup is authenticated by the verified refresh session,
     // scoped to that exact user, and completed before revocation. A storage
     // failure leaves the session valid so a local-first SDK can retain its
     // durable retry authority instead of reporting a partially completed signout.
     if (body.pushDeviceId) {
-      const pushStore = { kv: c.env.KV, authDb: db };
       try {
-        const device = (await getDevicesForUser(pushStore, userId))
+        const device = (await db.getDevicesForUser(userId))
           .find((candidate) => candidate.deviceId === body.pushDeviceId);
         if (device?.token) {
-          const provider = createPushProvider(parseConfig(c.env).push, c.env);
+          const provider = getPushPort(parseConfig(c.env).push, c.env);
           if (provider) await provider.unsubscribeTokenFromTopic(device.token, 'all').catch(() => {});
         }
         // Missing devices are an idempotent success; ownership is implicit in
         // the user-scoped lookup/removal and cannot affect another account.
-        await unregisterToken(pushStore, userId, body.pushDeviceId);
+        await db.unregisterToken(userId, body.pushDeviceId);
       } catch {
         throw new FlareBaseError(
           503,
@@ -3715,11 +3626,11 @@ authRoute.openapi(signout, async (c) => {
 
     // Revoke the exact session already verified before the blocking hook. The
     // refresh token may rotate more than once while that hook is awaiting.
-    await authService.deleteSession(db, sessionResult.session.id as string);
+    await db.deleteSession(sessionResult.session.id as string);
 
     // afterSignOut hook — non-blocking
-    c.executionCtx.waitUntil(
-      executeAuthHook(c.env, c.executionCtx, 'afterSignOut', { userId }, { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
+    requireRequestBackground(c).waitUntil(
+      executeAuthHook(c.env, requireRequestBackground(c), 'afterSignOut', { userId }, { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
     );
 
     if (cookieTransport) {
@@ -3788,7 +3699,7 @@ authRoute.openapi(changePassword, async (c) => {
     throw new FlareBaseError(400, policyResult.errors[0], { password: { code: 'password_policy', message: policyResult.errors.join('; ') } }, 'password-policy');
   }
 
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
   if (Number(user.disabled) === 1) throw new FlareBaseError(403, 'Account is disabled.', undefined, 'account-disabled');
   if (!user.passwordHash) {
@@ -3804,34 +3715,34 @@ authRoute.openapi(changePassword, async (c) => {
   }
 
   // beforePasswordReset hook
-  await executeAuthHook(c.env, c.executionCtx, 'beforePasswordReset', { userId }, { blocking: true, workerUrl: getWorkerUrl(c.req.url, c.env) });
+  await executeAuthHook(c.env, requireRequestBackground(c), 'beforePasswordReset', { userId }, { blocking: true, workerUrl: getWorkerUrl(c.req.url, c.env) });
 
   // Update password
   const newHash = await hashPassword(body.newPassword);
-  await authService.updateUser(db, userId, { passwordHash: newHash });
+  await db.updateUser(userId, { passwordHash: newHash });
 
   // afterPasswordReset hook — non-blocking
-  const changedUser = await authService.getUserById(db, userId);
+  const changedUser = await db.getUserById(userId);
   if (changedUser) {
-    c.executionCtx.waitUntil(
-      executeAuthHook(c.env, c.executionCtx, 'afterPasswordReset', authService.sanitizeUser(changedUser), { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
+    requireRequestBackground(c).waitUntil(
+      executeAuthHook(c.env, requireRequestBackground(c), 'afterPasswordReset', authView.sanitizeUser(changedUser), { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
     );
   }
 
   // Revoke all sessions + create new session
-  await authService.deleteAllUserSessions(db, userId);
+  await db.deleteAllUserSessions(userId);
   const ip = getClientIP(c.env, c.req.raw);
   const userAgent = c.req.header('user-agent') || 'change-password';
   const session = await createSessionAndTokens(c.env, userId, ip, userAgent);
 
   // Re-read user
-  const updatedUser = await authService.getUserById(db, userId);
+  const updatedUser = await db.getUserById(userId);
   if (updatedUser) {
-    syncUserPublic(c.env, c.executionCtx, userId, authService.buildPublicUserData(updatedUser));
+    syncUserPublic(c.env, requireRequestBackground(c), userId, authView.buildPublicUserData(updatedUser));
   }
 
   return sessionResponse(c, {
-    user: updatedUser ? authService.sanitizeUser(updatedUser) : null,
+    user: updatedUser ? authView.sanitizeUser(updatedUser) : null,
     accessToken: session.accessToken,
     refreshToken: session.refreshToken,
     sessionId: session.sessionId,
@@ -3891,13 +3802,13 @@ authRoute.openapi(changeEmail, async (c) => {
   const db = getAuthDb(c);
 
   // 1. Check new email is not already registered
-  const existing = await lookupEmail(db, newEmail);
+  const existing = await db.lookupEmail(newEmail);
   if (existing) {
     throw new FlareBaseError(409, 'Email is already registered.', undefined, 'email-already-exists');
   }
 
   // 2. Verify password directly in D1
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
   if (!user.passwordHash) {
     throw new FlareBaseError(403, 'This account uses OAuth sign-in. Password-based email change is not available.', undefined, 'oauth-only');
@@ -3915,7 +3826,7 @@ authRoute.openapi(changeEmail, async (c) => {
 
   // 3. Generate a single-use verification token in the auth DB.
   const token = crypto.randomUUID();
-  await authService.issueAuthChallenge(db, {
+  await db.issueAuthChallenge({
     kind: 'email-change',
     lookupKey: token,
     userId,
@@ -3927,7 +3838,7 @@ authRoute.openapi(changeEmail, async (c) => {
   });
 
   // 4. Send verification email to the NEW email address
-  const provider = createEmailProvider(getEmailConfig(c.env), c.env);
+  const provider = getEmailPort(getEmailConfig(c.env), c.env);
   if (provider) {
     const appName = getAppName(c.env);
     const emailCfg = getEmailConfig(c.env);
@@ -3953,7 +3864,7 @@ authRoute.openapi(changeEmail, async (c) => {
 
     const defaultSubject = getDefaultSubject(locale, 'emailChange').replace(/\{\{appName\}\}/g, appName);
     await sendMailWithHook(
-      c.env, c.executionCtx, provider, 'emailChange', newEmail,
+      c.env, requireRequestBackground(c), provider, 'emailChange', newEmail,
       resolveSubject(c.env, 'emailChange', defaultSubject, locale), html, locale,
     ).catch((err) => {
       console.error('[Email Change] Failed to send verification email:', err);
@@ -4011,7 +3922,7 @@ authRoute.openapi(verifyEmailChange, async (c) => {
 
   const db = getAuthDb(c);
 
-  const challenge = await authService.consumeAuthChallenge(db, 'email-change', body.token);
+  const challenge = await db.consumeAuthChallenge('email-change', body.token);
 
   if (!challenge?.userId || !challenge.payload) {
     throw new FlareBaseError(400, 'Invalid or expired email change token.', undefined, 'invalid-token');
@@ -4032,7 +3943,7 @@ authRoute.openapi(verifyEmailChange, async (c) => {
     throw new FlareBaseError(400, 'Invalid email change token.', undefined, 'invalid-token');
   }
 
-  const currentUser = await authService.getUserById(db, userId);
+  const currentUser = await db.getUserById(userId);
   if (!currentUser) {
     throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
   }
@@ -4041,7 +3952,7 @@ authRoute.openapi(verifyEmailChange, async (c) => {
   }
 
   // 2. Check new email is still not registered (race condition check)
-  const existing = await lookupEmail(db, newEmail);
+  const existing = await db.lookupEmail(newEmail);
   if (existing) {
     throw new FlareBaseError(409, 'Email is already registered.', undefined, 'email-already-exists');
   }
@@ -4049,7 +3960,7 @@ authRoute.openapi(verifyEmailChange, async (c) => {
   // 4. Register new email as pending in D1
   let emailReservationId: string;
   try {
-    emailReservationId = await registerEmailPending(db, newEmail, userId);
+    emailReservationId = await db.registerEmailPending(newEmail, userId);
   } catch (err) {
     if (['EMAIL_ALREADY_REGISTERED', 'EMAIL_RESERVATION_CONFLICT'].includes((err as Error).message)) {
       throw new FlareBaseError(409, 'Email is already registered.', undefined, 'email-already-exists');
@@ -4059,7 +3970,7 @@ authRoute.openapi(verifyEmailChange, async (c) => {
 
   // 5. Update + confirm + remove the prior identity atomically.
   try {
-    await authService.finalizeEmailIdentity(db, {
+    await db.finalizeEmailIdentity({
       userId,
       expectedAuthRevision: Number(currentUser.authRevision ?? 0),
       value: newEmail,
@@ -4068,7 +3979,7 @@ authRoute.openapi(verifyEmailChange, async (c) => {
       previousValue: oldEmail,
     });
   } catch (error) {
-    await deleteEmailPending(db, newEmail, userId, emailReservationId).catch(() => {});
+    await db.deleteEmailPending(newEmail, userId, emailReservationId).catch(() => {});
     if (error instanceof Error && error.message === 'EMAIL_FINALIZATION_CONFLICT') {
       throw new FlareBaseError(409, 'Account changed while updating email. Request a new change token.', undefined, 'auth-state-changed');
     }
@@ -4081,12 +3992,12 @@ authRoute.openapi(verifyEmailChange, async (c) => {
   }
 
   // Sync _users_public
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   if (user) {
-    syncUserPublic(c.env, c.executionCtx, userId, authService.buildPublicUserData(user));
+    syncUserPublic(c.env, requireRequestBackground(c), userId, authView.buildPublicUserData(user));
   }
 
-  return c.json({ ok: true, user: user ? authService.sanitizeUser(user) : { id: userId, email: newEmail } });
+  return c.json({ ok: true, user: user ? authView.sanitizeUser(user) : { id: userId, email: newEmail } });
 });
 
 // ─── Passkeys/WebAuthn ────────────────────────────────────────────────────────
@@ -4114,12 +4025,12 @@ authRoute.openapi(passkeysRegisterOptions, async (c) => {
 
   const { generateRegistrationOptions } = await import('@simplewebauthn/server');
 
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
   if (Number(user.disabled) === 1) throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
 
   // Gather existing credentials for exclusion
-  const existingCreds = await authService.listWebAuthnCredentials(db, userId);
+  const existingCreds = await db.listWebAuthnCredentials(userId);
 
   const options = await generateRegistrationOptions({
     rpName: passkeysConfig.rpName,
@@ -4138,7 +4049,7 @@ authRoute.openapi(passkeysRegisterOptions, async (c) => {
   });
 
   try {
-    await authService.storeWebAuthnChallenge(db, {
+    await db.storeWebAuthnChallenge({
       challenge: options.challenge,
       kind: 'registration',
       userId,
@@ -4184,7 +4095,7 @@ authRoute.openapi(passkeysRegister, async (c) => {
 
   const { verifyRegistrationResponse } = await import('@simplewebauthn/server');
 
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
   if (Number(user.disabled) === 1) throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
 
@@ -4206,7 +4117,7 @@ authRoute.openapi(passkeysRegister, async (c) => {
   } catch {
     throw new FlareBaseError(400, 'Invalid clientDataJSON.', undefined, 'invalid-input');
   }
-  const challengeRecord = await authService.getWebAuthnChallenge(db, registrationChallenge, 'registration');
+  const challengeRecord = await db.getWebAuthnChallenge(registrationChallenge, 'registration');
   if (!challengeRecord || challengeRecord.userId !== userId) {
     throw new FlareBaseError(400, 'Challenge expired or not found. Please request new registration options.', undefined, 'challenge-expired');
   }
@@ -4247,7 +4158,7 @@ authRoute.openapi(passkeysRegister, async (c) => {
   const credId = generateId();
 
   try {
-    await authService.createPasskeyIdentity(db, {
+    await db.createPasskeyIdentity({
       id: credId,
       userId,
       credentialId: credentialID,
@@ -4304,7 +4215,7 @@ authRoute.openapi(passkeysAuthOptions, async (c) => {
 
   // If email is provided, look up the user to get their specific credentials
   if (email) {
-    const emailLookup = await lookupEmail(db, email);
+    const emailLookup = await db.lookupEmail(email);
     if (!emailLookup) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
     userId = emailLookup.userId;
   }
@@ -4315,7 +4226,7 @@ authRoute.openapi(passkeysAuthOptions, async (c) => {
 
   // If userId is provided, limit to that user's credentials
   if (userId) {
-    const creds = await authService.listWebAuthnCredentials(db, userId);
+    const creds = await db.listWebAuthnCredentials(userId);
     if (creds.length === 0) throw new FlareBaseError(400, 'No passkeys registered for this user.', undefined, 'not-found');
     allowCredentials = creds.map((cred) => ({
       id: cred.credentialId,
@@ -4330,7 +4241,7 @@ authRoute.openapi(passkeysAuthOptions, async (c) => {
   });
 
   try {
-    await authService.storeWebAuthnChallenge(db, {
+    await db.storeWebAuthnChallenge({
       challenge: options.challenge,
       kind: 'authentication',
       userId: userId ?? null,
@@ -4381,7 +4292,7 @@ authRoute.openapi(passkeysAuthenticate, async (c) => {
   const userAgent = c.req.header('User-Agent') || 'passkey';
 
   // Find credential in D1 (check existence before challenge validation)
-  const credRow = await authService.getWebAuthnCredential(db, credentialId);
+  const credRow = await db.getWebAuthnCredential(credentialId);
   if (!credRow) throw new FlareBaseError(400, 'Unknown credential.', undefined, 'invalid-input');
 
   // Extract challenge from clientDataJSON
@@ -4402,11 +4313,11 @@ authRoute.openapi(passkeysAuthenticate, async (c) => {
   }
 
   const userId = credRow.userId as string;
-  const challengeRecord = await authService.getWebAuthnChallenge(db, parsedChallenge, 'authentication');
+  const challengeRecord = await db.getWebAuthnChallenge(parsedChallenge, 'authentication');
   if (!challengeRecord || (challengeRecord.userId !== null && challengeRecord.userId !== userId)) {
     throw new FlareBaseError(400, 'Challenge expired or not found.', undefined, 'challenge-expired');
   }
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
   if (Number(user.disabled) === 1) throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
 
@@ -4443,7 +4354,7 @@ authRoute.openapi(passkeysAuthenticate, async (c) => {
   }
 
   try {
-    await authService.completePasskeyAuthentication(db, {
+    await db.completePasskeyAuthentication({
       challenge: parsedChallenge,
       credentialId,
       userId,
@@ -4458,8 +4369,8 @@ authRoute.openapi(passkeysAuthenticate, async (c) => {
   }
 
   // Run beforeSignIn hook
-  const sanitizedUser = authService.sanitizeUser(user);
-  const hookResult = await executeAuthHook(c.env, c.executionCtx, 'beforeSignIn', sanitizedUser, { ip, userAgent, workerUrl: getWorkerUrl(c.req.url, c.env) });
+  const sanitizedUser = authView.sanitizeUser(user);
+  const hookResult = await executeAuthHook(c.env, requireRequestBackground(c), 'beforeSignIn', sanitizedUser, { ip, userAgent, workerUrl: getWorkerUrl(c.req.url, c.env) });
   if (hookResult?.blocked) {
     throw new FlareBaseError(403, 'Sign-in blocked by hook.', undefined, 'hook-rejected');
   }
@@ -4467,7 +4378,7 @@ authRoute.openapi(passkeysAuthenticate, async (c) => {
   // MFA Check
   const mfaConfig = getMfaConfig(c.env);
   if (mfaConfig?.totp) {
-    const factors = await authService.listVerifiedMfaFactors(db, userId);
+    const factors = await db.listVerifiedMfaFactors(userId);
     if (factors.length > 0) {
       const mfaTicket = await issueMfaTicket(db, userId);
       return c.json({
@@ -4482,8 +4393,8 @@ authRoute.openapi(passkeysAuthenticate, async (c) => {
   const session = await createSessionAndTokens(c.env, userId, ip, userAgent);
 
   // Run afterSignIn hook (non-blocking)
-  c.executionCtx.waitUntil(
-    executeAuthHook(c.env, c.executionCtx, 'afterSignIn', sanitizedUser, { ip, userAgent, workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
+  requireRequestBackground(c).waitUntil(
+    executeAuthHook(c.env, requireRequestBackground(c), 'afterSignIn', sanitizedUser, { ip, userAgent, workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
   );
 
   return sessionResponse(c, {
@@ -4513,10 +4424,10 @@ authRoute.openapi(passkeysList, async (c) => {
   await ensureAuthActionAllowed(c, 'passkeysList', { userId });
   const db = getAuthDb(c);
 
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
 
-  const creds = await authService.listWebAuthnCredentials(db, userId);
+  const creds = await db.listWebAuthnCredentials(userId);
 
   return c.json({
     passkeys: creds.map((cred) => ({
@@ -4558,7 +4469,7 @@ authRoute.openapi(passkeysDelete, async (c) => {
   await ensureAuthActionAllowed(c, 'passkeysDelete', { userId, credentialId });
 
   // Verify credential belongs to user
-  const cred = await authService.getWebAuthnCredential(db, credentialId);
+  const cred = await db.getWebAuthnCredential(credentialId);
   if (!cred || cred.userId !== userId) throw new FlareBaseError(404, 'Passkey not found.', undefined, 'not-found');
 
   const identityState = await getIdentityState(c.env, db, userId);
@@ -4566,7 +4477,7 @@ authRoute.openapi(passkeysDelete, async (c) => {
     throw new FlareBaseError(400, 'Cannot delete the last sign-in method.', undefined, 'invalid-input');
   }
   try {
-    await authService.deletePasskeyIdentity(db, credentialId, userId, {
+    await db.deletePasskeyIdentity(credentialId, userId, {
       independentMethodCount:
         identityState.summary.total
         - identityState.summary.oauthCount
@@ -4607,10 +4518,10 @@ authRoute.openapi(getMe, async (c) => {
   await ensureAuthActionAllowed(c, 'getMe', { userId });
   const db = getAuthDb(c);
 
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   if (!user) return c.json({ code: 404, message: 'User not found' }, 404);
 
-  return c.json({ user: authService.sanitizeUser(user, { includeAppMetadata: true }) });
+  return c.json({ user: authView.sanitizeUser(user, { includeAppMetadata: true }) });
 });
 
 const updateProfile = createRoute({
@@ -4693,7 +4604,7 @@ authRoute.openapi(updateProfile, async (c) => {
     }
     isPrivacyDowngrade = body.emailVisibility === 'private';
     if (isPrivacyDowngrade) {
-      const current = await authService.getUserById(db, userId);
+      const current = await db.getUserById(userId);
       previousVisibility = (current?.emailVisibility as string) ?? 'private';
     }
     updates.emailVisibility = body.emailVisibility;
@@ -4703,32 +4614,32 @@ authRoute.openapi(updateProfile, async (c) => {
     throw new FlareBaseError(400, 'No valid fields to update. Allowed fields: displayName, avatarUrl, emailVisibility, metadata.', undefined, 'no-fields-to-update');
   }
 
-  await authService.updateUser(db, userId, updates);
+  await db.updateUser(userId, updates);
 
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
 
   // Sync _users_public
   if (isPrivacyDowngrade && previousVisibility === 'public') {
     // Synchronous processing for privacy downgrade
     try {
-      await syncUserPublic(c.env, c.executionCtx, userId, authService.buildPublicUserData(user), true);
+      await syncUserPublic(c.env, requireRequestBackground(c), userId, authView.buildPublicUserData(user), true);
     } catch {
       // Compensating transaction: restore previous emailVisibility
-      await authService.updateUser(db, userId, { emailVisibility: previousVisibility });
+      await db.updateUser(userId, { emailVisibility: previousVisibility });
       throw new FlareBaseError(500, 'Privacy setting change failed. Please try again.', undefined, 'internal-error');
     }
   } else {
-    syncUserPublic(c.env, c.executionCtx, userId, authService.buildPublicUserData(user));
+    syncUserPublic(c.env, requireRequestBackground(c), userId, authView.buildPublicUserData(user));
   }
 
   // displayName is included in JWT, so issue fresh tokens when it changes
   if (body.displayName !== undefined) {
     const accessToken = await generateAccessToken(c.env, user, undefined, auth?.sessionId);
-    return c.json({ user: authService.sanitizeUser(user), accessToken });
+    return c.json({ user: authView.sanitizeUser(user), accessToken });
   }
 
-  return c.json({ user: authService.sanitizeUser(user) });
+  return c.json({ user: authView.sanitizeUser(user) });
 });
 
 const getSessions = createRoute({
@@ -4749,7 +4660,7 @@ authRoute.openapi(getSessions, async (c) => {
   await ensureAuthActionAllowed(c, 'getSessions', { userId });
   const db = getAuthDb(c);
 
-  const sessions = await authService.listUserSessions(db, userId);
+  const sessions = await db.listUserSessions(userId);
 
   return c.json({
     sessions: sessions.map((session) => ({
@@ -4782,7 +4693,7 @@ authRoute.openapi(deleteSession, async (c) => {
   const sessionId = c.req.param('id')!;
   await ensureAuthActionAllowed(c, 'deleteSession', { userId, sessionId });
 
-  await authService.deleteSessionForUser(db, sessionId, userId);
+  await db.deleteSessionForUser(sessionId, userId);
 
   if (isCookieAuthTransport(c) && auth?.sessionId === sessionId) {
     clearRefreshCookie(c);
@@ -4860,7 +4771,7 @@ authRoute.openapi(deleteIdentity, async (c) => {
   }
 
   try {
-    await authService.deleteOAuthIdentity(db, {
+    await db.deleteOAuthIdentity({
       accountId: identity.id,
       userId,
       provider: identity.provider,
@@ -4938,12 +4849,12 @@ authRoute.openapi(linkEmail, async (c) => {
   const completionResponse = (completion: RecoveredEmailLinkUpgrade) => {
     syncUserPublic(
       c.env,
-      c.executionCtx,
+      requireRequestBackground(c),
       userId,
-      authService.buildPublicUserData(completion.user),
+      authView.buildPublicUserData(completion.user),
     );
     return sessionResponse(c, {
-      user: authService.sanitizeUser(completion.user),
+      user: authView.sanitizeUser(completion.user),
       accessToken: completion.accessToken,
       refreshToken: completion.refreshToken,
       sessionId: completion.sessionId,
@@ -4998,7 +4909,7 @@ authRoute.openapi(linkEmail, async (c) => {
   await ensureAuthActionAllowed(c, 'linkEmail', { userId, email });
 
   // Verify user exists and is anonymous
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
   if (Number(user.isAnonymous) !== 1) {
     const racedCompletion = await recoverSubmittedCompletion();
@@ -5018,7 +4929,7 @@ authRoute.openapi(linkEmail, async (c) => {
   }
 
   // Check email uniqueness in D1
-  const existing = await lookupEmail(db, email) || await healEmailIndexFromCanonicalUser(db, email);
+  const existing = await db.lookupEmail(email) || await healEmailIndexFromCanonicalUser(db, email);
   if (existing) {
     const racedCompletion = await recoverSubmittedCompletion();
     if (racedCompletion) return completionResponse(racedCompletion);
@@ -5068,7 +4979,7 @@ authRoute.openapi(linkEmail, async (c) => {
   // Concurrent workers still use the same reservation authority and converge
   // on the single checkpoint/session winner committed below.
   try {
-    await registerEmailPending(db, email, userId, reservationId);
+    await db.registerEmailPending(email, userId, reservationId);
   } catch (err) {
     const racedCompletion = await recoverSubmittedCompletion();
     if (racedCompletion) return completionResponse(racedCompletion);
@@ -5079,7 +4990,7 @@ authRoute.openapi(linkEmail, async (c) => {
   }
 
   try {
-    await authService.finalizeAnonymousEmailUpgrade(db, {
+    await db.finalizeAnonymousEmailUpgrade({
       userId,
       initiatingSessionId,
       expectedAuthRevision: Number(user.authRevision ?? 0),
@@ -5106,7 +5017,7 @@ authRoute.openapi(linkEmail, async (c) => {
     // Recover both a concurrent winner and an unknown commit outcome.
     const racedCompletion = await recoverSubmittedCompletion();
     if (racedCompletion) return completionResponse(racedCompletion);
-    await deleteEmailPending(db, email, userId, reservationId).catch(() => {});
+    await db.deleteEmailPending(email, userId, reservationId).catch(() => {});
     if (err instanceof Error && err.message === 'EMAIL_UPGRADE_COMPLETION_CONFLICT') {
       throw new FlareBaseError(409, 'Anonymous account changed while linking email. Retry the link.', undefined, 'auth-state-changed');
     }
@@ -5153,7 +5064,7 @@ authRoute.openapi(requestEmailVerification, async (c) => {
   await ensureAuthActionAllowed(c, 'verifyEmail', { userId });
 
   const db = getAuthDb(c);
-  const user = await authService.getUserById(db, userId);
+  const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
   if (!user.email) throw new FlareBaseError(400, 'Current user has no email address.', undefined, 'invalid-input');
   if (Number(user.isAnonymous) === 1) throw new FlareBaseError(403, 'Anonymous users cannot request verification email.', undefined, 'anonymous-not-allowed');
@@ -5167,7 +5078,7 @@ authRoute.openapi(requestEmailVerification, async (c) => {
   const token = crypto.randomUUID();
   const expiresInHours = 24;
   const expiresAt = new Date(Date.now() + expiresInHours * 60 * 60 * 1000).toISOString();
-  await authService.replaceEmailToken(db, {
+  await db.replaceEmailToken({
     token,
     userId,
     type: 'verify',
@@ -5186,7 +5097,7 @@ authRoute.openapi(requestEmailVerification, async (c) => {
     state: redirect.state,
   });
 
-  const provider = createEmailProvider(getEmailConfig(c.env), c.env);
+  const provider = getEmailPort(getEmailConfig(c.env), c.env);
   if (!provider) {
     if (shouldExposeAuthTestSecrets(c.env) || !isReleaseMode(c.env)) {
       console.warn('[VerifyEmail] Email provider not configured. Verification email not sent. Token:', token);
@@ -5205,7 +5116,7 @@ authRoute.openapi(requestEmailVerification, async (c) => {
 
   const defaultSubject = getDefaultSubject(locale, 'verification').replace(/\{\{appName\}\}/g, getAppName(c.env));
   const result = await sendMailWithHook(
-    c.env, c.executionCtx, provider, 'verification', user.email as string,
+    c.env, requireRequestBackground(c), provider, 'verification', user.email as string,
     resolveSubject(c.env, 'verification', defaultSubject, locale), html, locale,
   );
 
@@ -5240,18 +5151,18 @@ authRoute.openapi(verifyEmail, async (c) => {
 
   const db = getAuthDb(c);
 
-  const row = await authService.consumeEmailToken(db, body.token, 'verify');
+  const row = await db.consumeEmailToken(body.token, 'verify');
   if (!row) throw new FlareBaseError(400, 'Invalid or expired verification token.', undefined, 'invalid-token');
 
   const userId = row.userId as string;
 
-  await authService.updateUser(db, userId, { verified: 1 });
+  await db.updateUser(userId, { verified: 1 });
 
   // onEmailVerified hook -- non-blocking
-  const verifiedUser = await authService.getUserById(db, userId);
+  const verifiedUser = await db.getUserById(userId);
   if (verifiedUser) {
-    c.executionCtx.waitUntil(
-      executeAuthHook(c.env, c.executionCtx, 'onEmailVerified', authService.sanitizeUser(verifiedUser), { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
+    requireRequestBackground(c).waitUntil(
+      executeAuthHook(c.env, requireRequestBackground(c), 'onEmailVerified', authView.sanitizeUser(verifiedUser), { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
     );
   }
 
@@ -5305,14 +5216,14 @@ authRoute.openapi(requestPasswordReset, async (c) => {
     // Everything that depends on account existence stays beyond the public
     // response boundary. The absent branch still performs the same token hash
     // used by persistence, without writing a fake user or producing a log.
-    const record = await lookupEmail(db, body.email);
+    const record = await db.lookupEmail(body.email);
     if (!record) {
       await hashAuthSecret(token);
       return null;
     }
 
     const { userId } = record;
-    const user = await authService.getUserById(db, userId);
+    const user = await db.getUserById(userId);
     if (!user || !user.email) {
       await hashAuthSecret(token);
       return null;
@@ -5320,7 +5231,7 @@ authRoute.openapi(requestPasswordReset, async (c) => {
 
     // Persistence must complete before any provider or hook receives the raw
     // token, so a delivered link is never observable before it is usable.
-    await authService.replaceEmailToken(db, {
+    await db.replaceEmailToken({
       token,
       userId,
       type: 'password-reset',
@@ -5339,7 +5250,7 @@ authRoute.openapi(requestPasswordReset, async (c) => {
       state: redirect.state,
     });
 
-    const provider = createEmailProvider(emailConfig, c.env);
+    const provider = getEmailPort(emailConfig, c.env);
     if (!provider) {
       return { token, actionUrl: resetUrl, providerConfigured: false };
     }
@@ -5359,7 +5270,7 @@ authRoute.openapi(requestPasswordReset, async (c) => {
     const defaultSubject = getDefaultSubject(locale, 'passwordReset')
       .replace(/\{\{appName\}\}/g, getAppName(c.env));
     const result = await sendMailWithHook(
-      c.env, c.executionCtx, provider, 'passwordReset', user.email as string,
+      c.env, requireRequestBackground(c), provider, 'passwordReset', user.email as string,
       resolveSubject(c.env, 'passwordReset', defaultSubject, locale), html, locale,
     );
     return { token, actionUrl: resetUrl, providerConfigured: true, result };
@@ -5386,7 +5297,7 @@ authRoute.openapi(requestPasswordReset, async (c) => {
 
   return c.json(completePrivatePasswordResetRequest({
     backgroundWork: performPasswordResetWork,
-    waitUntil: (promise) => c.executionCtx.waitUntil(promise),
+    waitUntil: (promise) => requireRequestBackground(c).waitUntil(promise),
   }));
 });
 
@@ -5428,28 +5339,28 @@ authRoute.openapi(resetPassword, async (c) => {
     throw new FlareBaseError(400, policyResult.errors[0], { password: { code: 'password_policy', message: policyResult.errors.join('; ') } }, 'password-policy');
   }
 
-  const row = await authService.consumeEmailToken(db, body.token, 'password-reset');
+  const row = await db.consumeEmailToken(body.token, 'password-reset');
   if (!row) throw new FlareBaseError(400, 'Invalid or expired password reset token.', undefined, 'invalid-token');
 
   const userId = row.userId as string;
 
-  await executeAuthHook(c.env, c.executionCtx, 'beforePasswordReset', { userId }, {
+  await executeAuthHook(c.env, requireRequestBackground(c), 'beforePasswordReset', { userId }, {
     blocking: true,
     workerUrl: getWorkerUrl(c.req.url, c.env),
   });
 
   const newHash = await hashPassword(body.newPassword);
-  await authService.updateUser(db, userId, { passwordHash: newHash });
+  await db.updateUser(userId, { passwordHash: newHash });
 
   // afterPasswordReset hook -- non-blocking
-  const resetUser = await authService.getUserById(db, userId);
+  const resetUser = await db.getUserById(userId);
   if (resetUser) {
-    c.executionCtx.waitUntil(
-      executeAuthHook(c.env, c.executionCtx, 'afterPasswordReset', authService.sanitizeUser(resetUser), { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
+    requireRequestBackground(c).waitUntil(
+      executeAuthHook(c.env, requireRequestBackground(c), 'afterPasswordReset', authView.sanitizeUser(resetUser), { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
     );
   }
 
   // Revoke all sessions (force re-login)
-  await authService.deleteAllUserSessions(db, userId);
+  await db.deleteAllUserSessions(userId);
   return c.json({ ok: true, message: 'Password reset. All sessions revoked.' });
 });

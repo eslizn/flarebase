@@ -1,3 +1,4 @@
+import { isManagedWorkerName, isR2BucketName, isR2CreationDate, isR2Jurisdiction, ownedTurnstileIdentity, parseWorkerOwnership, type WorkerOwnership } from '@flarebase/shared';
 import { randomBytes } from 'node:crypto';
 import {
   chmodSync,
@@ -35,6 +36,7 @@ export interface CloudflareDeployManifest {
   worker: {
     name: string;
     url: string;
+    ownership?: WorkerOwnership;
   };
   resources: CloudflareResourceRecord[];
 }
@@ -56,6 +58,19 @@ interface LegacyCloudflareDeployManifest {
   };
   resources?: unknown;
 }
+
+export const VECTORIZE_OWNERSHIP_FORMAT = 'lean-core-v1';
+export function isVectorizeCreationDate(value: unknown): value is string {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value)
+    && Number.isFinite(Date.parse(value));
+}
+export function isVectorizeOwnershipTag(value: unknown): value is string {
+  return typeof value === 'string' && /^flarebase:lean-core-v1:[a-f0-9]{32}$/.test(value);
+}
+
+export const R2_OWNERSHIP_FORMAT = 'lean-core-v1';
+export const KV_OWNERSHIP_FORMAT = 'lean-core-v1';
+export const PRIMARY_D1_OWNERSHIP_FORMAT = 'lean-core-v1';
 
 const MAX_CLOUDFLARE_DEPLOY_MANIFEST_BYTES = 4 * 1024 * 1024;
 const MAX_CLOUDFLARE_DEPLOY_MANIFEST_RESOURCES = 10_000;
@@ -134,8 +149,18 @@ function normalizeResourceRecord(value: unknown): CloudflareResourceRecord | nul
     'resourceName',
     'jurisdiction',
     'siteKey',
+    'turnstileOwnership',
+    'turnstileCreatedOn',
+    'turnstileWorkerId',
     'hostnames',
     'legacyOwnershipUnverified',
+    'primaryD1Ownership',
+    'kvOwnership',
+    'r2Ownership',
+    'r2CreationDate',
+    'vectorizeOwnership',
+    'vectorizeCreatedOn',
+    'vectorizeOwnershipTag',
   ]);
   if (
     metadataEntries.length > 128
@@ -155,6 +180,34 @@ function normalizeResourceRecord(value: unknown): CloudflareResourceRecord | nul
       ),
     )
   ) return null;
+  if (resource.metadata && Object.hasOwn(resource.metadata, 'primaryD1Ownership')) {
+    const metadata = resource.metadata as Record<string, unknown>;
+    if (metadata.primaryD1Ownership !== PRIMARY_D1_OWNERSHIP_FORMAT
+      || resource.type !== 'd1_database' || name !== 'primary' || binding !== 'DB' || !id
+      || resource.source !== 'created' || resource.managed !== true || typeof metadata.resourceName !== 'string') return null;
+  }
+  if (resource.metadata && Object.hasOwn(resource.metadata, 'kvOwnership')) {
+    const metadata = resource.metadata as Record<string, unknown>;
+    if (metadata.kvOwnership !== KV_OWNERSHIP_FORMAT || metadata.legacyOwnershipUnverified === true
+      || resource.type !== 'kv_namespace'
+      || !binding || !id || !/^[a-f0-9]{32}$/i.test(id) || resource.source !== 'created'
+      || resource.managed !== true || typeof metadata.resourceName !== 'string') return null;
+  }
+  const ownership = resource.metadata as Record<string, unknown> | undefined;
+  if (ownership && ['vectorizeOwnership', 'vectorizeCreatedOn', 'vectorizeOwnershipTag'].some(key => Object.hasOwn(ownership, key))) {
+    if (resource.type !== 'vectorize' || !binding || !id || !/^[a-z][a-z0-9-]{0,63}$/.test(id)
+      || resource.source !== 'created' || resource.managed !== true || ownership.legacyOwnershipUnverified === true
+      || ownership.vectorizeOwnership !== VECTORIZE_OWNERSHIP_FORMAT
+      || !isVectorizeCreationDate(ownership.vectorizeCreatedOn) || !isVectorizeOwnershipTag(ownership.vectorizeOwnershipTag)) return null;
+  }
+  if (ownership && (Object.hasOwn(ownership, 'r2Ownership') || Object.hasOwn(ownership, 'r2CreationDate'))) {
+    if (resource.type !== 'r2_bucket' || !binding || !isR2BucketName(id) || id !== name
+      || resource.source !== 'created' || resource.managed !== true || ownership.legacyOwnershipUnverified === true
+      || ownership.r2Ownership !== R2_OWNERSHIP_FORMAT || !isR2CreationDate(ownership.r2CreationDate)
+      || !isR2Jurisdiction(ownership.jurisdiction)) return null;
+  }
+  if (ownership && ['turnstileOwnership', 'turnstileCreatedOn', 'turnstileWorkerId'].some(key => Object.hasOwn(ownership, key))
+    && !ownedTurnstileIdentity({ ...resource, name, id })) return null;
   const siteKey = (resource.metadata as Record<string, unknown> | undefined)?.siteKey;
   if (
     siteKey !== undefined
@@ -280,7 +333,7 @@ export function normalizeCloudflareDeployManifest(
   if (raw.version !== 1 && raw.version !== 2) return null;
   if (!hasOnlyOwnKeys(raw, ['version', 'deployedAt', 'accountId', 'worker', 'resources'])) return null;
   if (!isStringRecord(raw.worker) || !Array.isArray(raw.resources)) return null;
-  if (!hasOnlyOwnKeys(raw.worker, ['name', 'url'])) return null;
+  if (!hasOnlyOwnKeys(raw.worker, ['name', 'url', 'ownership'])) return null;
   if (raw.resources.length > MAX_CLOUDFLARE_DEPLOY_MANIFEST_RESOURCES) return null;
   const accountId = boundedTrimmedString(raw.accountId, 128);
   const workerName = boundedTrimmedString(raw.worker.name, 255);
@@ -291,6 +344,8 @@ export function normalizeCloudflareDeployManifest(
     || !isCloudflareSafeManifestIdentifier(workerName)
   ) return null;
   if (typeof raw.worker.url !== 'string' || raw.worker.url.length > 2_048) return null;
+  const workerOwnership = raw.worker.ownership === undefined ? null : parseWorkerOwnership(raw.worker.ownership);
+  if (raw.worker.ownership !== undefined && (raw.version !== 2 || !workerOwnership || !isManagedWorkerName(workerName))) return null;
   // Older manifests could contain an FLAREBASE_URL custom domain. Keep their
   // account/Worker/resource identity proof, but downgrade any URL that is not
   // a name-bound workers.dev origin so it never becomes bootstrap or delete
@@ -344,6 +399,7 @@ export function normalizeCloudflareDeployManifest(
     worker: {
       name: workerName,
       url: workerUrl,
+      ...(workerOwnership ? { ownership: workerOwnership } : {}),
     },
     resources,
   };
@@ -353,10 +409,19 @@ export function getCloudflareDeployManifestPath(projectDir: string): string {
   return join(projectDir, '.flarebase', 'cloudflare-deploy-manifest.json');
 }
 
+function assertManifestDirectory(projectDir: string): void {
+  const directory = join(projectDir, '.flarebase');
+  const stat = lstatSync(directory);
+  if (!stat.isDirectory() || stat.isSymbolicLink()) {
+    throw new Error(`Cloudflare deploy manifest requires a regular .flarebase directory at ${directory}.`);
+  }
+}
+
 export function readCloudflareDeployManifest(projectDir: string): CloudflareDeployManifest | null {
   const manifestPath = getCloudflareDeployManifestPath(projectDir);
   let pathStat;
   try {
+    assertManifestDirectory(projectDir);
     pathStat = lstatSync(manifestPath);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
@@ -388,7 +453,6 @@ export function readCloudflareDeployManifest(projectDir: string): CloudflareDepl
 export function assertCloudflareAccountContinuity(
   previousManifest: CloudflareDeployManifest | null,
   currentAccountId: string,
-  allowAccountChange: boolean,
   operation: 'deploy' | 'destroy' = 'deploy',
 ): void {
   const previousAccountId = previousManifest?.accountId.trim();
@@ -396,12 +460,11 @@ export function assertCloudflareAccountContinuity(
   if (
     !previousAccountId
     || previousAccountId.toLowerCase() === currentId.toLowerCase()
-    || allowAccountChange
   ) return;
 
   const guidance = operation === 'destroy'
     ? 'Authenticate to the recorded account before destroying these resources.'
-    : 'Select the previous account or intentionally migrate/retire it first, then rerun with --allow-account-change to acknowledge the new isolated account identity.';
+    : 'Select the recorded account or use a fresh, isolated project for a different account.';
   throw new Error(
     `Cloudflare account identity changed from '${previousAccountId}' to '${currentId}'. `
     + 'Using another account creates separate Worker, Durable Object, and managed resource storage and can make existing data appear lost or target unrelated resources. '
@@ -415,6 +478,7 @@ export function writeCloudflareDeployManifest(
 ): string {
   const manifestPath = getCloudflareDeployManifestPath(projectDir);
   mkdirSync(join(projectDir, '.flarebase'), { recursive: true });
+  assertManifestDirectory(projectDir);
   const normalized = normalizeCloudflareDeployManifest(manifest);
   if (!normalized) {
     throw new Error('Refusing to write an invalid Cloudflare deploy manifest.');

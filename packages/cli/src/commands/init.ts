@@ -200,34 +200,26 @@ export default defineConfig({
   // release: false (default) — access policies are bypassed during development.
   // Set release: true before production deployment to enable deny-by-default access.
 
-  databases: {
-    // Add your first DB block here, for example:
-    // app: {
-    //   tables: {
-    //     posts: {
-    //       schema: {
-    //         title: { type: 'string', required: true },
-    //         content: { type: 'text' },
-    //       },
-    //     },
-    //   },
-    // },
+  database: {
+    tables: {
+      // posts: {
+      //   schema: { title: { type: 'string', required: true } },
+      // },
+    },
   },
 
-  // Optional rooms use handlers.lifecycle / handlers.actions / handlers.timers:
-  // rooms: {
-  //   game: {
-  //     maxPlayers: 8,
-  //     handlers: {
-  //       lifecycle: {
-  //         onCreate(room) {
-  //           room.setSharedState(() => ({ status: 'waiting' }));
-  //         },
+  // One room type shared by all room IDs. Use handlers.lifecycle / handlers.actions / handlers.timers:
+  // room: {
+  //   maxPlayers: 8,
+  //   handlers: {
+  //     lifecycle: {
+  //       onCreate(room) {
+  //         room.setSharedState(() => ({ status: 'waiting' }));
   //       },
-  //       actions: {
-  //         PING: (_payload, room) => {
-  //           room.broadcast('PONG', { at: Date.now() });
-  //         },
+  //     },
+  //     actions: {
+  //       PING: (_payload, room) => {
+  //         room.sendMessage('PONG', { at: Date.now() });
   //       },
   //     },
   //   },
@@ -546,8 +538,9 @@ const ENV_RELEASE_TEMPLATE = `# FlareBase Production Environment Variables
 JWT_USER_SECRET=
 JWT_ADMIN_SECRET=
 
-# Database provider connection strings (only if using provider: 'neon' or 'postgres')
-# DB_POSTGRES_SHARED_URL=postgres://user:pass@host/db?sslmode=require
+# Docker only: the CLI generates this once. For raw Docker/Compose, set the value
+# once with openssl rand -hex 16 and keep it when recreating containers.
+# FLAREBASE_DOCKER_DEPLOYMENT_ID=
 
 # Example: Stripe live keys
 # STRIPE_SECRET_KEY=sk_live_...

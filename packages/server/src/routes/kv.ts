@@ -13,7 +13,8 @@
  */
 import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
 import { FlareBaseError } from '@flarebase/shared';
-import { parseConfig } from '../lib/do-router.js';
+import { parseConfig } from '../lib/runtime-config.js';
+import { getNamedKvPort } from '../lib/request-ports.js';
 import { validateKey, buildConstraintCtx } from '../lib/service-key.js';
 import { zodDefaultHook, kvBodySchema, jsonResponseSchema, errorResponseSchema } from '../lib/schemas.js';
 
@@ -93,8 +94,8 @@ kvRoute.openapi(kvOperation, async (c) => {
 
   // §2 Allowlist: validate namespace is declared in config
   const config = parseConfig(c.env);
-  const kvConfig = config.kv?.[nameParam];
-  if (!kvConfig) {
+  const kvConfig = config.kv && Object.hasOwn(config.kv, nameParam) ? config.kv[nameParam] : undefined;
+  if (!kvConfig || kvConfig.binding === 'KV') {
     return c.json({ code: 404, message: `KV namespace '${nameParam}' not found in config.` }, 404);
   }
 
@@ -119,8 +120,7 @@ kvRoute.openapi(kvOperation, async (c) => {
     return c.json({ code: 401, message: `Invalid X-FlareBase-Service-Key for KV namespace '${nameParam}'.` }, 401);
   }
 
-  // §1 Env type — dynamic binding access via type assertion
-  const binding = (c.env as unknown as Record<string, unknown>)[kvConfig.binding] as KVNamespace | undefined;
+  const binding = getNamedKvPort(config, c.env, nameParam);
   if (!binding) {
     return c.json({
       code: 500,
@@ -138,10 +138,8 @@ kvRoute.openapi(kvOperation, async (c) => {
     case 'set': {
       if (!body.key) return c.json({ code: 400, message: missingKvFieldMessage('key', 'set') }, 400);
       if (body.value === undefined) return c.json({ code: 400, message: missingKvFieldMessage('value', 'set') }, 400);
-      const putOptions: KVNamespacePutOptions = {};
-      if (body.ttl) putOptions.expirationTtl = body.ttl;
       try {
-        await binding.put(body.key, body.value, putOptions);
+        await binding.put(body.key, body.value, body.ttl ? { ttlSeconds: body.ttl } : undefined);
       } catch (error) {
         throw normalizeKvBindingError('set', error);
       }
@@ -157,20 +155,15 @@ kvRoute.openapi(kvOperation, async (c) => {
       return c.json({ ok: true });
     }
     case 'list': {
-      const listOptions: KVNamespaceListOptions = {};
-      if (body.prefix) listOptions.prefix = body.prefix;
-      if (body.limit) listOptions.limit = body.limit;
-      if (body.cursor) listOptions.cursor = body.cursor;
-      let result: KVNamespaceListResult<unknown>;
       try {
-        result = await binding.list(listOptions);
+        return c.json(await binding.list({
+          prefix: body.prefix || undefined,
+          limit: body.limit || undefined,
+          cursor: body.cursor || undefined,
+        }));
       } catch (error) {
         throw normalizeKvBindingError('list', error);
       }
-      return c.json({
-        keys: result.keys.map((k) => k.name),
-        cursor: result.list_complete ? undefined : result.cursor,
-      });
     }
     default:
       return c.json({ code: 400, message: `Unsupported KV action '${action}'.` }, 400);

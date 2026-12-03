@@ -136,7 +136,7 @@ export const describeCommand = new Command('describe')
   .addHelpText('after', `
 Examples:
   flarebase --json describe
-  flarebase --json describe --command "backup restore"
+  flarebase --json describe --command "migration create"
   flarebase --json describe --command deploy`)
   .action((options: { command?: string }, command: Command) => {
     const root = command.parent ?? command;

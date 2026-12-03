@@ -1,7 +1,7 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 
-import { buildListQuery } from '../lib/query-engine.js';
+import { buildListQuery } from '@flarebase/adapter-sql/query-engine';
 
 function createFixture(): DatabaseSync {
   const database = new DatabaseSync(':memory:');
@@ -44,7 +44,7 @@ function executeSQLiteNullFilter(
   };
 }
 
-describe('null equality filter provider parity', () => {
+describe('SQLite null equality filters', () => {
   it('executes == null and != null with SQL null semantics on SQLite', () => {
     const database = createFixture();
     try {
@@ -64,7 +64,7 @@ describe('null equality filter provider parity', () => {
     }
   });
 
-  it('does not consume PostgreSQL bind positions for null equality variants', () => {
+  it('does not consume bind positions for null equality variants', () => {
     const query = buildListQuery('schedules', {
       filters: [
         ['nextRunAt', '!=', null],
@@ -75,15 +75,15 @@ describe('null equality filter provider parity', () => {
         ['kind', '==', 'daily'],
       ],
       pagination: { limit: 10, offset: 0 },
-    }, 'postgres');
+    });
 
     expect(query.sql).toContain(
-      '"nextRunAt" IS NOT NULL AND "state" = $1 AND ("retiredAt" IS NULL OR "kind" = $2)',
+      '"nextRunAt" IS NOT NULL AND "state" = ? AND ("retiredAt" IS NULL OR "kind" = ?)',
     );
-    expect(query.sql).toContain('LIMIT $3 OFFSET $4');
+    expect(query.sql).toContain('LIMIT ? OFFSET ?');
     expect(query.params).toEqual(['active', 'daily', 10, 0]);
     expect(query.countSql).toContain(
-      '"nextRunAt" IS NOT NULL AND "state" = $1 AND ("retiredAt" IS NULL OR "kind" = $2)',
+      '"nextRunAt" IS NOT NULL AND "state" = ? AND ("retiredAt" IS NULL OR "kind" = ?)',
     );
     expect(query.countParams).toEqual(['active', 'daily']);
   });

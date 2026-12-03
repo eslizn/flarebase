@@ -19,19 +19,17 @@ function stripHeader(output: string): string {
 }
 
 // ======================================================================
-// 1. databases block → correct interfaces with system fields
+// 1. primary database → correct interfaces with system fields
 // ======================================================================
 
-describe('databases block — interface generation', () => {
+describe('primary database — interface generation', () => {
   it('generates correct interface with system fields (id, createdAt, updatedAt)', () => {
     const output = generateTypes({
-      databases: {
-        shared: {
-          tables: {
-            posts: {
-              schema: {
-                title: { type: 'string', required: true },
-              },
+      database: {
+        tables: {
+          posts: {
+            schema: {
+              title: { type: 'string', required: true },
             },
           },
         },
@@ -62,8 +60,8 @@ describe('databases block — interface generation', () => {
 // ======================================================================
 
 describe('empty config', () => {
-  it('returns "No tables found" comment for empty databases', () => {
-    const output = generateTypes({ databases: {} });
+  it('returns "No tables found" comment for empty primary database', () => {
+    const output = generateTypes({ database: { tables: {} } });
     expect(output).toContain('// No tables found in config.');
     // Should NOT contain any interface or FlareBaseTables
     expect(output).not.toContain('export interface');
@@ -75,11 +73,9 @@ describe('empty config', () => {
     expect(output).toContain('// No tables found in config.');
   });
 
-  it('returns "No tables found" for databases with empty tables', () => {
+  it('returns "No tables found" for a primary database with empty tables', () => {
     const output = generateTypes({
-      databases: {
-        shared: { tables: {} },
-      },
+      database: { tables: {} },
     });
     expect(output).toContain('// No tables found in config.');
   });
@@ -92,46 +88,49 @@ describe('empty config', () => {
 describe('PascalCase conversion via generateTypes output', () => {
   it('converts plural to singular PascalCase: users → User', () => {
     const output = generateTypes({
-      databases: { shared: { tables: { users: { schema: {} } } } },
+      database: { tables: { users: { schema: {} } } },
     });
     expect(output).toContain('export interface User {');
   });
 
   it('converts snake_case plural: blog_posts → BlogPost', () => {
     const output = generateTypes({
-      databases: { shared: { tables: { blog_posts: { schema: {} } } } },
+      database: { tables: { blog_posts: { schema: {} } } },
     });
     expect(output).toContain('export interface BlogPost {');
   });
 
-  it('converts kebab-style: order-items → OrderItem', () => {
-    const output = generateTypes({
-      databases: { shared: { tables: { 'order-items': { schema: {} } } } },
-    });
-    expect(output).toContain('export interface OrderItem {');
+  it('rejects a table name the Worker would reject', () => {
+    expect(() => generateTypes({ database: { tables: { 'order-items': {} } } })).toThrow(/reserved table name/);
   });
 
   it('single non-plural word: profile → Profile', () => {
     const output = generateTypes({
-      databases: { shared: { tables: { profile: { schema: {} } } } },
+      database: { tables: { profile: { schema: {} } } },
     });
     expect(output).toContain('export interface Profile {');
   });
 
   it('preserves singular words like status → Status', () => {
     const output = generateTypes({
-      databases: { shared: { tables: { status: { schema: {} } } } },
+      database: { tables: { status: { schema: {} } } },
     });
     expect(output).toContain('export interface Status {');
     expect(output).not.toContain('export interface Statu {');
   });
 
-  it('supports table names with path separators', () => {
+  it('generates types for flat app and plugin tables without adding a namespace', () => {
     const output = generateTypes({
-      databases: { shared: { tables: { 'plugin-analytics/events': { schema: {} } } } },
+      database: { tables: { customers: {} } },
+      plugins: [{
+        name: 'audit', pluginApiVersion: 1, config: {},
+        tables: { audit_events: { schema: { actor: { type: 'string', required: true } } } },
+      }],
     });
-    expect(output).toContain('export interface PluginAnalyticsEvent {');
-    expect(output).toContain('"plugin-analytics/events": PluginAnalyticsEvent;');
+    expect(output).toContain('customers: Customer;');
+    expect(output).toContain('audit_events: AuditEvent;');
+    expect(output).toContain('actor: string;');
+    expect(output).not.toContain('audit/audit_events');
   });
 });
 
@@ -142,16 +141,14 @@ describe('PascalCase conversion via generateTypes output', () => {
 describe('required and optional fields', () => {
   it('required fields have no "?", optional fields have "?"', () => {
     const output = generateTypes({
-      databases: {
-        shared: {
-          tables: {
-            items: {
-              schema: {
-                name: { type: 'string', required: true },
-                description: { type: 'string' },
-                count: { type: 'number', required: true },
-                notes: { type: 'text' },
-              },
+      database: {
+        tables: {
+          items: {
+            schema: {
+              name: { type: 'string', required: true },
+              description: { type: 'string' },
+              count: { type: 'number', required: true },
+              notes: { type: 'text' },
             },
           },
         },
@@ -169,14 +166,12 @@ describe('required and optional fields', () => {
 
   it('quotes invalid field identifiers instead of emitting broken TypeScript', () => {
     const output = generateTypes({
-      databases: {
-        shared: {
-          tables: {
-            profiles: {
-              schema: {
-                'first-name': { type: 'string', required: true },
-                '2fa_enabled': { type: 'boolean' },
-              },
+      database: {
+        tables: {
+          profiles: {
+            schema: {
+              'first-name': { type: 'string', required: true },
+              '2fa_enabled': { type: 'boolean' },
             },
           },
         },
@@ -195,14 +190,12 @@ describe('required and optional fields', () => {
 describe('references fields', () => {
   it('generates "// references → tableName" comment for references fields', () => {
     const output = generateTypes({
-      databases: {
-        shared: {
-          tables: {
-            comments: {
-              schema: {
-                postId: { type: 'string', required: true, references: 'posts' },
-                userId: { type: 'string', references: 'users' },
-              },
+      database: {
+        tables: {
+          comments: {
+            schema: {
+              postId: { type: 'string', required: true, references: 'posts' },
+              userId: { type: 'string', references: 'users' },
             },
           },
         },
@@ -221,14 +214,12 @@ describe('references fields', () => {
 describe('enum fields', () => {
   it('generates "// enum: val1 | val2" comment for enum fields', () => {
     const output = generateTypes({
-      databases: {
-        shared: {
-          tables: {
-            tickets: {
-              schema: {
-                status: { type: 'string', required: true, enum: ['open', 'closed', 'pending'] },
-                priority: { type: 'string', enum: ['low', 'medium', 'high'] },
-              },
+      database: {
+        tables: {
+          tickets: {
+            schema: {
+              status: { type: 'string', required: true, enum: ['open', 'closed', 'pending'] },
+              priority: { type: 'string', enum: ['low', 'medium', 'high'] },
             },
           },
         },
@@ -247,16 +238,14 @@ describe('enum fields', () => {
 describe('false fields (deleted)', () => {
   it('skips fields marked as false', () => {
     const output = generateTypes({
-      databases: {
-        shared: {
-          tables: {
-            products: {
-              schema: {
-                name: { type: 'string', required: true },
-                legacyCode: false,
-                deletedField: false,
-                price: { type: 'number' },
-              },
+      database: {
+        tables: {
+          products: {
+            schema: {
+              name: { type: 'string', required: true },
+              legacyCode: false,
+              deletedField: false,
+              price: { type: 'number' },
             },
           },
         },
@@ -277,13 +266,11 @@ describe('false fields (deleted)', () => {
 describe('FlareBaseTables type map', () => {
   it('generates FlareBaseTables with all table → type mappings', () => {
     const output = generateTypes({
-      databases: {
-        shared: {
-          tables: {
-            users: { schema: { email: { type: 'string', required: true } } },
-            posts: { schema: { title: { type: 'string', required: true } } },
-            comments: { schema: { body: { type: 'text' } } },
-          },
+      database: {
+        tables: {
+          users: { schema: { email: { type: 'string', required: true } } },
+          posts: { schema: { title: { type: 'string', required: true } } },
+          comments: { schema: { body: { type: 'text' } } },
         },
       },
     });
@@ -303,18 +290,12 @@ describe('FlareBaseTables type map', () => {
     expect(body).toContain('  comments: Comment;');
   });
 
-  it('includes tables from multiple database blocks', () => {
+  it('includes all tables in the flat catalog', () => {
     const output = generateTypes({
-      databases: {
-        shared: {
-          tables: {
-            users: { schema: { email: { type: 'string', required: true } } },
-          },
-        },
-        workspace: {
-          tables: {
-            documents: { schema: { content: { type: 'text' } } },
-          },
+      database: {
+        tables: {
+          users: { schema: { email: { type: 'string', required: true } } },
+          documents: { schema: { content: { type: 'text' } } },
         },
       },
     });
@@ -334,18 +315,16 @@ describe('FlareBaseTables type map', () => {
 describe('field type mapping', () => {
   it('maps all field types correctly to TypeScript types', () => {
     const output = generateTypes({
-      databases: {
-        shared: {
-          tables: {
-            test_records: {
-              schema: {
-                nameField: { type: 'string', required: true },
-                textField: { type: 'text', required: true },
-                countField: { type: 'number', required: true },
-                activeField: { type: 'boolean', required: true },
-                dateField: { type: 'datetime', required: true },
-                metaField: { type: 'json', required: true },
-              },
+      database: {
+        tables: {
+          test_records: {
+            schema: {
+              nameField: { type: 'string', required: true },
+              textField: { type: 'text', required: true },
+              countField: { type: 'number', required: true },
+              activeField: { type: 'boolean', required: true },
+              dateField: { type: 'datetime', required: true },
+              metaField: { type: 'json', required: true },
             },
           },
         },
@@ -368,13 +347,11 @@ describe('field type mapping', () => {
 
   it('maps unknown field type to "unknown"', () => {
     const output = generateTypes({
-      databases: {
-        shared: {
-          tables: {
-            exotic: {
-              schema: {
-                weirdField: { type: 'somethingNew', required: true },
-              },
+      database: {
+        tables: {
+          exotic: {
+            schema: {
+              weirdField: { type: 'somethingNew', required: true },
             },
           },
         },

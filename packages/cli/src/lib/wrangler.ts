@@ -20,6 +20,9 @@ import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const moduleDir = dirname(fileURLToPath(import.meta.url));
+const wranglerVersion = (require('../../package.json') as { peerDependencies: { wrangler: string } })
+  .peerDependencies.wrangler;
+const WRANGLER_INSTALL_HINT = `Install Wrangler in the project with npm install --save-dev wrangler@${wranglerVersion}.`;
 
 interface WranglerPackageJson {
   bin?: string | Record<string, string>;
@@ -83,6 +86,19 @@ function resolveWranglerPackageJson(baseDir = process.cwd()): string | null {
     })();
 }
 
+/** Read the same declarative config the local Wrangler process would use. */
+export function readLocalWranglerConfig(configPath: string) {
+  const packageJsonPath = resolveWranglerPackageJson(dirname(configPath));
+  if (!packageJsonPath) {
+    throw new Error(`Could not locate Wrangler for local config validation. ${WRANGLER_INSTALL_HINT}`);
+  }
+  const { experimental_readRawConfig } = require(dirname(packageJsonPath)) as typeof import('wrangler');
+  return experimental_readRawConfig(
+    { config: configPath },
+    { useRedirectIfAvailable: true },
+  );
+}
+
 function wranglerBinRelativePath(packageJson: WranglerPackageJson): string {
   const relBin = typeof packageJson.bin === 'string'
     ? packageJson.bin
@@ -133,7 +149,7 @@ export function prepareWranglerDevTool(
   const packageJsonPath = resolveWranglerPackageJson(baseDir);
   if (!packageJsonPath) {
     throw new Error(
-      'Could not locate Wrangler for FlareBase development. Install dependencies and retry.',
+      `Could not locate Wrangler for FlareBase development. ${WRANGLER_INSTALL_HINT}`,
     );
   }
   if (!existsSync(FLAREBASE_DEV_PROXY_ASSET)) {
@@ -239,7 +255,7 @@ export function prepareWranglerDevTool(
 export function resolveWranglerBinPath(baseDir = process.cwd()): string {
   const packageJsonPath = resolveWranglerPackageJson(baseDir);
   if (!packageJsonPath) {
-    throw new Error('Could not locate wrangler/package.json in this workspace.');
+    throw new Error(`Could not locate wrangler/package.json in this project. ${WRANGLER_INSTALL_HINT}`);
   }
   const packageJson = JSON.parse(readFileSync(packageJsonPath, 'utf-8')) as WranglerPackageJson;
   return resolve(dirname(packageJsonPath), wranglerBinRelativePath(packageJson));

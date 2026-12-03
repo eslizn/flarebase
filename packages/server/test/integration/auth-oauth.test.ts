@@ -8,14 +8,14 @@
  *   - 지원하지 않는 provider → 400
  *   - 미설정 provider → 400/500 (test config에 oauth 없음)
  *   - 상태 코드/에러 포맷
- *   - OAuth state KV 저장/삭제 (만료 state → 400)
+ *   - OAuth state coordinator 저장/삭제 (만료 state → 400)
  *   - callback code/state 누락 → 400
  *   - error query param → 400
  *   - anonymous → OAuth 링크 (인증 없음 → 401)
  *   - link/callback: 만료 state → 400
  */
 import { describe, it, expect } from 'vitest';
-import { consumeOAuthTransient } from '../../src/lib/oauth-state-store.js';
+import { oauthStateFixture, readOAuthStateFixture } from './oauth-state-fixture.js';
 
 const BASE = 'http://localhost';
 const SK = 'test-service-key-for-admin';
@@ -72,29 +72,29 @@ describe('1-13 auth-oauth — callback 파라미터 검증', () => {
   it('rejects a regular body-transport state without burning it when the browser cookie is missing', async () => {
     const state = oauthState();
     const key = `oauth:state:google:${state}`;
-    await (globalThis as any).env.KV.put(key, JSON.stringify({
+    await oauthStateFixture().put(key, JSON.stringify({
       provider: 'google',
       redirectUri: 'http://localhost/api/auth/oauth/google/callback',
       codeVerifier: null,
       authTransport: 'body',
-    }), { expirationTtl: 300 });
+    }), 300);
     const { status, data } = await api(
       'GET',
       `/api/auth/oauth/google/callback?code=attacker-code&state=${state}`,
     );
     expect(status).toBe(400);
     expect(data.message).toContain('not bound to this browser');
-    expect(await (globalThis as any).env.KV.get(key)).not.toBeNull();
+    expect(await readOAuthStateFixture(key)).not.toBeNull();
   });
 
   it('accepts Apple form_post callback shape and consumes provider errors once', async () => {
     const state = oauthState();
     const key = `oauth:state:apple:${state}`;
-    await (globalThis as any).env.KV.put(key, JSON.stringify({
+    await oauthStateFixture().put(key, JSON.stringify({
       provider: 'apple',
       redirectUri: 'https://localhost/api/auth/oauth/apple/callback',
       codeVerifier: null,
-    }), { expirationTtl: 300 });
+    }), 300);
     const response = await (globalThis as any).SELF.fetch(
       `${BASE}/api/auth/oauth/apple/callback`,
       {
@@ -108,7 +108,7 @@ describe('1-13 auth-oauth — callback 파라미터 검증', () => {
       },
     );
     expect(response.status).toBe(400);
-    expect(await (globalThis as any).env.KV.get(key)).toBeNull();
+    expect(await readOAuthStateFixture(key)).toBeNull();
   });
 
   it('code 누락 → 400', async () => {
@@ -134,25 +134,25 @@ describe('1-13 auth-oauth — callback 파라미터 검증', () => {
   it('provider error consumes exact state even without an app redirect or matching provider', async () => {
     const state = oauthState();
     const key = `oauth:state:google:${state}`;
-    await (globalThis as any).env.KV.put(key, JSON.stringify({
+    await oauthStateFixture().put(key, JSON.stringify({
       provider: 'github',
       redirectUri: 'http://localhost/callback',
       codeVerifier: null,
-    }), { expirationTtl: 300 });
+    }), 300);
 
     const first = await (globalThis as any).SELF.fetch(
       `${BASE}/api/auth/oauth/google/callback?error=access_denied&state=${state}`,
       { redirect: 'manual', headers: { Cookie: oauthStateCookie(state) } },
     );
     expect(first.status).toBe(400);
-    expect(await (globalThis as any).env.KV.get(key)).toBeNull();
+    expect(await readOAuthStateFixture(key)).toBeNull();
 
     const replay = await api(
       'GET',
       `/api/auth/oauth/google/callback?error=access_denied&state=${state}`,
     );
     expect(replay.status).toBe(400);
-    expect(await (globalThis as any).env.KV.get(key)).toBeNull();
+    expect(await readOAuthStateFixture(key)).toBeNull();
   });
 
   it('만료되거나 존재하지 않는 state → 400', async () => {
@@ -166,51 +166,42 @@ describe('1-13 auth-oauth — callback 파라미터 검증', () => {
   });
 });
 
-// ─── 3. OAuth state KV TTL ────────────────────────────────────────────────────
+// ─── 3. OAuth state coordinator TTL ────────────────────────────────────────────────────
 
-describe('1-13 auth-oauth — OAuth state KV', () => {
+describe('1-13 auth-oauth — OAuth state coordinator', () => {
   it('atomically consumes coordinated OAuth state under concurrent requests', async () => {
-    const namespace = (globalThis as any).env.AUTH;
-    const stub = namespace.get(namespace.idFromName('flarebase-oauth-state-coordinator-v1'));
     const key = `concurrent-${crypto.randomUUID()}`;
-    const stored = await stub.fetch('https://oauth-state.internal/internal/oauth-state', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ key, value: 'one-shot-value', expiresAt: Date.now() + 60_000 }),
-    });
-    expect(stored.status).toBe(200);
-    const consume = () => stub.fetch('https://oauth-state.internal/internal/oauth-state', {
-      method: 'DELETE',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ key }),
-    }).then((response: Response) => response.json());
-    const results = await Promise.all([consume(), consume()]) as Array<{ value: string | null }>;
-    expect(results.filter((result) => result.value === 'one-shot-value')).toHaveLength(1);
-    expect(results.filter((result) => result.value === null)).toHaveLength(1);
-  });
-
-  it('atomically claims a rolling-upgrade KV-only OAuth state', async () => {
-    const key = `legacy-concurrent-${crypto.randomUUID()}`;
-    await (globalThis as any).env.KV.put(key, 'legacy-value', { expirationTtl: 300 });
-    const values = await Promise.all([
-      consumeOAuthTransient((globalThis as any).env, key),
-      consumeOAuthTransient((globalThis as any).env, key),
-    ]);
-    expect(values.filter((value) => value === 'legacy-value')).toHaveLength(1);
+    const port = oauthStateFixture();
+    await port.put(key, 'one-shot-value', 60);
+    const values = await Promise.all([port.consume(key), port.consume(key)]);
+    expect(values.filter((value) => value === 'one-shot-value')).toHaveLength(1);
     expect(values.filter((value) => value === null)).toHaveLength(1);
   });
 
-  it('state를 KV에 수동 저장 후 callback — state provider 불일치 → 400', async () => {
+  it('does not consume or modify a KV-only OAuth state', async () => {
+    const key = `legacy-concurrent-${crypto.randomUUID()}`;
+    const kv = (globalThis as any).env.KV;
+    await kv.put(key, 'legacy-value', { expirationTtl: 300 });
+    try {
+      const port = oauthStateFixture();
+      await expect(Promise.all([port.consume(key), port.consume(key)])).resolves.toEqual([null, null]);
+      await expect(kv.get(key)).resolves.toBe('legacy-value');
+    } finally {
+      await kv.delete(key);
+    }
+  });
+
+  it('state를 coordinator에 수동 저장 후 callback — state provider 불일치 → 400', async () => {
     // Manually store state with mismatched provider
     const state = `test-state-${crypto.randomUUID().slice(0, 8)}`;
-    await (globalThis as any).env.KV.put(
-      `oauth:state:${state}`,
+    await oauthStateFixture().put(
+      `oauth:state:google:${state}`,
       JSON.stringify({
         provider: 'github',
         redirectUri: 'http://localhost/callback',
         codeVerifier: null,
       }),
-      { expirationTtl: 300 },
+      300,
     );
 
     // Use 'google' provider but state was for 'github' → 400
@@ -303,11 +294,11 @@ describe('1-13 auth-oauth — link callback 파라미터 검증', () => {
     const ticket = crypto.randomUUID().replaceAll('-', '') + crypto.randomUUID().replaceAll('-', '');
     const state = 'linked-browser-state';
     const key = `oauth:link-continue:${ticket}`;
-    await (globalThis as any).env.KV.put(key, JSON.stringify({
+    await oauthStateFixture().put(key, JSON.stringify({
       provider: 'google',
       state,
       authUrl: 'https://accounts.example.test/authorize?state=linked-browser-state',
-    }), { expirationTtl: 60 });
+    }), 60);
 
     const response = await (globalThis as any).SELF.fetch(
       `${BASE}/api/auth/oauth/link/google/continue?ticket=${ticket}`,
@@ -318,7 +309,7 @@ describe('1-13 auth-oauth — link callback 파라미터 검증', () => {
     expect(response.headers.get('set-cookie')).toContain('-oauth-');
     expect(response.headers.get('cache-control')).toContain('no-store');
     expect(response.headers.get('referrer-policy')).toBe('no-referrer');
-    expect(await (globalThis as any).env.KV.get(key)).toBeNull();
+    expect(await readOAuthStateFixture(key)).toBeNull();
 
     const replay = await (globalThis as any).SELF.fetch(
       `${BASE}/api/auth/oauth/link/google/continue?ticket=${ticket}`,
@@ -330,14 +321,14 @@ describe('1-13 auth-oauth — link callback 파라미터 검증', () => {
   it('rejects a stolen link state from a browser without the binding cookie', async () => {
     const state = oauthState();
     const key = `oauth:link-state:google:${state}`;
-    await (globalThis as any).env.KV.put(key, JSON.stringify({
+    await oauthStateFixture().put(key, JSON.stringify({
       provider: 'google',
       redirectUri: 'http://localhost/api/auth/oauth/link/google/callback',
       codeVerifier: null,
       linkUserId: 'victim-user',
       linkMode: 'attach-oauth',
       authTransport: 'body',
-    }), { expirationTtl: 300 });
+    }), 300);
 
     const { status, data } = await api(
       'GET',
@@ -345,7 +336,7 @@ describe('1-13 auth-oauth — link callback 파라미터 검증', () => {
     );
     expect(status).toBe(400);
     expect(data.message).toContain('not bound to this browser');
-    expect(await (globalThis as any).env.KV.get(key)).not.toBeNull();
+    expect(await readOAuthStateFixture(key)).not.toBeNull();
   });
 
   it('code 누락 → 400', async () => {
@@ -447,17 +438,17 @@ describe('1-13 auth-oauth — 미지원 provider 확장', () => {
 
 // ─── 9. OAuth state 생성/검증 확장 ─────────────────────────────────────────
 
-describe('1-13 auth-oauth — OAuth state KV 확장', () => {
-  it('state KV에 유효한 값 저장 후 같은 provider callback → provider 불일치가 아니면 토큰 교환 시도', async () => {
+describe('1-13 auth-oauth — OAuth state coordinator 확장', () => {
+  it('state coordinator에 유효한 값 저장 후 같은 provider callback → provider 불일치가 아니면 토큰 교환 시도', async () => {
     const state = `test-state-valid-${crypto.randomUUID().slice(0, 8)}`;
-    await (globalThis as any).env.KV.put(
-      `oauth:state:${state}`,
+    await oauthStateFixture().put(
+      `oauth:state:google:${state}`,
       JSON.stringify({
         provider: 'google',
         redirectUri: 'http://localhost:3000/callback',
         codeVerifier: null,
       }),
-      { expirationTtl: 300 },
+      300,
     );
     // google callback with matching state → fails at token exchange (no real OAuth server)
     const { status } = await api('GET', `/api/auth/oauth/google/callback?code=fakecode&state=${state}`);
@@ -465,33 +456,33 @@ describe('1-13 auth-oauth — OAuth state KV 확장', () => {
     expect([400, 500].includes(status)).toBe(true);
   });
 
-  it('state KV에 PKCE codeVerifier 포함 저장', async () => {
+  it('state coordinator에 PKCE codeVerifier 포함 저장', async () => {
     const state = `test-pkce-${crypto.randomUUID().slice(0, 8)}`;
-    await (globalThis as any).env.KV.put(
-      `oauth:state:${state}`,
+    await oauthStateFixture().put(
+      `oauth:state:google:${state}`,
       JSON.stringify({
         provider: 'google',
         redirectUri: 'http://localhost:3000/callback',
         codeVerifier: 'test-verifier-abc123',
       }),
-      { expirationTtl: 300 },
+      300,
     );
-    const stored = await (globalThis as any).env.KV.get(`oauth:state:${state}`, 'json') as any;
+    const stored = JSON.parse((await readOAuthStateFixture(`oauth:state:google:${state}`))!);
     expect(stored.codeVerifier).toBe('test-verifier-abc123');
     // Cleanup
-    await (globalThis as any).env.KV.delete(`oauth:state:${state}`);
+    await oauthStateFixture().consume(`oauth:state:google:${state}`);
   });
 
   it('state 사용 후 삭제 확인 — callback 호출 후 state 재사용 불가', async () => {
     const state = `test-reuse-${crypto.randomUUID().slice(0, 8)}`;
-    await (globalThis as any).env.KV.put(
-      `oauth:state:${state}`,
+    await oauthStateFixture().put(
+      `oauth:state:github:${state}`,
       JSON.stringify({
         provider: 'github',
         redirectUri: 'http://localhost:3000/callback',
         codeVerifier: null,
       }),
-      { expirationTtl: 300 },
+      300,
     );
 
     // First callback attempt
@@ -503,10 +494,10 @@ describe('1-13 auth-oauth — OAuth state KV 확장', () => {
 
   it('state JSON 파싱 실패 → 400', async () => {
     const state = `test-bad-json-${crypto.randomUUID().slice(0, 8)}`;
-    await (globalThis as any).env.KV.put(`oauth:state:${state}`, 'not-json', { expirationTtl: 300 });
+    await oauthStateFixture().put(`oauth:state:google:${state}`, 'not-json', 300);
     const { status } = await api('GET', `/api/auth/oauth/google/callback?code=x&state=${state}`);
     expect([400, 500].includes(status)).toBe(true);
-    await (globalThis as any).env.KV.delete(`oauth:state:${state}`);
+    await oauthStateFixture().consume(`oauth:state:google:${state}`);
   });
 });
 
@@ -523,10 +514,10 @@ describe('1-13 auth-oauth — callback provider mismatch 확장', () => {
   for (const [stored, requested] of providerPairs) {
     it(`state="${stored}" → callback provider="${requested}" → 400`, async () => {
       const state = `mismatch-${stored}-${requested}-${crypto.randomUUID().slice(0, 8)}`;
-      await (globalThis as any).env.KV.put(
-        `oauth:state:${state}`,
+      await oauthStateFixture().put(
+        `oauth:state:${requested}:${state}`,
         JSON.stringify({ provider: stored, redirectUri: 'http://localhost/callback', codeVerifier: null }),
-        { expirationTtl: 300 },
+        300,
       );
       const { status } = await api('GET', `/api/auth/oauth/${requested}/callback?code=x&state=${state}`);
       expect(status).toBe(400);
@@ -545,27 +536,27 @@ describe('1-13 auth-oauth — link callback 확장', () => {
   it('link provider error consumes exact link state before mismatch/no-redirect failure', async () => {
     const state = oauthState();
     const key = `oauth:link-state:google:${state}`;
-    await (globalThis as any).env.KV.put(key, JSON.stringify({
+    await oauthStateFixture().put(key, JSON.stringify({
       provider: 'github',
       redirectUri: 'http://localhost/callback',
       codeVerifier: null,
       linkUserId: 'synthetic-user',
       linkMode: 'attach-oauth',
-    }), { expirationTtl: 300 });
+    }), 300);
 
     const first = await (globalThis as any).SELF.fetch(
       `${BASE}/api/auth/oauth/link/google/callback?error=access_denied&state=${state}`,
       { redirect: 'manual', headers: { Cookie: oauthStateCookie(state) } },
     );
     expect(first.status).toBe(400);
-    expect(await (globalThis as any).env.KV.get(key)).toBeNull();
+    expect(await readOAuthStateFixture(key)).toBeNull();
 
     const replay = await api(
       'GET',
       `/api/auth/oauth/link/google/callback?error=access_denied&state=${state}`,
     );
     expect(replay.status).toBe(400);
-    expect(await (globalThis as any).env.KV.get(key)).toBeNull();
+    expect(await readOAuthStateFixture(key)).toBeNull();
   });
 
   it('link callback code+state 모두 누락 → 400', async () => {
@@ -575,10 +566,10 @@ describe('1-13 auth-oauth — link callback 확장', () => {
 
   it('link callback provider mismatch → 400', async () => {
     const state = `link-mismatch-${crypto.randomUUID().slice(0, 8)}`;
-    await (globalThis as any).env.KV.put(
-      `oauth:state:${state}`,
+    await oauthStateFixture().put(
+      `oauth:link-state:discord:${state}`,
       JSON.stringify({ provider: 'github', redirectUri: 'http://localhost/callback', codeVerifier: null, userId: 'anon-user' }),
-      { expirationTtl: 300 },
+      300,
     );
     const { status } = await api('GET', `/api/auth/oauth/link/discord/callback?code=x&state=${state}`);
     expect(status).toBe(400);

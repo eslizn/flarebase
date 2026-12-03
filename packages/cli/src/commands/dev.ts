@@ -16,50 +16,31 @@ import {
   promises as fsPromises,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, relative, resolve, join } from 'node:path';
+import { basename, dirname, relative, resolve, join } from 'node:path';
 import chalk from 'chalk';
+import type { PluginInstance } from '@flarebase/shared';
 import { loadConfigSafe } from '../lib/load-config.js';
 import { resolveRateLimitBindings } from '../lib/rate-limit-bindings.js';
-import { checkWranglerAuth } from '../lib/cf-auth.js';
 import { parseDevVars } from '../lib/dev-sidecar.js';
 import { upsertEnvFile, writeLocalSecrets } from '../lib/local-secrets.js';
 import {
   prepareWranglerDevTool,
 } from '../lib/runtime-scaffold.js';
-import { resolveLocalDevBindings } from '../lib/project-runtime.js';
+import { assertSingleD1ProjectConfig, resolveLocalDevBindings } from '../lib/project-runtime.js';
+import { acquirePrimaryD1StateLease, claimPrimaryD1State, resetPrimaryD1State } from '../lib/local-d1-state.js';
 import {
   generateFunctionRegistry,
   scanFunctions,
   validateRouteNames,
 } from '../lib/function-registry.js';
 import {
-  extractDatabases,
   generateTempWranglerToml,
   RUNTIME_PROCESS_ENV_COMPATIBILITY_FLAGS,
 } from '../lib/deploy-shared.js';
-import {
-  buildSnapshot,
-  loadSnapshot,
-  detectDestructiveChanges,
-  filterAutoPassChanges,
-  handleDestructiveChanges,
-  resetLocalDoState,
-  saveSnapshot,
-  detectProviderChanges,
-  detectAuthProviderChange,
-} from '../lib/schema-check.js';
-import {
-  dumpCurrentData,
-  restoreToNewProvider,
-  promptMigration,
-  type DumpedData,
-  type MigrationOptions,
-} from '../lib/migrator.js';
 import { isCliStructuredError, raiseCliError } from '../lib/agent-contract.js';
-import { isNonInteractive } from '../lib/cli-context.js';
+import { isJson, isNonInteractive, isQuiet } from '../lib/cli-context.js';
 import { createAppBundle, syncAppBundle, syncAppBundleFunctions } from '../lib/app-bundle.js';
 
-const FULL_CONFIG_EVAL = { allowRegexFallback: false } as const;
 const DEFAULT_DEV_PORT = 8787;
 const DEFAULT_WRANGLER_INSPECTOR_PORT = 9231;
 const MANAGED_AUTH_ENV_KEYS = ['FLAREBASE_AUTH_ALLOWED_OAUTH_PROVIDERS'];
@@ -82,48 +63,6 @@ const PORT_RESERVATION_DIR = process.env.FLAREBASE_DEV_PORT_RESERVATION_DIR
   : join(tmpdir(), 'flarebase-dev-port-reservations');
 
 export { resolveLocalDevBindings };
-
-type PreservedDevState = {
-  backupDir: string;
-  stateDir: string;
-};
-
-async function preserveDevBundleState(bundleDir: string): Promise<PreservedDevState | null> {
-  const stateDir = join(bundleDir, '.wrangler', 'state');
-  if (!existsSync(stateDir)) return null;
-
-  const backupDir = await fsPromises.mkdtemp(join(tmpdir(), 'flarebase-dev-state-'));
-  await fsPromises.cp(stateDir, join(backupDir, 'state'), {
-    recursive: true,
-    force: true,
-    errorOnExist: false,
-  });
-
-  return { backupDir, stateDir };
-}
-
-async function discardPreservedDevBundleState(preserved: PreservedDevState | null): Promise<void> {
-  if (!preserved) return;
-  await fsPromises.rm(preserved.backupDir, { recursive: true, force: true });
-}
-
-async function restoreDevBundleState(preserved: PreservedDevState | null): Promise<void> {
-  if (!preserved) return;
-
-  try {
-    const backupStateDir = join(preserved.backupDir, 'state');
-    await fsPromises.mkdir(dirname(preserved.stateDir), { recursive: true });
-    await fsPromises.rm(preserved.stateDir, { recursive: true, force: true });
-    await fsPromises.cp(backupStateDir, preserved.stateDir, {
-      recursive: true,
-      force: true,
-      errorOnExist: false,
-    });
-    console.log(chalk.dim(`  State: preserved ${relative(process.cwd(), preserved.stateDir)}`));
-  } finally {
-    await discardPreservedDevBundleState(preserved);
-  }
-}
 
 function resolveDevRateLimitBindings(): ReturnType<typeof resolveRateLimitBindings> {
   // Wrangler currently prints a noisy experimental "unsafe.bindings" warning for
@@ -392,8 +331,8 @@ interface ReservedDevPorts extends ResolvedDevPorts {
 }
 
 interface DevPersistence {
-  persistTo?: string;
-  label?: string;
+  persistTo: string;
+  label: string;
 }
 
 interface GeneratedDevSecretsResult {
@@ -734,7 +673,7 @@ export function resolveDevPersistence(
   }
 
   if (port === DEFAULT_DEV_PORT) {
-    return {};
+    return { label: 'primary', persistTo: join(projectDir, '.flarebase', 'dev', 'primary-state') };
   }
 
   return {
@@ -921,10 +860,11 @@ function evaluateDevConfig(
   projectDir: string,
   envValues: Record<string, string>,
 ): Record<string, unknown> {
-  return loadConfigSafe(configPath, projectDir, {
-    ...FULL_CONFIG_EVAL,
+  const config = loadConfigSafe(configPath, projectDir, {
     env: envValues,
   });
+  assertSingleD1ProjectConfig(config);
+  return config;
 }
 
 export function ensureDevJwtSecrets(projectDir: string): GeneratedDevSecretsResult {
@@ -968,6 +908,7 @@ export const devCommand = new Command('dev')
   .option('--host <host>', 'Bind wrangler dev to a specific host or IP address')
   .option('--inspector-port <port>', 'Bind wrangler dev inspector to a specific port')
   .option('--isolated [name]', 'Use an isolated local state directory (defaults to the selected port)')
+  .option('--reset-local-db', 'Archive the selected local D1 store and exit without starting dev')
   .option('--open', 'Open admin dashboard in browser')
   .action(async (options: {
     port: string;
@@ -976,11 +917,12 @@ export const devCommand = new Command('dev')
     inspectorPort?: string;
     open: boolean;
     isolated?: DevIsolationOption;
+    resetLocalDb?: boolean;
   }, command: Command) => {
     const projectDir = resolve('.');
     const configPath = join(projectDir, 'flarebase.config.ts');
     const configDir = join(projectDir, 'config');
-    const devBundleOutput = join('.flarebase', 'targets', 'dev-app');
+    const devBundleOutput = join('.flarebase', 'targets', 'dev-app-primary');
     let devBundleDir = resolve(projectDir, devBundleOutput);
 
     if (!existsSync(configPath)) {
@@ -991,12 +933,30 @@ export const devCommand = new Command('dev')
       });
     }
 
+    try {
+      // Refuse a retired layout before touching local secrets, state, or a dev bundle.
+      evaluateDevConfig(configPath, projectDir, collectDevRuntimeConfigEnv(parseDevVars(projectDir), process.env));
+    } catch (error) {
+      raiseCliError({
+        code: 'dev_runtime_config_failed',
+        message: error instanceof Error ? error.message : String(error),
+        hint: 'Fix flarebase.config.ts before starting dev.',
+      });
+    }
+
     const preferredPort = parsePort(options.port, '--port');
     const preferredInspectorPort = options.inspectorPort
       ? parsePort(options.inspectorPort, '--inspector-port')
       : undefined;
     const explicitPortRequested = command.getOptionValueSource('port') === 'cli';
-    const strictPort = explicitPortRequested && !options.autoPort;
+    if (options.resetLocalDb && options.autoPort) {
+      raiseCliError({
+        code: 'dev_reset_target_ambiguous',
+        message: '--reset-local-db cannot be combined with --auto-port.',
+        hint: 'Use the exact --port and --isolated name associated with the local database.',
+      });
+    }
+    const strictPort = options.resetLocalDb || (explicitPortRequested && !options.autoPort);
     let resolvedPorts: ReservedDevPorts;
     try {
       resolvedPorts = await reserveDevPorts(preferredPort, preferredInspectorPort, {
@@ -1011,13 +971,49 @@ export const devCommand = new Command('dev')
           : 'Choose a different port, free the port, or retry once the other dev server stops.',
       });
     }
-    const persistence = resolveDevPersistence(projectDir, resolvedPorts.port, options.isolated);
+    if (options.resetLocalDb) {
+      try {
+        const persistence = resolveDevPersistence(projectDir, resolvedPorts.port, options.isolated);
+        const recoveryPath = resetPrimaryD1State(projectDir, persistence.persistTo);
+        if (isJson()) {
+          console.log(JSON.stringify({
+            status: 'success', reset: !!recoveryPath, stateDir: persistence.persistTo,
+            recoveryPath: recoveryPath ?? null,
+          }));
+        } else if (!isQuiet()) {
+          console.log(recoveryPath
+            ? `Archived local D1 data at ${recoveryPath}. Start dev to initialize fresh data.`
+            : 'The selected local state has no D1 data to reset.');
+        }
+      } catch (error) {
+        raiseCliError({
+          code: 'dev_reset_local_db_failed',
+          message: error instanceof Error ? error.message : String(error),
+          hint: 'Stop dev and select a verified local project state before retrying.',
+        });
+      } finally {
+        await resolvedPorts.release();
+      }
+      return;
+    }
+
+    let persistence: DevPersistence;
+    let releasePrimaryState: () => void;
+    try {
+      persistence = resolveDevPersistence(projectDir, resolvedPorts.port, options.isolated);
+      claimPrimaryD1State(projectDir, persistence.persistTo);
+      releasePrimaryState = acquirePrimaryD1StateLease(projectDir, persistence.persistTo);
+    } catch (error) {
+      await resolvedPorts.release();
+      raiseCliError({
+        code: 'dev_runtime_config_failed',
+        message: error instanceof Error ? error.message : String(error),
+        hint: 'Choose a fresh --isolated directory or restore the project-owned state.',
+      });
+    }
     const localApiUrl = `http://localhost:${resolvedPorts.port}`;
     const localAdminUrl = `${localApiUrl}/admin`;
     const generatedDevSecrets = ensureDevJwtSecrets(projectDir);
-    if (persistence.persistTo) {
-      mkdirSync(persistence.persistTo, { recursive: true });
-    }
 
     console.log(chalk.blue('⚡ Starting FlareBase dev server...'));
     if (resolvedPorts.portChanged) {
@@ -1043,9 +1039,6 @@ export const devCommand = new Command('dev')
         console.log(chalk.dim(`  Inspector: ${resolvedPorts.inspectorPort}`));
       }
     }
-    if (persistence.persistTo) {
-      console.log(chalk.dim(`  State: ${persistence.persistTo}`));
-    }
     if (generatedDevSecrets.generatedKeys.length > 0 && generatedDevSecrets.primaryPath) {
       const label = generatedDevSecrets.generatedKeys.length === 1 ? 'secret' : 'secrets';
       console.log(
@@ -1058,20 +1051,13 @@ export const devCommand = new Command('dev')
     try {
       const envValues = syncDevEnvToProcess(projectDir);
       const config = evaluateDevConfig(configPath, projectDir, envValues);
-      const preservedDevState = await preserveDevBundleState(devBundleDir);
-      let initialBundle: ReturnType<typeof createAppBundle>;
-      try {
-        initialBundle = createAppBundle(projectDir, {
-          outputDir: devBundleOutput,
-          overwrite: true,
-          configEvaluationEnv: envValues,
-        });
-        writeDevBundleVars(initialBundle.outputDir, envValues);
-        await restoreDevBundleState(preservedDevState);
-      } catch (err) {
-        await discardPreservedDevBundleState(preservedDevState);
-        throw err;
-      }
+      console.log(chalk.dim(`  State: ${persistence.persistTo}`));
+      const initialBundle = createAppBundle(projectDir, {
+        outputDir: devBundleOutput,
+        overwrite: true,
+        configEvaluationEnv: envValues,
+      });
+      writeDevBundleVars(initialBundle.outputDir, envValues);
       devBundleDir = initialBundle.outputDir;
       if (config.release) {
         console.log(
@@ -1096,7 +1082,6 @@ export const devCommand = new Command('dev')
       }
       console.log(chalk.dim(`  Bundle: ${relative(projectDir, devBundleDir) || devBundleDir}`));
 
-      checkWranglerAuth(projectDir);
     } catch (err) {
       const message = (err as Error).message ?? String(err);
       console.error(chalk.red('✗'), 'Failed to parse flarebase.config.ts:');
@@ -1114,6 +1099,8 @@ export const devCommand = new Command('dev')
       const envValues = syncDevEnvToProcess(projectDir);
 
       try {
+        evaluateDevConfig(configPath, projectDir, envValues);
+        claimPrimaryD1State(projectDir, persistence.persistTo);
         const result = syncAppBundle(projectDir, devBundleDir, {
           configEvaluationEnv: envValues,
         });
@@ -1132,7 +1119,8 @@ export const devCommand = new Command('dev')
     };
     const syncDevFunctions = (): boolean => {
       try {
-        syncAppBundleFunctions(projectDir, devBundleDir);
+        const config = evaluateDevConfig(configPath, projectDir, syncDevEnvToProcess(projectDir));
+        syncAppBundleFunctions(projectDir, devBundleDir, config.plugins as PluginInstance[] | undefined);
         return true;
       } catch (err) {
         console.error(
@@ -1153,11 +1141,6 @@ export const devCommand = new Command('dev')
     let sidecarServer: ReturnType<typeof import('node:http').createServer> | null = null;
     let keepRunning = true;
     let restartRequested = false;
-    let pendingDevRestore: {
-      dumped: DumpedData;
-      scope: MigrationOptions['scope'];
-      namespaces?: string[];
-    } | null = null;
     let interruptionSignal: NodeJS.Signals | null = null;
     let sessionSettled = false;
 
@@ -1214,6 +1197,7 @@ export const devCommand = new Command('dev')
       const activeSidecar = sidecarServer;
       sidecarServer = null;
       await closeHttpServer(activeSidecar);
+      releasePrimaryState();
       await resolvedPorts.release();
     }
 
@@ -1243,36 +1227,20 @@ export const devCommand = new Command('dev')
         if (!syncDevBundle()) {
           return;
         }
-        void (async () => {
-          // Schema destructive change detection + provider change migration
-          // Returns true if wrangler was already restarted (reset/migration action)
-          const handled = await checkSchemaChanges(
-            projectDir,
-            configPath,
-            wranglerProcess,
-            resolvedPorts.port,
-            persistence.persistTo,
-            (data) => {
-              pendingDevRestore = data;
-            },
-            () => {
-              restartRequested = true;
-            },
-          );
-
-          // Restart wrangler to pick up new config (if not already restarted by reset)
-          if (!handled && wranglerProcess) {
-            console.log(chalk.yellow('♻️'), 'Restarting wrangler dev...');
-            restartRequested = true;
-            void terminateChildProcessTree(wranglerProcess, 'SIGTERM');
-          }
-        })();
+        if (wranglerProcess) {
+          console.log(chalk.yellow('♻️'), 'Restarting wrangler dev...');
+          restartRequested = true;
+          void terminateChildProcessTree(wranglerProcess, 'SIGTERM');
+        }
       }, 500);
     };
 
     let configPathDebounce: ReturnType<typeof setTimeout> | null = null;
     try {
-      const watcher = watch(configPath, () => {
+      // Editors atomically replace the config inode; watch the parent so
+      // later edits continue to be observed after the first replacement.
+      const watcher = watch(dirname(configPath), (_eventType, filename) => {
+        if (filename && filename !== basename(configPath)) return;
         if (configPathDebounce) clearTimeout(configPathDebounce);
         configPathDebounce = setTimeout(() => {
           const nextSignature = getPathSignature(configPath);
@@ -1385,6 +1353,7 @@ export const devCommand = new Command('dev')
       try {
         const envValues = syncDevEnvToProcess(projectDir);
         config = evaluateDevConfig(configPath, projectDir, envValues);
+        claimPrimaryD1State(projectDir, persistence.persistTo);
         const bundle = syncAppBundle(projectDir, devBundleDir, {
           configEvaluationEnv: envValues,
         });
@@ -1403,6 +1372,7 @@ export const devCommand = new Command('dev')
         join(devBundleDir, 'wrangler.toml'),
         {
           bindings: resolveLocalDevBindings(config),
+          requirePrimaryD1: true,
           triggerMode: 'preserve',
           rateLimitBindings: resolveDevRateLimitBindings(),
           requiredCompatibilityFlags: DEV_REQUIRED_COMPATIBILITY_FLAGS,
@@ -1444,9 +1414,7 @@ export const devCommand = new Command('dev')
         wranglerArgs.push('--var', binding);
       }
 
-      if (persistence.persistTo) {
-        wranglerArgs.push('--persist-to', persistence.persistTo);
-      }
+      wranglerArgs.push('--persist-to', persistence.persistTo);
 
       if (tempWranglerPath) {
         wranglerArgs.push('--config', tempWranglerPath);
@@ -1522,72 +1490,7 @@ export const devCommand = new Command('dev')
         }
       });
 
-      // Post-restart migration restore
-      if (pendingDevRestore) {
-        const restore = pendingDevRestore;
-        pendingDevRestore = null;
-        const port = resolvedPorts.port;
 
-        // Wait for the new server, then restore
-        void waitForServer(port, 30).then(async (ready) => {
-          if (!ready) {
-            console.error(chalk.red('✗ Server did not start in time. Migration restore skipped.'));
-            console.error(chalk.dim('  You can retry with: npm run flarebase -- migrate'));
-            return;
-          }
-
-          console.log();
-          console.log(chalk.blue('📦 Continuing database block migration after the worker restart...'));
-          if (restore.scope === 'data' || restore.scope === 'all') {
-            const namespaces = restore.namespaces ?? [];
-            const blockLabel = namespaces.length > 0
-              ? namespaces.join(', ')
-              : 'all configured data blocks';
-            console.log(chalk.dim(`  DB blocks: ${blockLabel}`));
-            console.log(chalk.dim('  Every table in each migrated block will be restored to the new provider.'));
-          }
-
-          // Read service key from .dev.vars or .env.development
-          let serviceKey = '';
-          const devVarsPath = join(projectDir, '.dev.vars');
-          const envDevPath = join(projectDir, '.env.development');
-          for (const envPath of [devVarsPath, envDevPath]) {
-            if (existsSync(envPath)) {
-              const content = readFileSync(envPath, 'utf-8');
-              const match = content.match(/^SERVICE_KEY\s*=\s*(.+)$/m);
-              if (match) {
-                serviceKey = match[1].trim().replace(/^["']|["']$/g, '');
-                break;
-              }
-            }
-          }
-
-          if (!serviceKey) {
-            console.error(chalk.red('✗ SERVICE_KEY not found in .dev.vars or .env.development'));
-            console.error(chalk.dim('  Add SERVICE_KEY=<your-key> to continue migration.'));
-            return;
-          }
-
-          try {
-            await restoreToNewProvider(
-              {
-                scope: restore.scope,
-                namespaces: restore.namespaces,
-                serverUrl: `http://localhost:${port}`,
-                serviceKey,
-                dryRun: false,
-              },
-              restore.dumped,
-            );
-            console.log();
-            console.log(chalk.green('✓ Database block migration complete!'));
-          } catch (err) {
-            console.error();
-            console.error(chalk.red('✗ Migration restore failed:'), (err as Error).message);
-            console.error(chalk.dim('  You can retry with: npm run flarebase -- migrate'));
-          }
-        });
-      }
     }
 
     startWrangler();
@@ -1731,7 +1634,6 @@ export const _devInternals = {
   rebuildFunctionsRegistry,
   getPathSignature,
   listConfigWatchFiles,
-  checkSchemaChanges,
   parsePort,
   getPortReservationPath,
   findAndReservePort,
@@ -1758,151 +1660,6 @@ export const _devInternals = {
   shouldSuppressWranglerStderrLine,
   filterWranglerStderrChunkForDisplay,
 };
-
-/**
- * Check for destructive schema changes and provider changes after config rebundle.
- * In dev mode, snapshot is NOT updated (§5) — only reset action updates it.
- * Returns true if wrangler was restarted (reset/migration action), false otherwise.
- */
-async function checkSchemaChanges(
-  projectDir: string,
-  configPath: string,
-  wranglerProcess: ChildProcess | null,
-  port: number,
-  persistTo: string | undefined,
-  setPendingRestore: (data: {
-    dumped: DumpedData;
-    scope: MigrationOptions['scope'];
-    namespaces?: string[];
-  }) => void,
-  requestRestart: () => void,
-): Promise<boolean> {
-  try {
-    const envValues = syncDevEnvToProcess(projectDir);
-    const configJson = evaluateDevConfig(configPath, projectDir, envValues);
-    const databases = extractDatabases(configJson);
-    if (!databases || Object.keys(databases).length === 0) return false;
-
-    const authProvider = (configJson.auth as { provider?: string } | undefined)?.provider;
-    const currentSnapshot = buildSnapshot(
-      databases as Record<string, import('@flarebase/shared').DbBlock>,
-      authProvider,
-    );
-    const savedSnapshot = loadSnapshot(projectDir);
-    if (!savedSnapshot) return false; // No saved snapshot — nothing to compare
-
-    // ─── Destructive Change Detection ───
-    let changes = detectDestructiveChanges(savedSnapshot, currentSnapshot);
-    changes = filterAutoPassChanges(changes, savedSnapshot, currentSnapshot);
-    if (changes.length > 0) {
-      // Dev mode is always release: false
-      const result = await handleDestructiveChanges(changes, false, !isNonInteractive());
-
-      if (result.action === 'reset') {
-        resetLocalDoState(projectDir, persistTo);
-        saveSnapshot(projectDir, currentSnapshot);
-        console.log(chalk.green('✓'), 'Schema snapshot updated after DB reset');
-
-        // Restart wrangler to pick up clean state
-        if (wranglerProcess) {
-          console.log(chalk.yellow('♻️'), 'Restarting wrangler dev...');
-          requestRestart();
-          void terminateChildProcessTree(wranglerProcess, 'SIGTERM');
-        }
-        return true;
-      }
-
-      if (result.action === 'migration_guide') {
-        return true;
-      }
-    }
-
-    // ─── Provider Change Detection + Migration ───
-    const providerChanges = detectProviderChanges(savedSnapshot, currentSnapshot);
-    const authChange = detectAuthProviderChange(savedSnapshot, currentSnapshot);
-    const allChanges = [...providerChanges];
-    if (authChange) allChanges.push(authChange);
-
-    if (allChanges.length > 0 && (process.stdin.isTTY || isNonInteractive())) {
-      const answer = await promptMigration(allChanges);
-
-      if (answer === 'migrate') {
-        // Read service key from .dev.vars or .env.development
-        let serviceKey = '';
-        const devVarsPath = join(projectDir, '.dev.vars');
-        const envDevPath = join(projectDir, '.env.development');
-        for (const envPath of [devVarsPath, envDevPath]) {
-          if (existsSync(envPath)) {
-            const content = readFileSync(envPath, 'utf-8');
-            const match = content.match(/^SERVICE_KEY\s*=\s*(.+)$/m);
-            if (match) {
-              serviceKey = match[1].trim().replace(/^["']|["']$/g, '');
-              break;
-            }
-          }
-        }
-
-        if (!serviceKey) {
-          console.error(chalk.red('✗ SERVICE_KEY not found in .dev.vars or .env.development'));
-          console.error(chalk.dim('  Add SERVICE_KEY=<your-key> to enable migration.'));
-        } else {
-          const serverUrl = `http://localhost:${port}`;
-          const dataNamespaces = providerChanges.map((pc) => pc.namespace);
-          const scope: MigrationOptions['scope'] = authChange
-            ? dataNamespaces.length > 0
-              ? 'all'
-              : 'auth'
-            : 'data';
-
-          console.log();
-          console.log(chalk.blue('📦 Dumping data from current provider...'));
-          try {
-            const dumped = await dumpCurrentData({
-              scope,
-              namespaces: dataNamespaces.length > 0 ? dataNamespaces : undefined,
-              serverUrl,
-              serviceKey,
-              dryRun: false,
-            });
-
-            // Schedule restore after wrangler restarts
-            setPendingRestore({
-              dumped,
-              scope,
-              namespaces: dataNamespaces.length > 0 ? dataNamespaces : undefined,
-            });
-            console.log(chalk.green('✓'), 'Data dumped. Restarting with new config...');
-          } catch (err) {
-            console.error(chalk.red('✗ Data dump failed:'), (err as Error).message);
-            console.error(
-              chalk.dim('  Migration skipped. You can retry with: npm run flarebase -- migrate'),
-            );
-          }
-        }
-
-        // Save snapshot so provider change is recorded
-        saveSnapshot(projectDir, currentSnapshot);
-
-        // Restart wrangler to pick up new provider config
-        if (wranglerProcess) {
-          console.log(chalk.yellow('♻️'), 'Restarting wrangler dev...');
-          requestRestart();
-          void terminateChildProcessTree(wranglerProcess, 'SIGTERM');
-        }
-        return true;
-      } else {
-        // User chose to skip — save snapshot to not prompt again
-        saveSnapshot(projectDir, currentSnapshot);
-      }
-    }
-  } catch (err) {
-    if (isCliStructuredError(err)) throw err;
-
-    console.error(chalk.red('✗'), `Config reload failed: ${(err as Error).message}`);
-    console.log(chalk.dim('  Fix flarebase.config.ts, then restart `npm run flarebase -- dev`.'));
-  }
-  return false;
-}
 
 // ─── Helper: Auto-open browser ───
 

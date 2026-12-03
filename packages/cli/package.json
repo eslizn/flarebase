@@ -1,6 +1,6 @@
 {
     "name": "@flarebase/cli",
-    "version": "0.5.0",
+    "version": "1.0.0",
     "description": "CLI for FlareBase — create, develop, and deploy FlareBase projects",
     "license": "MIT",
     "repository": {
@@ -36,6 +36,7 @@
         "node": ">=22.0.0"
     },
     "dependencies": {
+        "@flarebase/platform-cloudflare": "workspace:*",
         "@flarebase/server": "workspace:*",
         "@flarebase/shared": "workspace:*",
         "chalk": "^5.4.0",
@@ -43,15 +44,22 @@
         "esbuild": "^0.28.1",
         "jose": "^6.0.0",
         "ora": "^9.3.0",
-        "pg": "^8.16.3",
         "ts-morph": "^27.0.2",
-        "tsx": "^4.23.15",
+        "tsx": "^4.23.15"
+    },
+    "peerDependencies": {
         "wrangler": "4.114.0"
+    },
+    "peerDependenciesMeta": {
+        "wrangler": {
+            "optional": true
+        }
     },
     "devDependencies": {
         "@types/node": "^25.2.3",
         "typescript": "^5.7.0",
-        "vitest": "^3.2.6"
+        "vitest": "^3.2.6",
+        "wrangler": "4.114.0"
     },
     "private": true
 }

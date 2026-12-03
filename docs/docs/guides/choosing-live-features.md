@@ -22,7 +22,7 @@ These three features can look similar at first because they all deliver updates 
 |---|---|---|---|---|---|
 | **Database Subscriptions** | "The database changed." | Database rows/documents | Database writes trigger events automatically | Yes | Live feeds, dashboards, document viewers |
 | **Room** | "The server owns the live session." | Room state + meta + members + signals | Clients send actions; server mutates state. Members track presence. Signals relay custom events. | Yes | Multiplayer games, collaboration, auctions, voting, online indicators, chat events |
-| **Push** | "Notify this device." | Registered device tokens in KV + FCM delivery | Server only | No | Mobile/web notifications, re-engagement, background delivery |
+| **Push** | "Notify this device." | Registered device tokens in D1 + FCM delivery | Server only | No | Mobile/web notifications, re-engagement, background delivery |
 
 ## How to Think About Each One
 

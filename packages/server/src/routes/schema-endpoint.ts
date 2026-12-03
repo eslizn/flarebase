@@ -2,11 +2,11 @@
  * GET /api/schema — Table meta endpoint.
  * Default: disabled. Enable via config `api.schemaEndpoint: true | 'authenticated'`.
  */
-import { OpenAPIHono, createRoute, type HonoEnv } from '../lib/hono.js';
-import { parseConfig } from '../lib/do-router.js';
-import { validateKey, buildConstraintCtx } from '../lib/service-key.js';
-import { FlareBaseError } from '@flarebase/shared';
-import { zodDefaultHook, jsonResponseSchema, errorResponseSchema } from '../lib/schemas.js';
+import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
+import { parseConfig } from '../lib/runtime-config.js';
+import { validateKey, buildConstraintCtx, resolveServiceKeyCandidate } from '../lib/service-key.js';
+import { FlareBaseError, resolveDatabaseTables } from '@flarebase/shared';
+import { zodDefaultHook, errorResponseSchema } from '../lib/schemas.js';
 
 
 export const schemaRoute = new OpenAPIHono<HonoEnv>({ defaultHook: zodDefaultHook });
@@ -18,7 +18,12 @@ const getSchema = createRoute({
   tags: ['client'],
   summary: 'Get table schema',
   responses: {
-    200: { description: 'Table schema', content: { 'application/json': { schema: jsonResponseSchema } } },
+    200: {
+      description: 'Configured business-table metadata, without database namespaces',
+      content: { 'application/json': { schema: z.object({
+        tables: z.record(z.string(), z.object({ fts: z.boolean() })),
+      }) } },
+    },
     401: { description: 'Unauthorized', content: { 'application/json': { schema: errorResponseSchema } } },
     404: { description: 'Not found', content: { 'application/json': { schema: errorResponseSchema } } },
   },
@@ -33,44 +38,23 @@ schemaRoute.openapi(getSchema, async (c) => {
     throw new FlareBaseError(404, 'Schema endpoint is disabled.');
   }
 
-  // Require JWT authentication when configured
-  if (setting === 'authenticated') {
-    // Service Key bypass — supports both legacy and scoped keys
-    const { result: skResult } = validateKey(
-      c.req.header('X-FlareBase-Service-Key'),
+  const provided = resolveServiceKeyCandidate(c.req, c.get('serviceKeyToken'));
+  if (provided !== undefined) {
+    const { result } = validateKey(
+      provided,
       'schema:endpoint:*:read',
       config,
       c.env,
       undefined,
       buildConstraintCtx(c.env, c.req),
     );
-    if (skResult === 'invalid') {
-      throw new FlareBaseError(401, 'Invalid X-FlareBase-Service-Key for schema reads.');
-    }
-    const serviceKeyBypass = skResult === 'valid';
-
-    if (!serviceKeyBypass) {
-      const auth = c.get('auth');
-      if (!auth) {
-        throw new FlareBaseError(401, 'Authentication required to read the schema endpoint.');
-      }
-    }
+    if (result !== 'valid') throw new FlareBaseError(401, 'Invalid Service Key for schema reads.');
+  } else if (setting === 'authenticated' && !c.get('auth')) {
+    throw new FlareBaseError(401, 'Authentication required to read the schema endpoint.');
   }
 
-  // Build schema response from databases block (§1,)
-  const tables: Record<string, {
-    namespace: string;
-    fts: boolean;
-  }> = {};
-
-  for (const [namespace, dbBlock] of Object.entries(config.databases ?? {})) {
-    for (const [tableName, tableConfig] of Object.entries(dbBlock.tables ?? {})) {
-      tables[tableName] = {
-        namespace,
-        fts: (tableConfig.fts?.length ?? 0) > 0,
-      };
-    }
-  }
-
+  const tables = Object.fromEntries(Object.entries(resolveDatabaseTables(config)).map(([name, table]) => [
+    name, { fts: !!table.fts?.length },
+  ]));
   return c.json({ tables });
 });

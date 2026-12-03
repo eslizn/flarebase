@@ -22,10 +22,10 @@ Migrate from Firebase or Supabase to FlareBase.
 
 | Firebase | FlareBase |
 |----------|----------|
-| `db.table('posts').add(data)` | `admin.db('app').table('posts').insert(data)` |
-| `doc.get()` | `admin.db('app').table('posts').doc(id).get()` |
-| `query.where('field', '==', value)` | `admin.db('app').table('posts').where('field', '==', value)` |
-| `onSnapshot()` | `client.db('app').table('posts').onSnapshot(callback)` |
+| `db.table('posts').add(data)` | `admin.table('posts').insert(data)` |
+| `doc.get()` | `admin.table('posts').doc(id).get()` |
+| `query.where('field', '==', value)` | `admin.table('posts').where('field', '==', value)` |
+| `onSnapshot()` | `client.table('posts').onSnapshot(callback)` |
 | `firebase.auth().signInWithEmailAndPassword()` | `client.auth.signIn({ email, password })` |
 | Firestore Rules | FlareBase Access Rules |
 
@@ -43,7 +43,7 @@ Migrate from Firebase or Supabase to FlareBase.
 
 | Feature | Supabase | FlareBase |
 |---------|----------|----------|
-| Database | PostgreSQL | SQLite (per-DO) |
+| Database | PostgreSQL | D1 (SQLite) |
 | Architecture | Centralized | Edge-distributed |
 | Cold start | ~500ms | ~0ms |
 | Pricing | $25/month base | $5/month base |
@@ -52,8 +52,8 @@ Migrate from Firebase or Supabase to FlareBase.
 
 | Supabase | FlareBase |
 |----------|----------|
-| `supabase.from('posts').select()` | `admin.db('app').table('posts').getList()` |
-| `supabase.from('posts').insert(data)` | `admin.db('app').table('posts').insert(data)` |
+| `supabase.from('posts').select()` | `admin.table('posts').getList()` |
+| `supabase.from('posts').insert(data)` | `admin.table('posts').insert(data)` |
 | `.eq('status', 'published')` | `.where('status', '==', 'published')` |
 | RLS Policies | Access Rules |
 | Edge Functions | App Functions |

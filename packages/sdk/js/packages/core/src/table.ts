@@ -1,20 +1,5 @@
-/**
- * Collection client with query builder and CRUD operations
- *: filter tuple format
- *: OR filter (.or() chaining)
- *: increment, deleteField
- *: upsert
- *: count
- *: batch-by-filter
- *: batch operations
- * #136: /api/db/{namespace}/tables/{name} URL scheme
- *
- * All HTTP calls delegate to Generated Core (api-core.ts).
- * No hardcoded API paths — the core is the single source of truth.
- */
-
-import type { HttpClient } from './http.js';
-import { ApiPaths, type GeneratedDbApi } from './generated/api-core.js';
+/** Query builder and record references for the primary database. */
+import type { GeneratedDbApi } from './generated/api-core.js';
 import { serializeFieldOps } from './field-ops.js';
 import { FlareBaseError } from './errors.js';
 import type { IDatabaseLiveSubscriber, IDbChange, FilterMatchFn, Subscription } from './types.js';
@@ -82,119 +67,7 @@ export type InsertInput<T> = Partial<T>;
 /** The row materialized and returned by storage after an insert commits. */
 export type CommittedRow<T> = T;
 
-/**
- * One operation inside db.transact().
- * Applied in order, atomically — if any operation fails, nothing is written.
- * `expect` asserts current row state and aborts the transaction (HTTP 409)
- * when unmet, closing check-then-write races without a client round-trip.
- */
-export type TransactOperation =
-  | { table: string; op: 'insert'; data: InsertInput<FlareBaseTableRecord> }
-  | { table: string; op: 'update'; id: string; data: Record<string, unknown> }
-  | { table: string; op: 'delete'; id: string }
-  | {
-      table: string;
-      op: 'expect';
-      /** Row id to match. At least one of id/where is required. */
-      id?: string;
-      /** Additional equality conditions: [field, '==', value] tuples. */
-      where?: FilterTuple[];
-      /** true: a matching row must exist; false: no matching row may exist. */
-      exists: boolean;
-      /**
-       * Required for a negative predicate in a write transaction unless the
-       * same transaction inserts the exact missing id. The named row must be
-       * guarded by an earlier revision equality and actually change that
-       * revision before this expectation runs.
-       */
-      fencedBy?: { table: string; id: string; field: string };
-    };
-
-/** Full result entry for an insert operation after storage-owned fields exist. */
-export interface TransactInsertResult<T = FlareBaseTableRecord> {
-  inserted: CommittedRow<T>;
-}
-
-/** Infer an operation's full-result entry without overstating non-insert shapes. */
-export type TransactOperationResult<
-  Operation extends TransactOperation,
-  Tables extends FlareBaseTableMap = FlareBaseTableMap,
-> = Operation extends { table: infer TableName extends string; op: 'insert' }
-  ? TransactInsertResult<
-      TableName extends keyof Tables ? Tables[TableName] : FlareBaseTableRecord
-    >
-  : Record<string, unknown>;
-
-/** Ordered full-result entries corresponding to the submitted operations. */
-export type TransactResults<
-  Operations extends readonly TransactOperation[],
-  Tables extends FlareBaseTableMap = FlareBaseTableMap,
-> = {
-  -readonly [Index in keyof Operations]: Operations[Index] extends TransactOperation
-    ? TransactOperationResult<Operations[Index], Tables>
-    : never;
-};
-
-/** Result of db.transact() — one entry per operation, in request order. */
-export interface TransactResult<
-  Operations extends readonly TransactOperation[] = readonly TransactOperation[],
-  Tables extends FlareBaseTableMap = FlareBaseTableMap,
-> {
-  results: TransactResults<Operations, Tables>;
-}
-
-export const MAX_COMPACT_TRANSACT_RESPONSE_BYTES = 39;
-
-export interface CompactTransactResult {
-  committed: true;
-  operationCount: number;
-}
-
-export interface TransactFullOptions {
-  resultMode?: 'full';
-}
-
-export interface TransactCompactOptions {
-  resultMode: 'compact';
-}
-
-export type TransactOptions = TransactFullOptions | TransactCompactOptions;
-
-export type TableSqlExecutor = (
-  namespace: string,
-  instanceId: string | undefined,
-  query: string,
-  params?: unknown[],
-) => Promise<unknown[]>;
-
 const warnedClientSideSnapshotFilters = new Set<string>();
-
-export const TABLE_SQL_PARAM_MARKER_PREFIX = '__FLAREBASE_SQL_PARAM_';
-export const TABLE_SQL_PARAM_MARKER_SUFFIX = '__';
-
-function buildTableSqlParamMarker(index: number): string {
-  return `${TABLE_SQL_PARAM_MARKER_PREFIX}${index}${TABLE_SQL_PARAM_MARKER_SUFFIX}`;
-}
-
-// ─── Database Live Channel Builder ───
-
-/**
- * Build the database-live channel for a DB table. (§10)
- *   Static DB:  dblive:shared:posts
- *   Dynamic DB: dblive:workspace:ws-456:documents
- *   Single doc: dblive:shared:posts:{docId}
- */
-function buildDatabaseLiveChannel(
-  namespace: string,
-  instanceId: string | undefined,
-  tableName: string,
-  docId?: string,
-): string {
-  const base = instanceId
-    ? `dblive:${namespace}:${instanceId}:${tableName}`
-    : `dblive:${namespace}:${tableName}`;
-  return docId ? `${base}:${docId}` : base;
-}
 
 function evaluateFilterCondition(
   fieldValue: unknown,
@@ -280,158 +153,65 @@ function shouldWarnForClientSideSnapshotFilters(): boolean {
 
 // ─── Core dispatch helpers ───
 
-/** Call the correct generated core method based on static vs dynamic DB. */
-function coreGet<T>(
-  core: GeneratedDbApi,
-  method: 'list' | 'get' | 'count' | 'search',
-  namespace: string,
-  instanceId: string | undefined,
-  table: string,
-  args: { id?: string; query?: Record<string, string> },
-): Promise<T> {
-  const tablePath = encodeURIComponent(table);
-  const q = args.query ?? {};
-  if (instanceId) {
-    // Dynamic DB
-    switch (method) {
-      case 'list':
-        return core.dbListRecords(namespace, instanceId, tablePath, q) as Promise<T>;
-      case 'get':
-        return core.dbGetRecord(namespace, instanceId, tablePath, args.id!, q) as Promise<T>;
-      case 'count':
-        return core.dbCountRecords(namespace, instanceId, tablePath, q) as Promise<T>;
-      case 'search':
-        return core.dbSearchRecords(namespace, instanceId, tablePath, q) as Promise<T>;
-    }
-  }
-  // Single-instance DB
-  switch (method) {
-    case 'list':
-      return core.dbSingleListRecords(namespace, tablePath, q) as Promise<T>;
-    case 'get':
-      return core.dbSingleGetRecord(namespace, tablePath, args.id!, q) as Promise<T>;
-    case 'count':
-      return core.dbSingleCountRecords(namespace, tablePath, q) as Promise<T>;
-    case 'search':
-      return core.dbSingleSearchRecords(namespace, tablePath, q) as Promise<T>;
-  }
+/** Namespace-free table transport, shared by HTTP clients and trusted in-process runtimes. */
+export interface FlatTableTransport {
+  requestTable<T>(
+    table: string,
+    kind: 'list' | 'get' | 'count' | 'search' | 'insert' | 'update' | 'delete' | 'batch' | 'batch-by-filter',
+    args?: { id?: string; query?: Record<string, string>; body?: unknown },
+  ): Promise<T>;
 }
 
-function coreInsert<T>(
-  core: GeneratedDbApi,
-  namespace: string,
-  instanceId: string | undefined,
-  table: string,
-  body: unknown,
-  query: Record<string, string> = {},
-): Promise<T> {
-  const tablePath = encodeURIComponent(table);
-  if (instanceId) {
-    return core.dbInsertRecord(namespace, instanceId, tablePath, body, query) as Promise<T>;
-  }
-  return core.dbSingleInsertRecord(namespace, tablePath, body, query) as Promise<T>;
-}
+type TableBackend = GeneratedDbApi | FlatTableTransport;
+type TableOperation = Parameters<FlatTableTransport['requestTable']>[1];
+type TableArguments = Parameters<FlatTableTransport['requestTable']>[2];
 
-function coreUpdate<T>(
-  core: GeneratedDbApi,
-  namespace: string,
-  instanceId: string | undefined,
-  table: string,
-  id: string,
-  body: unknown,
-): Promise<T> {
-  const tablePath = encodeURIComponent(table);
-  if (instanceId) {
-    return core.dbUpdateRecord(namespace, instanceId, tablePath, id, body) as Promise<T>;
+function dispatchTable<T>(core: TableBackend, table: string, operation: TableOperation, args: TableArguments = {}): Promise<T> {
+  if ('requestTable' in core) return core.requestTable<T>(table, operation, args);
+  const name = encodeURIComponent(table);
+  const id = args.id !== undefined ? encodeURIComponent(args.id) : '';
+  const query = args.query ?? {};
+  switch (operation) {
+    case 'list': return core.dbListRecords(name, query) as Promise<T>;
+    case 'get': return core.dbGetRecord(name, id, query) as Promise<T>;
+    case 'count': return core.dbCountRecords(name, query) as Promise<T>;
+    case 'search': return core.dbSearchRecords(name, query) as Promise<T>;
+    case 'insert': return core.dbInsertRecord(name, args.body, query) as Promise<T>;
+    case 'update': return core.dbUpdateRecord(name, id, args.body) as Promise<T>;
+    case 'delete': return core.dbDeleteRecord(name, id) as Promise<T>;
+    case 'batch': return core.dbBatchRecords(name, args.body, query) as Promise<T>;
+    case 'batch-by-filter': return core.dbBatchByFilter(name, args.body) as Promise<T>;
   }
-  return core.dbSingleUpdateRecord(namespace, tablePath, id, body) as Promise<T>;
-}
-
-function coreDelete<T>(
-  core: GeneratedDbApi,
-  namespace: string,
-  instanceId: string | undefined,
-  table: string,
-  id: string,
-): Promise<T> {
-  const tablePath = encodeURIComponent(table);
-  if (instanceId) {
-    return core.dbDeleteRecord(namespace, instanceId, tablePath, id) as Promise<T>;
-  }
-  return core.dbSingleDeleteRecord(namespace, tablePath, id) as Promise<T>;
-}
-
-function coreBatch<T>(
-  core: GeneratedDbApi,
-  namespace: string,
-  instanceId: string | undefined,
-  table: string,
-  body: unknown,
-  query: Record<string, string> = {},
-): Promise<T> {
-  const tablePath = encodeURIComponent(table);
-  if (instanceId) {
-    return core.dbBatchRecords(namespace, instanceId, tablePath, body, query) as Promise<T>;
-  }
-  return core.dbSingleBatchRecords(namespace, tablePath, body, query) as Promise<T>;
-}
-
-function coreBatchByFilter<T>(
-  core: GeneratedDbApi,
-  namespace: string,
-  instanceId: string | undefined,
-  table: string,
-  body: unknown,
-  query: Record<string, string> = {},
-): Promise<T> {
-  const tablePath = encodeURIComponent(table);
-  if (instanceId) {
-    return core.dbBatchByFilter(namespace, instanceId, tablePath, body, query) as Promise<T>;
-  }
-  return core.dbSingleBatchByFilter(namespace, tablePath, body, query) as Promise<T>;
 }
 
 // ─── DocRef ───
 
 /**
  * Document reference for single-record operations.
- * Created via `client.db('shared').table('posts').doc('post-1')`
+ * Created via `client.table('posts').doc('post-1')`
  */
 export class DocRef<T = Record<string, unknown>> {
   constructor(
-    private core: GeneratedDbApi,
-    private namespace: string,
-    private instanceId: string | undefined,
+    private core: TableBackend,
     private tableName: string,
     private id: string,
     private databaseLiveClient?: IDatabaseLiveSubscriber,
-    private filterMatchFn?: FilterMatchFn,
   ) {}
 
   /** Get a single record */
   async get(): Promise<T> {
-    return coreGet<T>(this.core, 'get', this.namespace, this.instanceId, this.tableName, {
-      id: this.id,
-      query: {},
-    });
+    return dispatchTable<T>(this.core, this.tableName, 'get', { id: this.id });
   }
 
   /** Update a record (supports increment, deleteField) */
   async update(data: Partial<T>): Promise<T> {
     const serialized = serializeFieldOps(data as Record<string, unknown>);
-    return coreUpdate<T>(
-      this.core,
-      this.namespace,
-      this.instanceId,
-      this.tableName,
-      this.id,
-      serialized,
-    );
+    return dispatchTable<T>(this.core, this.tableName, 'update', { id: this.id, body: serialized });
   }
 
   /** Delete a record */
   async delete(): Promise<void> {
-    await coreDelete(this.core, this.namespace, this.instanceId, this.tableName, this.id);
+    await dispatchTable(this.core, this.tableName, 'delete', { id: this.id });
   }
 
   /**
@@ -439,7 +219,7 @@ export class DocRef<T = Record<string, unknown>> {
    * Returns an unsubscribe function.
    *
    * @example
-   * const unsub = client.db('shared').table('posts').doc('post-1').onSnapshot((post) => {
+   * const unsub = client.table('posts').doc('post-1').onSnapshot((post) => {
    *   console.log('Post updated:', post);
    * });
    */
@@ -451,12 +231,7 @@ export class DocRef<T = Record<string, unknown>> {
       );
     }
 
-    const channel = buildDatabaseLiveChannel(
-      this.namespace,
-      this.instanceId,
-      this.tableName,
-      this.id,
-    );
+    const channel = `dblive:${this.tableName}:${this.id}`;
     return this.databaseLiveClient.onSnapshot<T>(channel, (change) => {
       callback(change.data as T | null, change);
     });
@@ -467,10 +242,10 @@ export class DocRef<T = Record<string, unknown>> {
 
 /**
  * Collection reference with query builder (immutable chaining).
- * Created via `client.db('shared').table('posts')`
+ * Created via `client.table('posts')`
  *
  * @example
- * const result = await client.db('shared').table('posts')
+ * const result = await client.table('posts')
  *   .where('status', '==', 'published')
  *   .orderBy('createdAt', 'desc')
  *   .limit(20)
@@ -491,22 +266,10 @@ export class TableRef<T = Record<string, unknown>> {
   private beforeCursor?: string;
 
   constructor(
-    private core: GeneratedDbApi,
-    /** Table name within the DB block */
+    private core: TableBackend,
     private name: string,
     private databaseLiveClient?: IDatabaseLiveSubscriber,
     private filterMatchFn?: FilterMatchFn,
-    /** DB namespace: 'shared' | 'workspace' | 'user' | ... (§2) */
-    private namespace: string = 'shared',
-    /** DB instance ID for dynamic DOs (e.g. 'ws-456'). Omit for static DBs. */
-    private instanceId?: string,
-    /**
-     * Raw HttpClient — only used for sql() which is admin-only and not in client core.
-     * TODO: remove once admin core is wired.
-     */
-    private _httpClient?: HttpClient,
-    /** Optional direct SQL executor used by trusted server contexts. */
-    private _sqlExecutor?: TableSqlExecutor,
   ) {}
 
   /** Create a clone with current state (for immutable chaining) */
@@ -516,10 +279,6 @@ export class TableRef<T = Record<string, unknown>> {
       this.name,
       this.databaseLiveClient,
       this.filterMatchFn,
-      this.namespace,
-      this.instanceId,
-      this._httpClient,
-      this._sqlExecutor,
     );
     ref.filters = [...this.filters];
     ref.orFilters = [...this.orFilters];
@@ -548,7 +307,7 @@ export class TableRef<T = Record<string, unknown>> {
    * Conditions inside the builder are joined with OR.
    *
    * @example
-   * client.db('shared').table('posts')
+   * client.table('posts')
    *   .where('createdAt', '>', '2025-01-01') // AND
    *   .or(q => q.where('status', '==', 'draft').where('status', '==', 'archived')) // OR
    *   .getList()
@@ -633,7 +392,7 @@ export class TableRef<T = Record<string, unknown>> {
    * Return only the selected fields from list/search queries.
    *
    * @example
-   * const summaries = await client.db('shared').table<Post>('posts')
+   * const summaries = await client.table<Post>('posts')
    *   .select('id', 'title')
    *   .getList();
    */
@@ -748,15 +507,7 @@ export class TableRef<T = Record<string, unknown>> {
 
   /** Get a document reference for single-record operations */
   doc(id: string): DocRef<T> {
-    return new DocRef<T>(
-      this.core,
-      this.namespace,
-      this.instanceId,
-      this.name,
-      id,
-      this.databaseLiveClient,
-      this.filterMatchFn,
-    );
+    return new DocRef<T>(this.core, this.name, id, this.databaseLiveClient);
   }
 
   // ─── CRUD Methods ───
@@ -767,27 +518,8 @@ export class TableRef<T = Record<string, unknown>> {
    */
   async getList(): Promise<ListResult<T>> {
     const query = this.buildQueryParams();
-    let data: Record<string, unknown>;
-    if (this.searchQuery) {
-      query.search = this.searchQuery;
-      data = await coreGet<Record<string, unknown>>(
-        this.core,
-        'search',
-        this.namespace,
-        this.instanceId,
-        this.name,
-        { query },
-      );
-    } else {
-      data = await coreGet<Record<string, unknown>>(
-        this.core,
-        'list',
-        this.namespace,
-        this.instanceId,
-        this.name,
-        { query },
-      );
-    }
+    if (this.searchQuery) query.search = this.searchQuery;
+    const data = await dispatchTable<Record<string, unknown>>(this.core, this.name, this.searchQuery ? 'search' : 'list', { query });
     return {
       items: (data.items ?? []) as T[],
       total: data.total !== undefined ? (data.total as number | null) : null,
@@ -807,10 +539,7 @@ export class TableRef<T = Record<string, unknown>> {
 
   /** Get a single record by ID. Use getList() for listing records. */
   async getOne(id: string): Promise<T> {
-    return coreGet<T>(this.core, 'get', this.namespace, this.instanceId, this.name, {
-      id,
-      query: {},
-    });
+    return dispatchTable<T>(this.core, this.name, 'get', { id });
   }
 
   /**
@@ -818,7 +547,7 @@ export class TableRef<T = Record<string, unknown>> {
    * Returns null if no records match.
    *
    * @example
-   * const user = await client.db('shared').table('users')
+   * const user = await client.table('users')
    *   .where('email', '==', 'june@example.com')
    *   .getFirst();
    */
@@ -832,128 +561,56 @@ export class TableRef<T = Record<string, unknown>> {
    * The input is request data only; use the return value as canonical state.
    */
   async insert(data: InsertInput<T>): Promise<CommittedRow<T>> {
-    return coreInsert<T>(this.core, this.namespace, this.instanceId, this.name, data);
+    return dispatchTable<T>(this.core, this.name, 'insert', { body: data });
   }
 
   /** Update a record by ID (supports increment, deleteField) */
   async update(id: string, data: Partial<T>): Promise<T> {
     const serialized = serializeFieldOps(data as Record<string, unknown>);
-    return coreUpdate<T>(this.core, this.namespace, this.instanceId, this.name, id, serialized);
+    return dispatchTable<T>(this.core, this.name, 'update', { id, body: serialized });
   }
 
   /** Delete a record by ID */
   async delete(id: string): Promise<void> {
-    await coreDelete(this.core, this.namespace, this.instanceId, this.name, id);
+    await dispatchTable(this.core, this.name, 'delete', { id });
   }
 
   // ─── Special Methods ───
 
-  /** Upsert: insert or update */
+  /** Insert or update using trusted server credentials or a table-write Service Key. */
   async upsert(
     data: Partial<T>,
     options?: { conflictTarget?: string },
-  ): Promise<T & { action: 'inserted' | 'updated' }> {
-    const query: Record<string, string> = { upsert: 'true' };
-    if (options?.conflictTarget) query.conflictTarget = options.conflictTarget;
-    return coreInsert<T & { action: 'inserted' | 'updated' }>(
-      this.core,
-      this.namespace,
-      this.instanceId,
-      this.name,
-      data,
-      query,
-    );
+  ): Promise<UpsertResult<T>> {
+    const query = { upsert: 'true', ...(options?.conflictTarget === undefined ? {} : { conflictTarget: options.conflictTarget }) };
+    return dispatchTable<UpsertResult<T>>(this.core, this.name, 'insert', { body: data, query });
   }
 
-  /** Batch upsert */
+  /** Commit one atomic upsert batch and return rows in input order. */
   async upsertMany(items: Array<Partial<T>>, options?: { conflictTarget?: string }): Promise<T[]> {
-    const CHUNK_SIZE = 500;
-    const query: Record<string, string> = { upsert: 'true' };
-    if (options?.conflictTarget) query.conflictTarget = options.conflictTarget;
-
-    // Fast path: no chunking needed
-    if (items.length <= CHUNK_SIZE) {
-      const result = await coreBatch<{ inserted: T[] }>(
-        this.core,
-        this.namespace,
-        this.instanceId,
-        this.name,
-        { inserts: items },
-        query,
-      );
-      return result.inserted;
-    }
-
-    // Chunk into 500-item batches
-    const allInserted: T[] = [];
-    for (let i = 0; i < items.length; i += CHUNK_SIZE) {
-      const chunk = items.slice(i, i + CHUNK_SIZE);
-      const result = await coreBatch<{ inserted: T[] }>(
-        this.core,
-        this.namespace,
-        this.instanceId,
-        this.name,
-        { inserts: chunk },
-        query,
-      );
-      allInserted.push(...result.inserted);
-    }
-    return allInserted;
+    if (!items.length) return [];
+    const query = { upsert: 'true', ...(options?.conflictTarget === undefined ? {} : { conflictTarget: options.conflictTarget }) };
+    const { results } = await dispatchTable<{ results: UpsertResult<T>[] }>(this.core, this.name, 'batch', { body: { inserts: items }, query });
+    return results.map(result => result.item);
   }
 
   /** Count records matching filters */
   async count(): Promise<number> {
     const query = this.buildQueryParams();
-    const result = await coreGet<{ total: number }>(
-      this.core,
-      'count',
-      this.namespace,
-      this.instanceId,
-      this.name,
-      { query },
-    );
+    const result = await dispatchTable<{ total: number }>(this.core, this.name, 'count', { query });
     return result.total;
   }
 
-  /**
-   * Batch insert.
-   * Auto-chunks into 500-item batches.
-   * Each chunk is an independent transaction — partial failure possible across chunks.
-   */
+  /** Insert one atomic batch. Oversized batches are rejected, never split. */
   async insertMany(items: Array<InsertInput<T>>): Promise<Array<CommittedRow<T>>> {
-    const CHUNK_SIZE = 500;
-
-    // Fast path: no chunking needed
-    if (items.length <= CHUNK_SIZE) {
-      const result = await coreBatch<{ inserted: T[] }>(
-        this.core,
-        this.namespace,
-        this.instanceId,
-        this.name,
-        { inserts: items },
-      );
-      return result.inserted;
-    }
-
-    // Chunk into 500-item batches
-    const allInserted: T[] = [];
-    for (let i = 0; i < items.length; i += CHUNK_SIZE) {
-      const chunk = items.slice(i, i + CHUNK_SIZE);
-      const result = await coreBatch<{ inserted: T[] }>(
-        this.core,
-        this.namespace,
-        this.instanceId,
-        this.name,
-        { inserts: chunk },
-      );
-      allInserted.push(...result.inserted);
-    }
-    return allInserted;
+    if (items.length === 0) return [];
+    const result = await dispatchTable<{ inserted: T[] }>(this.core, this.name, 'batch', { body: { inserts: items } });
+    return result.inserted;
   }
 
   /**
    * Batch update matching records.
-   * Processes 500 records per call, max 100 iterations.
+   * Commits one atomic request. Excess matches are rejected by the server.
    */
   async updateMany(data: Partial<T>): Promise<BatchByFilterResult> {
     const filter = this.filters;
@@ -967,7 +624,7 @@ export class TableRef<T = Record<string, unknown>> {
 
   /**
    * Batch delete matching records.
-   * Processes 500 records per call, max 100 iterations.
+   * Commits one atomic request. Excess matches are rejected by the server.
    */
   async deleteMany(): Promise<BatchByFilterResult> {
     const filter = this.filters;
@@ -984,41 +641,10 @@ export class TableRef<T = Record<string, unknown>> {
     filter: FilterTuple[],
     update?: Record<string, unknown>,
   ): Promise<BatchByFilterResult> {
-    const MAX_ITERATIONS = 100;
-    let totalProcessed = 0;
-    let totalSucceeded = 0;
-    const errors: Array<{ chunkIndex: number; chunkSize: number; error: FlareBaseError }> = [];
-
-    for (let chunkIndex = 0; chunkIndex < MAX_ITERATIONS; chunkIndex++) {
-      try {
-        const body: Record<string, unknown> = { action, filter, limit: 500 };
-        if (this.orFilters.length > 0) body.orFilter = this.orFilters;
-        if (action === 'update' && update) {
-          body.update = update;
-        }
-        const result = await coreBatchByFilter<{ processed: number; succeeded: number }>(
-          this.core,
-          this.namespace,
-          this.instanceId,
-          this.name,
-          body,
-        );
-        totalProcessed += result.processed;
-        totalSucceeded += result.succeeded;
-
-        if (result.processed === 0) break; // No more matching records
-
-        // For 'update', don't loop — updated records still match the filter,
-        // so re-querying would process the same rows again (infinite loop).
-        // Only 'delete' benefits from looping since deleted rows disappear.
-        if (action === 'update') break;
-      } catch (error) {
-        errors.push({ chunkIndex, chunkSize: 500, error: error as FlareBaseError });
-        break; // Stop on error (partial failure)
-      }
-    }
-
-    return { totalProcessed, totalSucceeded, errors };
+    const result = await dispatchTable<{ processed: number; succeeded: number }>(this.core, this.name, 'batch-by-filter', {
+      body: { action, filter, ...(this.orFilters.length ? { orFilter: this.orFilters } : {}), ...(update ? { update } : {}) },
+    });
+    return { totalProcessed: result.processed, totalSucceeded: result.succeeded, errors: [] };
   }
 
   // ─── Database Live ───
@@ -1031,7 +657,7 @@ export class TableRef<T = Record<string, unknown>> {
    *
    * @example
    * // Server-side filtering (default for filtered subscriptions)
-   * const unsub = client.db('shared').table('posts')
+   * const unsub = client.table('posts')
    *   .where('status', '==', 'published')
    *   .onSnapshot((snapshot) => {
    *     console.log('Updated posts:', snapshot.items);
@@ -1048,7 +674,7 @@ export class TableRef<T = Record<string, unknown>> {
       );
     }
 
-    const channel = buildDatabaseLiveChannel(this.namespace, this.instanceId, this.name);
+    const channel = `dblive:${this.name}`;
     const currentFilters = [...this.filters];
     const currentOrFilters = [...this.orFilters];
     const hasFilterConstraints = currentFilters.length > 0 || currentOrFilters.length > 0;
@@ -1057,7 +683,7 @@ export class TableRef<T = Record<string, unknown>> {
       : false;
 
     if (hasFilterConstraints && options?.serverFilter === false && shouldWarnForClientSideSnapshotFilters()) {
-      const warningKey = `${this.namespace}:${this.instanceId ?? 'single'}:${this.name}`;
+      const warningKey = this.name;
       if (!warnedClientSideSnapshotFilters.has(warningKey)) {
         warnedClientSideSnapshotFilters.add(warningKey);
         console.warn(
@@ -1149,158 +775,6 @@ export class TableRef<T = Record<string, unknown>> {
     );
   }
 
-  /**
-   * Execute raw SQL for this table's database namespace.
-   * Tagged template — interpolated values are automatically extracted as bind params,
-   * preventing SQL injection.
-   *
-   * NOTE: Admin-only. Trusted server contexts may use a direct SQL executor;
-   * other contexts fall back to the internal admin SQL route.
-   *
-   * @example
-   * // In App Functions or server-side code
-   * const results = await context.admin.db('shared').table('posts').sql`
-   *   SELECT p.*, COUNT(c.id) as commentCount
-   *   FROM posts p LEFT JOIN comments c ON c.postId = p.id
-   *   WHERE p.status = ${'published'}
-   *   GROUP BY p.id
-   * `;
-   */
-  async sql(strings: TemplateStringsArray, ...values: unknown[]): Promise<unknown[]> {
-    // Build parameterized query from tagged template. Direct executors receive
-    // stable internal markers so PostgreSQL operator syntax stays unambiguous.
-    let query = '';
-    const params: unknown[] = [];
-    const useDirectMarkers = !!this._sqlExecutor;
-    for (let i = 0; i < strings.length; i++) {
-      query += strings[i];
-      if (i < values.length) {
-        params.push(values[i]);
-        query += useDirectMarkers ? buildTableSqlParamMarker(params.length) : '?';
-      }
-    }
-    if (this._sqlExecutor) {
-      return this._sqlExecutor(this.namespace, this.instanceId, query.trim(), params);
-    }
-    if (!this._httpClient) {
-      throw new FlareBaseError(
-        500,
-        'sql() requires an admin-capable HttpClient or a direct SQL executor. Use createAdminClient() or provide a SQL executor.',
-      );
-    }
-    // §11: body uses { namespace, id, sql, params }
-    // /api/sql is admin-only, tagged 'admin', lives in admin core — not client core.
-    return this._httpClient.post<unknown[]>(ApiPaths.EXECUTE_SQL, {
-      namespace: this.namespace,
-      id: this.instanceId,
-      sql: query.trim(),
-      params,
-    });
-  }
-}
-
-// ─── DbRef ───
-
-/**
- * DB block reference. Returned by `client.db(namespace, id?)`.
- * Provides `.table(name)` to get a TableRef for a specific table.
- *
- * @example
- * // Static shared DB
- * const postsRef = client.db('shared').table('posts');
- *
- * // Dynamic workspace DB
- * const docsRef = client.db('workspace', 'ws-456').table('documents');
- */
-export class DbRef<Tables extends FlareBaseTableMap = FlareBaseTableMap> {
-  constructor(
-    private core: GeneratedDbApi,
-    /** DB namespace: 'shared' | 'workspace' | 'user' | ... */
-    private namespace: string,
-    /** DB instance ID for dynamic DOs (e.g. 'ws-456'). Omit for static DBs. */
-    private instanceId?: string,
-    private databaseLiveClient?: IDatabaseLiveSubscriber,
-    private filterMatchFn?: FilterMatchFn,
-    /**
-     * Raw HttpClient — only passed through to TableRef for sql().
-     * TODO: remove once admin core is wired.
-     */
-    private _httpClient?: HttpClient,
-    /** Optional direct SQL executor used by trusted server contexts. */
-    private _sqlExecutor?: TableSqlExecutor,
-  ) {}
-
-  /**
-   * Select a table within this DB block.
-   * Returns a TableRef configured with the correct namespace/instanceId.
-   *
-   * @param name — Table name (as defined in config.databases[namespace].tables)
-   */
-  table<Name extends Extract<keyof Tables, string>>(name: Name): TableRef<Tables[Name]>;
-  table<T = FlareBaseTableRecord>(name: string): TableRef<T>;
-  table<T = FlareBaseTableRecord>(name: string): TableRef<T> {
-    return new TableRef<T>(
-      this.core,
-      name,
-      this.databaseLiveClient,
-      this.filterMatchFn,
-      this.namespace,
-      this.instanceId,
-      this._httpClient,
-      this._sqlExecutor,
-    );
-  }
-
-  /**
-   * Apply write operations across multiple tables in one atomic transaction.
-   * All-or-nothing: if any operation fails (validation, access rule, or an
-   * unmet `expect` assertion), the whole transaction rolls back.
-   *
-   * Supported on Durable Object, D1, and PostgreSQL providers (the local dev
-   * PostgreSQL sidecar rejects the call — no session-scoped connection).
-   *
-   * @example
-   * await db.transact([
-   *   { table: 'members', op: 'expect', id: 'm1', where: [['role', '==', 'admin']], exists: true },
-   *   { table: 'permissions', op: 'insert', data: { pageId: 'p1', role: 'edit' } },
-   *   { table: 'audit_events', op: 'insert', data: { action: 'grant' } },
-   * ]);
-   */
-  transact<const Operations extends readonly TransactOperation[]>(
-    operations: Operations,
-  ): Promise<TransactResult<Operations, Tables>>;
-  transact<const Operations extends readonly TransactOperation[]>(
-    operations: Operations,
-    options: TransactFullOptions,
-  ): Promise<TransactResult<Operations, Tables>>;
-  transact<const Operations extends readonly TransactOperation[]>(
-    operations: Operations,
-    options: TransactCompactOptions,
-  ): Promise<CompactTransactResult>;
-  transact<const Operations extends readonly TransactOperation[]>(
-    operations: Operations,
-    options: TransactOptions,
-  ): Promise<TransactResult<Operations, Tables> | CompactTransactResult>;
-  async transact(
-    operations: readonly TransactOperation[],
-    options: TransactOptions = {},
-  ): Promise<TransactResult | CompactTransactResult> {
-    if (options.resultMode !== undefined && options.resultMode !== 'full' && options.resultMode !== 'compact') {
-      throw new FlareBaseError(
-        400,
-        "transact resultMode must be 'full' or 'compact'.",
-      );
-    }
-    const body = options.resultMode === undefined
-      ? { operations }
-      : { operations, resultMode: options.resultMode };
-    if (this.instanceId) {
-      return (await this.core.dbTransact(this.namespace, this.instanceId, body)) as
-        TransactResult | CompactTransactResult;
-    }
-    return (await this.core.dbSingleTransact(this.namespace, body)) as
-      TransactResult | CompactTransactResult;
-  }
 }
 
 // ─── OrBuilder ───
@@ -1310,7 +784,7 @@ export class DbRef<Tables extends FlareBaseTableMap = FlareBaseTableMap> {
  * Used with .or() method on TableRef.
  *
  * @example
- * client.db('shared').table('posts')
+ * client.table('posts')
  *   .or(q => q.where('status', '==', 'draft').where('authorId', '==', 'user-123'))
  *   .getList()
  */

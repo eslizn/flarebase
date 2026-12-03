@@ -13,9 +13,8 @@
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
-import { ensureD1Schema, _resetD1SchemaCache } from '../lib/d1-schema-init.js';
-import { shouldRouteToD1, getD1BindingName } from '../lib/do-router.js';
-import { computeSchemaHashSync } from '../lib/schema.js';
+import { ensureD1Schema, _resetD1SchemaCache } from '@flarebase/adapter-sql/d1-schema-init';
+import { computeSchemaHashSync } from '@flarebase/adapter-sql/schema';
 import type { TableConfig } from '@flarebase/shared';
 
 // ─── Mock D1 ─────────────────────────────────────────────────────────────────
@@ -112,7 +111,7 @@ describe('ensureD1Schema', () => {
 
   it('creates _meta table on first call', async () => {
     const db = createMockD1();
-    await ensureD1Schema(db, 'shared', simpleTables);
+    await ensureD1Schema(db, simpleTables);
 
     // First call should be _meta DDL
     const metaCall = db._calls.find(c => c.sql.includes('_meta'));
@@ -121,7 +120,7 @@ describe('ensureD1Schema', () => {
 
   it('enables foreign keys via PRAGMA', async () => {
     const db = createMockD1();
-    await ensureD1Schema(db, 'shared', simpleTables);
+    await ensureD1Schema(db, simpleTables);
 
     const pragmaCall = db._calls.find(c => c.sql.includes('PRAGMA foreign_keys'));
     expect(pragmaCall).toBeDefined();
@@ -129,7 +128,7 @@ describe('ensureD1Schema', () => {
 
   it('checks schema hash for each table', async () => {
     const db = createMockD1();
-    await ensureD1Schema(db, 'shared', simpleTables);
+    await ensureD1Schema(db, simpleTables);
 
     // Should query _meta for schemaHash:posts
     const hashCheck = db._calls.find(c =>
@@ -140,7 +139,7 @@ describe('ensureD1Schema', () => {
 
   it('creates table DDL when no stored hash exists', async () => {
     const db = createMockD1();
-    await ensureD1Schema(db, 'shared', simpleTables);
+    await ensureD1Schema(db, simpleTables);
 
     // Should batch table creation DDLs
     expect(db._batchCalls).toBeGreaterThan(0);
@@ -148,7 +147,7 @@ describe('ensureD1Schema', () => {
 
   it('stores schema hash after table creation', async () => {
     const db = createMockD1();
-    await ensureD1Schema(db, 'shared', simpleTables);
+    await ensureD1Schema(db, simpleTables);
 
     // Should INSERT INTO _meta with schemaHash:posts
     const hashStore = db._calls.find(c =>
@@ -161,31 +160,39 @@ describe('ensureD1Schema', () => {
 
   it('skips re-init on second call (memory cache)', async () => {
     const db = createMockD1();
-    await ensureD1Schema(db, 'shared', simpleTables);
+    await ensureD1Schema(db, simpleTables);
     const callCount = db._calls.length;
 
     // Second call should be no-op
-    await ensureD1Schema(db, 'shared', simpleTables);
+    await ensureD1Schema(db, simpleTables);
     expect(db._calls.length).toBe(callCount); // no new calls
   });
 
-  it('different namespaces are tracked independently', async () => {
+  it('initializes independent bindings without sharing a cache entry', async () => {
     const db = createMockD1();
-    await ensureD1Schema(db, 'shared', simpleTables);
-    const callCount1 = db._calls.length;
+    const other = createMockD1();
+    await ensureD1Schema(db, simpleTables);
+    await ensureD1Schema(other, simpleTables);
+    expect(db._calls).toEqual(other._calls);
+    expect(other._calls.length).toBeGreaterThan(0);
+  });
 
-    // Different namespace should trigger init
-    await ensureD1Schema(db, 'analytics', { events: { schema: { name: { type: 'string' } } } });
-    expect(db._calls.length).toBeGreaterThan(callCount1);
+  it('shares in-flight initialization for concurrent callers', async () => {
+    const db = createMockD1();
+    const first = ensureD1Schema(db, simpleTables);
+    const second = ensureD1Schema(db, simpleTables);
+    expect(first).toBe(second);
+    await Promise.all([first, second]);
+    expect(db._calls.filter(call => call.sql.includes('CREATE TABLE IF NOT EXISTS _meta'))).toHaveLength(1);
   });
 
   it('_resetD1SchemaCache clears the memory cache', async () => {
     const db = createMockD1();
-    await ensureD1Schema(db, 'shared', simpleTables);
+    await ensureD1Schema(db, simpleTables);
     const callCount = db._calls.length;
 
     _resetD1SchemaCache();
-    await ensureD1Schema(db, 'shared', simpleTables);
+    await ensureD1Schema(db, simpleTables);
     // Should re-run init after cache clear
     expect(db._calls.length).toBeGreaterThan(callCount);
   });
@@ -211,7 +218,7 @@ describe('ensureD1Schema — schema update', () => {
       ],
     });
 
-    await ensureD1Schema(db, 'shared', {
+    await ensureD1Schema(db, {
       posts: {
         schema: {
           title: { type: 'string' },
@@ -242,7 +249,7 @@ describe('ensureD1Schema — schema update', () => {
       ],
     });
 
-    await ensureD1Schema(db, 'workspace', { contacts: tableConfig });
+    await ensureD1Schema(db, { contacts: tableConfig });
 
     expect(db._batchStmts.some((statements) => statements.includes(
       'CREATE UNIQUE INDEX "uidx_contacts_email" ON "contacts"("email");',
@@ -274,7 +281,7 @@ describe('ensureD1Schema — schema update', () => {
       ],
     });
 
-    await ensureD1Schema(db, 'workspace-reference-index', { posts: tableConfig });
+    await ensureD1Schema(db, { posts: tableConfig });
 
     expect(db._batchStmts.flat().filter((sql) => sql ===
       'CREATE INDEX IF NOT EXISTS "idx_posts_categoryId" ON "posts"("categoryId");'
@@ -295,7 +302,7 @@ describe('ensureD1Schema — schema update', () => {
       ],
     });
 
-    await ensureD1Schema(db, 'workspace', {
+    await ensureD1Schema(db, {
       notion_import_mappings: {
         schema: {
           pageId: { type: 'string', required: true },
@@ -330,7 +337,7 @@ describe('ensureD1Schema — schema update', () => {
       ],
     });
 
-    await ensureD1Schema(db, 'workspace', {
+    await ensureD1Schema(db, {
       contacts: {
         schema: { email: { type: 'string', unique: true } },
       },
@@ -362,7 +369,7 @@ describe('ensureD1Schema — schema update', () => {
       ],
     });
 
-    await expect(ensureD1Schema(db, 'workspace', {
+    await expect(ensureD1Schema(db, {
       contacts: {
         schema: { email: { type: 'string', unique: true } },
       },
@@ -399,7 +406,7 @@ describe('ensureD1Schema — schema update', () => {
       ],
     });
 
-    await ensureD1Schema(db, 'workspace', {
+    await ensureD1Schema(db, {
       contacts: {
         schema: { email: { type: 'string', unique: false } },
       },
@@ -430,7 +437,7 @@ describe('ensureD1Schema — schema update', () => {
       ],
     });
 
-    await expect(ensureD1Schema(db, 'workspace', {
+    await expect(ensureD1Schema(db, {
       contacts: {
         schema: { email: { type: 'string', unique: false } },
       },
@@ -477,7 +484,7 @@ describe('ensureD1Schema — schema update', () => {
       ],
     });
 
-    await ensureD1Schema(db, 'central', {
+    await ensureD1Schema(db, {
       notifications: {
         schema: {
           workspaceId: {
@@ -544,14 +551,14 @@ describe('ensureD1Schema — schema update', () => {
       },
     };
 
-    await expect(ensureD1Schema(db, 'central-retry', tables))
+    await expect(ensureD1Schema(db, tables))
       .rejects.toThrow(/synthetic D1 batch failure 1/);
     expect(db._calls.some((call) =>
       call.sql.includes('INSERT INTO "_meta"')
       && call.bindings[0] === 'schemaHash:notifications'
     )).toBe(false);
 
-    await expect(ensureD1Schema(db, 'central-retry', tables)).resolves.toBeUndefined();
+    await expect(ensureD1Schema(db, tables)).resolves.toBeUndefined();
     expect(db._batchCalls).toBe(2);
     expect(db._calls.filter((call) =>
       call.sql.includes('INSERT INTO "_meta"')
@@ -570,7 +577,7 @@ describe('ensureD1Schema — migrations', () => {
   it('sets initial migration version on fresh table', async () => {
     const db = createMockD1();
 
-    await ensureD1Schema(db, 'shared', {
+    await ensureD1Schema(db, {
       posts: {
         schema: { title: { type: 'string' } },
         migrations: [
@@ -598,7 +605,7 @@ describe('ensureD1Schema — migrations', () => {
       ],
     });
 
-    await ensureD1Schema(db2, 'shared', {
+    await ensureD1Schema(db2, {
       posts: {
         schema: { title: { type: 'string' } },
         migrations: [
@@ -641,7 +648,7 @@ describe('ensureD1Schema — migrations', () => {
       ],
     });
 
-    await ensureD1Schema(db, 'workspace', {
+    await ensureD1Schema(db, {
       contacts: {
         schema: { email: { type: 'string', unique: true } },
         migrations: [{
@@ -699,7 +706,7 @@ describe('ensureD1Schema — migrations', () => {
       ],
     });
 
-    await ensureD1Schema(db, 'workspace', {
+    await ensureD1Schema(db, {
       contacts: {
         schema: {
           email: { type: 'string' },
@@ -739,7 +746,7 @@ describe('ensureD1Schema — multiple tables', () => {
   it('initializes all tables in the namespace', async () => {
     const db = createMockD1();
 
-    await ensureD1Schema(db, 'shared', {
+    await ensureD1Schema(db, {
       posts: { schema: { title: { type: 'string' } } },
       comments: { schema: { body: { type: 'text' } } },
     });
@@ -753,107 +760,5 @@ describe('ensureD1Schema — multiple tables', () => {
     );
     expect(postHash).toBeDefined();
     expect(commentHash).toBeDefined();
-  });
-});
-
-// ─── E. D1 routing integration ──────────────────────────────────────────────
-
-describe('D1 routing — shouldRouteToD1 integration', () => {
-  it('shared namespace with tables → D1 (auto-detect)', () => {
-    const config = {
-      databases: {
-        shared: {
-          tables: {
-            posts: { schema: { title: { type: 'string' } } },
-          },
-        },
-      },
-    };
-    expect(shouldRouteToD1('shared', config as any)).toBe(true);
-    expect(getD1BindingName('shared')).toBe('DB_D1_SHARED');
-  });
-
-  it('explicit provider: "d1" → D1', () => {
-    const config = {
-      databases: {
-        analytics: {
-          provider: 'd1',
-          tables: { events: {} },
-        },
-      },
-    };
-    expect(shouldRouteToD1('analytics', config as any)).toBe(true);
-    expect(getD1BindingName('analytics')).toBe('DB_D1_ANALYTICS');
-  });
-
-  it('workspace with instance: true → DO (not D1)', () => {
-    const config = {
-      databases: {
-        workspace: {
-          instance: true,
-          tables: { members: {} },
-        },
-      },
-    };
-    expect(shouldRouteToD1('workspace', config as any)).toBe(false);
-  });
-
-  it('namespace with canCreate access → DO', () => {
-    const config = {
-      databases: {
-        project: {
-          access: { canCreate: 'auth.role == "admin"' },
-          tables: { tasks: {} },
-        },
-      },
-    };
-    expect(shouldRouteToD1('project', config as any)).toBe(false);
-  });
-
-  it('namespace with access callback config → DO', () => {
-    const config = {
-      databases: {
-        project: {
-          access: { access: 'auth.id == instanceId' },
-          tables: { tasks: {} },
-        },
-      },
-    };
-    expect(shouldRouteToD1('project', config as any)).toBe(false);
-  });
-
-  it('mixed config: some D1, some DO', () => {
-    const config = {
-      databases: {
-        shared: { tables: { posts: {} } },
-        workspace: { instance: true, tables: { members: {} } },
-        logs: { provider: 'do' as const, tables: { entries: {} } },
-        analytics: { provider: 'd1' as const, tables: { events: {} } },
-      },
-    };
-    expect(shouldRouteToD1('shared', config as any)).toBe(true);
-    expect(shouldRouteToD1('workspace', config as any)).toBe(false);
-    expect(shouldRouteToD1('logs', config as any)).toBe(false);
-    expect(shouldRouteToD1('analytics', config as any)).toBe(true);
-  });
-});
-
-// ─── F. D1 binding name convention ──────────────────────────────────────────
-
-describe('getD1BindingName', () => {
-  it('simple namespace', () => {
-    expect(getD1BindingName('shared')).toBe('DB_D1_SHARED');
-  });
-
-  it('camelCase namespace → uppercased', () => {
-    expect(getD1BindingName('myData')).toBe('DB_D1_MYDATA');
-  });
-
-  it('hyphenated namespace → uppercased (with hyphen)', () => {
-    expect(getD1BindingName('my-data')).toBe('DB_D1_MY-DATA');
-  });
-
-  it('already uppercase → unchanged', () => {
-    expect(getD1BindingName('SHARED')).toBe('DB_D1_SHARED');
   });
 });

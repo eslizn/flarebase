@@ -61,6 +61,20 @@ afterAll(async () => {
   client.clearSession();
 });
 
+describe('js-ssr:db', () => {
+  it('reads and writes a main D1 table using the session', async () => {
+    const posts = client.table('posts');
+    const post = await posts.insert({ title: 'SSR table' });
+    try {
+      await expect(posts.doc(post.id).get()).resolves.toMatchObject({ title: 'SSR table' });
+      await posts.doc(post.id).update({ title: 'SSR updated' });
+      await expect(posts.getOne(post.id)).resolves.toMatchObject({ title: 'SSR updated' });
+    } finally {
+      await posts.doc(post.id).delete();
+    }
+  });
+});
+
 describe('js-ssr:storage with_auth', () => {
   it('upload_download_roundtrip_with_auth', async () => {
     const key = `js-ssr-roundtrip-${crypto.randomUUID().slice(0, 8)}.txt`;

@@ -1,33 +1,30 @@
+import type { RuntimeBackground, SchedulerWake } from '@flarebase/ports';
+import { cloudflareScheduleStore } from '@flarebase/platform-cloudflare';
 import type { Env } from '../types.js';
 import {
   MAX_SELF_HOST_SCHEDULE_TARGETS_PER_REQUEST,
   type SelfHostScheduleRequestTarget,
 } from '@flarebase/shared';
 import { ensureServerStartup } from './runtime-startup.js';
-import { executePluginMigrations } from './plugin-migrations.js';
 import {
   buildFunctionContext,
   getFunctionsByTrigger,
-  getWorkerUrl,
+  getFunctionPluginName,
 } from './functions.js';
 import {
-  createD1ScheduledDeliveryStore,
   executeScheduledDeliveries,
   executeWithTrackedWaitUntil,
   resolveManagedScheduledTargets,
   type ScheduledDeliveryReport,
 } from './scheduled-delivery.js';
 import { parseDuration } from './jwt.js';
-import * as authService from './auth-d1-service.js';
-import { deleteAnon, ensureAuthSchema } from './auth-d1.js';
 import { resolveAuthDb } from './auth-db-adapter.js';
 import { resolveRootServiceKey } from './service-key.js';
-import { parseConfig } from './do-router.js';
+import { parseConfig } from './runtime-config.js';
 import { cleanupExpiredSignedUploadGrants } from './signed-upload-grants.js';
+import { getStoragePort } from './storage-port.js';
 
-export interface ManagedScheduledRuntimeEnvelope {
-  cron: string;
-  scheduledTime: number;
+export interface ManagedScheduledRuntimeEnvelope extends SchedulerWake {
   /** Exact manifest-owned subset. Hosted provider wakes omit this to run all owners. */
   targets?: SelfHostScheduleRequestTarget[];
 }
@@ -42,7 +39,7 @@ export interface ManagedScheduledRuntimeEnvelope {
 export async function executeManagedScheduledEnvelopes(
   events: ManagedScheduledRuntimeEnvelope[],
   env: Env,
-  executionContext?: Pick<ExecutionContext, 'waitUntil'>,
+  executionContext?: RuntimeBackground,
 ): Promise<ScheduledDeliveryReport> {
   await ensureServerStartup();
   const config = parseConfig(env);
@@ -50,7 +47,7 @@ export async function executeManagedScheduledEnvelopes(
   const pluginFunctions = new Map<string, { pluginName: string; functionName: string }>();
   for (const plugin of config.plugins ?? []) {
     for (const functionName of Object.keys(plugin.functions ?? {})) {
-      pluginFunctions.set(`${plugin.name}/${functionName}`, {
+      pluginFunctions.set(functionName, {
         pluginName: plugin.name,
         functionName,
       });
@@ -95,27 +92,9 @@ export async function executeManagedScheduledEnvelopes(
   const systemEvent = resolved.some(({ targets }) => (
     targets.some(({ target, mode }) => mode === 'execute' && target.lane === 'system')
   ));
-  const ownedPluginNames = new Set(
-    resolved.flatMap(({ targets }) => targets)
-      .filter(({ target, mode }) => mode === 'execute' && target.lane === 'plugin-function' && target.name)
-      .map(({ target }) => pluginFunctions.get(target.name as string)?.pluginName)
-      .filter((name): name is string => Boolean(name)),
-  );
-  const pluginsToMigrate = systemEvent
-    ? (config.plugins ?? [])
-    : (config.plugins ?? []).filter((plugin) => ownedPluginNames.has(plugin.name));
-  if (pluginsToMigrate.length > 0) {
-    await executePluginMigrations(
-      pluginsToMigrate,
-      env,
-      config,
-      getWorkerUrl('http://internal/scheduled', env),
-    );
-  }
-
   const timeoutStr = config.functions?.scheduleFunctionTimeout ?? '10s';
   const timeoutMs = parseDuration(timeoutStr) * 1000;
-  const store = createD1ScheduledDeliveryStore(env);
+  const store = cloudflareScheduleStore(env.DB);
   if (systemEvent) await store.prune?.(Date.now());
 
   const envelopes = resolved.map(({ event, targets }) => {
@@ -124,17 +103,17 @@ export async function executeManagedScheduledEnvelopes(
       const operations = [
         (async () => {
           const authDb = resolveAuthDb(env as unknown as Record<string, unknown>);
-          await ensureAuthSchema(authDb);
-          await authService.cleanExpiredSessions(authDb);
+          await authDb.ensureAuthSchema();
+          await authDb.cleanExpiredSessions();
           if (config.auth?.anonymousAuth) {
             const retentionDays = config.auth.anonymousRetentionDays ?? 30;
-            const deletedIds = await authService.cleanStaleAnonymousAccounts(authDb, retentionDays);
-            for (const id of deletedIds) await deleteAnon(authDb, id).catch(() => {});
+            const deletedIds = await authDb.cleanStaleAnonymousAccounts(retentionDays);
+            for (const id of deletedIds) await authDb.deleteAnon(id).catch(() => {});
           }
         })(),
         (async () => {
           if (env.STORAGE) {
-            await cleanupExpiredSignedUploadGrants(env.STORAGE, event.scheduledTime);
+            await cleanupExpiredSignedUploadGrants(getStoragePort(env), event.scheduledTime);
           }
         })(),
       ];
@@ -165,18 +144,16 @@ export async function executeManagedScheduledEnvelopes(
             await runSystemMaintenance();
             return;
           }
-          if (!target.definition || !target.name) return;
+          const { definition, name } = target;
+          if (!definition || !name) return;
           await executeWithTrackedWaitUntil(async (executionContext) => {
             const fnCtx = buildFunctionContext({
-              request: new Request(`http://internal/schedule/${encodeURIComponent(target.name as string)}`),
+              request: new Request(`http://internal/schedule/${encodeURIComponent(name)}`),
               auth: null,
-              databaseNamespace: env.DATABASE,
-              authNamespace: env.AUTH,
-              d1Database: env.AUTH_DB,
-              kvNamespace: env.KV,
-              env: env as never,
-              executionCtx: executionContext as never,
+              env,
+              executionCtx: executionContext,
               config,
+              pluginName: getFunctionPluginName(config, name, definition),
               serviceKey: resolveRootServiceKey(config, env),
               data: {
                 before: undefined,
@@ -189,7 +166,7 @@ export async function executeManagedScheduledEnvelopes(
                 },
               },
             });
-            await target.definition?.handler(fnCtx);
+            await definition.handler(fnCtx);
           });
         },
       })),

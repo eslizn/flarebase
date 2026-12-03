@@ -14,12 +14,10 @@ Every App Function receives a `context` object that provides access to all Flare
 
 | I want to... | API | Section |
 |---|---|---|
-| Read/write table records (CRUD) | `admin.db(namespace).table(name)` | [admin.db()](#contextadmindbnamespace-id) |
-| Run raw SQL (JOINs, aggregations, CTEs) | `admin.sql(namespace, id, query, params)` | [admin.sql()](#contextadminsqlnamespace-id-sql-params) |
+| Read/write table records (CRUD) | `admin.table(name)` | [admin.table()](#contextadmintablename) |
 | Send a message to WebSocket clients | `admin.broadcast(channel, event, data)` | [admin.broadcast()](#contextadminbroadcastchannel-event-data) |
 | Manage users (create, delete, set claims) | `admin.auth` | [admin.auth](#contextadminauth) |
 | Cache data with KV | `admin.kv(namespace)` | [admin.kv()](#contextadminkvnamespace) |
-| Run relational SQL on D1 | `admin.d1(database)` | [admin.d1()](#contextadmind1database) |
 | Search by vector similarity | `admin.vector(index)` | [admin.vector()](#contextadminvectorindex) |
 | Send push notifications | `admin.push` | [admin.push](#contextadminpush) |
 | Send email through the configured EmailProvider | `email` | [context.email](#contextemail) |
@@ -31,6 +29,12 @@ Every App Function receives a `context` object that provides access to all Flare
 
 ---
 
+## context.admin.table(name)
+
+Functions and plugins use `admin.table(name)` for trusted access to configured business tables in the single database. For example, `await admin.table('posts').where('status', '==', 'draft').getList()`. System tables are not accessible. The trusted server-only `searchRelated` capability validates the source and related tables against the same catalog and is not a public HTTP or SDK operation.
+
+Raw SQL is not exposed through function contexts. Use the table API for application data.
+
 ## Context Overview
 
 ```typescript
@@ -40,9 +44,7 @@ interface FunctionContext {
   auth: AuthContext | null;      // Current user (if request is authenticated)
   params: Record<string, string>; // Dynamic route params from [param] segments
   env?: Record<string, unknown>; // Worker environment variables, secrets, and bindings
-  trigger?: {                    // Trigger metadata (DB triggers: namespace, table, event)
-    namespace: string;
-    id?: string;
+  trigger?: {                    // Single-database trigger metadata
     table?: string;
     event?: 'insert' | 'update' | 'delete';
   };
@@ -73,7 +75,7 @@ export default defineFunction({
   trigger: { type: 'http', method: 'POST' },
   async handler(context) {
     context.waitUntil(
-      context.admin.db('app').table('jobs').insert({ status: 'queued' }),
+      context.admin.table('jobs').insert({ status: 'queued' }),
     );
     return new Response(null, { status: 202 });
   },
@@ -84,78 +86,29 @@ Use this only for work that may safely finish after the response. Perform
 authorization and request validation before scheduling it, and persist enough
 state to report eventual failure when the caller needs a durable result.
 
-## context.admin.db(namespace, id?)
+## context.admin.table(name)
 
-Access any database block, bypassing access rules. This is the primary way to read and write data in App Functions.
+Query or modify a business table declared in `database.tables` or registered by a plugin. App Functions and plugins use the primary database directly; there is no database namespace or instance selector.
 
 ```typescript
-// Access a single-instance block (name is your config key, e.g. "app")
-const posts = await context.admin.db('app').table('posts').list();
+const viewer = context.auth;
+if (!viewer) return Response.json({ message: 'Authentication required' }, { status: 401 });
+const posts = context.admin.table('posts');
 
-// Access a dynamic block by namespace and instance ID
-const docs = await context.admin.db('workspace', 'ws-123').table('documents').list();
+const { items } = await posts
+  .where('status', '==', 'published')
+  .where('authorId', '==', viewer.id)
+  .limit(10)
+  .getList();
 
-// Create a record
-await context.admin.db('app').table('notifications').insert({
-  userId: context.auth?.id,
-  message: 'Your report is ready',
-  read: false,
-});
-
-// Update a record
-await context.admin.db('app').table('posts').update('post-id', {
-  status: 'published',
-});
-
-// Delete a record
-await context.admin.db('app').table('posts').delete('post-id');
-
-// Query with filters
-const published = await context.admin.db('app').table('posts').list({
-  limit: 10,
-  filter: [
-    ['status', '==', 'published'],
-    ['authorId', '==', context.auth?.id],
-  ],
-});
+return Response.json({ items });
 ```
 
-:::note
-`context.admin.db()` bypasses all access rules. App Functions are treated as trusted server-side code. Use this for operations that the client should not perform directly.
+:::warning Trusted server context
+`context.admin.table()` bypasses client table access rules. It cannot access internal tables such as `_users`. Authorize the caller and scope the query explicitly before returning records or changing data.
 :::
 
-## context.admin.sql(namespace, id?, sql, params)
-
-Execute raw SQL against a specific database block. Useful for complex queries that the table API does not support (JOINs, aggregations, CTEs, etc.).
-
-```typescript
-// Simple query
-const topAuthors = await context.admin.sql(
-  'app',
-  undefined,
-  'SELECT authorId, COUNT(*) as count FROM posts GROUP BY authorId ORDER BY count DESC LIMIT ?',
-  [10]
-);
-
-// Query on an isolated DO
-const userStats = await context.admin.sql(
-  'workspace',
-  'ws-123',
-  'SELECT COUNT(*) as total FROM documents WHERE createdAt > ?',
-  ['2025-01-01']
-);
-
-// JOIN across tables in the same group
-const results = await context.admin.sql(
-  'app',
-  undefined,
-  `SELECT p.title, u.displayName
-   FROM posts p
-   JOIN profiles u ON p.authorId = u.userId
-   WHERE p.status = ?`,
-  ['published']
-);
-```
+`admin.table(name).searchRelated(input)` is available only in trusted code. The public table API and public SDKs do not expose related search.
 
 ## context.admin.broadcast(channel, event, data)
 
@@ -163,13 +116,13 @@ Broadcast a message to database-live subscribers on a specific channel. This ena
 
 ```typescript
 // Notify database-live subscribers of the "updates" channel
-await context.admin.broadcast('updates', 'new-post', {
+await context.admin.broadcast('dblive:$broadcast:updates', 'new-post', {
   id: 'post-123',
   title: 'Breaking News',
 });
 
 // Broadcast a system notification to database-live subscribers
-await context.admin.broadcast('system', 'maintenance', {
+await context.admin.broadcast('dblive:$broadcast:system', 'maintenance', {
   message: 'Scheduled maintenance in 30 minutes',
   scheduledAt: '2025-03-01T06:00:00Z',
 });
@@ -231,16 +184,15 @@ await context.admin.auth.revokeAllSessions('user-id');
 ## context.admin.kv(namespace)
 
 Access user-defined KV namespaces declared in `config.kv`. This is separate
-from FlareBase's internal KV caches (WebSocket pending tokens, push metadata,
-and a best-effort legacy OAuth migration mirror). New OAuth callback authority
-lives in a key-sharded Durable Object and is atomically consumed; it is not
-available through this API.
+from FlareBase's internal KV caches, such as pending WebSocket slots and push
+delivery logs. OAuth callback authority is atomically consumed by a Durable
+Object and is not available through KV or this API.
 
 ```typescript
 // flarebase.config.ts
 export default defineConfig({
   kv: {
-    cache: {},  // Declares a KV namespace named "cache"
+    cache: { binding: 'CACHE_KV' },
   },
 });
 
@@ -260,29 +212,6 @@ await kv.delete('page:home');
 
 // List keys
 const keys = await kv.list({ prefix: 'page:' });
-```
-
-## context.admin.d1(database)
-
-Access user-defined D1 databases declared in `config.d1`. Useful for relational SQL workloads such as analytics, logs, and reporting.
-
-```typescript
-// flarebase.config.ts
-export default defineConfig({
-  d1: {
-    analytics: {},  // Declares a D1 database named "analytics"
-  },
-});
-
-// In your App Function
-const d1 = context.admin.d1('analytics');
-
-// Execute SQL
-const results = await d1.exec(
-  'SELECT page, COUNT(*) as views FROM page_views WHERE date > ? GROUP BY page ORDER BY views DESC LIMIT ?',
-  ['2025-01-01', 10]
-);
-
 ```
 
 ## context.admin.vector(index)
@@ -474,7 +403,7 @@ Dynamic route parameters captured from `[param]` segments in the file path. Only
 export const GET = defineFunction(async ({ params, admin }) => {
   // params.userId = 'abc123'
   // params.postId = 'post-456'
-  const post = await admin.db('app').table('posts').getOne(params.postId);
+  const post = await admin.table('posts').getOne(params.postId);
   if (post.authorId !== params.userId) {
     return Response.json({ code: 404, message: 'Post not found.' }, { status: 404 });
   }
@@ -487,38 +416,7 @@ For trigger functions (DB, schedule, auth), `params` is an empty object.
 
 ## context.trigger
 
-Metadata about what triggered the current function execution. Present for DB trigger functions; `undefined` for HTTP functions.
-
-```typescript
-interface TriggerContext {
-  namespace: string;            // DB block namespace (e.g., 'app', 'workspace')
-  id?: string;                  // DO instance ID (e.g., 'ws-123') — undefined for static DBs
-  table?: string;               // Table name that fired the trigger
-  event?: 'insert' | 'update' | 'delete';  // The mutation event type
-}
-```
-
-```typescript
-// functions/onPostChange.ts
-import { defineFunction } from 'flarebase';
-
-export default defineFunction({
-  trigger: { type: 'db', table: 'posts', event: 'update' },
-  handler: async (context) => {
-    console.log(context.trigger.namespace);  // 'app'
-    console.log(context.trigger.id);         // undefined (static DB)
-    console.log(context.trigger.table);      // 'posts'
-    console.log(context.trigger.event);      // 'update'
-
-    // Use trigger metadata for conditional logic
-    if (context.trigger.namespace === 'workspace') {
-      console.log(`Workspace DO: ${context.trigger.id}`);
-    }
-  },
-});
-```
-
-For schedule and auth triggers, `namespace` reflects the trigger source, while `id`, `table`, and `event` are `undefined`.
+For single-database trigger functions, `context.trigger` contains `table` and `event` (`insert`, `update`, or `delete`). It has no database namespace or instance ID. The function runs after commit; `data.before` and `data.after` hold the applicable committed row snapshots.
 
 ## context.request
 
@@ -533,7 +431,7 @@ export const POST = defineFunction(async (context) => {
   const ip = context.request.headers.get('cf-connecting-ip');
   const userAgent = context.request.headers.get('user-agent');
 
-  await context.admin.db('app').table('webhooks').insert({
+  await context.admin.table('webhooks').insert({
     payload: body,
     sourceIp: ip,
   });
@@ -567,25 +465,20 @@ A complete function using multiple context APIs:
 import { defineFunction } from 'flarebase';
 
 export default defineFunction({
-  trigger: { type: 'db', table: 'orders', event: 'insert' },
+  trigger: { type: 'db', table: 'orders', event: 'create' },
   handler: async (context) => {
-    const order = context.data.after;
-
-    // Update inventory (same DB)
-    await context.admin.sql('app', undefined,
-      'UPDATE products SET stock = stock - ? WHERE id = ?',
-      [order.quantity, order.productId]
-    );
+    const order = context.data?.after;
+    if (!order) return;
 
     // Create activity record
-    await context.admin.db('app').table('activity').insert({
+    await context.admin.table('activity').insert({
       type: 'order_placed',
       userId: order.userId,
       orderId: order.id,
     });
 
     // Notify connected clients
-    await context.admin.broadcast('orders', 'new-order', {
+    await context.admin.broadcast('dblive:$broadcast:orders', 'new-order', {
       orderId: order.id,
       total: order.total,
     });

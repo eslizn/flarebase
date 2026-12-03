@@ -273,8 +273,8 @@ describe('CLI: init command', () => {
     const rateLimitsContent = readFileSync(join(testDir, 'config', 'rate-limits.ts'), 'utf-8');
 
     expect(configContent).toContain("import { rateLimiting } from './config/rate-limits'");
-    expect(configContent).toContain('databases: {');
-    expect(configContent).toContain('Add your first DB block here');
+    expect(configContent).toContain('database: {');
+    expect(configContent).not.toContain('databases: {');
     expect(configContent).toContain('// storage: {');
     expect(configContent).toContain('//   buckets: {');
     expect(configContent).toContain('//     uploads: {');
@@ -283,11 +283,13 @@ describe('CLI: init command', () => {
     expect(configContent).toContain('access: {');
     expect(configContent).not.toContain('rules: {');
     expect(configContent).not.toContain('shared: {');
-    expect(configContent).toContain('//     posts: {');
+    expect(configContent).toContain('// posts: {');
     expect(configContent).toContain('access policies are bypassed during development');
     expect(configContent).toContain('enable deny-by-default access');
     expect(configContent).toContain('write: (auth) => auth !== null');
     expect(configContent).toContain('handlers.lifecycle / handlers.actions / handlers.timers');
+    expect(configContent).toContain('// room: {');
+    expect(configContent).not.toContain('// rooms: {');
     expect(configContent).toContain("PING: (_payload, room) => {");
 
     expect(rateLimitsContent).toContain('global:');
@@ -324,7 +326,7 @@ describe('CLI: init command', () => {
     expect(wranglerToml).toContain('directory = ".flarebase/runtime/server/app-assets"');
     expect(wranglerToml).toContain('{ name = "ROOMS", class_name = "RoomsDO" }');
     expect(wranglerToml).toContain('{ name = "LOGS", class_name = "LogsDO" }');
-    expect(wranglerToml).toContain('new_sqlite_classes = ["DatabaseDO", "AuthDO", "DatabaseLiveDO", "RoomsDO"]');
+    expect(wranglerToml).toContain('new_sqlite_classes = ["AuthDO", "DatabaseLiveDO", "RoomsDO"]');
     expect(wranglerToml).toContain('new_sqlite_classes = ["LogsDO"]');
     expect(runtimeConfigShim).toContain("import config from '../../../../flarebase.config.ts'");
     expect(runtimeTestConfigShim).toContain("import config from './src/generated-config.ts'");

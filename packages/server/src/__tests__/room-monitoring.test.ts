@@ -1,3 +1,4 @@
+import { cloudflareKv } from '@flarebase/platform-cloudflare';
 import { describe, expect, it } from 'vitest';
 import {
   fetchRoomMonitoringStatsFromKv,
@@ -54,18 +55,18 @@ describe('room monitoring helpers', () => {
   it('persists active room snapshots with a monitoring TTL', async () => {
     const kv = createMockKv();
 
-    await persistRoomMonitoringSnapshot(kv, {
-      room: 'incident-1',
+    await persistRoomMonitoringSnapshot(cloudflareKv(kv), {
+      roomId: 'incident-1',
       activeConnections: 3,
       authenticatedConnections: 2,
       updatedAt: '2026-03-12T00:00:00.000Z',
     });
 
-    const stored = kv._store['monitoring:room:incident-1'];
+    const stored = kv._store['monitoring:room-id:incident-1'];
     expect(stored).toBeDefined();
     expect(stored.options?.expirationTtl).toBe(600);
     expect(JSON.parse(stored!.value)).toMatchObject({
-      room: 'incident-1',
+      roomId: 'incident-1',
       activeConnections: 3,
       authenticatedConnections: 2,
     });
@@ -74,64 +75,68 @@ describe('room monitoring helpers', () => {
   it('deletes room snapshots when the room is no longer active', async () => {
     const kv = createMockKv();
 
-    await persistRoomMonitoringSnapshot(kv, {
-      room: 'incident-2',
+    await persistRoomMonitoringSnapshot(cloudflareKv(kv), {
+      roomId: 'incident-2',
       activeConnections: 1,
       authenticatedConnections: 1,
       updatedAt: '2026-03-12T00:00:00.000Z',
     });
 
-    await persistRoomMonitoringSnapshot(kv, {
-      room: 'incident-2',
+    await persistRoomMonitoringSnapshot(cloudflareKv(kv), {
+      roomId: 'incident-2',
       activeConnections: 0,
       authenticatedConnections: 0,
       updatedAt: '2026-03-12T00:01:00.000Z',
     });
 
-    expect(kv._store['monitoring:room:incident-2']).toBeUndefined();
+    expect(kv._store['monitoring:room-id:incident-2']).toBeUndefined();
   });
 
   it('aggregates paginated room snapshots and ignores invalid entries', async () => {
     const kv = createMockKv(1);
 
-    await kv.put('monitoring:room:alpha', JSON.stringify({
-      room: 'alpha',
+    await kv.put('monitoring:room:legacy::alpha', JSON.stringify({
+      room: 'legacy::alpha', activeConnections: 999, authenticatedConnections: 999,
+    }));
+    await kv.put('monitoring:room-id:alpha', JSON.stringify({
+      roomId: 'alpha',
       activeConnections: 2,
       authenticatedConnections: 1,
       updatedAt: '2026-03-12T00:00:00.000Z',
     }));
-    await kv.put('monitoring:room:beta', JSON.stringify({
-      room: 'beta',
+    await kv.put('monitoring:room-id:beta', JSON.stringify({
+      roomId: 'beta',
       activeConnections: 4,
       authenticatedConnections: 3,
       updatedAt: '2026-03-12T00:00:00.000Z',
     }));
-    await kv.put('monitoring:room:gamma', JSON.stringify({
-      room: 'gamma',
+    await kv.put('monitoring:room-id:gamma', JSON.stringify({
+      roomId: 'gamma',
       activeConnections: 0,
       authenticatedConnections: 0,
       updatedAt: '2026-03-12T00:00:00.000Z',
     }));
-    await kv.put('monitoring:room:broken', JSON.stringify({
-      room: 'broken',
+    await kv.put('monitoring:room-id:malformed', '{broken JSON');
+    await kv.put('monitoring:room-id:broken', JSON.stringify({
+      roomId: 'broken',
       activeConnections: 'many',
       authenticatedConnections: 1,
       updatedAt: '2026-03-12T00:00:00.000Z',
     }));
     await kv.put('unrelated:key', JSON.stringify({
-      room: 'ignored',
+      roomId: 'ignored',
       activeConnections: 99,
       authenticatedConnections: 99,
       updatedAt: '2026-03-12T00:00:00.000Z',
     }));
 
-    await expect(fetchRoomMonitoringStatsFromKv(kv)).resolves.toEqual({
+    await expect(fetchRoomMonitoringStatsFromKv(cloudflareKv(kv))).resolves.toEqual({
       activeConnections: 6,
       authenticatedConnections: 4,
       channels: 2,
       channelDetails: [
-        { channel: 'beta', subscribers: 4 },
-        { channel: 'alpha', subscribers: 2 },
+        { channel: 'room:beta', subscribers: 4 },
+        { channel: 'room:alpha', subscribers: 2 },
       ],
     });
   });

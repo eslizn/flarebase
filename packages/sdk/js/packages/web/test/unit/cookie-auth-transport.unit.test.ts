@@ -440,7 +440,6 @@ describe('HttpOnly-cookie TokenManager', () => {
 
     const room = new RoomClient(
       'https://api.example.com',
-      'workspace',
       'room-1',
       oldManager,
     );

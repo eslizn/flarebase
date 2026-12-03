@@ -12,18 +12,16 @@ import { generateTypes } from '../src/commands/typegen.js';
 describe('typegen — Schema → TypeScript Type Generation', () => {
   it('maps FieldType to correct TS types', () => {
     const config = {
-      databases: {
-        shared: {
-          tables: {
-            posts: {
-              schema: {
-                title: { type: 'string', required: true },
-                content: { type: 'text' },
-                views: { type: 'number' },
-                published: { type: 'boolean' },
-                publishedAt: { type: 'datetime' },
-                metadata: { type: 'json' },
-              },
+      database: {
+        tables: {
+          posts: {
+            schema: {
+              title: { type: 'string', required: true },
+              content: { type: 'text' },
+              views: { type: 'number' },
+              published: { type: 'boolean' },
+              publishedAt: { type: 'datetime' },
+              metadata: { type: 'json' },
             },
           },
         },
@@ -43,13 +41,11 @@ describe('typegen — Schema → TypeScript Type Generation', () => {
 
   it('adds system fields (id, createdAt, updatedAt)', () => {
     const config = {
-      databases: {
-        shared: {
-          tables: {
-            posts: {
-              schema: {
-                title: { type: 'string', required: true },
-              },
+      database: {
+        tables: {
+          posts: {
+            schema: {
+              title: { type: 'string', required: true },
             },
           },
         },
@@ -65,15 +61,13 @@ describe('typegen — Schema → TypeScript Type Generation', () => {
 
   it('marks required fields without ? and non-required with ?', () => {
     const config = {
-      databases: {
-        shared: {
-          tables: {
-            posts: {
-              schema: {
-                requiredField: { type: 'string', required: true },
-                optionalField: { type: 'string' },
-                explicitOptional: { type: 'string', required: false },
-              },
+      database: {
+        tables: {
+          posts: {
+            schema: {
+              requiredField: { type: 'string', required: true },
+              optionalField: { type: 'string' },
+              explicitOptional: { type: 'string', required: false },
             },
           },
         },
@@ -90,12 +84,10 @@ describe('typegen — Schema → TypeScript Type Generation', () => {
 
   it('generates PascalCase interface names from table names', () => {
     const config = {
-      databases: {
-        shared: {
-          tables: {
-            posts: { schema: { title: { type: 'string' } } },
-            userProfiles: { schema: { name: { type: 'string' } } },
-          },
+      database: {
+        tables: {
+          posts: { schema: { title: { type: 'string' } } },
+          userProfiles: { schema: { name: { type: 'string' } } },
         },
       },
     };
@@ -108,13 +100,11 @@ describe('typegen — Schema → TypeScript Type Generation', () => {
 
   it('adds ref comments for referenced fields', () => {
     const config = {
-      databases: {
-        shared: {
-          tables: {
-            comments: {
-              schema: {
-                postId: { type: 'string', required: true, references: 'posts' },
-              },
+      database: {
+        tables: {
+          comments: {
+            schema: {
+              postId: { type: 'string', required: true, references: 'posts' },
             },
           },
         },
@@ -127,12 +117,10 @@ describe('typegen — Schema → TypeScript Type Generation', () => {
 
   it('generates FlareBaseTables type map', () => {
     const config = {
-      databases: {
-        shared: {
-          tables: {
-            posts: { schema: { title: { type: 'string' } } },
-            comments: { schema: { body: { type: 'text' } } },
-          },
+      database: {
+        tables: {
+          posts: { schema: { title: { type: 'string' } } },
+          comments: { schema: { body: { type: 'text' } } },
         },
       },
     };
@@ -145,21 +133,19 @@ describe('typegen — Schema → TypeScript Type Generation', () => {
   });
 
   it('handles empty tables gracefully', () => {
-    const config = { databases: { shared: { tables: {} } } };
+    const config = { database: { tables: {} } };
     const output = generateTypes(config);
     expect(output).toContain('No tables found');
   });
 
   it('skips deleted fields (false)', () => {
     const config = {
-      databases: {
-        shared: {
-          tables: {
-            posts: {
-              schema: {
-                title: { type: 'string', required: true },
-                legacyField: false as const,
-              },
+      database: {
+        tables: {
+          posts: {
+            schema: {
+              title: { type: 'string', required: true },
+              legacyField: false as const,
             },
           },
         },
@@ -172,11 +158,9 @@ describe('typegen — Schema → TypeScript Type Generation', () => {
 
   it('includes auto-generated header comment', () => {
     const config = {
-      databases: {
-        shared: {
-          tables: {
-            posts: { schema: { title: { type: 'string' } } },
-          },
+      database: {
+        tables: {
+          posts: { schema: { title: { type: 'string' } } },
         },
       },
     };

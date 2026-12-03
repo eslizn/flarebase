@@ -59,7 +59,7 @@ beforeAll(async () => {
   // Seed 30 records with diverse data
   for (let i = 0; i < SEED_COUNT; i++) {
     const views = Math.floor(Math.random() * 100);
-    const r = await admin.db('shared').table('posts').insert({
+    const r = await admin.table('posts').insert({
       title: `${PREFIX}-Post-${String(i).padStart(3, '0')}`,
       views,
       isPublished: views >= 50,
@@ -71,7 +71,7 @@ beforeAll(async () => {
 afterAll(async () => {
   for (const id of seedIds) {
     try {
-      await admin.db('shared').table('posts').delete(id);
+      await admin.table('posts').delete(id);
     } catch {}
   }
   admin.destroy();
@@ -91,7 +91,6 @@ describe('SDK Property E2E — SDK === HTTP', () => {
 
           // SDK call
           const sdkResult = await admin
-            .db('shared')
             .table('posts')
             .where('title', 'contains', PREFIX)
             .orderBy(field, dir)
@@ -124,7 +123,6 @@ describe('SDK Property E2E — SDK === HTTP', () => {
         async (threshold) => {
           // SDK call
           const sdkResult = await admin
-            .db('shared')
             .table('posts')
             .where('title', 'contains', PREFIX)
             .where('views', '>=', threshold)
@@ -162,7 +160,6 @@ describe('SDK Property E2E — SDK === HTTP', () => {
           // SDK: collect all pages
           const sdkAllIds: string[] = [];
           let sdkRef = admin
-            .db('shared')
             .table('posts')
             .where('title', 'contains', PREFIX)
             .limit(pageSize);
@@ -174,7 +171,6 @@ describe('SDK Property E2E — SDK === HTTP', () => {
             }
             if (!result.hasMore || !result.cursor) break;
             sdkRef = admin
-              .db('shared')
               .table('posts')
               .where('title', 'contains', PREFIX)
               .limit(pageSize)
@@ -219,7 +215,6 @@ describe('SDK Property E2E — SDK === HTTP', () => {
         fc.integer({ min: 1, max: SEED_COUNT }),
         async (limit) => {
           const result = await admin
-            .db('shared')
             .table('posts')
             .where('title', 'contains', PREFIX)
             .limit(limit)
@@ -238,7 +233,6 @@ describe('SDK Property E2E — SDK === HTTP', () => {
         fc.constantFrom('views', 'title', 'createdAt'),
         async (field) => {
           const result = await admin
-            .db('shared')
             .table('posts')
             .where('title', 'contains', PREFIX)
             .orderBy(field, 'desc')
@@ -263,7 +257,6 @@ describe('SDK Property E2E — SDK === HTTP', () => {
         async (low, high) => {
           // SDK call with .or()
           const sdkResult = await admin
-            .db('shared')
             .table('posts')
             .where('title', 'contains', PREFIX)
             .or(q => q.where('views', '<=', low).where('views', '>=', high))
@@ -305,7 +298,6 @@ describe('SDK Property E2E — SDK === HTTP', () => {
         async (field) => {
           // SDK call
           const sdkResult = await admin
-            .db('shared')
             .table('posts')
             .where('title', 'contains', PREFIX)
             .orderBy(field, 'asc')
@@ -345,7 +337,6 @@ describe('SDK Property E2E — SDK === HTTP', () => {
         async (op, value) => {
           // SDK call
           const sdkResult = await admin
-            .db('shared')
             .table('posts')
             .where('title', 'contains', PREFIX)
             .where('views', op, value)

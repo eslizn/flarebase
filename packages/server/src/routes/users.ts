@@ -1,5 +1,6 @@
+import { getInternalKvPort } from '../lib/request-ports.js';
+import type { RuntimeBackground } from '@flarebase/ports';
 import type { Env } from '../types.js';
-import { ensureAuthSchema } from '../lib/auth-d1.js';
 import { resolveAuthDb, type AuthDb } from '../lib/auth-db-adapter.js';
 import { getPublicProfileWithCache as getCachedPublicProfile } from '../lib/public-user-profile.js';
 
@@ -10,12 +11,12 @@ function getAuthDbFromEnv(env: unknown): AuthDb {
 export async function getPublicProfileWithCache(
   userId: string,
   env: Env,
-  executionCtx: ExecutionContext,
+  executionCtx: RuntimeBackground,
 ): Promise<Record<string, unknown> | null> {
   const authDb = getAuthDbFromEnv(env as unknown as Record<string, unknown>);
-  await ensureAuthSchema(authDb);
+  await authDb.ensureAuthSchema();
   return getCachedPublicProfile(authDb, userId, {
     executionCtx,
-    kv: env.KV,
+    kv: getInternalKvPort(env),
   });
 }

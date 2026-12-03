@@ -1,7 +1,7 @@
 import { env, SELF } from 'cloudflare:test';
 import { beforeAll } from 'vitest';
-import { resetSchemaInit } from '../../src/lib/auth-d1';
-import { _resetD1SchemaCache } from '../../src/lib/d1-schema-init';
+import { resetSchemaInit } from '@flarebase/adapter-sql/auth-indexes';
+import { _resetD1SchemaCache } from '@flarebase/adapter-sql/d1-schema-init';
 
 // Inject the SELF Service Binding into globalThis so all integration tests can access it
 // This allows tests to simply call (globalThis as any).SELF.fetch(...)

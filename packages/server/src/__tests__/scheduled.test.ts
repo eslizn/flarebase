@@ -6,7 +6,6 @@ const {
   ensureAuthSchemaMock,
   deleteAnonMock,
   resolveAuthDbMock,
-  executePluginMigrationsMock,
   scheduledClaimManyMock,
   scheduledSettleManyMock,
   scheduledPruneMock,
@@ -16,7 +15,6 @@ const {
   ensureAuthSchemaMock: vi.fn(),
   deleteAnonMock: vi.fn(),
   resolveAuthDbMock: vi.fn(),
-  executePluginMigrationsMock: vi.fn(),
   scheduledClaimManyMock: vi.fn(),
   scheduledSettleManyMock: vi.fn(),
   scheduledPruneMock: vi.fn(),
@@ -26,24 +24,6 @@ vi.mock('cloudflare:workers', () => ({
   DurableObject: class DurableObject {},
 }));
 
-vi.mock('../lib/auth-d1-service.js', async () => {
-  const actual = await vi.importActual<typeof import('../lib/auth-d1-service.js')>('../lib/auth-d1-service.js');
-  return {
-    ...actual,
-    cleanExpiredSessions: cleanExpiredSessionsMock,
-    cleanStaleAnonymousAccounts: cleanStaleAnonymousAccountsMock,
-  };
-});
-
-vi.mock('../lib/auth-d1.js', async () => {
-  const actual = await vi.importActual<typeof import('../lib/auth-d1.js')>('../lib/auth-d1.js');
-  return {
-    ...actual,
-    ensureAuthSchema: ensureAuthSchemaMock,
-    deleteAnon: deleteAnonMock,
-  };
-});
-
 vi.mock('../lib/auth-db-adapter.js', async () => {
   const actual = await vi.importActual<typeof import('../lib/auth-db-adapter.js')>('../lib/auth-db-adapter.js');
   return {
@@ -52,17 +32,13 @@ vi.mock('../lib/auth-db-adapter.js', async () => {
   };
 });
 
-vi.mock('../lib/plugin-migrations.js', () => ({
-  executePluginMigrations: executePluginMigrationsMock,
-}));
-
-vi.mock('../lib/scheduled-delivery.js', async () => {
-  const actual = await vi.importActual<typeof import('../lib/scheduled-delivery.js')>(
-    '../lib/scheduled-delivery.js',
+vi.mock('@flarebase/platform-cloudflare', async () => {
+  const actual = await vi.importActual<typeof import('@flarebase/platform-cloudflare')>(
+    '@flarebase/platform-cloudflare',
   );
   return {
     ...actual,
-    createD1ScheduledDeliveryStore: () => ({
+    cloudflareScheduleStore: () => ({
       claimMany: scheduledClaimManyMock,
       settleMany: scheduledSettleManyMock,
       prune: scheduledPruneMock,
@@ -78,8 +54,10 @@ describe('scheduled handler', () => {
     cleanStaleAnonymousAccountsMock.mockReset().mockResolvedValue([]);
     ensureAuthSchemaMock.mockReset().mockResolvedValue(undefined);
     deleteAnonMock.mockReset().mockResolvedValue(undefined);
-    resolveAuthDbMock.mockReset().mockReturnValue({ kind: 'auth-db' });
-    executePluginMigrationsMock.mockReset().mockResolvedValue(undefined);
+    resolveAuthDbMock.mockReset().mockReturnValue({
+      ensureAuthSchema: ensureAuthSchemaMock, cleanExpiredSessions: cleanExpiredSessionsMock,
+      cleanStaleAnonymousAccounts: cleanStaleAnonymousAccountsMock, deleteAnon: deleteAnonMock,
+    });
     scheduledClaimManyMock.mockReset().mockImplementation(async (requests) => requests.map((request: {
       cron: string;
       scheduledTime: number;
@@ -110,6 +88,8 @@ describe('scheduled handler', () => {
 
   it('runs system cleanup even when no user schedule functions are registered', async () => {
     const worker = (await import('../index.js')).default;
+    const { setConfig } = await import('../lib/runtime-config.js');
+    setConfig({ auth: { anonymousAuth: true } });
     const storage = {
       list: vi.fn().mockResolvedValue({ objects: [], truncated: false }),
       delete: vi.fn(),
@@ -130,9 +110,9 @@ describe('scheduled handler', () => {
     expect(ctx.waitUntil).not.toHaveBeenCalled();
     expect(scheduledPruneMock).toHaveBeenCalledTimes(1);
     expect(resolveAuthDbMock).toHaveBeenCalledTimes(1);
-    expect(ensureAuthSchemaMock).toHaveBeenCalledWith({ kind: 'auth-db' });
-    expect(cleanExpiredSessionsMock).toHaveBeenCalledWith({ kind: 'auth-db' });
-    expect(cleanStaleAnonymousAccountsMock.mock.calls[0]?.[0]).toEqual({ kind: 'auth-db' });
+    expect(ensureAuthSchemaMock).toHaveBeenCalledExactlyOnceWith();
+    expect(cleanExpiredSessionsMock).toHaveBeenCalledExactlyOnceWith();
+    expect(cleanStaleAnonymousAccountsMock).toHaveBeenCalledWith(30);
     expect(deleteAnonMock).not.toHaveBeenCalled();
     expect(storage.list).toHaveBeenCalledWith({
       prefix: '__flarebase_internal__/signed-upload-grants/',
@@ -141,54 +121,23 @@ describe('scheduled handler', () => {
     expect(storage.delete).not.toHaveBeenCalled();
   }, 15_000);
 
-  it('runs plugin migration reconciliation before scheduled work when plugins are configured', async () => {
+  it('runs system maintenance with a versioned plugin and no control database', async () => {
     const worker = (await import('../index.js')).default;
-    const { setConfig } = await import('../lib/do-router.js');
-    const ctx = {
-      waitUntil: vi.fn(),
-    };
-    const config = {
+    const { setConfig } = await import('../lib/runtime-config.js');
+    setConfig({
       release: true,
-      plugins: [
-        {
-          name: 'cert-plugin',
-          version: '0.1.0',
-          pluginApiVersion: 1,
-          config: {},
-        },
-      ],
-    };
-    setConfig(config);
-    const env = {};
+      plugins: [{ name: 'cert-plugin', version: '0.1.0', pluginApiVersion: 1, config: {} }],
+    });
 
     await worker.scheduled(
-      {
-        cron: '0 3 * * *',
-        scheduledTime: Date.parse('2026-03-07T03:00:00Z'),
-      } as never,
-      env as never,
-      ctx as never,
+      { cron: '0 3 * * *', scheduledTime: Date.parse('2026-03-07T03:00:00Z') } as never,
+      {} as never,
+      { waitUntil: vi.fn() } as never,
     );
 
-    expect(executePluginMigrationsMock).toHaveBeenCalledWith(
-      [
-        expect.objectContaining({
-          name: 'cert-plugin',
-          version: '0.1.0',
-        }),
-      ],
-      env,
-      expect.objectContaining({
-        plugins: [
-          expect.objectContaining({
-            name: 'cert-plugin',
-            version: '0.1.0',
-          }),
-        ],
-      }),
-      'http://internal',
-    );
-    expect(ctx.waitUntil).not.toHaveBeenCalled();
+    expect(scheduledPruneMock).toHaveBeenCalledTimes(1);
+    expect(cleanExpiredSessionsMock).toHaveBeenCalledExactlyOnceWith();
+    expect(scheduledSettleManyMock).toHaveBeenCalledTimes(1);
   }, 15_000);
 
   it('routes an overlapping minute only to the function owned by event.cron', async () => {
@@ -243,7 +192,7 @@ describe('scheduled handler', () => {
   it('routes plugin, extra-cron, and system identities without cross-lane amplification', async () => {
     const worker = (await import('../index.js')).default;
     const { registerFunction } = await import('../lib/functions.js');
-    const { setConfig } = await import('../lib/do-router.js');
+    const { setConfig } = await import('../lib/runtime-config.js');
     const pluginHandler = vi.fn().mockResolvedValue(undefined);
     const appHandler = vi.fn().mockResolvedValue(undefined);
     const plugin = {
@@ -263,7 +212,6 @@ describe('scheduled handler', () => {
       plugins: [plugin],
       cloudflare: { extraCrons: ['30 * * * *'] },
     });
-    registerFunction('audit-plugin/rotate', plugin.functions.rotate);
     registerFunction('ordinary', {
       trigger: { type: 'schedule', cron: '45 * * * *' },
       handler: appHandler,
@@ -278,15 +226,12 @@ describe('scheduled handler', () => {
     );
     expect(pluginHandler).toHaveBeenCalledTimes(1);
     expect(appHandler).not.toHaveBeenCalled();
-    expect(executePluginMigrationsMock).toHaveBeenCalledTimes(1);
-    expect(executePluginMigrationsMock.mock.calls[0]?.[0]).toEqual([plugin]);
     expect(resolveAuthDbMock).not.toHaveBeenCalled();
     expect(scheduledClaimManyMock.mock.calls[0]?.[0]).toMatchObject([
       { itemId: 'plugin-function:audit-plugin/rotate', lane: 'plugin-function' },
     ]);
 
     scheduledClaimManyMock.mockClear();
-    executePluginMigrationsMock.mockClear();
     await worker.scheduled(
       { cron: '30 * * * *', scheduledTime: Date.parse('2026-03-07T03:30:00Z') } as never,
       env as never,
@@ -294,7 +239,6 @@ describe('scheduled handler', () => {
     );
     expect(pluginHandler).toHaveBeenCalledTimes(1);
     expect(appHandler).not.toHaveBeenCalled();
-    expect(executePluginMigrationsMock).not.toHaveBeenCalled();
     expect(resolveAuthDbMock).not.toHaveBeenCalled();
     expect(scheduledClaimManyMock.mock.calls[0]?.[0]).toMatchObject([
       { itemId: 'extra-cron:30 * * * *', lane: 'extra-cron' },

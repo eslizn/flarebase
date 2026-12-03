@@ -3,7 +3,6 @@
 	import { api } from '$lib/api';
 	import { describeActionError } from '$lib/error-messages';
 	import { toastSuccess, toastError } from '$lib/stores/toast.svelte';
-	import { downloadBlob } from '$lib/download';
 	import { devInfoStore } from '$lib/stores/devInfo';
 	import PageShell from '$lib/components/layout/PageShell.svelte';
 	import { adminDashboardDocs } from '$lib/docs-links';
@@ -20,11 +19,11 @@
 	let config = $state<{
 		devMode: boolean;
 		release: boolean;
-		databases: Array<{ name: string; tableCount: number; hasAccess: boolean }>;
+		database: { tableCount: number };
 		storageBuckets: string[];
 		serviceKeyCount: number;
 		serviceKeys?: string[];
-		bindings: { kv: string[]; d1: string[]; vectorize: string[] };
+		bindings: { kv: string[]; vectorize: string[] };
 		auth: { providers: string[]; anonymousAuth: boolean };
 		rateLimiting: Array<{
 			group: string;
@@ -87,10 +86,10 @@
 		return 'Default binding';
 	}
 
-	async function copyKey(maskedKey: string) {
+	async function copyKey(keyId: string) {
 		try {
-			await navigator.clipboard.writeText(maskedKey);
-			toastSuccess('Copied to clipboard (masked)');
+			await navigator.clipboard.writeText(keyId);
+			toastSuccess('Key ID copied to clipboard');
 		} catch {
 			toastError('Failed to copy');
 		}
@@ -189,17 +188,6 @@
 		}
 	}
 
-	async function downloadConfig() {
-		try {
-			const snapshot = await api.fetch<Record<string, unknown>>('data/backup/config');
-			const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
-			downloadBlob(blob, `flarebase-config-snapshot-${new Date().toISOString().slice(0, 10)}.json`);
-			toastSuccess('Config snapshot downloaded');
-		} catch (err) {
-			toastError(describeActionError(err, 'Failed to download the config snapshot.'));
-		}
-	}
-
 	// ── Delete App (Self-Destruct) ────────────────────
 	let showDeleteStep1 = $state(false);
 	let showDeleteStep2 = $state(false);
@@ -257,9 +245,6 @@
 </script>
 
 <PageShell title="Project Info" description="Environment and resource overview with admin account controls" docsHref={adminDashboardDocs}>
-	{#snippet actions()}
-		<Button variant="secondary" size="sm" onclick={downloadConfig}>Download Config Snapshot</Button>
-	{/snippet}
 	{#if loading}
 		<div class="settings-grid">
 			{#each Array(5) as _}
@@ -303,10 +288,10 @@
 					{#if config.serviceKeys && config.serviceKeys.length > 0}
 						{#each config.serviceKeys as key, i}
 							<div class="settings-row">
-								<span class="settings-key">Key {i + 1}</span>
+								<span class="settings-key">Key ID {i + 1}</span>
 								<span class="settings-value settings-value--key">
 									<code class="key-preview">{key}</code>
-									<button class="copy-btn" title="Copy masked key" onclick={() => copyKey(key)}>
+									<button class="copy-btn" title="Copy key ID" onclick={() => copyKey(key)}>
 										<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="5" y="5" width="8" height="8" rx="1"/><path d="M3 11V3h8" stroke-linecap="round" stroke-linejoin="round"/></svg>
 									</button>
 								</span>
@@ -316,24 +301,14 @@
 				</div>
 			</div>
 
-			<!-- Databases -->
+			<!-- Primary database -->
 			<div class="settings-card">
-				<h3 class="settings-card__title">Databases</h3>
+				<h3 class="settings-card__title">Database</h3>
 				<div class="settings-rows">
-					{#each config.databases as db}
-						<div class="settings-row">
-							<span class="settings-key">{db.name}</span>
-							<span class="settings-value">
-								{db.tableCount} table{db.tableCount !== 1 ? 's' : ''}
-								{#if db.hasAccess}
-									<Badge variant="primary">access rule</Badge>
-								{/if}
-							</span>
-						</div>
-					{/each}
-					{#if config.databases.length === 0}
-						<div class="settings-empty">No databases configured</div>
-					{/if}
+					<div class="settings-row">
+						<span class="settings-key">Primary D1</span>
+						<span class="settings-value">{config.database.tableCount} table{config.database.tableCount !== 1 ? 's' : ''}</span>
+					</div>
 				</div>
 			</div>
 
@@ -344,10 +319,6 @@
 					<div class="settings-row">
 						<span class="settings-key">KV Namespaces</span>
 						<span class="settings-value">{formatBindingNames(config.bindings.kv)}</span>
-					</div>
-					<div class="settings-row">
-						<span class="settings-key">D1 Databases</span>
-						<span class="settings-value">{formatBindingNames(config.bindings.d1)}</span>
 					</div>
 					<div class="settings-row">
 						<span class="settings-key">Vectorize Indexes</span>
@@ -432,12 +403,6 @@
 						<span class="settings-key">KV Namespaces</span>
 						<span class="settings-value">
 							{config.bindings.kv.length > 0 ? config.bindings.kv.join(', ') : 'None'}
-						</span>
-					</div>
-					<div class="settings-row">
-						<span class="settings-key">D1 Databases</span>
-						<span class="settings-value">
-							{config.bindings.d1.length > 0 ? config.bindings.d1.join(', ') : 'None'}
 						</span>
 					</div>
 					<div class="settings-row">

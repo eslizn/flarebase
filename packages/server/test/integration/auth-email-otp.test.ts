@@ -9,7 +9,7 @@
  * In dev mode (no email provider configured), OTP code is returned in response for testing.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { setConfig } from '../../src/lib/do-router.js';
+import { setConfig } from '../../src/lib/runtime-config.js';
 import testConfig from '../../flarebase.test.config.ts';
 
 const BASE = 'http://localhost';

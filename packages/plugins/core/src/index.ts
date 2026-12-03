@@ -35,7 +35,7 @@
  * ```
  */
 
-import { CURRENT_PLUGIN_API_VERSION } from '@flarebase/shared';
+import { CURRENT_PLUGIN_API_VERSION, FlareBaseError } from '@flarebase/shared';
 import type {
   PluginInstance,
   PluginManifest,
@@ -44,26 +44,25 @@ import type {
   FunctionTrigger,
   AuthTrigger,
   StorageTrigger,
-  DbProvider,
 } from '@flarebase/shared';
 
 export { CURRENT_PLUGIN_API_VERSION as FLAREBASE_PLUGIN_API_VERSION } from '@flarebase/shared';
 
-// ─── Plugin Table Proxy (matches server TableProxy 1:1) ───
+/** The primary-table operations supported by plugin handlers. */
+export interface PluginTableQuery {
+  getFirst(): Promise<Record<string, unknown> | null>;
+  getList(): Promise<{ items: Record<string, unknown>[] }>;
+  count(): Promise<number>;
+  where(field: string, operator: string, value: unknown): PluginTableQuery;
+  limit(n: number): PluginTableQuery;
+}
 
-export interface PluginTableProxy {
+export interface PluginTableProxy extends PluginTableQuery {
   insert(data: Record<string, unknown>): Promise<Record<string, unknown>>;
-  upsert(
-    data: Record<string, unknown>,
-    options?: { conflictTarget?: string },
-  ): Promise<Record<string, unknown>>;
   update(id: string, data: Record<string, unknown>): Promise<Record<string, unknown>>;
-  delete(id: string): Promise<{ deleted: boolean }>;
-  get(id: string): Promise<Record<string, unknown>>;
-  list(options?: {
-    limit?: number;
-    filter?: unknown;
-  }): Promise<{ items: Record<string, unknown>[] }>;
+  delete(id: string): Promise<void>;
+  getOne(id: string): Promise<Record<string, unknown>>;
+  searchRelated(input: unknown): Promise<unknown>;
 }
 
 // ─── Admin Auth Context (matches server AdminAuthContext 1:1) ───
@@ -86,54 +85,30 @@ export interface PluginAdminAuthContext {
   revokeAllSessions(userId: string): Promise<void>;
 }
 
-// ─── Full Plugin Admin Context (shared across function, hook, storage, migration contexts) ───
+// ─── Full Plugin Admin Context (shared across function, auth hook, and storage hook contexts) ───
 
 /**
  * Full admin surface available in plugin contexts.
  * Matches server FunctionAdminContext — all operations bypass access rules.
  */
 export interface PluginAdminContext {
-  /** Table access on default namespace (shortcut for `db('shared').table(name)`). */
+  /** Access a configured table in the primary database. */
   table(name: string): PluginTableProxy;
-  /** Access a specific DB namespace instance. */
-  db(namespace: string, id?: string): { table(name: string): PluginTableProxy };
   /** Admin user management. */
   auth: PluginAdminAuthContext;
-  /**
-   * Execute raw SQL through the fastest provider-aware path available.
-   * Uses direct PostgreSQL / Neon, D1, or DO execution when possible,
-   * then falls back to the internal worker SQL route when needed.
-   */
-  sqlProviderAware(
-    namespace: string,
-    id: string | undefined,
-    query: string,
-    params?: unknown[],
-  ): Promise<unknown[]>;
-  /**
-   * @deprecated Use `sqlProviderAware()` instead.
-   */
-  sqlWithDirectD1Access(
-    namespace: string,
-    id: string | undefined,
-    query: string,
-    params?: unknown[],
-  ): Promise<unknown[]>;
   /** Server-side broadcast to a realtime channel. */
   broadcast(channel: string, event: string, payload?: Record<string, unknown>): Promise<void>;
   /** Inter-function calls. */
   functions: { call(name: string, data?: unknown): Promise<unknown> };
   /** KV namespace access. */
   kv(namespace: string): PluginKvProxy;
-  /** D1 database access. */
-  d1(database: string): PluginD1Proxy;
   /** Vectorize index access. */
   vector(index: string): PluginVectorProxy;
   /** Push notification management. */
   push: PluginPushProxy;
 }
 
-// ─── KV / D1 / Vectorize Proxies (matches server 1:1) ───
+// ─── KV / Vectorize Proxies (matches server 1:1) ───
 
 export interface PluginKvProxy {
   get(key: string): Promise<string | null>;
@@ -144,10 +119,6 @@ export interface PluginKvProxy {
     limit?: number;
     cursor?: string;
   }): Promise<{ keys: string[]; cursor?: string }>;
-}
-
-export interface PluginD1Proxy {
-  exec<T = Record<string, unknown>>(query: string, params?: unknown[]): Promise<T[]>;
 }
 
 export interface PluginVectorProxy {
@@ -281,7 +252,7 @@ export interface PluginPushProxy {
 
 /**
  * Context passed to plugin function handlers.
- * Mirrors the server FunctionContext — admin surface matches FunctionAdminContext exactly.
+ * Uses the server function context with the public plugin admin surface.
  *
  * @typeParam TConfig - Plugin config shape from definePlugin<TConfig>()
  */
@@ -327,26 +298,8 @@ export interface PluginStorageHookContext<TConfig = Record<string, unknown>> {
   auth: { id: string; email?: string } | null;
   /** Plugin-specific config injected by factory closure. */
   pluginConfig: TConfig;
-  /** Server-side admin client — access to DB, KV, D1, Vectorize, push, etc. */
+  /** Server-side admin client — access to DB, KV, Vectorize, push, etc. */
   admin: PluginAdminContext;
-}
-
-// ─── Plugin Migration Context ───
-
-/**
- * Context passed to plugin onInstall and migration handlers.
- * Provides admin-level access for schema alterations, data migrations, and service setup.
- *
- * NOTE: Some admin methods (kv, d1, vector, broadcast, functions, push) require workerUrl
- * which is derived from the first incoming request. These will throw if workerUrl is unavailable.
- */
-export interface PluginMigrationContext<TConfig = Record<string, unknown>> {
-  /** Plugin-specific config injected by factory closure. */
-  pluginConfig: TConfig;
-  /** Admin context for DB operations and service access. */
-  admin: PluginAdminContext;
-  /** Previous plugin version (null for onInstall / first deploy). */
-  previousVersion: string | null;
 }
 
 // ─── Plugin Hook Context (matches server auth hook context) ───
@@ -420,22 +373,13 @@ export interface PluginDefinition<TConfig = Record<string, unknown>> {
    * Defaults to the current runtime contract when omitted.
    */
   pluginApiVersion?: number;
-  /** Semantic version string (e.g. '1.0.0'). Required for migration support. */
+  /** Plugin release metadata (e.g. '1.0.0'). */
   version?: string;
   /** Serializable metadata used by CLI/docs tooling. */
   manifest?: PluginManifest;
-  /** Plugin tables. Keys = table names (plugin.name/ prefix added automatically). */
+  /** Tables in the primary database, using their declared names. */
   tables?: Record<string, TableConfig>;
-  /** DB block for plugin tables. Default: 'shared'. */
-  dbBlock?: string;
-  /**
-   * Database provider required by this plugin.
-   * - `'do'` (default): Durable Object + SQLite
-   * - `'neon'`: Requires Neon PostgreSQL and a configured connection string
-   * - `'postgres'`: Requires custom PostgreSQL
-   */
-  provider?: DbProvider;
-  /** Plugin functions. Keys = function names (plugin.name/ prefix added automatically). */
+  /** Functions in the project's function registry, using their declared names. */
   functions?: Record<
     string,
     {
@@ -445,14 +389,6 @@ export interface PluginDefinition<TConfig = Record<string, unknown>> {
   >;
   /** Auth + storage hooks. */
   hooks?: PluginHooks<TConfig>;
-  /** Runs once on first deploy with this plugin. Use for initial seed data, external webhook registration, etc. */
-  onInstall?: (ctx: PluginMigrationContext<TConfig>) => Promise<void>;
-  /**
-   * Version-keyed migration functions. Run in semver order on deploy when plugin version changes.
-   * Migrations MUST be idempotent — concurrent Worker instances may execute the same migration.
-   * Use either onInstall OR migrations['1.0.0'], not both (onInstall runs first, then migrations).
-   */
-  migrations?: Record<string, (ctx: PluginMigrationContext<TConfig>) => Promise<void>>;
 }
 
 // ─── definePlugin() — Factory Pattern ───
@@ -486,6 +422,9 @@ export interface PluginDefinition<TConfig = Record<string, unknown>> {
 export function definePlugin<TConfig>(
   definition: PluginDefinition<TConfig>,
 ): (userConfig: TConfig) => PluginInstance {
+  if (Object.hasOwn(definition, 'dbBlock') || Object.hasOwn(definition, 'provider')) {
+    throw new Error(`Plugin '${definition.name}': dbBlock and provider have been removed. Plugin tables use the primary database.`);
+  }
   return (userConfig: TConfig): PluginInstance => {
     // Wrap function handlers with pluginConfig closure
     const functions: Record<string, FunctionDefinition> = {};
@@ -514,28 +453,6 @@ export function definePlugin<TConfig>(
       }
     }
 
-    // Wrap onInstall with pluginConfig closure
-    let onInstall: PluginInstance['onInstall'];
-    if (definition.onInstall) {
-      const installFn = definition.onInstall;
-      onInstall = async (ctx: unknown) => {
-        (ctx as Record<string, unknown>).pluginConfig = userConfig;
-        return installFn(ctx as PluginMigrationContext<TConfig>);
-      };
-    }
-
-    // Wrap migrations with pluginConfig closure
-    let migrations: PluginInstance['migrations'];
-    if (definition.migrations) {
-      migrations = {};
-      for (const [version, migrateFn] of Object.entries(definition.migrations)) {
-        migrations[version] = async (ctx: unknown) => {
-          (ctx as Record<string, unknown>).pluginConfig = userConfig;
-          return migrateFn(ctx as PluginMigrationContext<TConfig>);
-        };
-      }
-    }
-
     return {
       name: definition.name,
       pluginApiVersion: definition.pluginApiVersion ?? CURRENT_PLUGIN_API_VERSION,
@@ -543,12 +460,8 @@ export function definePlugin<TConfig>(
       manifest: definition.manifest,
       config: userConfig as Record<string, unknown>,
       tables: definition.tables,
-      dbBlock: definition.dbBlock,
-      provider: definition.provider,
       functions: Object.keys(functions).length > 0 ? functions : undefined,
       hooks: Object.keys(hooks).length > 0 ? hooks : undefined,
-      onInstall,
-      migrations,
     };
   };
 }
@@ -592,64 +505,62 @@ export function createMockContext<TConfig = Record<string, unknown>>(options?: {
   });
 
   // In-memory table store for testing
-  const stores: Record<string, Map<string, Record<string, unknown>>> = {};
+  const stores = new Map<string, Map<string, Record<string, unknown>>>();
 
-  function getStore(name: string): Map<string, Record<string, unknown>> {
-    if (!stores[name]) stores[name] = new Map();
-    return stores[name];
-  }
-
-  function createTableProxy(name: string): PluginTableProxy {
-    const store = getStore(name);
+  function createTableProxy(
+    name: string,
+    matches: (row: Record<string, unknown>) => boolean = () => true,
+    max?: number,
+  ): PluginTableProxy {
+    const store = stores.get(name) ?? new Map<string, Record<string, unknown>>();
+    stores.set(name, store);
+    const getOne = async (id: string) => {
+      const item = store.get(id);
+      if (!item) throw new FlareBaseError(404, `Record '${id}' was not found.`);
+      return structuredClone(item);
+    };
+    const select = () => Array.from(store.values()).filter(matches);
     return {
-      async insert(data: Record<string, unknown>) {
-        const id = (data.id as string) ?? crypto.randomUUID();
-        const doc = { id, ...data, createdAt: new Date().toISOString() };
-        store.set(id, doc);
-        return doc;
+      async insert(data) {
+        const id = typeof data.id === 'string' ? data.id : crypto.randomUUID();
+        if (store.has(id)) throw new FlareBaseError(409, `Record '${id}' already exists.`);
+        const now = new Date().toISOString();
+        const item = { ...structuredClone(data), id, createdAt: now, updatedAt: now };
+        store.set(id, item);
+        return structuredClone(item);
       },
-      async upsert(
-        data: Record<string, unknown>,
-        options?: { conflictTarget?: string },
-      ) {
-        const conflictTarget = options?.conflictTarget ?? 'id';
-        const existing = Array.from(store.values()).find(
-          (doc) => doc[conflictTarget] !== undefined && doc[conflictTarget] === data[conflictTarget],
-        );
-
-        if (existing) {
-          const id = String(existing.id ?? data.id ?? crypto.randomUUID());
-          const updated = {
-            ...existing,
-            ...data,
-            id,
-            updatedAt: new Date().toISOString(),
-          };
-          store.set(id, updated);
-          return updated;
-        }
-
-        const id = (data.id as string) ?? crypto.randomUUID();
-        const doc = { id, ...data, createdAt: new Date().toISOString() };
-        store.set(id, doc);
-        return doc;
+      async update(id, data) {
+        const item = { ...await getOne(id), ...structuredClone(data), id, updatedAt: new Date().toISOString() };
+        store.set(id, item);
+        return structuredClone(item);
       },
-      async update(id: string, data: Record<string, unknown>) {
-        const existing = store.get(id) ?? {};
-        const updated = { ...existing, ...data, updatedAt: new Date().toISOString() };
-        store.set(id, updated);
-        return updated;
-      },
-      async delete(id: string) {
-        const existed = store.has(id);
+      async delete(id) {
+        await getOne(id);
         store.delete(id);
-        return { deleted: existed };
       },
-      async get(id: string) {
-        return store.get(id) ?? (null as unknown as Record<string, unknown>);
+      getOne,
+      async getFirst() {
+        return structuredClone(select()[0] ?? null);
       },
-      async list() {
-        return { items: Array.from(store.values()) };
+      async getList() {
+        const selected = select();
+        return { items: structuredClone(max === undefined ? selected : selected.slice(0, max)) };
+      },
+      async count() {
+        return select().length;
+      },
+      async searchRelated() {
+        throw new Error('createMockContext does not implement related search. Use an integration test for this query.');
+      },
+      where(field, operator, value) {
+        if (operator !== '==' && operator !== '!=') {
+          throw new Error(`createMockContext does not implement '${operator}'. Use an integration test for this query.`);
+        }
+        return createTableProxy(name, (row) => matches(row) &&
+          (operator === '==' ? row[field] === value : row[field] !== value), max);
+      },
+      limit(n) {
+        return createTableProxy(name, matches, n);
       },
     };
   }
@@ -698,16 +609,7 @@ export function createMockContext<TConfig = Record<string, unknown>>(options?: {
 
   const mockAdmin: PluginAdminContext = {
     table: createTableProxy,
-    db(_namespace: string, _id?: string) {
-      return { table: createTableProxy };
-    },
     auth: mockAuth,
-    async sqlProviderAware() {
-      return [];
-    },
-    async sqlWithDirectD1Access() {
-      return [];
-    },
     async broadcast() {},
     functions: {
       async call() {
@@ -723,13 +625,6 @@ export function createMockContext<TConfig = Record<string, unknown>>(options?: {
         async delete() {},
         async list() {
           return { keys: [] };
-        },
-      };
-    },
-    d1() {
-      return {
-        async exec() {
-          return [];
         },
       };
     },
@@ -784,7 +679,7 @@ export function createMockContext<TConfig = Record<string, unknown>>(options?: {
  *
  * export const createStripePlugin: PluginClientFactory<StripeClient> = (client) => ({
  *   async createCheckout(params) {
- *     return client.functions.call('@flarebase/plugin-stripe/create-checkout', params) as Promise<CheckoutResult>;
+ *     return client.functions.call('create-checkout', params) as Promise<CheckoutResult>;
  *   },
  * });
  * ```

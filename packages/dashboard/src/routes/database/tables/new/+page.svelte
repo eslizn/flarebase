@@ -1,10 +1,8 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { base } from '$app/paths';
-	import { page } from '$app/stores';
 	import { onMount } from 'svelte';
-	import { get } from 'svelte/store';
-	import { schemaStore, namespaceNames } from '$lib/stores/schema';
+	import { schemaStore } from '$lib/stores/schema';
 	import { devInfoStore } from '$lib/stores/devInfo';
 	import { api } from '$lib/api';
 	import { describeActionError } from '$lib/error-messages';
@@ -15,7 +13,6 @@
 	import ColumnList from '$lib/components/schema/ColumnList.svelte';
 	import SchemaFieldEditor from '$lib/components/schema/SchemaFieldEditor.svelte';
 
-	let dbKey = $state('');
 	let tableName = $state('');
 	let schema = $state<Record<string, SchemaField>>({});
 	let saving = $state(false);
@@ -27,17 +24,7 @@
 	let editorMode = $state<'create' | 'edit'>('create');
 	let editorColumn = $state('');
 	let editorField = $state<SchemaField>({ type: 'string' });
-	const namespaceSelectId = `create-table-namespace-${Math.random().toString(36).slice(2, 9)}`;
-
-	// Existing namespaces
-	let existingNamespaces = $derived($namespaceNames);
-
-	onMount(async () => {
-		await schemaStore.loadSchema();
-		const requestedNamespace = get(page).url.searchParams.get('dbKey')?.trim();
-		const namespaces = get(namespaceNames);
-		dbKey = requestedNamespace || (namespaces.includes('shared') ? 'shared' : namespaces[0] ?? 'shared');
-	});
+	onMount(() => { void schemaStore.loadSchema(); });
 
 	function openAddColumn() {
 		editorMode = 'create';
@@ -72,8 +59,8 @@
 			error = `Table name must be ${LIMITS.TABLE_NAME_MAX} chars or less.`;
 			return false;
 		}
-		if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(nextTableName)) {
-			error = 'Table name must start with a letter or underscore.';
+		if (!/^[a-z][a-z0-9_]*$/i.test(nextTableName) || nextTableName.toLowerCase().startsWith('sqlite_')) {
+			error = 'Table names start with a letter; sqlite_ is reserved.';
 			return false;
 		}
 		return true;
@@ -89,16 +76,15 @@
 
 		saving = true;
 		error = '';
-		const nextDbKey = dbKey.trim() || 'shared';
 		const nextTableName = tableName.trim();
 
 		try {
 			await api.schemaMutation(`schema/tables`, {
 				method: 'POST',
-				body: { dbKey: nextDbKey, name: nextTableName, schema },
+				body: { name: nextTableName, schema },
 			});
 			toastSuccess(`Table "${nextTableName}" created`);
-			await schemaStore.waitForTableReady(nextTableName, { namespace: nextDbKey });
+			await schemaStore.waitForTableReady(nextTableName);
 			goto(`${base}/database/tables/${encodeURIComponent(nextTableName)}`);
 		} catch (err) {
 			error = describeActionError(err, 'Failed to create the table.');
@@ -111,7 +97,7 @@
 
 <div class="create-page">
 	<h2 class="create-title">Create Table</h2>
-	<p class="create-desc">Define a new database table</p>
+	<p class="create-desc">Add a table to the primary database</p>
 
 	<div class="create-form">
 		{#if error}
@@ -126,24 +112,6 @@
 
 		<div class="create-section">
 			<div class="create-row">
-				<div class="create-field">
-					<label class="create-label" for={namespaceSelectId}>Database</label>
-					<div class="ns-select">
-						<select id={namespaceSelectId} class="ns-dropdown" bind:value={dbKey}>
-							{#each existingNamespaces as ns}
-								<option value={ns}>{ns}</option>
-							{/each}
-							{#if !existingNamespaces.includes(dbKey) && dbKey !== 'default'}
-								<option value={dbKey}>{dbKey} (new)</option>
-							{/if}
-						</select>
-						<Input
-							label="Choose or create a database"
-							bind:value={dbKey}
-							placeholder="Type a new database name..."
-						/>
-					</div>
-				</div>
 				<div class="create-field">
 					<Input label="Table Name" bind:value={tableName} placeholder="my_table" />
 				</div>
@@ -246,31 +214,7 @@
 		gap: var(--space-1);
 	}
 
-	.create-label {
-		font-size: 13px;
-		font-weight: 500;
-		color: var(--color-text);
-	}
 
-	.ns-select {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-	}
-
-	.ns-dropdown {
-		padding: var(--space-2) var(--space-3);
-		font-size: 0.875rem;
-		font-family: inherit;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-md);
-		background: var(--color-bg);
-		outline: none;
-	}
-
-	.ns-dropdown:focus {
-		border-color: var(--color-primary);
-	}
 
 	.auto-fields-info {
 		padding: var(--space-3) var(--space-4);

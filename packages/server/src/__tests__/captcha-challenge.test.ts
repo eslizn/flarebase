@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { OpenAPIHono } from '../lib/hono.js';
-import { setConfig } from '../lib/do-router.js';
+import { setConfig } from '../lib/runtime-config.js';
 import {
   buildCaptchaChallengeHtml,
   captchaChallengeRoute,

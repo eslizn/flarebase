@@ -68,26 +68,26 @@
 const client = createClient('YOUR_URL');
 
 const result = await client
-  .db('shared').table('${t}')
+  .table('${t}')
   .limit(20)
   .getList();
 
 console.log(result.items);`,
 				insert: `const record = await client
-  .db('shared').table('${t}')
+  .table('${t}')
   .insert({
 ${data}
   });`,
 				update: `const updated = await client
-  .db('shared').table('${t}')
+  .table('${t}')
   .update('RECORD_ID', {
 ${data}
   });`,
 				delete: `await client
-  .db('shared').table('${t}')
+  .table('${t}')
   .delete('RECORD_ID');`,
 				subscribe: `const unsubscribe = client
-  .db('shared').table('${t}')
+  .table('${t}')
   .onSnapshot((snapshot) => {
     console.log(snapshot.items);
     console.log(snapshot.changes);
@@ -100,19 +100,19 @@ ${data}
 
 client = FlareBase("YOUR_URL")
 
-result = client.db("shared").table("${t}").limit(20).get_list()
+result = client.table("${t}").limit(20).get_list()
 print(result.items)`,
-				insert: `record = client.db("shared").table("${t}").insert({
+				insert: `record = client.table("${t}").insert({
 ${data}
 })`,
-				update: `updated = client.db("shared").table("${t}").doc("RECORD_ID").update({
+				update: `updated = client.table("${t}").doc("RECORD_ID").update({
 ${data}
 })`,
-				delete: `client.db("shared").table("${t}").doc("RECORD_ID").delete()`,
+				delete: `client.table("${t}").doc("RECORD_ID").delete()`,
 				subscribe: `def on_change(change):
     print(change)
 
-unsub = client.db("shared").table("${t}").doc("RECORD_ID").on_snapshot(on_change)
+unsub = client.table("${t}").doc("RECORD_ID").on_snapshot(on_change)
 
 # Later: unsub()`,
 			},
@@ -122,28 +122,28 @@ unsub = client.db("shared").table("${t}").doc("RECORD_ID").on_snapshot(on_change
 final client = FlareBase.client('YOUR_URL');
 
 final result = await client
-  .db('shared').table('${t}')
+  .table('${t}')
   .limit(20)
   .getList();
 
 print(result.items);`,
 				insert: `final record = await client
-  .db('shared').table('${t}')
+  .table('${t}')
   .insert({
 ${data}
   });`,
 				update: `final updated = await client
-  .db('shared').table('${t}')
+  .table('${t}')
   .doc('RECORD_ID')
   .update({
 ${data}
   });`,
 				delete: `await client
-  .db('shared').table('${t}')
+  .table('${t}')
   .doc('RECORD_ID')
   .delete();`,
 				subscribe: `final stream = client
-  .db('shared').table('${t}')
+  .table('${t}')
   .onSnapshot();
 
 stream.listen((change) {
@@ -156,28 +156,28 @@ stream.listen((change) {
 let client = FlareBaseClient("YOUR_URL")
 
 let result = try await client
-  .db("shared").table("${t}")
+  .table("${t}")
   .limit(20)
   .getList()
 
 print(result.items)`,
 				insert: `let record = try await client
-  .db("shared").table("${t}")
+  .table("${t}")
   .insert([
 ${data}
   ])`,
 				update: `let updated = try await client
-  .db("shared").table("${t}")
+  .table("${t}")
   .doc("RECORD_ID")
   .update([
 ${data}
   ])`,
 				delete: `try await client
-  .db("shared").table("${t}")
+  .table("${t}")
   .doc("RECORD_ID")
   .delete()`,
 				subscribe: `let stream = client
-  .db("shared").table("${t}")
+  .table("${t}")
   .onSnapshot()
 
 for await change in stream {
@@ -190,26 +190,26 @@ for await change in stream {
 val client = ClientFlareBase("YOUR_URL")
 
 val result = client
-  .db("shared").table("${t}")
+  .table("${t}")
   .limit(20)
   .getList()
 
 println(result.items)`,
 				insert: `val record = client
-  .db("shared").table("${t}")
+  .table("${t}")
   .insert(mapOf(
 ${data}
   ))`,
 				update: `val updated = client
-  .db("shared").table("${t}")
+  .table("${t}")
   .update("RECORD_ID", mapOf(
 ${data}
   ))`,
 				delete: `client
-  .db("shared").table("${t}")
+  .table("${t}")
   .delete("RECORD_ID")`,
 				subscribe: `val flow = client
-  .db("shared").table("${t}")
+  .table("${t}")
   .onSnapshot()
 
 flow.collect { change ->

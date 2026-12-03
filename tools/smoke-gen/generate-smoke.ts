@@ -89,12 +89,12 @@ function samplePathParam(name: string): string {
 
 function sampleQuery(operationId?: string): string | null {
   const samples: Record<string, string> = {
-    checkDatabaseSubscriptionConnection: 'namespace=test&table=posts',
-    connectDatabaseSubscription: 'namespace=shared&table=posts',
-    connectRoom: 'namespace=test-game&id=smoke-room',
-    getRoomMetadata: 'namespace=test-metadata&id=smoke-room',
-    checkRoomConnection: 'namespace=test-game&id=smoke-room',
-    getRoomRealtimeSession: 'namespace=test-game&id=smoke-room',
+    checkDatabaseSubscriptionConnection: 'channel=dblive%3A%24broadcast%3Asmoke',
+    connectDatabaseSubscription: 'channel=dblive%3A%24broadcast%3Asmoke',
+    connectRoom: 'id=smoke-room',
+    getRoomMetadata: 'id=smoke-room',
+    checkRoomConnection: 'id=smoke-room',
+    getRoomRealtimeSession: 'id=smoke-room',
     adminGetPushLogs: 'userId=smoke-user',
     adminGetPushTokens: 'userId=smoke-user',
     getPushLogs: 'userId=smoke-user',
@@ -172,8 +172,6 @@ function sampleBody(operationId: string): string {
     adminBatchTableRecords: '{ records: [{ title: "smoke-batch" }] }',
 
     // DB single-instance
-    dbSingleBatchRecords: '{ records: [{ title: "smoke-batch" }] }',
-    dbSingleBatchByFilter: '{ filter: [["title", "==", "smoke"]], data: { views: 0 } }',
     dbBatchRecords: '{ records: [{ title: "smoke-batch" }] }',
     dbBatchByFilter: '{ filter: [["title", "==", "smoke"]], data: { views: 0 } }',
 
@@ -190,10 +188,7 @@ function sampleBody(operationId: string): string {
     adminUploadFile: '{}',
 
     // SQL / KV / D1 / Vectorize
-    executeSql: '{ namespace: "shared", sql: "SELECT 1" }',
-    adminExecuteSql: '{ namespace: "shared", sql: "SELECT 1" }',
     kvOperation: '{ action: "get", key: "smoke-key" }',
-    executeD1Query: '{ query: "SELECT 1" }',
     vectorizeOperation: '{ operation: "query", vector: [0.1, 0.2, 0.3] }',
 
     // Push
@@ -214,7 +209,8 @@ function sampleBody(operationId: string): string {
 
     // Admin misc
     adminBroadcast: '{ channel: "smoke", event: "test", data: {} }',
-    adminImportTable: '{ records: [] }',
+    adminImportTable: '{ records: [{ title: "smoke-import" }] }',
+    adminRulesTest: '{ table: "posts", auth: null, operations: ["read"] }',
     adminCreateStorageBucket: '{ name: "smoke-bucket" }',
     adminCreateTable: '{ name: "smoke_table", columns: [] }',
     adminUpdateTable: '{ columns: [] }',
@@ -236,18 +232,6 @@ function sampleBody(operationId: string): string {
     adminResetPassword: '{ token: "smoke-token", password: "Reset1234!" }',
 
     // Backup
-    backupRestorePreflight: '{ databaseDOs: [], authShards: false, dataNamespaces: [], storage: false }',
-    backupListDOs: '{ namespaces: ["shared"] }',
-    backupDumpDO: '{ namespace: "shared", instanceId: "default" }',
-    backupRestoreDO: '{ namespace: "shared", instanceId: "default", data: {} }',
-    backupDumpD1: '{}',
-    backupRestoreD1: '{ tables: {} }',
-    backupDumpStorage: '{ bucket: "default" }',
-    backupRestoreStorage: '{ bucket: "default", files: [] }',
-    backupWipeDO: '{ namespace: "shared", instanceId: "default" }',
-    backupResyncUsersPublic: '{}',
-    backupExportTable: '{ namespace: "shared", table: "posts" }',
-    backupGetConfig: '{}',
 
     // Client auth (additional)
     authSigninAnonymous: '{}',
@@ -385,8 +369,6 @@ const BAD_INPUT_EXEMPT_OPS = new Set([
   'adminAuthSetClaims',      // Custom claims: arbitrary key-value pairs
   'authSigninAnonymous',     // Only reads captchaToken, ignores rest
   'authPasskeysAuthOptions', // Public discoverable flow accepts empty/extra JSON and still returns options
-  'backupListDOs',           // Config-scan mode accepts extra JSON keys by design
-  'dbSingleBatchRecords',    // z.record() — dynamic columns, validation deferred to DO
   'dbBatchRecords',          // Same as above for namespaced DB
 ]);
 

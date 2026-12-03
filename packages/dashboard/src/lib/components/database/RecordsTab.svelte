@@ -4,8 +4,7 @@
 	import { api } from '$lib/api';
 	import { describeActionError } from '$lib/error-messages';
 	import { schemaStore } from '$lib/stores/schema';
-	import { toastSuccess, toastError, toastWarning } from '$lib/stores/toast.svelte';
-	import { downloadBlob } from '$lib/download';
+	import { toastSuccess, toastError } from '$lib/stores/toast.svelte';
 	import type { SchemaField, FkReference } from '$lib/constants';
 	import { AUTO_FIELDS } from '$lib/constants';
 	import { buildAdminRecordsPath, buildTableHref } from '$lib/database-target';
@@ -18,10 +17,10 @@
 
 	let {
 		tableName,
-		instanceId,
+		initialSearch = '',
 	}: {
 		tableName: string;
-		instanceId?: string;
+		initialSearch?: string;
 	} = $props();
 
 	// ── State ────────────────────────────────────────────
@@ -29,7 +28,6 @@
 	let records = $state<Record<string, unknown>[]>([]);
 	let fields = $state<Record<string, SchemaField>>({});
 	let totalCount = $state(0);
-	let provider = $state<'do' | 'd1' | 'neon' | 'postgres' | undefined>(undefined);
 
 	// Pagination / search
 	let pageNum = $state(1);
@@ -77,7 +75,6 @@
 					linkFn = (value: unknown) => {
 						if (value == null || value === '') return null;
 						return buildTableHref(base, targetTable, {
-							instanceId,
 							search: String(value),
 						});
 					};
@@ -97,50 +94,18 @@
 
 	// ── Data loading ─────────────────────────────────────
 	function buildRecordPath(rowId?: string): string {
-		const basePath = rowId
+		return rowId
 			? `data/tables/${encodeURIComponent(tableName)}/records/${encodeURIComponent(rowId)}`
 			: `data/tables/${encodeURIComponent(tableName)}/records`;
-		if (!instanceId) return basePath;
-		const params = new URLSearchParams({ instanceId });
-		return `${basePath}?${params.toString()}`;
 	}
 
 	function buildImportPath(): string {
-		const basePath = `data/tables/${encodeURIComponent(tableName)}/import`;
-		if (!instanceId) return basePath;
-		const params = new URLSearchParams({ instanceId });
-		return `${basePath}?${params.toString()}`;
-	}
-
-	function isPostgresTable(): boolean {
-		return provider === 'postgres' || provider === 'neon';
-	}
-
-	async function loadTotalCount() {
-		try {
-			const query = buildRecordsQuery({
-				limit: 1,
-				offset: 0,
-				search,
-				includeTotal: true,
-			});
-			const res = await api.fetch<{ total?: number }>(
-				buildAdminRecordsPath(tableName, {
-					instanceId,
-					params: new URLSearchParams(query),
-				})
-			);
-			if (typeof res.total === 'number') {
-				totalCount = res.total;
-			}
-		} catch {
-			// Keep the lightweight row-derived fallback count on total lookup failure.
-		}
+		return `data/tables/${encodeURIComponent(tableName)}/import`;
 	}
 
 	let latestLoadRequest = 0;
 
-	async function loadRecords(options: { refreshTotal?: boolean } = {}) {
+	async function loadRecords() {
 		const requestId = ++latestLoadRequest;
 		loading = true;
 		try {
@@ -151,18 +116,17 @@
 				search,
 				sortKey,
 				sortDir,
-				includeTotal: !isPostgresTable(),
+				includeTotal: true,
 			});
 
-			const res = await api.fetch<{ items?: Record<string, unknown>[]; data?: Record<string, unknown>[]; rows?: Record<string, unknown>[]; total?: number }>(
+			const res = await api.fetch<{ items: Record<string, unknown>[]; total: number | null }>(
 				buildAdminRecordsPath(tableName, {
-					instanceId,
 					params: new URLSearchParams(query),
 				})
 			);
 			// A newer load has superseded this one — drop the stale response.
 			if (requestId !== latestLoadRequest) return;
-			const nextRecords = res.items ?? res.data ?? res.rows ?? [];
+			const nextRecords = res.items;
 			records = nextRecords;
 			totalCount = typeof res.total === 'number' ? res.total : records.length;
 			if (detailOpen && detailRow) {
@@ -170,9 +134,6 @@
 				if (refreshedDetail) {
 					detailRow = refreshedDetail;
 				}
-			}
-			if (isPostgresTable() && options.refreshTotal !== false) {
-				void loadTotalCount();
 			}
 		} catch (err) {
 			if (requestId !== latestLoadRequest) return;
@@ -188,21 +149,18 @@
 	// Reload when tableName changes
 	$effect(() => {
 		const currentTableName = tableName;
-		const currentInstanceId = instanceId;
 		if (currentTableName) {
 			const table = $schemaStore.schema[tableName];
 			if (table) {
 				fields = table.fields as Record<string, SchemaField>;
-				provider = table.provider;
 			}
 			pageNum = 1;
-			search = '';
-			searchInput = '';
+			search = initialSearch;
+			searchInput = initialSearch;
 			sortKey = '';
 			sortDir = 'asc';
 			// Use untrack to prevent loadRecords' reactive reads (sortKey, pageSize, etc.)
 			// from becoming dependencies of this effect
-			void currentInstanceId;
 			untrack(() => loadRecords());
 		}
 	});
@@ -234,7 +192,7 @@
 			};
 		}
 		toastSuccess('Record updated');
-		await loadRecords({ refreshTotal: false });
+		await loadRecords();
 	}
 
 	async function handleDelete(rowIds: string[]) {
@@ -248,7 +206,7 @@
 	}
 
 	async function handleCreate(data: Record<string, unknown>) {
-		await api.fetch(buildAdminRecordsPath(tableName, { instanceId }), {
+		await api.fetch(buildAdminRecordsPath(tableName), {
 			method: 'POST',
 			body: data,
 		});
@@ -258,7 +216,7 @@
 
 	function handlePageChange(p: number) {
 		pageNum = p;
-		loadRecords({ refreshTotal: false });
+		loadRecords();
 	}
 
 	function handlePageSizeChange(size: number) {
@@ -270,72 +228,12 @@
 	function handleSort(key: string, dir: 'asc' | 'desc') {
 		sortKey = key;
 		sortDir = dir;
-		loadRecords({ refreshTotal: false });
+		loadRecords();
 	}
 
 	function handleRowInspect(row: Record<string, unknown>) {
 		detailRow = row;
 		detailOpen = true;
-	}
-
-	// Hard cap on how many rows a single export request pulls back.
-	const EXPORT_LIMIT = 10000;
-
-	function warnIfTruncated(count: number) {
-		if (count >= EXPORT_LIMIT) {
-			toastWarning(
-				`Export truncated to the first ${EXPORT_LIMIT.toLocaleString()} rows. Narrow your data with a search to export the rest.`,
-			);
-		}
-	}
-
-	// ── CSV Export ────────────────────────────────────────
-	async function exportCSV() {
-		try {
-			const res = await api.fetch<{ items?: Record<string, unknown>[]; data?: Record<string, unknown>[]; rows?: Record<string, unknown>[]; total?: number }>(
-				buildAdminRecordsPath(tableName, {
-					instanceId,
-					params: { limit: EXPORT_LIMIT, includeTotal: 0 },
-				})
-			);
-			const allRecords = res.items ?? res.data ?? res.rows ?? [];
-			if (allRecords.length === 0) {
-				toastError('No records to export');
-				return;
-			}
-
-			const csv = generateCSV(allFieldNames, allRecords);
-			const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-			downloadBlob(blob, `${tableName}.csv`);
-			toastSuccess('CSV exported');
-			warnIfTruncated(allRecords.length);
-		} catch (err) {
-			toastError(describeActionError(err, 'CSV export failed.'));
-		}
-	}
-
-	// ── JSON Export ──────────────────────────────────────
-	async function exportJSON() {
-		try {
-			const res = await api.fetch<{ items?: Record<string, unknown>[]; data?: Record<string, unknown>[]; rows?: Record<string, unknown>[]; total?: number }>(
-				buildAdminRecordsPath(tableName, {
-					instanceId,
-					params: { limit: EXPORT_LIMIT, includeTotal: 0 },
-				})
-			);
-			const allRecords = res.items ?? res.data ?? res.rows ?? [];
-			if (allRecords.length === 0) {
-				toastError('No records to export');
-				return;
-			}
-
-			const blob = new Blob([JSON.stringify(allRecords, null, 2)], { type: 'application/json' });
-			downloadBlob(blob, `${tableName}.json`);
-			toastSuccess('JSON exported');
-			warnIfTruncated(allRecords.length);
-		} catch (err) {
-			toastError(describeActionError(err, 'JSON export failed.'));
-		}
 	}
 
 	// ── CSV Import ───────────────────────────────────────
@@ -460,8 +358,6 @@
 				{totalCount} record{totalCount !== 1 ? 's' : ''}
 			</div>
 			<Button variant="ghost" size="sm" onclick={openCsvImport}>Import CSV</Button>
-			<Button variant="ghost" size="sm" onclick={exportCSV}>Export CSV</Button>
-			<Button variant="ghost" size="sm" onclick={exportJSON}>Export JSON</Button>
 		</div>
 	</div>
 

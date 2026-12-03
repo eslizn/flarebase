@@ -1,7 +1,8 @@
+import { cloudflareKv } from '@flarebase/platform-cloudflare';
 import { afterEach, describe, expect, it } from 'vitest';
 import { defineConfig } from '@flarebase/shared';
 import { OpenAPIHono, type HonoEnv } from '../lib/hono.js';
-import { setConfig } from '../lib/do-router.js';
+import { setConfig } from '../lib/runtime-config.js';
 import {
   acquirePendingWebSocketSlot,
   getPendingWebSocketCount,
@@ -63,14 +64,12 @@ describe('websocket pending connection counters', () => {
   it('releases the room pending slot after proxying the upgrade request', async () => {
     setConfig(defineConfig({
       release: true,
-      rooms: {
-        game: {},
-      },
+      room: {},
     }));
 
     const kv = createMockKV();
     const app = createRoomApp();
-    const response = await app.request('/api/room?namespace=game&id=room-1', {
+    const response = await app.request('/api/room?id=room-1', {
       method: 'GET',
       headers: {
         Upgrade: 'websocket',
@@ -85,16 +84,14 @@ describe('websocket pending connection counters', () => {
   it('restores the prior room pending count after a proxied request completes', async () => {
     setConfig(defineConfig({
       release: true,
-      rooms: {
-        game: {},
-      },
+      room: {},
     }));
 
     const kv = createMockKV();
     kv._store.data['ws:room:pending:127.0.0.1'] = { value: '4' };
 
     const app = createRoomApp();
-    const response = await app.request('/api/room?namespace=game&id=room-1', {
+    const response = await app.request('/api/room?id=room-1', {
       method: 'GET',
       headers: {
         Upgrade: 'websocket',
@@ -109,16 +106,14 @@ describe('websocket pending connection counters', () => {
   it('reports room rate-limit diagnostics without consuming a slot', async () => {
     setConfig(defineConfig({
       release: true,
-      rooms: {
-        game: {},
-      },
+      room: {},
     }));
 
     const kv = createMockKV();
     kv._store.data['ws:room:pending:127.0.0.1'] = { value: '5' };
 
     const app = createRoomApp();
-    const response = await app.request('/api/room/connect-check?namespace=game&id=room-1', {
+    const response = await app.request('/api/room/connect-check?id=room-1', {
       method: 'GET',
       headers: {
         'CF-Connecting-IP': '127.0.0.1',
@@ -141,15 +136,15 @@ describe('websocket pending helper functions', () => {
   it('reads a missing pending counter as zero', async () => {
     const kv = createMockKV();
 
-    await expect(getPendingWebSocketCount(kv, 'ws:pending:127.0.0.1')).resolves.toBe(0);
+    await expect(getPendingWebSocketCount(cloudflareKv(kv), 'ws:pending:127.0.0.1')).resolves.toBe(0);
   });
 
   it('acquires slots until the max pending threshold is reached', async () => {
     const kv = createMockKV();
 
-    await expect(acquirePendingWebSocketSlot(kv, 'ws:pending:127.0.0.1', 2, 60)).resolves.toBe(true);
-    await expect(acquirePendingWebSocketSlot(kv, 'ws:pending:127.0.0.1', 2, 60)).resolves.toBe(true);
-    await expect(acquirePendingWebSocketSlot(kv, 'ws:pending:127.0.0.1', 2, 60)).resolves.toBe(false);
+    await expect(acquirePendingWebSocketSlot(cloudflareKv(kv), 'ws:pending:127.0.0.1', 2, 60)).resolves.toBe(true);
+    await expect(acquirePendingWebSocketSlot(cloudflareKv(kv), 'ws:pending:127.0.0.1', 2, 60)).resolves.toBe(true);
+    await expect(acquirePendingWebSocketSlot(cloudflareKv(kv), 'ws:pending:127.0.0.1', 2, 60)).resolves.toBe(false);
     expect(kv._store.data['ws:pending:127.0.0.1']?.value).toBe('2');
   });
 
@@ -157,7 +152,7 @@ describe('websocket pending helper functions', () => {
     const kv = createMockKV();
     kv._store.data['ws:pending:127.0.0.1'] = { value: '1' };
 
-    await releasePendingWebSocketSlot(kv, 'ws:pending:127.0.0.1', 60);
+    await releasePendingWebSocketSlot(cloudflareKv(kv), 'ws:pending:127.0.0.1', 60);
 
     expect(kv._store.data['ws:pending:127.0.0.1']).toBeUndefined();
   });

@@ -39,13 +39,9 @@ interface MockAdminState {
 	failStorageDeleteKeys: Set<string>;
 	storagePageSize: number;
 	buckets: Record<string, MockBucket>;
-	namespaces: Record<string, { provider: 'do' | 'd1' | 'neon' | 'postgres'; dynamic: boolean }>;
 	schema: Record<
 		string,
 		{
-			namespace: string;
-			provider: 'do' | 'd1' | 'neon' | 'postgres';
-			dynamic: boolean;
 			fields: Record<string, { type: string; references?: string }>;
 		}
 	>;
@@ -126,46 +122,19 @@ function defaultState(options: MockAdminApiOptions = {}): MockAdminState {
 				],
 			},
 		},
-		namespaces: {
-			shared: {
-				provider: 'd1',
-				dynamic: false,
-			},
-			workspace: {
-				provider: 'do',
-				dynamic: true,
-			},
-			analytics: {
-				provider: 'postgres',
-				dynamic: false,
-			},
-			reporting: {
-				provider: 'neon',
-				dynamic: false,
-			},
-		},
 		schema: {
 			users: {
-				namespace: 'shared',
-				provider: 'd1',
-				dynamic: false,
 				fields: {
 					email: { type: 'text' },
 				},
 			},
 			posts: {
-				namespace: 'shared',
-				provider: 'd1',
-				dynamic: false,
 				fields: {
 					title: { type: 'text' },
 					authorId: { type: 'text', references: 'users' },
 				},
 			},
 			tasks: {
-				namespace: 'workspace',
-				provider: 'do',
-				dynamic: true,
 				fields: {
 					title: { type: 'text' },
 					done: { type: 'boolean' },
@@ -173,9 +142,6 @@ function defaultState(options: MockAdminApiOptions = {}): MockAdminState {
 				},
 			},
 			events: {
-				namespace: 'analytics',
-				provider: 'postgres',
-				dynamic: false,
 				fields: {
 					name: { type: 'text' },
 					postId: { type: 'text', references: 'posts' },
@@ -185,22 +151,11 @@ function defaultState(options: MockAdminApiOptions = {}): MockAdminState {
 	};
 }
 
-function buildDatabaseSummaries(state: MockAdminState) {
-	return Object.keys(state.namespaces)
-		.sort((a, b) => a.localeCompare(b))
-		.map((name) => ({
-			name,
-			tableCount: Object.values(state.schema).filter((table) => table.namespace === name).length,
-			hasAccess: true,
-		}));
-}
-
 function buildOverview(state: MockAdminState) {
 	return {
 		project: {
 			totalUsers: state.users.length,
 			totalTables: Object.keys(state.schema).length,
-			databases: buildDatabaseSummaries(state),
 			storageBuckets: Object.keys(state.buckets),
 			serviceKeyCount: 1,
 			authProviders: ['google'],
@@ -231,11 +186,11 @@ function buildConfigInfo(state: MockAdminState) {
 	return {
 		devMode: true,
 		release: false,
-		databases: buildDatabaseSummaries(state),
+		database: { tableCount: Object.keys(state.schema).length },
 		storageBuckets: Object.keys(state.buckets),
 		serviceKeyCount: 1,
-		serviceKeys: ['svc_***masked'],
-		bindings: { kv: ['KV_MAIN'], d1: ['DB_MAIN'], vectorize: [] },
+		serviceKeys: ['admin-key'],
+		bindings: { kv: ['KV_MAIN'], vectorize: [] },
 		auth: { providers: ['google'], anonymousAuth: true },
 		rateLimiting: [],
 	};
@@ -366,7 +321,7 @@ export async function installMockAdminApi(
 	const state = defaultState(options);
 	const unhandledRequests: string[] = [];
 
-	await page.route('http://localhost:4312/**', async (route, request) => {
+	await page.route('http://127.0.0.1:4312/**', async (route, request) => {
 		const url = new URL(request.url());
 		const method = request.method();
 		const path = url.pathname.replace(/^\/+/, '');
@@ -476,38 +431,7 @@ export async function installMockAdminApi(
 		}
 
 		if (path === 'data/schema' && method === 'GET') {
-			await route.fulfill(jsonResponse(200, { schema: state.schema, namespaces: state.namespaces }));
-			return;
-		}
-
-		if (path === 'data/sql' && method === 'POST') {
-			const sql = String(body.sql ?? '');
-			if (sql.includes('sqlite_master')) {
-				await route.fulfill(jsonResponse(200, {
-					columns: ['name', 'type'],
-					rows: [{ name: 'posts', type: 'table' }],
-					rowCount: 1,
-					time: 8,
-				}));
-				return;
-			}
-
-			if (sql.includes('"posts"') || sql.includes("'posts'")) {
-				await route.fulfill(jsonResponse(200, {
-					columns: ['id', 'title'],
-					rows: [{ id: 'post_1', title: 'Hello world' }],
-					rowCount: 1,
-					time: 5,
-				}));
-				return;
-			}
-
-			await route.fulfill(jsonResponse(200, {
-				columns: [],
-				rows: [],
-				rowCount: 0,
-				time: 3,
-			}));
+			await route.fulfill(jsonResponse(200, { schema: state.schema }));
 			return;
 		}
 
@@ -682,6 +606,14 @@ export async function installMockAdminApi(
 		if (path === 'data/storage/buckets' && method === 'GET') {
 			await route.fulfill(jsonResponse(200, {
 				buckets: Object.keys(state.buckets),
+			}));
+			return;
+		}
+
+		if (path === 'data/rules-test' && method === 'POST') {
+			const body = request.postDataJSON() as { operations: string[] };
+			await route.fulfill(jsonResponse(200, {
+				results: body.operations.map((operation) => ({ operation, allowed: operation === 'read', rule: 'simulated' })),
 			}));
 			return;
 		}

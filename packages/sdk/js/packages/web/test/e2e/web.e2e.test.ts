@@ -210,7 +210,7 @@ describe('Web E2E — DB (auth user)', () => {
   afterAll(async () => {
     for (const id of createdIds) {
       try {
-        await fetch(`${BASE_URL}/api/db/shared/tables/posts/${id}`, {
+        await fetch(`${BASE_URL}/api/db/tables/posts/${id}`, {
           method: 'DELETE',
           headers: { 'X-FlareBase-Service-Key': serviceKey },
         });
@@ -219,7 +219,7 @@ describe('Web E2E — DB (auth user)', () => {
   });
 
   it('insert (user token) → id 반환', async () => {
-    const res = await fetch(`${BASE_URL}/api/db/shared/tables/posts`, {
+    const res = await fetch(`${BASE_URL}/api/db/tables/posts`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -234,7 +234,7 @@ describe('Web E2E — DB (auth user)', () => {
   });
 
   it('get list (user token) → items 배열', async () => {
-    const res = await fetch(`${BASE_URL}/api/db/shared/tables/posts?limit=3`, {
+    const res = await fetch(`${BASE_URL}/api/db/tables/posts?limit=3`, {
       headers: { 'Authorization': `Bearer ${accessToken}` },
     });
     const data = await res.json() as any;
@@ -248,7 +248,7 @@ describe('Web E2E — DB (auth user)', () => {
 describe('Web E2E — Error', () => {
   it('없는 record getOne → 404', async () => {
     const serviceKey = process.env['SERVICE_KEY'] ?? 'test-service-key-for-admin';
-    const res = await fetch(`${BASE_URL}/api/db/shared/tables/posts/nonexistent-web-99999`, {
+    const res = await fetch(`${BASE_URL}/api/db/tables/posts/nonexistent-web-99999`, {
       headers: { 'X-FlareBase-Service-Key': serviceKey },
     });
     expect(res.ok).toBe(false);
@@ -334,7 +334,7 @@ describe('Web E2E — Anonymous auth', () => {
     });
     const authData = await res.json() as any;
 
-    const createRes = await fetch(`${BASE_URL}/api/db/shared/tables/posts`, {
+    const createRes = await fetch(`${BASE_URL}/api/db/tables/posts`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -348,7 +348,7 @@ describe('Web E2E — Anonymous auth', () => {
 
     // Cleanup
     try {
-      await fetch(`${BASE_URL}/api/db/shared/tables/posts/${createData.id}`, {
+      await fetch(`${BASE_URL}/api/db/tables/posts/${createData.id}`, {
         method: 'DELETE',
         headers: { 'X-FlareBase-Service-Key': SERVICE_KEY },
       });
@@ -574,7 +574,7 @@ describe('Web E2E — Auth + DB combined', () => {
     const headers = { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` };
 
     // Create
-    const createRes = await fetch(`${BASE_URL}/api/db/shared/tables/posts`, {
+    const createRes = await fetch(`${BASE_URL}/api/db/tables/posts`, {
       method: 'POST', headers,
       body: JSON.stringify({ title: `web-chain-${Date.now()}` }),
     });
@@ -583,18 +583,18 @@ describe('Web E2E — Auth + DB combined', () => {
     const id = created.id;
 
     // GetOne
-    const getRes = await fetch(`${BASE_URL}/api/db/shared/tables/posts/${id}`, { headers });
+    const getRes = await fetch(`${BASE_URL}/api/db/tables/posts/${id}`, { headers });
     expect(getRes.ok).toBe(true);
 
     // Update
-    const updateRes = await fetch(`${BASE_URL}/api/db/shared/tables/posts/${id}`, {
+    const updateRes = await fetch(`${BASE_URL}/api/db/tables/posts/${id}`, {
       method: 'PATCH', headers,
       body: JSON.stringify({ title: 'updated-title' }),
     });
     expect(updateRes.ok).toBe(true);
 
     // Delete
-    const deleteRes = await fetch(`${BASE_URL}/api/db/shared/tables/posts/${id}`, {
+    const deleteRes = await fetch(`${BASE_URL}/api/db/tables/posts/${id}`, {
       method: 'DELETE', headers,
     });
     expect([200, 204].includes(deleteRes.status)).toBe(true);
@@ -698,7 +698,7 @@ describe('Web E2E — DB filters (auth user)', () => {
   afterAll(async () => {
     for (const id of ids) {
       try {
-        await fetch(`${BASE_URL}/api/db/shared/tables/posts/${id}`, {
+        await fetch(`${BASE_URL}/api/db/tables/posts/${id}`, {
           method: 'DELETE',
           headers: { 'X-FlareBase-Service-Key': SERVICE_KEY },
         });
@@ -711,7 +711,7 @@ describe('Web E2E — DB filters (auth user)', () => {
     const headers = { 'Content-Type': 'application/json', 'Authorization': `Bearer ${accessToken}` };
 
     for (let i = 0; i < 3; i++) {
-      const r = await fetch(`${BASE_URL}/api/db/shared/tables/posts`, {
+      const r = await fetch(`${BASE_URL}/api/db/tables/posts`, {
         method: 'POST', headers,
         body: JSON.stringify({ title: `${unique}-${i}` }),
       });
@@ -720,7 +720,7 @@ describe('Web E2E — DB filters (auth user)', () => {
     }
 
     const filter = JSON.stringify([['title', 'contains', unique]]);
-    const listRes = await fetch(`${BASE_URL}/api/db/shared/tables/posts?filter=${encodeURIComponent(filter)}&limit=10`, {
+    const listRes = await fetch(`${BASE_URL}/api/db/tables/posts?filter=${encodeURIComponent(filter)}&limit=10`, {
       headers: { 'Authorization': `Bearer ${accessToken}` },
     });
     const listData = await listRes.json() as any;
@@ -729,7 +729,7 @@ describe('Web E2E — DB filters (auth user)', () => {
   });
 
   it('orderBy + limit query', async () => {
-    const listRes = await fetch(`${BASE_URL}/api/db/shared/tables/posts?sort=createdAt:desc&limit=2`, {
+    const listRes = await fetch(`${BASE_URL}/api/db/tables/posts?sort=createdAt:desc&limit=2`, {
       headers: { 'Authorization': `Bearer ${accessToken}` },
     });
     const listData = await listRes.json() as any;
@@ -738,7 +738,7 @@ describe('Web E2E — DB filters (auth user)', () => {
   });
 
   it('count endpoint', async () => {
-    const countRes = await fetch(`${BASE_URL}/api/db/shared/tables/posts/count`, {
+    const countRes = await fetch(`${BASE_URL}/api/db/tables/posts/count`, {
       headers: { 'Authorization': `Bearer ${accessToken}` },
     });
     const countData = await countRes.json() as any;
@@ -746,16 +746,17 @@ describe('Web E2E — DB filters (auth user)', () => {
     expect(typeof countData.total).toBe('number');
   });
 
-  it('upsert via query param', async () => {
-    const createRes = await fetch(`${BASE_URL}/api/db/shared/tables/posts?upsert=true`, {
+  it('rejects upsert for an authenticated client without inserting', async () => {
+    const id = crypto.randomUUID();
+    const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` };
+    const result = await fetch(`${BASE_URL}/api/db/tables/posts?upsert=true`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${accessToken}` },
-      body: JSON.stringify({ title: `web-upsert-${Date.now()}` }),
+      headers,
+      body: JSON.stringify({ id, title: `web-upsert-${id}` }),
     });
-    const data = await createRes.json() as any;
-    expect(createRes.ok).toBe(true);
-    expect(data.action).toBe('inserted');
-    ids.push(data.id);
+    expect(result.status).toBe(403);
+    const row = await fetch(`${BASE_URL}/api/db/tables/posts/${id}`, { headers });
+    expect(row.status).toBe(404);
   });
 });
 
@@ -885,7 +886,7 @@ describe('Web E2E — Batch (raw fetch)', () => {
       { title: `web-batch-${Date.now()}-a` },
       { title: `web-batch-${Date.now()}-b` },
     ];
-    const res = await fetch(`${BASE_URL}/api/db/shared/tables/posts/batch`, {
+    const res = await fetch(`${BASE_URL}/api/db/tables/posts/batch`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -901,7 +902,7 @@ describe('Web E2E — Batch (raw fetch)', () => {
     // Cleanup
     for (const c of data.inserted) {
       try {
-        await fetch(`${BASE_URL}/api/db/shared/tables/posts/${c.id}`, {
+        await fetch(`${BASE_URL}/api/db/tables/posts/${c.id}`, {
           method: 'DELETE',
           headers: { 'X-FlareBase-Service-Key': SERVICE_KEY },
         });

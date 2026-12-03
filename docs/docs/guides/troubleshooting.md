@@ -41,7 +41,7 @@ npm run flarebase -- dev --port 8788
 
 1. Make sure `flarebase.config.ts` exists at the project root.
 2. Check that you are running `npm run flarebase -- dev` from the project directory (the one containing `flarebase.config.ts`).
-3. Validate your config structure -- every table must live inside a `databases.{namespace}.tables` object. A bare `tables` key at the top level is invalid.
+3. Validate your config structure -- every table must live inside a `database.tables` object. A bare `tables` key at the top level is invalid.
 
 ### Server won't start -- esbuild errors
 
@@ -133,8 +133,8 @@ Also check that your server clock and client clock are not significantly out of 
 
 ```typescript
 // These must match
-client.db('app').table('posts').onSnapshot(/* ... */);
-client.db('app').table('posts').insert(/* ... */);
+client.table('posts').onSnapshot(/* ... */);
+client.table('posts').insert(/* ... */);
 ```
 
 ### Access rules blocking requests unexpectedly
@@ -156,7 +156,7 @@ client.db('app').table('posts').insert(/* ... */);
    ```
    Check the dev server terminal for the output.
 3. **Check field names.** A common mistake is comparing `auth.id` to a field that does not exist on the row (e.g., `row.ownerId` when the schema field is `userId`).
-4. **Check DB block access.** For dynamic namespaces (`user`, `workspace`), the DB-block-level `access` rule is evaluated before table-level rules. Make sure both pass.
+4. **Check the table rule and caller identity.** Confirm the row belongs to the caller and the rule returns exactly `true`.
 
 ### DB trigger not firing
 
@@ -210,10 +210,10 @@ Also verify the user is authenticated before uploading.
 
 ```typescript
 // Wrong
-admin.db('app').table('subscriptions');
+admin.table('subscriptions');
 
 // Correct -- include the plugin namespace prefix
-admin.db('app').table('stripe_subscriptions');
+admin.table('stripe_subscriptions');
 ```
 
 Check the plugin's documentation for its exact table names.
@@ -257,24 +257,10 @@ If your app doesn't use file storage, remove `storage` from `flarebase.config.ts
 
 **Symptom:** Deploy fails with `code: 10097` — "you must create a namespace using a `new_sqlite_classes` migration."
 
-**Fix:** The Cloudflare Free plan requires all DO classes to use `new_sqlite_classes` in `wrangler.toml`. Update your `[[migrations]]` section:
-
-```toml
-# Before (fails on Free plan)
-[[migrations]]
-tag = "v1"
-new_sqlite_classes = ["DatabaseDO", "AuthDO"]
-new_classes = ["DatabaseLiveDO", "RoomsDO"]
-
-# After (works on Free plan)
-[[migrations]]
-tag = "v1"
-new_sqlite_classes = ["DatabaseDO", "AuthDO", "DatabaseLiveDO", "RoomsDO"]
-```
-
-:::tip
-FlareBase CLI v0.1.3+ generates the correct migration format automatically. If you see this error on an older project, update `wrangler.toml` manually as shown above.
-:::
+**Fix:** Start from the 1.0 CLI-generated Worker configuration. For a manually
+maintained new project, declare the bundled Durable Object classes using
+`new_sqlite_classes` when the account requires SQLite-backed Durable Objects.
+Do not rewrite old migration history or connect 1.0 to a 0.5 deployment.
 
 ### Vectorize provisioning fails
 

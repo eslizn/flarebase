@@ -1,18 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import type { AuthDb } from '../lib/auth-db-adapter.js';
+import type { AuthPersistencePort as AuthDb } from '@flarebase/ports';
 import {
   createEmailToken,
   deleteEmailToken,
   getEmailToken,
   getEmailTokenByType,
-} from '../lib/auth-d1-service.js';
+} from '@flarebase/adapter-sql/auth-records';
 import {
   authSecretLookupKeys,
   hashAuthSecret,
   hashOtpSecret,
   verifyAuthSecret,
   verifyOtpSecret,
-} from '../lib/auth-token.js';
+} from '@flarebase/shared/auth-secrets';
 
 class MemoryAuthDb implements AuthDb {
   readonly dialect = 'sqlite' as const;
