@@ -18,12 +18,14 @@ Application tables live under `database.tables`; authentication and internal con
 ## Develop Locally, Deploy to Cloudflare or Docker
 
 ```bash
-npm run flarebase -- dev
-npm run flarebase -- deploy
+npm run flarebase -- dev --env-file .env.local
+npm run flarebase -- deploy --env-file .env.worker
 npm run flarebase -- docker run --env-file .env.container
 ```
 
-A 1.0 deployment needs its own Cloudflare resources or Docker volume; it does not adopt 0.5 deployments.
+Create separate private files from `.env.example`. A 1.0 deployment needs its
+own Cloudflare resources or Docker volume; it does not adopt 0.5 deployments.
+See the [migration guide](/docs/guides/migration) before switching traffic.
 
 ## Built-in Multiplayer Room
 

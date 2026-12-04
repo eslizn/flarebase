@@ -43,6 +43,9 @@ function main() {
         'const docsEntryPoints = siteMetadata.docsEntryPoints;',
         '<h2>Choose Your Path</h2>',
         '{docsEntryPoints.map((entry) => (',
+        '<h2>One Primary Database per Deployment</h2>',
+        'npm run dev -- --env-file .env.local',
+        'npm run flarebase -- docker run --env-file .env.container',
         `<h2>One Codebase, {deployModeCount} Production Modes</h2>`,
         `<h3>Pack artifact</h3>`,
         `npm run flarebase -- pack --format portable`,
@@ -52,6 +55,9 @@ function main() {
       forbiddenSnippets: [
         `<h3>Node.js</h3>`,
         `<li>Dev & production</li>`,
+        'Isolated DB Blocks',
+        'PostgreSQL-backed',
+        "db('user', id)",
       ],
     },
     {
@@ -59,7 +65,10 @@ function main() {
       snippets: [
         metadata.sdkHeadline,
         `OAuth (${oauthProviderCount} providers)`,
+        'One primary D1 database per deployment',
+        'Lean Core migration guide',
       ],
+      forbiddenSnippets: ['Embedded SQLite per Durable Object', 'across Web Push, APNs, and FCM'],
     },
     {
       file: path.join(docsRoot, 'docs', 'getting-started', 'introduction.md'),
@@ -68,7 +77,7 @@ function main() {
         `OAuth (${oauthProviderCount} providers:`,
         `**Pack artifact**`,
         `**Local development**`,
-        'npm run dev` is the local development entry point',
+        'npm run dev -- --env-file .env.local',
       ],
     },
     {

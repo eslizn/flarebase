@@ -3,7 +3,7 @@
 > 状态：Phase 1 单 D1 本地端到端链路已验证；Phase 2 已接通 9 个正式表路由、无 namespace 的 Live 通知及数据库触发器，已移除旧 namespace 表路由；已接通受信任 upsert 和关系展开，查询构建器已收敛为 SQLite，Live actor 只接受扁平频道。Phase 4 已在模拟 Cloudflare API 上验证 Worker、D1、KV、Vectorize、R2 和 Turnstile 的归属，在实际 Docker 上验证同卷重建，并在仓库外安装并运行本地 1.0.0 候选 Git 包。本地 Worker 集成、两套 SDK 端到端、管理端 Chromium 和文档验证已通过；1.0 验收已按确认范围通过：Miniflare 跨进程持久性、模拟 Cloudflare 管理 API、Docker 同卷重建与候选包烟测。不部署真实 Cloudflare，也未发布 1.0。
 > 基线：`master` @ `f39458f`（v1，0.5.0）。
 > 目标版本：`1.0.0`（breaking change）。
-> 实施分支：`lean-core`，按 Phase 提交，不 push，除非明确要求。
+> 实施历史：在 `lean-core` 落地，已快进合入 `master`（`417b784`）。后续以 `master` 为开发基线。
 
 ## 1. 范围
 
@@ -58,7 +58,7 @@
 | 27 | 文档站保留并完整重写受影响的 88 页 |
 | 28 | 交付：单 `flarebase` Git 包；内部 workspace 包随包交付；平台 SDK 作为 optional peer dependency |
 | 29 | 版本 1.0.0；CHANGELOG 标记 breaking change |
-| 30 | 执行：新建 `lean-core` 分支，按 Phase 提交，不 push |
+| 30 | 原实施分支 `lean-core` 已合入 `master`，后续开发以 `master` 为基线 |
 
 ### 2.3 已否决
 

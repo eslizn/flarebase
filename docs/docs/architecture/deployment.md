@@ -8,24 +8,26 @@ How FlareBase runs the same application bundle across Cloudflare Edge and the
 protected Docker/pack self-host launchers, with `flarebase dev` reserved for
 local development.
 
-## Three Deployment Modes
+## Deployment and Local Development
 
-FlareBase runs on `workerd`, Cloudflare's open-source Workers runtime. Because `workerd` is available as a standalone binary, the exact same Worker + Durable Object architecture runs in three environments:
+| Target | Entry point | Runtime |
+|---|---|---|
+| **Cloudflare Edge** | `npm run flarebase -- deploy --env-file .env.worker` | Hosted Cloudflare Worker |
+| **Docker** | `npm run flarebase -- docker run --env-file .env.container` | workerd with a named data volume |
+| **Pack artifact** | `npm run flarebase -- pack --format portable` | Protected host launcher and packaged workerd |
+| **Local development** | `npm run flarebase -- dev --env-file .env.local` | Miniflare with an isolated local state slot |
 
-| Mode                 | Command                   | Runtime               | Best For                           |
-| -------------------- | ------------------------- | --------------------- | ---------------------------------- |
-| **Cloudflare Edge**  | `npm run flarebase -- deploy`     | Cloudflare Workers    | Cloudflare-managed production |
-| **Docker**           | `npm run flarebase -- docker run` | workerd in container  | Self-hosted, full data control     |
-| **Local development** | `npm run flarebase -- dev`      | workerd via Miniflare | Hot reload and local iteration     |
-
-All three modes execute the same middleware chain, the same Durable Object classes, the same security rules, and the same SQLite-based storage. The differences are only in how state is persisted and how infrastructure services (KV, R2, D1) are provided.
+These targets share the application bundle and table contract, but differ in
+runtime bindings, trust boundaries, and state persistence. File names are
+examples; each launcher takes explicit inputs. See
+[Runtime Variables and Secrets](/docs/getting-started/configuration#runtime-variables-and-secrets).
 
 ## Config Injection
 
 FlareBase configuration is defined in `flarebase.config.ts` and injected at **build time** via esbuild bundling:
 
 ```
-npm run flarebase -- deploy
+npm run flarebase -- deploy --env-file .env.worker
   │
   ├─ 1. Read flarebase.config.ts
   ├─ 2. Validate the primary database catalog
@@ -55,33 +57,21 @@ export default defineConfig({
 });
 ```
 
-Build-time environment variables and conditional logic are supported:
-
-```typescript
-export default defineConfig({
-  database: {
-    tables: {
-      posts: {
-        access:
-          process.env.NODE_ENV === 'development'
-            ? { read: () => true, insert: () => true }
-            : { read: () => true, insert: (auth) => auth !== null },
-      },
-    },
-  },
-});
-```
-
-Access rules execute in the Worker. Deployment metadata such as the table
-catalog and managed schedules is determined when the application is bundled.
+The public configuration and function code are bundled for the Worker.
+The CLI stages selected application secrets with the Worker version instead
+of embedding their values in the generated config. Supply Cloudflare control
+credentials separately to the deploy process. In local dev, CLI-owned
+bindings allow the dashboard editor to reload the current project; that
+editing capability is not a deployment stage or a substitute for an access
+rule. Test the intended `release` policy locally.
 
 ## DO Deterministic Hashing
 
 Durable Object instances are identified by `idFromName()`, which uses **deterministic hashing** to map a string name to a persistent DO identity:
 
 ```
-"app"                 → DO instance (always the same one)
-"workspace:ws-456"    → DO instance (always the same one)
+"database-live:hub"   → Live hub actor within this deployment
+"lobby"               → actor for one Room ID within this deployment
 ```
 
 This means:
@@ -97,14 +87,14 @@ This means:
 | `AUTH`       | `AuthDO`     | Key-sharded, atomically consumed OAuth state and link continuations |
 | `DATABASE_LIVE` | `DatabaseLiveDO` | DB subscription streaming and server broadcast                |
 | `ROOMS`      | `RoomsDO`    | Room state, presence, broadcast channels                      |
-| `LOGS`       | `LogsDO`     | Analytics log aggregation (Docker/self-hosted)                |
+| `LOGS`       | `LogsDO`     | Request log aggregation and custom events                |
 
 ## Cloudflare Edge Deployment
 
 The production deployment mode runs on Cloudflare Workers.
 
 ```bash
-npm run flarebase -- deploy
+npm run flarebase -- deploy --env-file .env.worker
 ```
 
 The deploy process:
@@ -253,57 +243,48 @@ unreachable. `/api/health`, when your app defines it, remains an application
 check rather than launcher readiness. For release verification, also call a
 real function route and at least one service-key-backed admin check.
 
-## Local Node.js Development
+## Local Development with Miniflare
 
 This development mode runs workerd via Miniflare directly on the host machine:
 
 ```bash
-npm run flarebase -- dev
+npm run flarebase -- dev --env-file .env.local
 ```
 
 Use it for fast local iteration and hot reload. It does not install the
 production self-host gateway, authenticated control plane, durable schedule
 supervisor, or bounded shutdown ownership. For a Node-distributed production
 artifact, use `npm run flarebase -- pack`; for a container, use
-`npm run flarebase -- docker run`. The server package's `dev:raw` command is also a
+`npm run flarebase -- docker run --env-file .env.container`. The server package's `dev:raw` command is also a
 development tool and is not a supported production launcher.
 
 Infrastructure services are emulated locally:
 
-- D1 → Local SQLite files (`.wrangler/state/v3/d1/`)
+- D1 → Local SQLite files under the dev state directory printed by the CLI
 - KV → Local file-based KV
 - R2 → Local file-based storage
 - Rate Limiting Bindings → Miniflare emulation
 
-## Architecture Separation
+## Storage and Actor Boundaries
 
-The Worker and Durable Objects have strictly separated responsibilities:
+The Worker enforces authorization and routes business, auth, and control
+operations to the primary D1 binding. They share its capacity and failure
+domain within a deployment. The other bindings have separate roles:
 
+```text
+Worker
+  ├─ D1 (DB)                 Business tables, authentication, and control state
+  ├─ OAuth coordinator (DO)  Short-lived, one-time OAuth state
+  ├─ Live hub (DO)          Subscriptions and custom broadcasts
+  ├─ Room actors (DO)       Room state, members, and signals
+  ├─ Logs actor (DO)        Request metrics and custom events
+  └─ R2 / KV               File storage and key-value data
 ```
-Worker (Hono)
-  ├─ Middleware chain (error, logging, CORS, rate limit, auth, rules)
-  ├─ Request routing
-  └─ Policy enforcement
-       │
-       ├─→ D1 (DB) ─── Primary tables, authentication, and operational state
-       ├─→ Database DO ──── Business data (DB-block based isolation)
-       ├─→ DatabaseLive DO ─ DB subscription streaming & server broadcast
-       └─→ Rooms DO ──────── Room state, presence, broadcast channels
-```
 
-This separation limits **blast radius**: a D1 auth failure does not affect business data DOs, and vice versa. The Worker is stateless and restarts instantly; DOs hold state and recover automatically.
-
-## Self-Hosting Cost
-
-Docker deployment on a VPS is remarkably affordable because there is no external database server to run:
-
-| Provider           | Spec             | Monthly Cost |
-| ------------------ | ---------------- | ------------ |
-| Hetzner CAX11      | 2 vCPU, 4 GB RAM | ~$4          |
-| DigitalOcean Basic | 1 vCPU, 2 GB RAM | ~$6          |
-| AWS Lightsail      | 1 vCPU, 1 GB RAM | ~$5          |
-
-SQLite has no connection overhead, workerd uses approximately 50 MB of memory, and there is no separate database process. A single small VPS can handle thousands of concurrent users.
+Separate deployments are required for independent physical databases,
+resource ownership, or failure domains. See
+[Data Isolation](/docs/why-flarebase/data-isolation) and
+[Cost Analysis](/docs/why-flarebase/cost-analysis) for workload-sizing guidance.
 
 ## Next Steps
 

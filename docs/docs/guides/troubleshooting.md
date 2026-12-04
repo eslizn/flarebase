@@ -65,7 +65,7 @@ npm run flarebase -- dev --port 8788
 
 1. Check for syntax errors in the file you changed. The watcher silently skips files that fail to compile.
 2. Make sure the file is inside the `functions/` directory at the project root.
-3. Restart the dev server: `npm run flarebase -- dev`. The watcher occasionally misses events after OS sleep or large `git checkout` operations.
+3. Restart the dev server with the same `--env-file` or process variables you used originally. A restart can help after OS sleep or a large Git checkout.
 
 ---
 
@@ -127,9 +127,14 @@ Also check that your server clock and client clock are not significantly out of 
 
 **Cause 2 -- Same-client writes:** The `onSnapshot` callback fires for changes made by **other clients** as well as the same client. If your callback is not firing, check that the write actually succeeded (check the network tab or server logs).
 
-**Cause 3 -- Access rule blocks the read:** The subscription uses the table's `read` access rule at subscribe time. If the rule returns `false`, the subscription is silently rejected. Verify your access rules.
+**Cause 3 -- Access rule blocks delivery:** A subscription can be accepted but
+still receive no events. The Live hub checks the table's `read` rule against
+each row before delivering it. Inspect `CHANNEL_ACCESS_DENIED` errors for
+rejected subscriptions and verify that the subscriber can read the row.
 
-**Cause 4 -- Wrong namespace:** Make sure the `db()` namespace and optional ID match on both the write and subscribe sides:
+**Cause 4 -- Wrong table or instance URL:** Writes and subscriptions must use
+the same deployment URL and configured table. There is no database namespace
+or instance selector:
 
 ```typescript
 // These must match
@@ -137,19 +142,24 @@ client.table('posts').onSnapshot(/* ... */);
 client.table('posts').insert(/* ... */);
 ```
 
+If the connection dropped while you were writing, fetch the current records
+after reconnecting. Live does not replay missed events.
+
 ### Access rules blocking requests unexpectedly
 
 **Symptom:** A client request returns `403 Forbidden` even though you think the user should have access.
 
 **Debugging steps:**
 
-1. **Check `release` mode.** With `release: true`, any table without explicit access rules denies all requests. During development, set `release: false` (the default) to allow unconfigured tables.
+1. **Check the default access policy.** With `release: true`, a missing rule
+   denies the corresponding client operation. Reproduce the deployed policy on
+   your local Worker and add the intended rule; do not disable it just to pass
+   a request.
 2. **Inspect the `auth` object.** Log `auth` inside your access rule to see what the server receives:
    ```typescript
    access: {
      read(auth, row) {
-       console.log('auth:', JSON.stringify(auth));
-       console.log('row:', JSON.stringify(row));
+       console.log('has caller:', auth !== null);
        return auth !== null && auth.id === row.userId;
      },
    }
@@ -160,19 +170,17 @@ client.table('posts').insert(/* ... */);
 
 ### DB trigger not firing
 
-**Symptom:** You defined a function in `functions/` with a DB trigger name, but it never executes.
+**Symptom:** A function in `functions/` does not run after a table write.
 
 **Fix:**
 
-1. The function filename must match the pattern. For a table trigger on `app.posts`, the file should be named using the convention documented in [Triggers](/docs/database/triggers).
-2. Check the dev server logs for errors in your function. A runtime error (e.g., accessing `undefined`) causes the trigger to fail silently from the client's perspective.
-3. Verify you are using the correct `context.data` shape. For `afterInsert` and `afterUpdate`, the new record is in `context.data.after`. For `afterDelete`, the deleted record is in `context.data.before`:
-   ```typescript
-   export default async function onTodoCreated(doc, context) {
-     const newRecord = context.data.after; // after insert/update
-     const oldRecord = context.data.before; // before update, or the deleted record
-   }
-   ```
+1. Export a `defineFunction()` definition with a trigger such as
+   `{ type: 'db', table: 'posts', event: 'insert' }`. The table and event in the
+   trigger definition matter, not a special filename.
+2. Confirm the write committed and check Worker logs. Triggers run after commit
+   and a handler error does not roll back the write.
+3. Read `data.after` for insert/update and `data.before` for update/delete in
+   the handler context. See [Database Triggers](/docs/database/triggers).
 
 ---
 
@@ -206,17 +214,16 @@ Also verify the user is authenticated before uploading.
 
 **Symptom:** You installed a plugin but queries to its tables return errors.
 
-**Fix:** Plugin tables are namespaced. When accessing them via the Admin SDK or Admin Dashboard, use the plugin prefix:
+**Fix:** Plugin tables use their declared names in the primary catalog. For a
+plugin declaring `subscriptions`, use:
 
 ```typescript
-// Wrong
 admin.table('subscriptions');
-
-// Correct -- include the plugin namespace prefix
-admin.table('stripe_subscriptions');
 ```
 
-Check the plugin's documentation for its exact table names.
+Check that the plugin is configured and its declared names do not conflict
+with an app table or another plugin. A name is prefixed only if the author
+included that prefix in the declaration.
 
 ---
 

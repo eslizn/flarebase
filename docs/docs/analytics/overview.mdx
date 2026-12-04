@@ -53,7 +53,7 @@ FlareBase Analytics has two data paths: request logs (automatic) and custom even
 1. **Request Logs (Automatic)** — Every API request is logged with method, path, status, latency, and user info. No code required.
 2. **Custom Events (Explicit)** — Call `analytics.track()` from the Client or Admin SDK to record user actions with custom properties.
 3. **Querying** — Use the Admin SDK to query metrics programmatically, or view them in the Admin Dashboard.
-4. **Storage** — Custom events are stored in LogsDO (SQLite). Request logs use Analytics Engine on Cloud or LogsDO on Docker/self-hosted.
+4. **Storage** — Custom events are stored in LogsDO (SQLite). Request metrics use LogsDO by default, or Analytics Engine when a custom Cloudflare Worker supplies that dataset.
 
 ## Key Features
 

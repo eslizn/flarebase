@@ -52,7 +52,7 @@ curl -H "X-FlareBase-Service-Key: YOUR_SERVICE_KEY" \
     { "label": "db", "count": 8200, "percentage": 65.8, "avgLatency": 15.2, "errorRate": 0.01 }
   ],
   "topItems": [
-    { "label": "GET /api/db/shared/posts", "count": 4500, "avgLatency": 12.3, "errorRate": 0.02 }
+    { "label": "GET /api/db/tables/posts", "count": 4500, "avgLatency": 12.3, "errorRate": 0.02 }
   ]
 }
 ```

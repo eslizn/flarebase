@@ -11,7 +11,7 @@ Get FlareBase running in under 5 minutes.
 
 ## 1. Install and start
 
-Configure Git read access for the private FlareBase repository. With npm 12, add `allow-git=root` to the project's `.npmrc`. Put the verified Git release tag in `package.json`. For Cloudflare development or deployment, also install the pinned Wrangler peer; an SDK-only project does not need it.
+Configure Git read access for the private FlareBase repository. With npm 12, add `allow-git=root` to the project's `.npmrc`. Pin a published Git tag containing the prebuilt package. The `v1.0.0` tag below is an example, not a publication announcement; a merge to `master` does not publish it. For Cloudflare development or deployment, also install the pinned Wrangler peer; an SDK-only project does not need it.
 
 ```json
 {
@@ -31,7 +31,7 @@ cp .env.example .env.local
 npm run dev -- --env-file .env.local
 ```
 
-The initializer writes `flarebase.config.ts`, a sample function, a single credential-free `.env.example`, and npm scripts. Open the [Admin Dashboard](http://localhost:8787/admin) or call `GET /api/functions/health`. Use `npm run dev -- --env-file .env.local --open` to open the dashboard automatically.
+The initializer writes `flarebase.config.ts`, a sample function, a single credential-free `.env.example`, and npm scripts. The `.env.local` name is your choice, not a CLI default; `dev` fills missing JWT keys in the selected private file. Keep it out of Git. Open the [Admin Dashboard](http://localhost:8787/admin) or call `GET /api/functions/health`. Add `--open` to open the dashboard automatically.
 
 ## 2. Choose an SDK entry point
 

@@ -192,7 +192,7 @@ Token was refreshed during the connection. When a client's auth token is refresh
 {
   "type": "auth_refreshed",
   "userId": "user_123",
-  "revokedChannels": ["db:private-table"]
+  "revokedChannels": ["dblive:private_table"]
 }
 ```
 
@@ -204,14 +204,6 @@ Token was refreshed during the connection. When a client's auth token is refresh
 - The client should handle this by removing subscriptions for revoked channels
 - This occurs when user roles/permissions change while connected
 - If the refresh fails, the server responds with an `error` instead and preserves the existing auth
-
-### `auth_error`
-
-Authentication failed.
-
-```json
-{ "type": "auth_error", "message": "Invalid or expired token" }
-```
 
 ### `subscribed`
 
@@ -233,6 +225,7 @@ A database change event on a subscribed table.
 ```json
 {
   "type": "db_change",
+  "channel": "dblive:posts",
   "table": "posts",
   "changeType": "added",
   "docId": "01J...",
@@ -247,6 +240,7 @@ A database change event on a subscribed table.
 
 | Field | Type | Description |
 |---|---|---|
+| `channel` | string | The subscribed table or record channel |
 | `table` | string | Table name where the change occurred |
 | `changeType` | string | One of `added`, `modified`, or `removed` |
 | `docId` | string | The document ID that changed |
@@ -309,7 +303,10 @@ reconnect, query the table again to recover any missed changes.
 
 `POST /api/db/broadcast`
 
-Send a message to the exact custom channel. Table channels cannot receive custom broadcasts. This is a REST endpoint that requires a valid Service Key.
+Send a message to the exact custom channel. Table channels cannot receive
+custom broadcasts. Use a root Service Key or a key with the matching scope,
+for example `db:channel:broadcast/news:broadcast` for `dblive:$broadcast:news`.
+Custom channels do not apply table row rules or room membership.
 
 **Auth**: Service Key required (`X-FlareBase-Service-Key` header)
 
@@ -336,4 +333,4 @@ Send a message to the exact custom channel. Table channels cannot receive custom
 | Error | Status | Description |
 |---|---|---|
 | Missing Service Key | `403` | `X-FlareBase-Service-Key` header not provided |
-| Invalid Service Key | `401` | Service Key does not match |
+| Invalid Service Key | `401` | Service Key does not match or lacks the required channel scope |

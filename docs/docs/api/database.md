@@ -61,8 +61,12 @@ When using `offset`, the response includes `page` (computed page number) and `pe
 :::
 
 ```bash
-curl "https://your-project.flarebase.example/api/db/tables/posts?filter=[[\"status\",\"==\",\"published\"]]&sort=createdAt:desc&limit=20&includeTotal=true" \
-  -H "Authorization: Bearer <accessToken>"
+curl --get "https://your-project.flarebase.example/api/db/tables/posts" \
+  -H "Authorization: Bearer <accessToken>" \
+  --data-urlencode 'filter=[["status","==","published"]]' \
+  --data-urlencode 'sort=createdAt:desc' \
+  --data-urlencode 'limit=20' \
+  --data-urlencode 'includeTotal=true'
 ```
 
 **Response** `200` (Offset mode -- default when using `page` or `offset`)
@@ -316,8 +320,9 @@ Return the exact number of matching records the caller may read, without returni
 | `filter`        | JSON | Filter tuple array (same format as list) |
 
 ```bash
-curl "https://your-project.flarebase.example/api/db/tables/posts/count?filter=[[\"status\",\"==\",\"published\"]]" \
-  -H "Authorization: Bearer <accessToken>"
+curl --get "https://your-project.flarebase.example/api/db/tables/posts/count" \
+  -H "Authorization: Bearer <accessToken>" \
+  --data-urlencode 'filter=[["status","==","published"]]'
 ```
 
 **Response** `200`

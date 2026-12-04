@@ -18,11 +18,11 @@ The dashboard's **Docs** buttons open files in the private FlareBase GitHub repo
 
 ## First Login
 
-1. Follow the [Quickstart](/docs/getting-started/quickstart) and start FlareBase with `npm run dev`. Use `npm run flarebase -- dev --open` if you want the browser to open automatically.
+1. Follow the [Quickstart](/docs/getting-started/quickstart) and start FlareBase with `npm run dev -- --env-file .env.local`. Add `--open` if you want the browser to open automatically.
 2. Create the first admin account.
 3. Sign in and verify tables/users/storage views.
 
-In local development started with `npm run flarebase -- dev`, the login screen can still create the first admin directly in the browser. Other deployments, including non-release staging or self-hosted environments, bootstrap the first admin through the CLI so `/admin` never exposes a public setup form:
+When the local runtime is started by `flarebase dev`, the login screen can create the first admin directly in the browser. Deployed instances use the CLI to bootstrap the first admin, even when their access policy is not set to `release: true`:
 
 ```bash
 npm run flarebase -- admin bootstrap --url https://your-project.flarebase.example --service-key <service-key>
@@ -35,6 +35,18 @@ Admin password recovery is handled through the CLI, not by email.
 - Remote/self-hosted: `npm run flarebase -- admin reset-password --url https://your-project.flarebase.example --service-key <service-key>`
 
 Use `--local` when you need to update the admin account stored in your local D1 dev database. Use the remote form when you need to recover a deployed dashboard.
+
+## Local Configuration Editing
+
+Project Info shows **Local configuration editing** and **Access policy**
+separately. The first reports whether the CLI's local editor is available;
+the second reports whether missing table rules allow or deny requests. Neither
+setting identifies a deployment stage.
+
+In a forwarded dev preview, forward only the main Worker port. The browser
+sends approved schema, Auth Settings, and email template requests to the same
+origin; the proxy forwards them to a loopback-only editor that verifies the
+active admin session. See [Schema Editor](/docs/admin-dashboard/schema-editor).
 
 ## Features
 
@@ -51,7 +63,7 @@ For the current page-by-page route map, see [Navigation Map](/docs/admin-dashboa
 ### Auth & Users
 
 - **Users**: Browse, search, filter, and manage user accounts. Change roles, disable accounts, invalidate sessions.
-- **Auth Settings**: In local dev, core auth settings write back to `flarebase.config.ts` and OAuth settings and credentials can be edited only in the private file explicitly selected with `dev --env-file`. Outside dev, this page shows the current instance's runtime settings without credentials. Configure deployed OAuth providers and secrets through your deployment.
+- **Auth Settings**: In local dev, core auth settings write back to `flarebase.config.ts`. OAuth is editable only when dev was started with a writable private `--env-file`; using only process variables leaves OAuth read-only without exposing its credentials. Deployed dashboards show their instance's runtime settings without credentials. Supply deployed OAuth settings through that deployment; there is no environment switch.
 
 ### Storage
 

@@ -4,7 +4,10 @@ sidebar_position: 4
 
 # Service Keys
 
-Server-side API keys that bypass access rules. Service Keys are used by the [Admin SDK](/docs/sdks/client-vs-server) to authenticate backend operations — admin scripts, CI/CD pipelines, and microservice-to-microservice calls.
+Service Keys authenticate trusted backend operations through the
+[Admin SDK](/docs/sdks/client-vs-server). Authorized table operations bypass
+row rules, so grant only the scopes the backend needs. Issue separate
+credentials for separate deployments, and never send a Service Key to clients.
 
 :::info What is a Service Key?
 A Service Key is **any string you choose** (e.g. `my-super-secret-key-123`). There is no special format or generation step — just pick a strong, random string and store it as a secret.
@@ -34,9 +37,8 @@ export default defineConfig({
 
 ### 2. Set the Secret
 
-The secret value is **any string you choose**. Pick something long and random:
-
-Add the secret to your environment file. Pick something long and random:
+Generate a long random value. Add it to the private runtime file you select
+explicitly or to your platform's secret store:
 
 ```env
 # Private file selected with --env-file, or process variables
@@ -105,7 +107,8 @@ This key can only write to the `events` table. Any other operation returns 401.
 | `push:notification:*:send` | Send push notifications |
 | `push:token:*:read` | Read device tokens |
 | `push:log:*:read` | Read push logs |
-| `dblive:channel:*:broadcast` | Broadcast to any channel |
+| `db:channel:broadcast/news:broadcast` | Send to the custom channel `dblive:$broadcast:news` |
+| `db:channel:*:broadcast` | Send to any custom Live broadcast or presence channel |
 | `kv:namespace:cache:read` | Read from cache namespace |
 | `kv:namespace:cache:write` | Write to cache namespace |
 | `vectorize:index:embeddings:query` | Query embeddings index |
@@ -190,8 +193,7 @@ Constraints add conditions that must pass **in addition to** scope matching.
   secretSource: 'dashboard',
   secretRef: 'SERVICE_KEY_PROD',
   constraints: {
-    expiresAt: '2025-12-31T23:59:59Z',
-    env: ['prod'],
+    expiresAt: '2030-01-01T00:00:00Z',
     ipCidr: ['10.0.0.0/8', '172.16.0.0/12'],
   },
 }
@@ -202,23 +204,7 @@ Constraints add conditions that must pass **in addition to** scope matching.
 ISO 8601 timestamp. Key is rejected after this time.
 
 ```typescript
-constraints: { expiresAt: '2025-06-30T00:00:00Z' }
-```
-
-### `env`
-
-Restrict key to specific server environments. Compared against the `ENVIRONMENT` env var.
-
-```typescript
-constraints: { env: ['prod'] }          // Only works in production
-constraints: { env: ['dev', 'staging'] } // Dev + staging only
-```
-
-Set your environment name in `wrangler.toml`:
-
-```toml title="wrangler.toml"
-[vars]
-ENVIRONMENT = "prod"
+constraints: { expiresAt: '2030-01-01T00:00:00Z' }
 ```
 
 ### `ipCidr`
@@ -245,12 +231,15 @@ For self-hosted deployments behind a reverse proxy, configure the gateway's
 proxy trust so `ipCidr` matches the real client IP.
 [Self-hosted proxy configuration](/docs/getting-started/self-hosting#3-https-reverse-proxy)
 
-### `tenant`
+### Legacy `env` and `tenant` Constraints
 
-A tenant constraint needs a trusted tenant context. Flat table requests
-do not supply one: putting a tenant ID in a row filter, header or URL does
-not authorize a tenant-constrained Service Key. A trusted backend can enforce
-tenancy explicitly before using a table-scoped key.
+Do not use these fields when configuring a new deployment. The current
+runtime still evaluates existing `env` constraints against `ENVIRONMENT`
+and `tenant` constraints against trusted tenant context. The CLI does not
+select a stage, and flat table requests do not provide a tenant context.
+A filter, header, or URL does not authorize a tenant-constrained key. Issue
+new, narrowly scoped keys for each deployment; do not make an existing
+credential broader by stripping its constraints.
 
 ### Behavior When Context is Missing
 
@@ -263,7 +252,9 @@ All constraints except `expiresAt` are **fail-closed**:
 | `tenant` | No trusted tenant context | ❌ Denied |
 | `expiresAt` | — | Always enforced |
 
-This prevents constrained keys from silently becoming broader when the server cannot prove the required context. In local development, use unconstrained keys or provide matching `ENVIRONMENT`, and trusted client IP forwarding; use row rules for tenant isolation.
+This prevents a key from gaining permissions when the server cannot prove
+the required context. Enforce tenant authorization in the backend before
+using a privileged table key; row rules enforce tenancy for ordinary clients.
 
 ## Full Config Example
 
@@ -279,7 +270,6 @@ export default defineConfig({
         secretSource: 'dashboard',
         secretRef: 'SERVICE_KEY_ADMIN',
         constraints: {
-          env: ['prod'],
           ipCidr: ['10.0.0.0/8'],
         },
       },
@@ -291,18 +281,7 @@ export default defineConfig({
         secretSource: 'dashboard',
         secretRef: 'SERVICE_KEY_ANALYTICS',
         constraints: {
-          expiresAt: '2026-01-01T00:00:00Z',
-        },
-      },
-      // Local dev key (never deploy to production)
-      {
-        kid: 'local',
-        tier: 'root',
-        scopes: ['*'],
-        secretSource: 'inline',
-        inlineSecret: 'dev-secret-123',
-        constraints: {
-          env: ['dev'],
+          expiresAt: '2030-01-01T00:00:00Z',
         },
       },
     ],

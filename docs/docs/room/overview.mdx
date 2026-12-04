@@ -166,23 +166,13 @@ Legacy flat methods such as `room.send(...)`, `room.getSharedState()`, and `room
 
 ---
 
-## No Other BaaS Has This
+## When to Use Room
 
-Room is not a feature you'll find in Firebase, Supabase, Appwrite, or any other BaaS. Server-authoritative real-time state synchronization has traditionally required a separate multiplayer framework — and a separate server to run it on.
-
-| | Colyseus / Hathora | PartyKit / Liveblocks | FlareBase Room |
-|---|---|---|---|
-| **What it is** | Standalone game server framework | Collaboration SDK | Built-in BaaS feature |
-| **Requires separate infra?** | Yes — dedicated Node.js servers | Yes — separate deployment | No — runs inside your FlareBase project |
-| **Auth integration** | Build your own | Build your own | Uses FlareBase Auth (JWT, access rules) |
-| **Database access** | Separate DB needed | Separate DB needed | Direct `ctx.admin.table()` in handlers |
-| **Delta sync** | Manual or schema-based | CRDT-based | Automatic diff-based deltas |
-| **3-tier state** | No (single state) | No | Yes — shared / player / server |
-| **Cost** | Server hosting 24/7 | Per-connection pricing | DO duration only — idle = $0 |
-
-Room gives you a multiplayer backend that shares the same auth, database, and deployment as the rest of your app — no additional infrastructure, no separate billing, no integration glue.
-
----
+Use Room when the server must validate actions and coordinate live state for
+a particular room ID. Use [Database Subscriptions](/docs/database/subscriptions)
+when clients only need to observe committed table changes. Room actors use
+separate state storage but can access configured business tables through
+`ctx.admin.table()` in their server handlers.
 
 ## Next Steps
 

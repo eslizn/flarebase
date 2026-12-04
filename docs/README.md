@@ -149,8 +149,9 @@ Add a locale:
 
 ## Versioning
 
-Docs versioning is currently disabled while the pre-1.0 public API and release
-cadence continue to evolve.
+The unversioned docs describe the Lean Core implementation on `master`.
+A source merge is not a release: verify the prebuilt Git tag separately
+before changing installation examples.
 
 Do not create `versioned_docs/`, `versioned_sidebars/`, or `versions.json` until
 the project adopts an explicit documentation-versioning policy.

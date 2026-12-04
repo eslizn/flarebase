@@ -57,9 +57,10 @@ Those Service Key-protected analytics queries are available across all Admin SDK
 
 ## Storage
 
-| Environment | Request Logs | Custom Events |
-|-------------|-------------|---------------|
-| Cloud (Cloudflare) | Analytics Engine + LogsDO | LogsDO (SQLite) |
-| Docker / Self-hosted | LogsDO (SQLite) | LogsDO (SQLite) |
+| Runtime | Request metrics | Custom events |
+|---|---|---|
+| Standard Cloudflare, local, or self-hosted runtime | LogsDO (SQLite) | LogsDO (SQLite) |
+| Cloudflare Worker with an Analytics Engine dataset | Analytics Engine | LogsDO, if bound |
 
-All custom events are stored in LogsDO regardless of environment. Request logs use Analytics Engine on Cloud for higher-performance aggregation queries.
+When the Analytics Engine query path is unavailable, the runtime falls back
+to available LogsDO metrics. The dataset and LogsDO are not mirrored.

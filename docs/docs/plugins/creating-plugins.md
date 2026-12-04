@@ -7,28 +7,18 @@ sidebar_position: 2
 This tutorial walks you through building an FlareBase plugin **from zero**. We'll start with the simplest possible plugin (one table, three lines) and add features one at a time until you have a full-featured plugin with functions, authentication hooks, and storage hooks.
 
 :::tip TL;DR
-A plugin is just a function that returns tables, functions, and hooks. FlareBase merges them into the project at build time. The server never knows plugins exist.
+A plugin contributes tables, functions, and hooks to the app. Its tables use the primary D1 database.
 :::
 
 ---
 
 ## The Big Picture
 
-Before diving into code, here's what a plugin does:
-
-```
-You write this:                    FlareBase does this at build time:
-┌─────────────────────┐            ┌─────────────────────────────────┐
-│ definePlugin({      │            │ 1. Namespace all resources       │
-│   name: 'my-plugin',│  ──────►  │    customers (table)   │
-│   tables: {...},    │            │    sync     (function) │
-│   functions: {...}, │            │ 2. Merge into the project        │
-│   hooks: {...},     │            │ 3. Bundle into Worker            │
-│ })                  │            │ 4. Deploy                        │
-└─────────────────────┘            └─────────────────────────────────┘
-```
-
-The server sees regular tables and functions — it has no concept of "plugins." Your plugin code runs as part of the same Worker, with zero overhead.
+Register a `definePlugin()` result in the project's `plugins` configuration.
+FlareBase adds the plugin's tables and HTTP functions to the application's
+shared catalog under their declared names, without automatic prefixes. Pick
+names that do not collide with the application or other installed plugins.
+A plugin does not get a separate database or migration command.
 
 ---
 

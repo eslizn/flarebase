@@ -1,19 +1,25 @@
 # Changelog
 
-## FlareBase 1.0.0
+## FlareBase 1.0.0 (unreleased)
 
 ### Breaking changes
 
 - Each deployment uses a single D1 binding (`DB`) for auth, control state, and business tables. Replace namespace/provider configuration with `database.tables` and SDK `db(...).table(...)` calls with `table(...)`.
-- Cloudflare resources and Docker data volumes must belong to a fresh 1.0 deployment. 0.5 resources, Docker volumes, and Service Keys are not adopted or migrated. Issue new keys separately for development and production.
+- Cloudflare resources and Docker data volumes must belong to a fresh 1.0 deployment. Existing 0.5 resources and volumes are not adopted or migrated. Issue new Service Keys separately for each deployment.
+- CLI and self-host launchers no longer discover project env files by name. Copy the single `.env.example` to a private file and select it with `--env-file`, or inject runtime variables through the supported launcher or platform. The example is not a runtime input.
 - Framework-level backup/export, old provider migration, and raw database SQL/transaction APIs are removed. Table-level schema migrations and seed/import remain.
-
-- Table IDs `count` and `search` are reserved. Upsert requires a trusted server path or a Service Key with write scope for that table.
+- Database record IDs `count` and `search` are reserved. Upsert requires a trusted server path or a Service Key with write scope for that table. Database subscriptions use flat table and record channels; reconnecting does not replay missed events.
+- Rooms use one `room` configuration and `client.room(roomId)`. Plugin tables and HTTP functions share the application catalog without automatic plugin prefixes.
 - Push uses FCM only. KV HTTP operations require matching namespace scopes; there is no public HTTP route for internal OAuth state.
 
 ### Delivery
 
 - One prebuilt Git package includes the SDKs, CLI, dashboard, internal ports and adapters, and the `flarebase/platforms/cloudflare` preset. Wrangler is an optional peer for SDK consumers; Cloudflare development and deploy projects install it explicitly.
+
+### Admin Dashboard
+
+- Local configuration edits go through the same dev origin. OAuth settings can be saved only to the private file selected at startup; other instances show their effective settings without exposing credentials.
+- The dashboard layout adapts to the available width. Project Info reports the instance's local editing capability and access policy instead of inferring a deployment stage.
 
 ## FlareBase 0.5.0
 

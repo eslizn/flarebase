@@ -10,7 +10,7 @@ npm run docker:build
 npm run flarebase -- --help
 ```
 
-Use `npm run flarebase -- <command>` for type generation, database and provider migrations, backup and restore, admin users, secrets, plugins, logs, and portable packaging.
+Use `npm run flarebase -- <command>` for type generation, table-level migrations, admin users, secrets, plugins, logs, and portable packaging. There is no framework-level backup, restore, or provider migration command.
 
 ```bash
 npm run flarebase -- pack --format portable

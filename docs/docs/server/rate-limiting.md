@@ -70,7 +70,7 @@ Every incoming request is classified into a group based on its URL path. Each gr
 | `events` | `/api/events/*` | 100 / 60s | verified user; otherwise IP | SSE/event endpoint throttle |
 
 :::info Layered Enforcement
-Non-global routes are checked against **both** their group limit and the global limit. For example, a request to `/api/db/app/tables/posts` must pass both the `db` and `global` counters.
+Non-global routes are checked against **both** their group limit and the global limit. For example, a request to `/api/db/tables/posts` must pass both the `db` and `global` counters.
 :::
 
 For standard FlareBase user access tokens, both the software counter and binding

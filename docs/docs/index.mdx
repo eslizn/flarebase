@@ -7,7 +7,7 @@ unlisted: true
 
 # FlareBase Documentation
 
-Start with Quickstart, move into the core products you need, and keep SDKs and CLI in a separate tools track.
+Start with Quickstart. If you are coming from FlareBase 0.5, read the [Lean Core migration guide](/docs/guides/migration) before creating a new deployment.
 
 ---
 
@@ -26,8 +26,8 @@ Start with Quickstart, move into the core products you need, and keep SDKs and C
 <a className="docs-landing-card" href="/docs/database">
   <div className="docs-landing-card-title">Database</div>
   <p className="docs-landing-card-desc">
-    Embedded SQLite per Durable Object. CRUD, queries, full-text search, schema validation, and
-    migrations.
+    One primary D1 database per deployment, with typed queries, full-text search,
+    single-table atomic batches, and schema migrations.
   </p>
 </a>
 
@@ -49,7 +49,7 @@ Start with Quickstart, move into the core products you need, and keep SDKs and C
 <a className="docs-landing-card" href="/docs/storage">
   <div className="docs-landing-card-title">Storage</div>
   <p className="docs-landing-card-desc">
-    R2-backed file storage with $0 egress. Signed URLs, multipart upload, metadata, and per-bucket
+    R2-backed file storage. Signed URLs, multipart upload, metadata, and per-bucket
     rules.
   </p>
 </a>
@@ -65,7 +65,7 @@ Start with Quickstart, move into the core products you need, and keep SDKs and C
 <a className="docs-landing-card" href="/docs/push">
   <div className="docs-landing-card-title">Push Notifications</div>
   <p className="docs-landing-card-desc">
-    Send to users, topics, or devices across Web Push, APNs, and FCM through one API.
+    Send to users, topics, or devices through Firebase Cloud Messaging (FCM).
   </p>
 </a>
 
@@ -94,7 +94,7 @@ Start with Quickstart, move into the core products you need, and keep SDKs and C
 <a className="docs-landing-card" href="/docs/cli">
   <div className="docs-landing-card-title">CLI</div>
   <p className="docs-landing-card-desc">
-    Project init, local dev server, deploy, type generation, backup, and admin workflows.
+    Project init, local dev, deployment, type generation, table migrations, and admin workflows.
   </p>
 </a>
 
@@ -138,8 +138,7 @@ Start with Quickstart, move into the core products you need, and keep SDKs and C
 <a className="docs-landing-card" href="/docs/guides">
   <div className="docs-landing-card-title">Guides</div>
   <p className="docs-landing-card-desc">
-    Data modeling, live feature design choices, migration strategies, cost optimization, and backup
-    workflows.
+    Data modeling, choosing live features, migration planning, and deployment recovery.
   </p>
 </a>
 
@@ -160,8 +159,8 @@ Start with Quickstart, move into the core products you need, and keep SDKs and C
 <a className="docs-landing-card" href="/docs/why-flarebase">
   <div className="docs-landing-card-title">Why FlareBase</div>
   <p className="docs-landing-card-desc">
-    Understand the cost model, physical tenant isolation, and why the runtime behaves differently
-    from server-centric BaaS platforms.
+    Understand the cost model and the difference between logical row isolation
+    and independent deployments.
   </p>
 </a>
 
@@ -181,24 +180,26 @@ Start with Quickstart, move into the core products you need, and keep SDKs and C
 <div className="docs-landing-grid docs-landing-grid--highlights">
 
 <div className="docs-landing-card docs-landing-card--static">
-  <div className="docs-landing-card-title">~$149/mo core stack</div>
+  <div className="docs-landing-card-title">One Primary Database</div>
   <p className="docs-landing-card-desc">
-    Auth and egress are $0. A core social app lands around $149/mo, or ~$159/mo if you also run a
-    casual Room mini-game. <a href="/docs/why-flarebase/cost-analysis">See the math.</a>
+    Business tables, authentication, and control state share a D1 binding.{' '}
+    <a href="/docs/architecture">Explore the architecture.</a>
   </p>
 </div>
 
 <div className="docs-landing-card docs-landing-card--static">
-  <div className="docs-landing-card-title">~0ms Cold Start, 300+ Cities</div>
+  <div className="docs-landing-card-title">Explicit Runtime Inputs</div>
   <p className="docs-landing-card-desc">
-    V8 isolates pre-warmed at every Cloudflare edge location. No container boot, no runtime init.
+    Use a private env file or inject values through your platform. The CLI never
+    chooses an env file by stage.{' '}
+    <a href="/docs/getting-started/configuration#runtime-variables-and-secrets">Configure a deployment.</a>
   </p>
 </div>
 
 <div className="docs-landing-card docs-landing-card--static">
-  <div className="docs-landing-card-title">Physical Tenant Isolation</div>
+  <div className="docs-landing-card-title">Isolation by Deployment or Row Rules</div>
   <p className="docs-landing-card-desc">
-    Each tenant gets its own database instance, not a shared table filtered by tenant ID.{' '}
+    Isolate workspace rows with access rules or use separate deployments for separate resources.{' '}
     <a href="/docs/why-flarebase/data-isolation">Learn more.</a>
   </p>
 </div>
@@ -210,7 +211,7 @@ Start with Quickstart, move into the core products you need, and keep SDKs and C
 <div className="docs-landing-card docs-landing-card--static">
   <div className="docs-landing-card-title">Built-in Multiplayer Room</div>
   <p className="docs-landing-card-desc">
-    Server-authoritative state sync for games and collaboration. No other BaaS has this.{' '}
+    Server-authoritative state sync for games and collaboration.{' '}
     <a href="/docs/room">Explore Room.</a>
   </p>
 </div>
@@ -225,8 +226,8 @@ Start with Quickstart, move into the core products you need, and keep SDKs and C
 <div className="docs-landing-card docs-landing-card--static">
   <div className="docs-landing-card-title">Auth + CRUD + Room + Storage</div>
   <p className="docs-landing-card-desc">
-    Everything 90% of apps need, with zero per-user cost, zero egress fees, and zero cold start.{' '}
-    <a href="/docs/getting-started/quickstart">Start in 30 seconds.</a>
+    Use the same built application on Cloudflare, Docker, or a packed host runtime.{' '}
+    <a href="/docs/getting-started/quickstart">Start locally.</a>
   </p>
 </div>
 

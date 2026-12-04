@@ -23,6 +23,14 @@ served from the primary D1 binding, not from separate Durable Objects. The
 Worker exposes only the business tables declared by the application and its
 plugins; internal storage is owned by the corresponding services.
 
+## Runtime Ports and Adapters
+
+The runtime uses capability contracts in `packages/ports`. Implementations
+live in `packages/adapters`, and the shipped `flarebase/platforms/cloudflare`
+preset wires those services to Cloudflare bindings. Docker and Pack use the
+built Worker with a self-host launcher. They are not separate Node or
+PostgreSQL database adapters.
+
 ## Request Lifecycle
 
 ### Middleware Chain
@@ -45,19 +53,20 @@ CORS ───────────── Cross-origin resource sharing
 Rate Limit ─────── 2-tier: software counter + Cloudflare Binding ceiling
   │
   ▼
-Auth ───────────── JWT verification and session authority checks             [/api/*]
+Auth ───────────── JWT verification and session authority checks [/api/*]
   │
   ▼
-Rules ──────────── Declarative access rules (TypeScript functions, deny-by-default)  [/api/db/*]
-  │
-  ▼
-Internal Guard ─── Restricts /internal/* endpoints                         [/internal/*]
+Internal Guard ─── Restricts internal endpoints [/internal/*]
   │
   ▼
 Route Handler ──── Routes to the feature's configured service
+                   (table handlers authorize operations and rows)
 ```
 
-The ordering is intentional. Auth runs before Rules because access rules need the authenticated user ID to evaluate per-record permissions.
+Auth supplies the principal before the table handler evaluates access rules.
+The table handler checks the requested table and scope, then applies row rules
+for ordinary clients. `release: true` denies client operations whose rules are
+missing.
 
 ### Request → Primary Table
 
@@ -84,7 +93,7 @@ Manages real-time DB subscription streaming and server-side broadcast via Cloudf
 | ------------------ | -------------------------------------------------------- |
 | Subscriptions      | Collection change notifications with server-side filters |
 | Server broadcast   | HTTP-based broadcast via `/api/db/broadcast`             |
-| Hibernation        | Idle connections cost $0, wake on message                |
+| Hibernation        | Idle connections can hibernate and re-register filters on wake |
 
 ### RoomsDO
 
@@ -95,7 +104,7 @@ Server-authoritative real-time state channel for multiplayer games, collaborativ
 | Room state     | Shared, player, and server state areas                   |
 | Members        | Online/offline user tracking per room (replaces presence)|
 | Signals        | Arbitrary message passing between connected clients      |
-| Hibernation    | Idle rooms cost $0, state persisted to DO Storage        |
+| Hibernation    | Idle rooms can hibernate; room state uses DO Storage     |
 
 ## Auxiliary Storage
 
@@ -106,27 +115,30 @@ Server-authoritative real-time state channel for multiplayer games, collaborativ
 | **KV**  | Ephemeral state cache               | Short-lived WebSocket pending gates, multipart upload tracking, email caches, push delivery logs |
 | **R2**  | File storage                        | User uploads, signed URLs, multipart uploads                                                                |
 
-Most KV usage in FlareBase is ephemeral or cache-like. Persistent, strongly consistent state should live in D1, Durable Objects, or a database provider instead.
+Most KV usage in FlareBase is ephemeral or cache-like. Keep durable business
+records in primary D1 and actor state in the actor's storage.
 
 ## Deployment and Development Modes
 
-The same codebase runs identically across three environments because Cloudflare's `workerd` runtime is open source:
+The same application bundle has one hosted and two self-hosted deployment
+options, plus a local development runtime:
 
 | Mode                  | Command                               | Runtime               | Best For                        |
 | --------------------- | ------------------------------------- | --------------------- | ------------------------------- |
-| **Edge**              | `npm run flarebase -- deploy`                 | Cloudflare Workers    | Global, ~0ms cold start         |
-| **Docker**            | `npm run flarebase -- docker run`             | workerd in container  | Self-hosted, full control       |
+| **Edge**              | `npm run flarebase -- deploy --env-file .env.worker` | Cloudflare Workers | Hosted Worker                   |
+| **Docker**            | `npm run flarebase -- docker run --env-file .env.container` | workerd in container | Self-hosted, named volume   |
 | **Pack artifact**     | `npm run flarebase -- pack --format portable` | workerd + launcher    | Self-hosted without a container |
-| **Local development** | `npm run flarebase -- dev`                    | workerd via Miniflare | Hot reload and local iteration  |
+| **Local development** | `npm run flarebase -- dev --env-file .env.local` | workerd via Miniflare | Hot reload and local iteration |
 
-Production self-hosting uses the generated Docker or pack launcher; `dev` is
-not a production process manager. No external database server is required.
+Runtime input files are selected explicitly, not by deployment stage.
+Self-hosting uses the generated Docker or Pack launcher; `dev` is not a
+deployed process manager.
 
 ## Next Steps
 
 - [**Isolation & Multi-tenancy**](/docs/why-flarebase/data-isolation) — How row-level access rules isolate data in the primary database
 - [**Security Model**](./security-model.md) — 3-stage membership verification and attack prevention
-- [**Cost Analysis**](/docs/why-flarebase/cost-analysis) — Why FlareBase costs nearly $0 at scale and how it compares to Firebase, Supabase, and PocketBase
+- [**Cost Analysis**](/docs/why-flarebase/cost-analysis) — Which requests and resources to measure
 - [**Authentication Architecture**](./auth-architecture.md) — D1-first auth architecture and token lifecycle
 - [**Database Internals**](./database-internals.md) — Lazy Schema Init, migrations, transactions, and UUID v7
 - [**Database Subscriptions & Room Internals**](./database-live-internals.md) — WebSocket Hibernation, RESYNC, and server-authoritative rooms

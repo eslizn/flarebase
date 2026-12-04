@@ -101,11 +101,8 @@ Runs **after** a record has been created. Non-blocking via `ctx.waitUntil()`. Re
 
 ```typescript
 afterInsert: async (data, ctx) => {
-  // Broadcast new post to database-live subscribers
-  await ctx.databaseLive.broadcast('posts', 'new_post', {
-    id: data.id,
-    title: data.title,
-  });
+  // Send a generic refresh signal to authenticated subscribers.
+  await ctx.databaseLive.broadcast('dblive:$broadcast:news', 'refresh', {});
 
   // Send push notification to followers
   if (data.authorId) {
@@ -170,8 +167,7 @@ afterUpdate: async (before, after, ctx) => {
   const changes = Object.keys(after).filter(k => before[k] !== after[k]);
   console.log(`Record ${after.id} updated fields: ${changes.join(', ')}`);
 
-  // Broadcast update to database-live subscribers
-  await ctx.databaseLive.broadcast('posts', 'post_updated', { id: after.id });
+  // Record-change subscribers receive authorized updates automatically.
 },
 ```
 
@@ -218,8 +214,7 @@ afterDelete: async (data, ctx) => {
     console.log(`Orphaned comment ${comment.id} — consider cleanup`);
   }
 
-  // Broadcast deletion to database-live subscribers
-  await ctx.databaseLive.broadcast('posts', 'post_deleted', { id: data.id });
+  // Record-change subscribers receive authorized removals automatically.
 },
 ```
 
@@ -291,16 +286,20 @@ onEnrich: async (auth, record, ctx) => {
 
 ## Hook Context
 
-`HookCtx` provides full access to the Database DO's capabilities:
+`HookCtx` provides a read-only table helper for the primary database and
+separate helpers for background work, broadcasts, and push:
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `db.get(table, id)` | `(table: string, id: string) => Promise<Record \| null>` | Read a record from any table in this DO |
-| `db.list(table, filter?)` | `(table: string, filter?: Record) => Promise<Array<Record>>` | List records from any table in this DO |
+| `db.get(table, id)` | `(table: string, id: string) => Promise<Record \| null>` | Read a record from a configured business table |
+| `db.list(table, filter?)` | `(table: string, filter?: Record) => Promise<Array<Record>>` | List records from a configured business table |
 | `db.exists(table, filter)` | `(table: string, filter: Record) => Promise<boolean>` | Check if a matching record exists |
-| `databaseLive.broadcast(channel, event, payload)` | `(...) => Promise<void>` | Send a database subscription event to subscribers |
+| `databaseLive.broadcast(channel, event, payload)` | `(...) => Promise<void>` | Send a custom event on `dblive:$broadcast:<name>` or `dblive:$presence:<name>`; table channels are not accepted |
 | `push.send(userId, payload)` | `(userId: string, payload: {...}) => Promise<void>` | Send a push notification (best-effort) |
-| `waitUntil(promise)` | `(p: Promise<unknown>) => void` | Keep the DO alive for background work |
+| `waitUntil(promise)` | `(p: Promise<unknown>) => void` | Schedule work beyond the request response |
+
+Custom broadcasts are not protected by table read rules. Do not include row
+data unless it is appropriate for all authenticated subscribers on the channel.
 
 ---
 

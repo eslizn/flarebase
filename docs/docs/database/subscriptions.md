@@ -110,7 +110,7 @@ When a client's auth token is refreshed on a long-lived WebSocket connection, th
 {
   "type": "auth_refreshed",
   "userId": "user-123",
-  "revokedChannels": ["db:private-table"]
+  "revokedChannels": ["dblive:private_table"]
 }
 ```
 
@@ -189,11 +189,14 @@ The server enforces the table's read rule before delivering row changes. [Server
 - **Auto-reconnect** — Reconnects automatically on disconnection with exponential backoff
 - **Table-based** — Subscribe to the configured table or an individual record by ID
 - **Tab token sync** — Auth/token state is synchronized across browser tabs
-- **Hibernation recovery** — The Cloudflare actor can hibernate idle WebSockets. The client re-establishes its subscription after reconnecting.
+- **Hibernation recovery** — The Cloudflare actor can ask connected clients to re-register filters on wake. After an actual reconnect, query current data again; Live does not replay missed events.
 
 ## Server-Side Broadcast
 
-Admin SDKs can broadcast messages to database subscription channels via the REST API. This uses Service Key authentication and is useful for server-originated notifications.
+Admin SDKs can send custom messages through the [broadcast API](/docs/api/database-subscriptions#server-side-broadcast).
+Use a custom channel such as `dblive:$broadcast:news`, not a table channel.
+Treat these messages as visible to authenticated subscribers; table read rules
+and room membership do not apply.
 
 ```
 POST /api/db/broadcast
@@ -206,7 +209,7 @@ POST /api/db/broadcast
 **Body:**
 ```json
 {
-  "channel": "chat-room",
+  "channel": "dblive:$broadcast:news",
   "event": "message",
   "payload": { "text": "System announcement" }
 }
@@ -215,12 +218,14 @@ POST /api/db/broadcast
 Inside App Functions, use `context.admin.broadcast()`:
 
 ```typescript
-export default async function onPostCreate(doc, context) {
-  await context.admin.broadcast('updates', 'new-post', {
-    id: doc.id,
-    title: doc.data.title,
-  });
-}
+import { defineFunction } from 'flarebase';
+
+export default defineFunction({
+  trigger: { type: 'db', table: 'public_news', event: 'insert' },
+  handler: async ({ admin }) => {
+    await admin.broadcast('dblive:$broadcast:news', 'refresh', {});
+  },
+});
 ```
 
 :::tip Subscriptions vs Room

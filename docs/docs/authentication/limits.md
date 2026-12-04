@@ -86,7 +86,9 @@ See [Password Policy](/docs/authentication/password-policy) for full configurati
 | Twitch | Conditional | Uses `email_verified` field |
 
 :::tip Self-hosting
-D1 limits apply only to Cloudflare edge deployments. Docker and Node.js modes use local SQLite with no limits.
+Cloudflare's hosted D1 quotas apply on Cloudflare. Docker and Pack use
+local runtime storage and are limited by the host's resources; FlareBase
+validation and application limits still apply.
 :::
 
 :::tip Scaling beyond D1

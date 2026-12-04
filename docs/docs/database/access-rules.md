@@ -58,12 +58,15 @@ Each rule function receives `auth` (the current user) and optionally `row` (the 
 
 | Rule | Result |
 |------|--------|
-| No access rules defined | All operations **denied** (403) |
+| Missing rule with `release: true` | Deny the corresponding client operation |
+| Missing rule with `release: false` | Allow the corresponding client operation on configured tables |
 | Returns `true` | Allow |
 | Returns `false` | Deny |
 
-:::tip Development Mode
-When `release: false` (the default), operations on **configured** tables are allowed even without rules — so you can start building immediately. Set `release: true` before production deployment to enforce deny-by-default.
+:::tip Test the Deployed Policy Locally
+Set `release: true` before a public deployment and use the same policy for
+local authorization tests. This setting does not select an environment or
+change how startup variables are loaded.
 
 ```typescript
 export default defineConfig({

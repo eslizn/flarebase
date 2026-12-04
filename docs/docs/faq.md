@@ -22,15 +22,13 @@ deployment; local workerd measurements do not predict hosted latency.
 
 ## Am I locked into Cloudflare?
 
-No. FlareBase runs on [workerd](https://github.com/cloudflare/workerd), Cloudflare's open-source JavaScript runtime. The same code runs in three environments:
-
-| Mode        | Command                   | Requires Cloudflare? |
-| ----------- | ------------------------- | :------------------: |
-| **Edge**    | `npm run flarebase -- deploy`     |         Yes          |
-| **Docker**  | `npm run flarebase -- docker run` |          No          |
-| **Node.js** | `npm run flarebase -- dev`        |          No          |
-
-Same code, same behavior. You can start on Docker, move to Edge later, or go back; moving data between environments is an operator-managed task. There's no proprietary API or data format.
+A Cloudflare account is required for hosted Workers, not for local or
+self-hosted execution. The generated Docker and Pack launchers run a
+[workerd](https://github.com/cloudflare/workerd) application on your host.
+Use `flarebase dev` with Miniflare for local development, not as a production
+host. Moving between targets does not transfer data automatically. See
+[Deployment](/docs/getting-started/deployment) and
+[Deployment Data Recovery](/docs/guides/backup-restore).
 
 ## How much does it cost to self-host with Docker?
 
@@ -57,7 +55,7 @@ expects. See [Database Limits](/docs/database/limits).
 
 ## Can I migrate from Firebase or Supabase?
 
-Yes. See the [Migration Guide](/docs/guides/migration) for step-by-step instructions covering schema conversion, data export/import, auth provider setup, and SDK replacement for both Firebase and Supabase.
+Yes, as a new deployment. The [Migration Guide](/docs/guides/migration) describes what to port and what must be handled outside FlareBase. There is no automatic provider migration.
 
 ## Is FlareBase open source?
 
@@ -65,7 +63,7 @@ Yes. FlareBase is MIT licensed. The server, the JavaScript and TypeScript SDKs, 
 
 ## Is it production-ready?
 
-FlareBase is under active development. The core features — Database, Auth, Storage, Functions, Room, Push — are implemented and tested (2,020+ integration tests, 10-layer defense system including mutation testing). That said, evaluate it for your use case and risk tolerance. The project uses semantic versioning and documents breaking changes.
+FlareBase is under active development. Test the intended deployment, authorization rules, and recovery procedures with your workload. A merge to `master` is not an installable Git release tag.
 
 ## What database does FlareBase use?
 
@@ -105,7 +103,7 @@ FlareBase includes JavaScript and TypeScript SDKs for Web, Node.js, and React Na
 
 ## How do access rules work?
 
-FlareBase uses **deny-by-default** access control. Every table, storage bucket, and room requires an explicit access policy:
+With `release: true`, a missing table rule denies the corresponding client operation. Rules are configured per feature; the example below is a table policy:
 
 ```typescript
 access: {

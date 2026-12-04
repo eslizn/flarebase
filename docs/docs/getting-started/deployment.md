@@ -4,14 +4,19 @@ sidebar_position: 3
 
 # Deployment
 
-FlareBase supports three runtime deployment environments plus a packaged local distribution path. The same code runs identically in every runtime environment, and `pack` turns that same app bundle into a portable local artifact.
+Deploy the application to Cloudflare Workers, run it in Docker, or build a
+Pack artifact for a supported host. Use the separate Miniflare workflow for
+local development. These targets share the app contract, but their platform
+bindings and persistence differ.
 
 ## Cloud Edge
 
-Global serverless deployment on 300+ edge locations.
+Deploy to Cloudflare Workers. For a file-based setup, copy the template and
+fill in the private values before selecting the file:
 
 ```bash
-npm run flarebase -- deploy
+cp .env.example .env.worker
+npm run flarebase -- deploy --env-file .env.worker
 ```
 
 On first deploy, FlareBase automatically handles Cloudflare authentication:
@@ -24,7 +29,7 @@ For `release: true` deployments, the CLI also asks for a bootstrap admin email. 
 If your Worker uses a Cloudflare Custom Domain configured in `wrangler.toml`, pass its HTTPS origin to run the post-deploy checks and admin bootstrap on that domain. FlareBase verifies the domain's production binding in the authenticated Cloudflare account before using it.
 
 ```bash
-npm run deploy -- --bootstrap-admin-url https://api.example.com
+npm run deploy -- --env-file .env.worker --bootstrap-admin-url https://api.example.com
 ```
 
 | Feature | Detail |
@@ -122,19 +127,21 @@ The same `SERVICE_KEY` is what all Admin SDKs use for server-side access.
 
 **Requirements:** Docker installed.
 
-## Direct Run
+## Local Development
 
-Run directly with Node.js — no Docker, no cloud account needed.
+Use the CLI's Miniflare server for local testing and hot reload. It does not
+provide the protected lifecycle of the Docker or Pack launchers and is not
+a production host.
 
 ```bash
-npm run flarebase -- dev
+npm run flarebase -- dev --env-file .env.local
 ```
 
 | Feature | Detail |
 |---------|--------|
-| Best for | Development, testing, lightweight production |
+| Best for | Development and testing |
 | Data | Local filesystem |
-| Requirements | Node.js 22+ (24.x recommended) |
+| Requirements | Node.js 22+ and the pinned Wrangler peer |
 
 ## Packed Local Distribution
 
@@ -152,7 +159,7 @@ For the full packaging flow, output formats, and launcher behavior, see [Packagi
 | Feature | Detail |
 |---------|--------|
 | Best for | QA handoff, demos, local installs, offline distribution |
-| Runtime | Local packaged launcher built from the Direct/runtime bundle |
+| Runtime | Packaged host launcher and workerd built from the app bundle |
 | Formats | Portable directory/app bundle, or archive |
 | Requirements | Build machine for the target platform |
 
@@ -162,13 +169,11 @@ For `directory`, `mountPath`, `spaFallback`, and route behavior, see [Static Fro
 
 ## Comparison
 
-| | Edge | Docker | Direct | Pack |
+| | Edge | Docker | Local development | Pack |
 |---|---|---|---|---|
-| **Command** | `npm run flarebase -- deploy` | `npm run flarebase -- docker run` | `npm run flarebase -- dev` | `npm run flarebase -- pack --format portable` |
-| **Requires** | Cloudflare account | Docker | Node.js only | Target-platform build machine |
-| **Scaling** | Auto global | Manual | Single instance | Single local launcher |
-| **Best for** | Production | Self-hosted prod | Dev / lightweight | Handoff / portable local distribution |
-| **Cost** | ~$5–30/month | VPS cost | Free | Free |
+| **Command** | `npm run flarebase -- deploy --env-file .env.worker` | `npm run flarebase -- docker run --env-file .env.container` | `npm run flarebase -- dev --env-file .env.local` | `npm run flarebase -- pack --format portable` |
+| **Requires** | Cloudflare account | Docker | Node.js and Wrangler | Target-platform build machine |
+| **Best for** | Hosted deployment | Container self-hosting | Local iteration and testing | Self-hosting or artifact distribution |
 
 ## Environment Variables
 
@@ -195,7 +200,7 @@ npm run flarebase -- secret set JWT_ADMIN_SECRET
 `SERVICE_KEY` is auto-generated on first deploy — you don't need to set it manually. The deploy command uses that same key to create the first admin account if the project does not already have one.
 :::
 
-### Docker / Direct
+### Docker and Local Development
 
 ```bash
 # Use the env file directly

@@ -48,7 +48,7 @@ back to `v3/d1` under the reported state directory. Keep the slot's ownership
 marker intact. If a crash left a stale `.flarebase-primary-d1-dev.lock`, verify
 that no dev process is using the slot before removing that lock file.
 
-Use `flarebase dev` as the standard local entrypoint. It reads `flarebase.config.ts` and injects the managed bindings required for local development, including single-instance D1 namespaces.
+Use `flarebase dev` as the standard local entrypoint. It reads `flarebase.config.ts` and injects the managed bindings required for local development, including one primary D1 binding.
 
 Config evaluation and the local Worker receive the same values from
 the selected `--env-file` or the process environment. The CLI does not discover

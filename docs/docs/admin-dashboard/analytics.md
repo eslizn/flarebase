@@ -47,39 +47,28 @@ Auto-refresh is enabled by default (30-second interval). Toggle it with the refr
 
 ## How It Works
 
-FlareBase automatically collects analytics data from every API request. The storage backend depends on your environment:
+FlareBase collects request metrics and custom events through its analytics
+adapter. They do not query the primary application tables.
 
-### Cloud (Cloudflare Workers)
+### Default: LogsDO
 
-Uses **Cloudflare Analytics Engine** — a ClickHouse-backed analytics service that:
+The standard runtime uses its `LOGS` Durable Object for request log
+aggregation and custom events. This also works in `flarebase dev` and
+self-hosted launchers. Generate some API traffic before expecting the
+metrics charts to populate. A custom Worker without analytics bindings may
+return an empty dashboard.
 
-- Writes data points on every request (fire-and-forget, non-blocking)
-- Uses statistical sampling at high volumes (`_sample_interval` for accurate totals)
-- Retains data for 90 days
-- Costs effectively nothing for most projects (Free covers low volume; Workers Paid raises included monthly usage)
+### Optional: Analytics Engine
 
-**Required environment variables** for the dashboard to query Analytics Engine:
+A custom Cloudflare Worker can supply an `ANALYTICS` dataset binding for
+request metrics. The adapter writes request metrics to that dataset, while
+custom events still need `LOGS`. Without usable Analytics Engine query
+credentials, queries fall back to available LogsDO metrics; that does not
+copy dataset records into the logs actor.
 
-```
-CF_ACCOUNT_ID=your-cloudflare-account-id
-CF_API_TOKEN=your-api-token-with-analytics-read
-```
-
-### Docker / Self-Hosted
-
-Uses **LogsDO** — a dedicated Durable Object with SQLite storage:
-
-- Exact per-request data (no sampling)
-- 3-tier pre-aggregation for fast dashboard queries:
-  - Raw logs: 24-hour retention (real-time dashboard)
-  - Hourly aggregates: 90-day retention (trend charts)
-  - Daily aggregates: permanent retention (long-term statistics)
-- Alarm-based hourly aggregation runs automatically
-- WAL mode for high write throughput (~70K writes/sec)
-
-### Local Development
-
-Standard `flarebase dev` includes a local `LOGS` Durable Object binding, so analytics pages can show data locally after requests accumulate. If you run a custom local worker without a `LOGS` binding, the dashboard falls back to an empty state.
+The standard CLI does not upload Cloudflare deploy/control tokens as
+application secrets. Do not put them in an application env file to populate
+the dashboard. See the [deployment credential boundary](/docs/cli/reference#deploy).
 
 ## Data Collected
 
@@ -88,14 +77,14 @@ Each request logs the following fields:
 | Field | Description | Example |
 |-------|-------------|---------|
 | `method` | HTTP method | `GET`, `POST` |
-| `path` | URL path | `/api/db/shared/tables/posts` |
+| `path` | URL path | `/api/db/tables/posts` |
 | `status` | HTTP status code | `200`, `404`, `500` |
 | `duration` | Response time (ms) | `42` |
 | `userId` | Authenticated user ID | `usr_abc123` |
 | `category` | Feature area | `auth`, `db`, `storage`, `function` |
 | `subcategory` | Sub-action | `signup`, `upload`, `connect` |
-| `target1` | Primary target | namespace, bucket, function name |
-| `target2` | Secondary target | table name, provider |
+| `target1` | Primary target, when applicable | bucket or function name; empty for primary table requests |
+| `target2` | Secondary target, when applicable | table name for a database request |
 | `operation` | CRUD operation | `getOne`, `insert`, `delete` |
 | `region` | Edge location | `ICN`, `LAX`, `FRA` |
 | `requestSize` | Request body size | `1024` |

@@ -15,6 +15,30 @@ FlareBase is configured through a single `flarebase.config.ts` file at your proj
 `wrangler.toml` still exists, but it is the **Cloudflare runtime base template** for worker-level settings such as the Worker name, compatibility flags, assets, and advanced Wrangler-only options.
 :::
 
+## Runtime Variables and Secrets
+
+A deployment decides which runtime values and secrets to supply. The CLI does
+not recognize environment stages or look for files named `.env`,
+`.env.development`, `.env.release`, or `.dev.vars` in your project. Copy the
+single `.env.example` to a private file for each instance that uses one, and
+never commit that copy or reuse another deployment's signing and OAuth keys.
+
+| Entry point | Runtime inputs |
+|---|---|
+| `dev` | `--env-file <path>` or supported process variables. With an existing private file selected, the CLI fills missing JWT signing keys there. Without a file, supply both JWT keys through the process. |
+| `deploy` | `--env-file <path>`, explicitly allowed process variables, or Workers Secrets. Cloudflare deploy credentials stay separate from Worker application secrets. |
+| `docker run` (FlareBase CLI) | Requires `--env-file <path>` pointing to an existing private file. The CLI fills missing credentials and generates a Docker deployment ID if absent. Keep that file together with the named volume. |
+| Pack launcher | `--env-file <path>`, `FLAREBASE_ENV_FILE`, or supported process variables. The launcher generates its own private runtime transport file; it does not read a project's default env file. |
+
+For allowlists and precedence, see the [CLI reference](/docs/cli/reference).
+The [Admin Dashboard](/docs/admin-dashboard) edits OAuth credentials only in
+the writable file selected by `dev --env-file`. It does not write platform or
+process secrets.
+
+`release` controls the default access policy for application tables; it is
+not an environment name. Running a local test with `release: true` enables
+deny-by-default behavior without changing the instance's deployment target.
+
 ## Business Worker entry
 
 Set top-level `main = "src/worker.ts"` in `wrangler.toml` to handle custom
@@ -54,7 +78,7 @@ Before diving in, here's how the main pieces of `flarebase.config.ts` fit togeth
 flarebase.config.ts
 ├── baseUrl            ← Canonical server URL (OAuth callbacks, email links)
 ├── trustSelfHostedProxy ← Trust forwarded client IPs only behind your own proxy
-├── release            ← Dev (false) vs production (true) — deny-by-default toggle
+├── release            ← Access policy for missing table rules: allow (false) or deny (true)
 ├── database.tables    ← App business tables on the primary D1 binding
 ├── auth               ← Login methods: email, OAuth, phone, passkeys, MFA
 ├── email              ← Email provider for verification, password reset, magic link

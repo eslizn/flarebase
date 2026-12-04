@@ -7,7 +7,7 @@ sidebar_position: 1
 The local Schema Editor modifies application tables under `database.tables` in `flarebase.config.ts`. Plugin tables appear in the catalog, but their definitions are read-only here; edit them in the plugin source.
 
 :::warning Dev Mode Only
-The schema editor is available only when running `npm run flarebase -- dev`. It is not available in production deployments. Production schema changes must be made directly in `flarebase.config.ts` and redeployed.
+The schema editor is available only under the CLI's local `dev` runtime. Deployed instances require you to edit `flarebase.config.ts` and redeploy, regardless of the `release` setting.
 :::
 
 ## How It Works
@@ -36,9 +36,9 @@ Dashboard UI ── POST /admin/api/data/dev-sidecar/schema/tables ──> local
 
 The sidecar starts automatically when all of these conditions are met:
 
-1. You are running `npm run flarebase -- dev`
-2. The local admin signing secret is available (normal dev initialization generates it)
-3. The sidecar port (default: `8788`, which is the main dev server port + 1) is available
+1. You are running `npm run flarebase -- dev --env-file .env.local`, or running `dev` with signing keys supplied through the process.
+2. The local admin signing secret is available. The CLI fills a missing key only in an explicitly selected existing private file.
+3. A loopback sidecar port is available. The CLI reserves it; the browser never needs the port.
 
 The CLI passes `FLAREBASE_DEV_SIDECAR_PORT` via `wrangler --var` and injects a
 compile-time local-dev marker, so a release-configured app can reach only the
@@ -81,14 +81,14 @@ When you make a change in the schema editor:
 
 1. The dashboard sends a configuration request to the main dev origin. The local dev proxy forwards it to the loopback CLI sidecar.
 2. The sidecar uses `ts-morph` to parse `flarebase.config.ts` as an AST
-3. The AST is navigated: `default export` -> `defineConfig()` -> `databases` -> `{dbKey}` -> `tables` -> `{tableName}` -> `schema`
+3. The editor locates the project's `database.tables.<tableName>.schema` definition.
 4. The targeted node is modified while preserving all surrounding code (comments, rules, hooks)
 5. The modified AST is written back to `flarebase.config.ts`
 6. `fs.watch` detects the file change
 7. `wrangler dev` auto-restarts with the new config
 8. The Lazy Schema Init process applies the schema changes on the next request
 
-Changes are reflected immediately -- there is no manual reload or restart needed.
+The CLI reloads the local Worker after a save. Wait for it to become ready before issuing another request that depends on the changed schema.
 
 ## Sidecar Security
 
@@ -115,11 +115,11 @@ Response:
 }
 ```
 
-When `devMode` is `false` (production), the schema editor UI is hidden. In local development, the dev proxy forwards approved schema, Auth Settings, and email template requests to the loopback sidecar, which verifies the active administrator session through the Worker. For a forwarded preview, only the Worker port needs to be forwarded.
+When `devMode` is false, the dashboard does not offer local schema editing. This flag reports editor availability, not the deployment stage. For a forwarded preview, forward only the Worker port.
 
 ## Limitations
 
 - **Dev mode only** -- Not available in production. Schema changes in production require editing `flarebase.config.ts` and redeploying with `npm run flarebase -- deploy`.
 - **Single developer** -- The sidecar runs on the local machine. Concurrent edits from multiple developers on the same dev server are not supported.
 - **AST preservation** -- While `ts-morph` preserves comments and formatting, extremely complex TypeScript expressions in the config file may occasionally require manual review after editing.
-- **No destructive migration generation** -- The schema editor modifies the config file but does not auto-generate migration entries. If you rename or delete a column via the editor, you will need to manually add a migration entry in the `migrations` array. The CLI will prompt you about destructive changes on the next `dev` restart.
+- **No destructive migration generation** -- The schema editor changes the config but does not generate SQL migrations. When you need to change or remove a physical column, write a [table-level migration](/docs/database/migrations/) and test it on disposable local data before deployment.

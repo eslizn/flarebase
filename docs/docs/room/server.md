@@ -45,7 +45,7 @@ export default defineConfig({
 });
 ```
 
-### Namespace Options
+### Room Options
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
