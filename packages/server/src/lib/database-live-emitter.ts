@@ -18,6 +18,8 @@ export type FlatLiveChange = {
   type: 'added' | 'modified' | 'removed';
   docId: string;
   data: Record<string, unknown>;
+  /** Private input to Live membership evaluation, never sent to a socket. */
+  before?: Record<string, unknown>;
 };
 
 export function parseFlatLiveChannel(channel: unknown): FlatLiveChannel | null {

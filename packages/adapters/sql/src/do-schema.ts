@@ -1,10 +1,11 @@
+import { explicitColumnTargets, indexesForFieldConstraints, INDEX_DEFINITIONS_SQL, planConfiguredIndexes } from './schema-upgrade.js';
 import type { DatabaseCatalog } from '@flarebase/ports';
 import type { DurableSqlDatabase } from './do-database.js';
 import { identifier } from './record-statements.js';
 import { buildSqliteFtsArtifactQuery, inspectSqliteFtsArtifacts } from './query-engine.js';
 import {
   META_TABLE_DDL, buildEffectiveSchema, computeSchemaHashSync, computeSQLiteFtsSignature,
-  generateFTS5RebuildDDLs, generateIndexDDL, generateSQLiteAddColumnDDLs, generateTableDDL,
+  generateFTS5RebuildDDLs, generateSQLiteAddColumnDDLs, generateTableDDL,
   getDeclaredSQLiteForeignKeys, normalizeSQLiteForeignKeyRows, planSQLiteFieldUniqueIndex,
   resolveTableIndexes, sqliteForeignKeysMatch, type SQLiteIndexState,
 } from './schema.js';
@@ -46,27 +47,31 @@ export function initializeDurableSqlTable(
     if (migrations.length) setMeta(versionKey, String(migrations[migrations.length - 1]!.version));
   } else {
     if (!getMeta(hashKey)) throw new Error(`DO table '${table}' exists without framework schema metadata.`);
+    const version = Number(getMeta(versionKey) ?? 1);
+    const pending = migrations.filter(migration => migration.version > version);
+    const supplied = explicitColumnTargets(table, pending);
     const schema = buildEffectiveSchema(config.schema);
     const columns = new Set(physical.map(row => row.name));
     for (const [name, field] of Object.entries(schema)) {
-      if (columns.has(name)) continue;
+      if (columns.has(name) || supplied.has(name.toLowerCase())) continue;
       const [ddl] = generateSQLiteAddColumnDDLs(table, name, field);
       db.execute(ddl);
     }
-    const version = Number(getMeta(versionKey) ?? 1);
-    const pending = migrations.filter(migration => migration.version > version);
     for (const migration of pending) db.execute(migration.up);
 
     const actualFks = normalizeSQLiteForeignKeyRows(db.execute(`PRAGMA foreign_key_list(${target})`));
     if (!sqliteForeignKeysMatch(actualFks, getDeclaredSQLiteForeignKeys(config))) {
       throw new Error(`DO table '${table}' requires an explicit migration to change its foreign keys.`);
     }
-    const indexes = inspectIndexes(db, target);
+    const configured = resolveTableIndexes(config);
+    const indexes = indexesForFieldConstraints(table, configured, inspectIndexes(db, target));
     for (const [column, field] of Object.entries(schema)) {
       const plan = planSQLiteFieldUniqueIndex(table, column, Boolean(field.unique), indexes);
       if (plan.ddl) db.execute(plan.ddl);
     }
-    for (const ddl of generateIndexDDL(table, resolveTableIndexes(config))) db.execute(ddl);
+    if (configured.length) {
+      for (const ddl of planConfiguredIndexes(table, configured, db.execute(INDEX_DEFINITIONS_SQL, [table]))) db.execute(ddl);
+    }
 
     if (config.fts?.length && desiredFts) {
       const query = buildSqliteFtsArtifactQuery(table);

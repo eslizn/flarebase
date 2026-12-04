@@ -1,3 +1,4 @@
+import { planMigrationOrderCleanup } from '../lib/table-storage-migrations.js';
 import { ownedTurnstileIdentity } from '@flarebase/shared';
 import { bindCloudflareDeploy } from '../lib/cloudflare-deploy-port.js';
 import { Command } from 'commander';
@@ -186,6 +187,7 @@ export const destroyCommand = new Command('destroy')
     if (manifest.resources.some(record => record.type === 'hyperdrive')) {
       throw new Error('The manifest contains a retired Hyperdrive resource. Lean Core destroy cannot target a legacy deployment.');
     }
+    const cleanupMigrationOrder = planMigrationOrderCleanup(projectDir, { ...target, workerId: worker.id });
     const primaryD1 = manifest.resources.some(resource => resource.type === 'd1_database')
       ? resolveCompletedPrimaryD1(manifest, target)
       : null;
@@ -339,6 +341,7 @@ export const destroyCommand = new Command('destroy')
     }
 
     if (!options.dryRun && result.failures.length === 0) {
+      cleanupMigrationOrder();
       rmSync(manifestPath, { force: true });
       rmSync(join(projectDir, '.flarebase', 'secrets.json'), { force: true });
       rmSync(join(projectDir, 'flarebase-schema.lock.json'), { force: true });

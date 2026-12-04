@@ -558,6 +558,10 @@ export function resolveTableIndexes(config: TableConfig): IndexConfig[] {
     : explicitIndexes;
 }
 
+export function configuredIndexName(table: string, index: IndexConfig): string {
+  return `idx_${table}_${index.fields.join('_')}`;
+}
+
 /**
  * Generate CREATE INDEX DDL for indexes.
  */
@@ -566,7 +570,7 @@ export function generateIndexDDL(
   indexes: IndexConfig[],
 ): string[] {
   return indexes.map((idx, _i) => {
-    const indexName = `idx_${tableName}_${idx.fields.join('_')}`;
+    const indexName = configuredIndexName(tableName, idx);
     const unique = idx.unique ? 'UNIQUE ' : '';
     const fields = idx.fields.map(esc).join(', ');
     return `CREATE ${unique}INDEX IF NOT EXISTS ${esc(indexName)} ON ${esc(tableName)}(${fields});`;

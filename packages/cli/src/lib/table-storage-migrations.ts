@@ -45,6 +45,22 @@ export function loadTableStorageMigrationOrder(projectDir: string, workerName: s
   return state as MigrationOrder;
 }
 
+function ownedMigrationOrder(projectDir: string, target: Target): MigrationOrder | null {
+  const order = loadTableStorageMigrationOrder(projectDir, target.workerName);
+  if (order && (order.accountId !== target.accountId || order.workerId !== target.workerId)) {
+    throw new Error('Table storage migration order belongs to a different Cloudflare Worker.');
+  }
+  return order;
+}
+
+/** Validate before remote deletion and re-check before retiring the local record. */
+export function planMigrationOrderCleanup(projectDir: string, target: Target): () => void {
+  const order = ownedMigrationOrder(projectDir, target);
+  return () => {
+    if (order && ownedMigrationOrder(projectDir, target)) rmSync(pathFor(projectDir));
+  };
+}
+
 export function verifyStagedMigrationBase(wranglerPath: string, publishedTag: string): void {
   const { rawConfig } = readLocalWranglerConfig(wranglerPath);
   const tags = rawConfig.migrations?.map((migration: { tag: string }) => migration.tag) ?? [];
@@ -55,10 +71,7 @@ export function verifyStagedMigrationBase(wranglerPath: string, publishedTag: st
 
 /** Retain the exact planned prefix before upload, even if the upload result is unknown. */
 export function persistTableStorageMigrationOrder(projectDir: string, target: Target, wranglerPath: string): void {
-  const prior = loadTableStorageMigrationOrder(projectDir, target.workerName);
-  if (prior && (prior.accountId !== target.accountId || prior.workerId !== target.workerId)) {
-    throw new Error('Table storage migration order belongs to a different Cloudflare Worker.');
-  }
+  const prior = ownedMigrationOrder(projectDir, target);
   const { rawConfig } = readLocalWranglerConfig(wranglerPath);
   const tags = rawConfig.migrations?.map((migration: { tag: string }) => migration.tag) ?? [];
   if (!tags.includes(TABLE_STORAGE_MIGRATION_TAG) && !prior) return;

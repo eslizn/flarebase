@@ -138,3 +138,15 @@ test('LogsDO log queue uses the execution context and rejects failed event appen
   await assert.rejects(analytics.events.append([event]), /HTTP 503/);
   assert.deepEqual(calls.map(({ path }) => path), ['/internal/logs/write', '/internal/events/write']);
 });
+
+test('one request retries its own failed log batch once with unchanged entries', async () => {
+  const pending = [];
+  const bodies = [];
+  const { binding } = actor(async (_url, req) => {
+    bodies.push(await req.json());
+    return new Response(null, { status: bodies.length === 1 ? 503 : 204 });
+  });
+  cloudflareAnalytics({ logs: binding }, { waitUntil(p) { pending.push(p); } }).recordLog(entry);
+  await Promise.all(pending);
+  assert.deepEqual(bodies, [{ entries: [entry] }, { entries: [entry] }]);
+});

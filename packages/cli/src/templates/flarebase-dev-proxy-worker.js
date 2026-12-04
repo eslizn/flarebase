@@ -1,6 +1,6 @@
 // Derived from Cloudflare Wrangler's development ProxyWorker, licensed under
 // MIT OR Apache-2.0. FlareBase owns the bounded request scheduling below.
-/* global AbortSignal, Headers, HTMLRewriter, ReadableStream, Request, Response, TransformStream, URL, Uint8Array, WebSocketPair, clearTimeout, fetch, setTimeout */
+/* global AbortSignal, Headers, HTMLRewriter, ReadableStream, Request, Response, TransformStream, URL, WebSocketPair, clearTimeout, fetch, setTimeout */
 
 const MAX_DOWNSTREAM_CONCURRENCY = 1;
 const MAX_PENDING_REQUESTS = 512;

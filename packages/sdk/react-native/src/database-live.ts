@@ -1,5 +1,5 @@
 import type { IDatabaseLiveSubscriber, Subscription as CoreSubscription } from '@flarebase/core';
-import { FlareBaseError, createSubscription } from '@flarebase/core';
+import { FlareBaseError, LiveFilterConnections, createSubscription } from '@flarebase/core';
 import type { TokenManager, TokenUser } from './token-manager.js';
 import { refreshAccessToken } from './auth-refresh.js';
 
@@ -31,6 +31,7 @@ export interface DatabaseLiveOptions {
 }
 
 export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
+  private readonly filterConnections = new LiveFilterConnections<DatabaseLiveClient>();
   private ws: WebSocket | null = null;
   private connectingPromise: Promise<void> | null = null;
   private subscriptions = new Map<string, InternalSubscription[]>();
@@ -71,6 +72,20 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
     serverFilters?: unknown,
     serverOrFilters?: unknown,
   ): CoreSubscription {
+    return this.filterConnections.subscribe(channel, serverFilters, serverOrFilters, this, () => {
+      const sibling = new DatabaseLiveClient(this.baseUrl, this.tokenManager, this.options);
+      sibling.onError(error => { for (const handler of this.errorHandlers) handler(error); });
+      return sibling;
+    }, connection => connection.subscribeOnSocket(channel, callback, clientFilters, serverFilters, serverOrFilters));
+  }
+
+  private subscribeOnSocket<T>(
+    channel: string,
+    callback: (change: DbChange<T>) => void,
+    clientFilters?: unknown,
+    serverFilters?: unknown,
+    serverOrFilters?: unknown,
+  ): CoreSubscription {
     const sub: InternalSubscription = {
       channel,
       handler: callback as (change: DbChange) => void,
@@ -95,7 +110,7 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
 
     return createSubscription(() => {
         const subs = this.subscriptions.get(channel);
-        if (!subs) return;
+        if (!subs || !subs.includes(sub)) return;
         const idx = subs.indexOf(sub);
         if (idx >= 0) subs.splice(idx, 1);
         if (subs.length === 0) {
@@ -142,6 +157,7 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
   }
 
   reconnect(): void {
+    for (const sibling of this.filterConnections.siblings(this)) sibling.reconnect();
     if (this.connected || this.connectedChannels.size === 0) return;
     const firstChannel = this.connectedChannels.values().next().value as string | undefined;
     if (!firstChannel) return;
@@ -151,6 +167,8 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
   }
 
   disconnect(): void {
+    for (const sibling of this.filterConnections.siblings(this)) sibling.disconnect();
+    this.filterConnections.clear();
     this.options.autoReconnect = false;
     this.stopHeartbeat();
     if (this.ws) {
@@ -415,7 +433,7 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
   }
 
   private resyncFilters(): void {
-    for (const [channel] of this.channelFilters) {
+    for (const channel of new Set([...this.channelFilters.keys(), ...this.channelOrFilters.keys()])) {
       const filters = this.channelFilters.get(channel) ?? [];
       const orFilters = this.channelOrFilters.get(channel) ?? [];
       if (filters.length > 0 || orFilters.length > 0) {
@@ -432,7 +450,10 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
     const jitter = Math.random() * baseDelay * 0.25;
     const delay = baseDelay + jitter;
     this.reconnectAttempts++;
-    setTimeout(() => { this.connect(channel).catch(() => {}); }, Math.min(delay, 30000));
+    setTimeout(() => {
+      const next = this.connectedChannels.has(channel) ? channel : this.connectedChannels.values().next().value;
+      if (this.options.autoReconnect && next) this.connect(next).catch(() => {});
+    }, Math.min(delay, 30000));
   }
 
   private buildWsUrl(channel: string): string {

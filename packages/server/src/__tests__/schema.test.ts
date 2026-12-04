@@ -22,6 +22,7 @@ import {
   generateAddColumnDDL,
   generateSQLiteAddColumnDDLs,
   normalizeSQLiteAddColumnField,
+  configuredIndexName,
   generateIndexDDL,
   resolveTableIndexes,
   generateFTS5DDL,
@@ -494,7 +495,8 @@ describe('generateIndexDDL', () => {
     expect(ddls[0]).toContain('"createdAt"');
   });
 
-  it('index name derived from table + fields', () => {
+  it('index name derived from table + fields, not uniqueness', () => {
+    expect(configuredIndexName('posts', { fields: ['status'], unique: true })).toBe('idx_posts_status');
     const ddls = generateIndexDDL('posts', [{ fields: ['status'] }]);
     expect(ddls[0]).toContain('idx_posts_status');
   });

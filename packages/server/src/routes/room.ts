@@ -4,7 +4,6 @@ import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
 import type { FlareBaseConfig, RoomHandlerContext, RoomConfig } from '@flarebase/shared';
 import type { Context } from 'hono';
 import type { ActorPort } from '@flarebase/ports';
-import { cloudflareKv } from '@flarebase/platform-cloudflare';
 import { parseConfig } from '../lib/runtime-config.js';
 import { buildRoomHandlerContext } from '../lib/functions.js';
 import { isRoomId, MAX_ROOM_ID_BYTES, resolveRoomRuntime, roomActorName } from '../lib/room-runtime.js';

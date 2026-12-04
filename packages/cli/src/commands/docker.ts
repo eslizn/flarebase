@@ -952,7 +952,6 @@ dockerCommand
     bootstrapAdminPasswordFile?: string;
     bootstrapAdminPasswordStdin?: boolean;
   }) => {
-    const projectDir = findProjectRoot();
     const envFile = resolve(options.envFile);
     let envInfo: ReturnType<typeof ensureEnvFileSecrets>;
     try {

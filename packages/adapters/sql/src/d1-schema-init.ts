@@ -1,3 +1,4 @@
+import { explicitColumnTargets, indexesForFieldConstraints, INDEX_DEFINITIONS_SQL, planConfiguredIndexes } from './schema-upgrade.js';
 /**
  * D1 lazy schema initializer.
  *
@@ -281,6 +282,7 @@ async function planD1SchemaUpdate(
   tableName: string,
   config: DatabaseCatalog[string],
   preflightUnique: boolean,
+  pending: readonly MigrationConfig[] = [],
 ): Promise<D1SchemaUpdatePlan> {
   const escapedTableName = tableName.replace(/"/g, '""');
 
@@ -323,16 +325,18 @@ async function planD1SchemaUpdate(
   const additiveDDLs: string[] = [];
   const constraintDDLs: string[] = [];
   const createdUniqueFields: string[] = [];
+  const supplied = explicitColumnTargets(tableName, pending);
+  const fieldIndexes = indexesForFieldConstraints(tableName, resolveTableIndexes(config), existingIndexes);
   for (const [colName, field] of Object.entries(effectiveSchema)) {
     if (!existingCols.has(colName)) {
       const [addColumnDDL] = generateSQLiteAddColumnDDLs(tableName, colName, field);
-      additiveDDLs.push(addColumnDDL);
+      if (!supplied.has(colName.toLowerCase())) additiveDDLs.push(addColumnDDL);
       if (field.unique) {
         const uniquePlan = planSQLiteFieldUniqueIndex(
           tableName,
           colName,
           true,
-          existingIndexes,
+          fieldIndexes,
         );
         if (uniquePlan.ddl) {
           if (!rebuiltTable) constraintDDLs.push(uniquePlan.ddl);
@@ -346,7 +350,7 @@ async function planD1SchemaUpdate(
       tableName,
       colName,
       !!field.unique,
-      existingIndexes,
+      fieldIndexes,
     );
     if (plan.action === 'create' && preflightUnique) {
       const escapedColName = colName.replace(/"/g, '""');
@@ -411,6 +415,13 @@ async function planD1SchemaUpdate(
   return { additiveDDLs, constraintDDLs, createdUniqueFields, rebuiltTable };
 }
 
+async function configuredIndexDDLs(
+  db: D1RecordBinding, table: string, indexes: ReturnType<typeof resolveTableIndexes>,
+): Promise<string[]> {
+  const rows = await db.prepare(INDEX_DEFINITIONS_SQL).bind(table).all();
+  return planConfiguredIndexes(table, indexes, rows.results ?? []);
+}
+
 /**
  * Ensure FTS5 and indexes are up-to-date after schema changes.
  */
@@ -424,7 +435,7 @@ async function ensureD1FTSAndIndexes(
   // Re-apply indexes (CREATE IF NOT EXISTS is idempotent)
   const indexes = resolveTableIndexes(config);
   if (indexes.length > 0) {
-    const indexDDLs = generateIndexDDL(tableName, indexes);
+    const indexDDLs = await configuredIndexDDLs(db, tableName, indexes);
     for (const ddl of indexDDLs) {
       stmts.push(db.prepare(ddl));
     }
@@ -527,7 +538,7 @@ async function runD1ExistingTableUpgrade(
   pending: MigrationConfig[],
   nextSchemaHash: string | null,
 ): Promise<boolean> {
-  const plan = await planD1SchemaUpdate(db, tableName, config, false);
+  const plan = await planD1SchemaUpdate(db, tableName, config, false, pending);
   const statements: D1RecordStatement[] = [];
 
   for (const ddl of plan.additiveDDLs) {
@@ -541,7 +552,7 @@ async function runD1ExistingTableUpgrade(
   }
   const indexes = resolveTableIndexes(config);
   if (!plan.rebuiltTable && indexes.length > 0) {
-    for (const ddl of generateIndexDDL(tableName, indexes)) {
+    for (const ddl of await configuredIndexDDLs(db, tableName, indexes)) {
       statements.push(db.prepare(ddl));
     }
   }

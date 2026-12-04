@@ -66,6 +66,12 @@ const unsubscribe = client.table('posts')
   }, { serverFilter: false });
 ```
 
+On Web and React Native, listeners on the same channel with the same server
+filters share a connection. Different filters on that channel use separate
+authenticated WebSockets: the SDK does not fall back to an unfiltered stream.
+Unsubscribe unused listeners to release their connections. When a readable row
+moves out of a server filter, Live sends a removal with its ID and no row data.
+
 Server-side filters support AND conditions, OR conditions, 8 comparison operators, and runtime updates. See [Server-Side Filters](./server-side-filters) for the full guide.
 
 :::note Admin SDKs

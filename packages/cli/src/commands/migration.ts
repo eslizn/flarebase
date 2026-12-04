@@ -6,33 +6,15 @@ import { raiseCliError } from '../lib/agent-contract.js';
 import { isJson } from '../lib/cli-context.js';
 
 
-// ─── Config parsing (lightweight) ───
+import { resolveDatabaseTables, type FlareBaseConfig } from '@flarebase/shared';
+import { loadConfigSafe } from '../lib/load-config.js';
 
-/**
- * Extract the highest migration version for a given table
- * by parsing flarebase.config.ts with regex.
- */
+/** Version one is the implicit baseline of an already initialized table. */
 function getMaxMigrationVersion(configPath: string, tableName: string): number {
-  const content = fs.readFileSync(configPath, 'utf-8');
-
-  // Find the table block
-  const tableRegex = new RegExp(
-    `${tableName}\\s*:\\s*\\{[\\s\\S]*?migrations\\s*:\\s*\\[([\\s\\S]*?)\\]`,
-    'm',
-  );
-  const match = tableRegex.exec(content);
-  if (!match) return 0;
-
-  // Find all version numbers
-  const versionRegex = /version\s*:\s*(\d+)/g;
-  let maxVersion = 0;
-  let vMatch;
-  while ((vMatch = versionRegex.exec(match[1])) !== null) {
-    const v = parseInt(vMatch[1], 10);
-    if (v > maxVersion) maxVersion = v;
-  }
-
-  return maxVersion;
+  const config = loadConfigSafe(configPath, path.dirname(configPath)) as FlareBaseConfig;
+  const tables = resolveDatabaseTables(config);
+  if (!Object.hasOwn(tables, tableName)) throw new Error(`Unknown business table '${tableName}'.`);
+  return Math.max(1, ...(tables[tableName].migrations ?? []).map(migration => migration.version));
 }
 
 function resolveConfigPath(cwd: string): string | null {

@@ -905,7 +905,7 @@ function runPrimaryAfterWrite(ctx: HookCtx, table: string, run: () => void | Pro
   }));
 }
 
-type PrimaryCommittedChange = FlatLiveChange & { before?: DatabaseRecord };
+type PrimaryCommittedChange = FlatLiveChange;
 
 function schedulePrimaryWriteEffects(
   c: Context<HonoEnv>,
@@ -915,8 +915,7 @@ function schedulePrimaryWriteEffects(
 ): void {
   if (!changes.length) return;
   if (c.env.DATABASE_LIVE) {
-    const notifications = changes.map(({ type, docId, data }) => ({ type, docId, data }));
-    scheduleDbLive(requireRequestBackground(c), emitFlatLiveChanges(c.env, table, notifications, batch), `emit DB changes for "${table}"`);
+    scheduleDbLive(requireRequestBackground(c), emitFlatLiveChanges(c.env, table, changes, batch), `emit DB changes for "${table}"`);
   }
   const depth = (c.get('dbTriggerDepth' as never) as number | undefined) ?? 0;
   if (depth >= 8) {

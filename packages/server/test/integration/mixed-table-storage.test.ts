@@ -156,3 +156,46 @@ it('publishes DO table Live changes only after a successful commit', async () =>
     socket.close();
   }
 });
+
+it.each(['d1', 'do'] as const)('preserves renamed values and atomically promotes a configured %s index', async storage => {
+  const name = 'upgrade_probe';
+  const text = { type: 'string' as const };
+  const original = { schema: { handle: text, email: text }, indexes: [{ fields: ['email'] }] };
+  const desired = {
+    schema: { displayName: text, email: text, added: text },
+    indexes: [{ fields: ['email'], unique: true }],
+    migrations: [{ version: 2, description: 'rename handle', up: 'ALTER TABLE "upgrade_probe" RENAME COLUMN "handle" TO "displayName"' }],
+  };
+  const exercise = async (
+    apply: (config: typeof original | typeof desired) => Promise<void>,
+    exec: (sql: string) => Promise<unknown[]>,
+  ) => {
+    await apply(original);
+    await exec("INSERT INTO upgrade_probe(id,handle,email) VALUES ('1','Alice','same'),('2','Bob','same')");
+    await expect(apply(desired)).rejects.toThrow(/unique/i);
+    expect(await exec("SELECT handle FROM upgrade_probe WHERE id='1'")).toEqual([{ handle: 'Alice' }]);
+    expect(await exec("SELECT value FROM _meta WHERE key='migration_version:upgrade_probe'")).toEqual([]);
+    await exec("DELETE FROM upgrade_probe WHERE id='2'");
+    await apply(desired);
+    expect(await exec("SELECT displayName, added FROM upgrade_probe WHERE id='1'")).toEqual([{ displayName: 'Alice', added: null }]);
+    await expect(exec("INSERT INTO upgrade_probe(id, email) VALUES ('3','same')")).rejects.toThrow(/unique/i);
+    await apply(desired); // same catalog on restart
+  };
+  if (storage === 'd1') {
+    const { ensureD1Schema, _resetD1SchemaCache } = await import('@flarebase/adapter-sql/d1-schema-init');
+    const db = env.SCHEMA_MIGRATION_DB as D1Database;
+    await exercise(async config => {
+      _resetD1SchemaCache();
+      await ensureD1Schema(db, { [name]: config });
+    }, async sql => (await db.prepare(sql).all()).results);
+  } else {
+    const namespace = bindings.TABLE_STORAGE as DurableObjectNamespace<TableStorageDO>;
+    await runInDurableObject(namespace.get(namespace.idFromName(crypto.randomUUID())), async (_instance, state) => {
+      const db = {
+        execute: (sql: string, params: readonly unknown[] = []) => state.storage.sql.exec(sql, ...params).toArray(),
+        transaction: <T>(cb: () => T) => state.storage.transactionSync(cb),
+      };
+      await exercise(config => createDurableSqlDatabasePort(db, name, config).schema.ensureReady(), async sql => db.execute(sql));
+    });
+  }
+});

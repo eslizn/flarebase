@@ -56,3 +56,5 @@ export { HttpClientAdapter, PublicHttpClientAdapter } from './transport-adapter.
 
 // Errors
 export { FlareBaseError, parseErrorResponse, networkError } from './errors.js';
+
+export { LiveFilterConnections } from './live-filter-connections.js';

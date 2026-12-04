@@ -626,7 +626,11 @@ export class DatabaseLiveDO extends DurableObject<DOEnv> {
         || !isRecord(change.data) || change.data.id !== change.docId || typeof change.timestamp !== 'string') {
         return Response.json({ error: 'Invalid row change' }, { status: 400 });
       }
-      changes.push({ type: change.type, docId: change.docId, data: change.data, timestamp: change.timestamp });
+      if (change.before !== undefined && (!isRecord(change.before) || change.before.id !== change.docId)) {
+        return Response.json({ error: 'Invalid prior row' }, { status: 400 });
+      }
+      changes.push({ type: change.type, docId: change.docId, data: change.data, timestamp: change.timestamp,
+        ...(isRecord(change.before) ? { before: change.before } : {}) });
     }
     if (this.isDuplicateDelivery(body.deliveryId)) return Response.json({ ok: true, duplicate: true });
     const rule = getTableAccess(tables[target.table])?.read;
@@ -639,19 +643,43 @@ export class DatabaseLiveDO extends DurableObject<DOEnv> {
       if (!tableSub && !changes.some(change => subscribed.has(docTopics.get(change.docId)!))) return;
       if (!(await this.ensureLiveSessionAuthority(ws, meta))) return;
 
-      const tableChanges: Change[] = [];
-      const send = (channel: string, change: Change) => this.sendIfOpen(ws, JSON.stringify({
+      type Delivery = Pick<Change, 'docId' | 'timestamp' | 'type'> & { data: Change['data'] | null };
+      const tableChanges: Delivery[] = [];
+      const send = (channel: string, change: Delivery) => this.sendIfOpen(ws, JSON.stringify({
         type: 'db_change', channel, changeType: change.type, table: target.table,
         docId: change.docId, data: change.data, timestamp: change.timestamp,
       }));
-      const matches = (channel: string, change: Change) =>
-        evaluateDatabaseLiveFilters(change.data, meta.channelFilters.get(channel) ?? [], meta.channelOrFilters.get(channel) ?? []);
-      for (const change of changes) {
-        const docTopic = docTopics.get(change.docId)!;
+      for (const { type, docId, data, before, timestamp } of changes) {
+        const docTopic = docTopics.get(docId)!;
         if (!tableSub && !subscribed.has(docTopic)) continue;
-        if (!(await this.evaluatePrimaryRow(rule, config.release === true, meta.authContext, change.data))) continue;
-        if (subscribed.has(docTopic) && matches(docTopic, change)) send(docTopic, change);
-        if (tableSub && matches(topic, change)) tableChanges.push(change);
+        const mayRead = (row: Record<string, unknown>) =>
+          this.evaluatePrimaryRow(rule, config.release === true, meta.authContext, row);
+        if (!(await mayRead(data))) continue;
+        let beforeReadable: Promise<boolean> | undefined;
+        const delivery = async (channel: string): Promise<Delivery | null> => {
+          const filters = meta.channelFilters.get(channel) ?? [];
+          const or = meta.channelOrFilters.get(channel) ?? [];
+          const matches = (row: Record<string, unknown>) => evaluateDatabaseLiveFilters(row, filters, or);
+          if (matches(data)) {
+            // A newly authorized reader must not learn whether a previously
+            // unreadable row matched the filter from the event type.
+            const entered = type === 'modified' && before && (filters.length > 0 || or.length > 0)
+              && (!matches(before) || !await (beforeReadable ??= mayRead(before)));
+            return { type: entered ? 'added' : type, docId, data, timestamp };
+          }
+          if (type === 'modified' && before && matches(before) && await (beforeReadable ??= mayRead(before))) {
+            return { type: 'removed', docId, data: null, timestamp };
+          }
+          return null;
+        };
+        if (subscribed.has(docTopic)) {
+          const change = await delivery(docTopic);
+          if (change) send(docTopic, change);
+        }
+        if (tableSub) {
+          const change = await delivery(topic);
+          if (change) tableChanges.push(change);
+        }
       }
       if (!tableChanges.length) return;
       if (message.batch === true && meta.supportsBatch) {

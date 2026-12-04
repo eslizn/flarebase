@@ -455,6 +455,30 @@ describe('Database live runtime', () => {
     }
   });
 
+  it('emits a data-free removal on filter exit and an addition on re-entry', async () => {
+    const session = await createSession();
+    const table = 'live_test_posts';
+    const channel = `dblive:${table}`;
+    const id = uid();
+    const ws = await upgradeDatabaseLive({ table });
+    const headers = { 'X-FlareBase-Service-Key': SK };
+    try {
+      await authenticateAndSubscribe(ws, session.accessToken, channel, { filters: [['status', '==', 'published']] });
+      const added = waitForMessage(ws, 'db_change');
+      await createRecord(table, { id, title: uid(), owner: session.user.id, status: 'published' });
+      expect(await added).toMatchObject({ changeType: 'added', docId: id });
+      for (const [status, changeType] of [['draft', 'removed'], ['published', 'added']]) {
+        const pending = waitForMessage(ws, 'db_change');
+        expect((await api('PATCH', `/api/db/tables/${table}/${id}`, { status }, headers)).status).toBe(200);
+        const msg = await pending;
+        expect(msg).toMatchObject({ changeType, docId: id, data: changeType === 'removed' ? null : { status } });
+        expect(msg).not.toHaveProperty('before');
+      }
+    } finally {
+      ws.close();
+    }
+  });
+
   it('broadcasts custom messages only to the exact custom channel', async () => {
     const session = await createSession('db-live-custom');
     const channel = 'dblive:$broadcast:news';

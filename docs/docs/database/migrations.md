@@ -16,6 +16,10 @@ new tables, adds compatible columns, and reconciles configured indexes and FTS5
 artifacts. A newly created table gets the final schema directly and records the
 latest configured version without replaying old migrations.
 
+Changing a configured index on the same fields from ordinary to unique rebuilds
+the framework-generated index transactionally. If duplicate keys already exist,
+the upgrade fails and preserves the old index and rows.
+
 Adding `field.unique` to an existing column creates a managed unique index.
 Duplicate non-null values cause initialization to fail; no rows are silently
 deduplicated. Removing the option drops only the index owned by that field.
@@ -56,9 +60,11 @@ export default defineConfig({
 ```
 
 - Use one SQLite statement per `up` and increasing version numbers. Version 1
-  is the initial schema for an existing table without migration metadata.
+  is the initial schema for an existing table without migration metadata; the
+  first explicit migration for that table is version 2.
 - For an existing table, pending SQL runs in version order. Compatible column
-  additions, migration SQL, final constraints, and schema/version metadata
+  additions (except columns supplied by pending ADD or RENAME COLUMN statements),
+  migration SQL, final constraints, and schema/version metadata
   commit in one D1 batch or one DO SQLite transaction per table.
 - If a migration fails, none of those writes are committed for the table. The
   next database initialization attempt can retry it. Fix the migration or data

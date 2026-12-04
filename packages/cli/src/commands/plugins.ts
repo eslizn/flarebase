@@ -8,8 +8,6 @@ import { Command } from 'commander';
 import { resolve, join } from 'node:path';
 import { existsSync } from 'node:fs';
 import chalk from 'chalk';
-import { raiseCliError } from '../lib/agent-contract.js';
-import { isJson } from '../lib/cli-context.js';
 import { loadConfigSafe } from '../lib/load-config.js';
 
 

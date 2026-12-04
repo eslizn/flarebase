@@ -90,3 +90,18 @@ it('refuses to switch a table or rename a DO table in an already recorded local 
     .toThrow(/storage identity of table 'jobs'/);
   expect(() => planLocalTableStorage(root, slot, { orders: {}, jobs: { storage: 'do' } })()).not.toThrow();
 });
+
+it('retires only the destroyed Worker’s migration order so a new identity can deploy', async () => {
+  const { planMigrationOrderCleanup } = await import('../src/lib/table-storage-migrations.js');
+  writeFileSync(file, original);
+  configureTableStorageWrangler(file);
+  persistTableStorageMigrationOrder(root, target, file);
+  const next = { ...target, workerId: 'c'.repeat(32) };
+  expect(() => planMigrationOrderCleanup(root, next)).toThrow(/different Cloudflare Worker/);
+  const cleanup = planMigrationOrderCleanup(root, target);
+  expect(loadTableStorageMigrationOrder(root, target.workerName)?.workerId).toBe(target.workerId);
+  cleanup();
+  expect(loadTableStorageMigrationOrder(root, target.workerName)).toBeNull();
+  persistTableStorageMigrationOrder(root, next, file);
+  expect(loadTableStorageMigrationOrder(root, target.workerName)?.workerId).toBe(next.workerId);
+});

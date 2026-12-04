@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 export function syncDirectory(directory: string): void {
@@ -29,12 +29,9 @@ export function writePending(path: string, journal: object): void {
     writeExclusive(temp, journal);
     renameSync(temp, path);
     syncDirectory(dirname(path));
-  } finally {
-    try {
-      unlinkSync(temp);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') rmSync(temp, { force: true });
+    throw error;
   }
 }
 

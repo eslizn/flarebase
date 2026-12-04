@@ -1597,12 +1597,12 @@ export function buildFunctionVectorizeProxy(
         case 'insert':
           return { ok: true, ...await port[body.action](body.vectors) };
         case 'search': {
-          const { action, vector, ...options } = body;
+          const { action: _action, vector, ...options } = body;
           return port.query(vector, options);
         }
         case 'queryById': {
           if (!port.queryById) throw new Error('queryById is not available on this Vectorize binding');
-          const { action, vectorId, ...options } = body;
+          const { action: _action, vectorId, ...options } = body;
           return port.queryById(vectorId, options);
         }
         case 'getByIds':

@@ -27,9 +27,7 @@ afterEach(() => {
 describe('getMaxMigrationVersion', () => {
   it('extracts max version from config with migrations', () => {
     const configContent = `
-import { defineConfig } from 'flarebase';
-
-export default defineConfig({
+export default {
   database: {
     tables: {
       posts: {
@@ -43,7 +41,7 @@ export default defineConfig({
       },
     },
   },
-});
+};
 `;
     const configPath = join(tmpDir, 'flarebase.config.ts');
     writeFileSync(configPath, configContent);
@@ -51,11 +49,9 @@ export default defineConfig({
     expect(getMaxMigrationVersion(configPath, 'posts')).toBe(3);
   });
 
-  it('returns 0 when table has no migrations', () => {
+  it('starts existing tables at baseline 1 without borrowing a sibling migration', () => {
     const configContent = `
-import { defineConfig } from 'flarebase';
-
-export default defineConfig({
+export default {
   database: {
     tables: {
       posts: {
@@ -63,21 +59,20 @@ export default defineConfig({
           title: { type: 'string' },
         },
       },
+      siblings: { migrations: [{version: 9, description:'example', up:'SELECT 1'}] },
     },
   },
-});
+};
 `;
     const configPath = join(tmpDir, 'flarebase.config.ts');
     writeFileSync(configPath, configContent);
 
-    expect(getMaxMigrationVersion(configPath, 'posts')).toBe(0);
+    expect(getMaxMigrationVersion(configPath, 'posts')).toBe(1);
   });
 
-  it('returns 0 when table does not exist', () => {
+  it('rejects an unknown table', () => {
     const configContent = `
-import { defineConfig } from 'flarebase';
-
-export default defineConfig({
+export default {
   database: {
     tables: {
       posts: {
@@ -85,17 +80,17 @@ export default defineConfig({
       },
     },
   },
-});
+};
 `;
     const configPath = join(tmpDir, 'flarebase.config.ts');
     writeFileSync(configPath, configContent);
 
-    expect(getMaxMigrationVersion(configPath, 'nonexistent')).toBe(0);
+    expect(() => getMaxMigrationVersion(configPath, 'nonexistent')).toThrow(/unknown business table/i);
   });
 
   it('handles single migration (version 2)', () => {
     const configContent = `
-export default defineConfig({
+export default {
   database: {
     tables: {
       tasks: {
@@ -106,7 +101,7 @@ export default defineConfig({
       },
     },
   },
-});
+};
 `;
     const configPath = join(tmpDir, 'flarebase.config.ts');
     writeFileSync(configPath, configContent);
@@ -116,7 +111,7 @@ export default defineConfig({
 
   it('finds max from non-sequential versions', () => {
     const configContent = `
-export default defineConfig({
+export default {
   database: {
     tables: {
       items: {
@@ -129,7 +124,7 @@ export default defineConfig({
       },
     },
   },
-});
+};
 `;
     const configPath = join(tmpDir, 'flarebase.config.ts');
     writeFileSync(configPath, configContent);
@@ -199,7 +194,7 @@ describe('generateMigrationSnippet', () => {
 
   it('auto-calculates next version from config', () => {
     const configContent = `
-export default defineConfig({
+export default {
   database: {
     tables: {
       posts: {
@@ -211,7 +206,7 @@ export default defineConfig({
       },
     },
   },
-});
+};
 `;
     const configPath = join(tmpDir, 'flarebase.config.ts');
     writeFileSync(configPath, configContent);

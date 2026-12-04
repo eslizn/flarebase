@@ -1,5 +1,4 @@
 import { requireInternalKvPort } from '../lib/request-ports.js';
-import { cloudflareKv } from '@flarebase/platform-cloudflare';
 import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
 import {
   acquirePendingWebSocketSlot,

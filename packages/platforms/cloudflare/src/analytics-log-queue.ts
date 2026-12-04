@@ -17,13 +17,13 @@ function isDurableObjectResetError(err: unknown): boolean {
  * Buffering: flushes at 50 entries or after 100ms, whichever comes first.
  * Uses ExecutionContext.waitUntil() for non-blocking writes.
  *
- * Retry policy: failed batches are re-queued once (retried = true).
+ * Retry policy: retry one failed batch inside the original background task.
  * If a retried batch fails again, entries fall back to console.
  * Buffer is capped at 1000 entries to prevent memory exhaustion.
  */
 export class CloudflareLogsQueue {
   private static readonly MAX_BUFFER = 1000;
-  private buffer: (AnalyticsLogEntry & { _retried?: boolean })[] = [];
+  private buffer: AnalyticsLogEntry[] = [];
   private flushScheduled = false;
 
   constructor(
@@ -65,40 +65,23 @@ export class CloudflareLogsQueue {
     const batch = [...this.buffer];
     this.buffer = [];
 
-    try {
-      const response = await this.logsDO.fetch(
-        new Request('http://internal/internal/logs/write', {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const response = await this.logsDO.fetch(new Request('http://internal/internal/logs/write', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ entries: batch }),
-        }),
-      );
-      if (!response.ok) throw new Error(`Logs actor rejected a write (HTTP ${response.status}).`);
-    } catch (err) {
-      // Split batch: re-queue entries that haven't been retried yet
-      const retryable = batch.filter(e => !e._retried);
-      const dropped = batch.filter(e => e._retried);
-
-      if (retryable.length) {
-        for (const e of retryable) e._retried = true;
-        // Re-queue at front, respecting buffer cap
-        const space = CloudflareLogsQueue.MAX_BUFFER - this.buffer.length;
-        this.buffer.unshift(...retryable.slice(0, space));
-      }
-
-      if (isDurableObjectResetError(err)) {
+        }));
+        if (!response.ok) throw new Error(`Logs actor rejected a write (HTTP ${response.status}).`);
         return;
-      }
-
-      if (dropped.length) {
-        console.error(`[FlareBase] Failed to write ${dropped.length} logs to LogsDO (retry exhausted):`, err);
-        for (const entry of dropped) {
-          console.log(`[LOG] ${entry.method} ${entry.path} ${entry.status} ${entry.duration}ms`);
+      } catch (err) {
+        if (attempt === 0) {
+          if (!isDurableObjectResetError(err)) console.warn('[FlareBase] Retrying LogsDO write:', err);
+          continue;
         }
-      } else {
-        console.warn(`[FlareBase] LogsDO write failed, ${retryable.length} entries queued for retry:`, err);
+        console.error(`[FlareBase] Failed to write ${batch.length} logs to LogsDO (retry exhausted):`, err);
+        for (const entry of batch) console.log(`[LOG] ${entry.method} ${entry.path} ${entry.status} ${entry.duration}ms`);
       }
     }
   }
-
 }
