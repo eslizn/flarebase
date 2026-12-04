@@ -264,6 +264,8 @@ export default defineConfig({
   database: {
     tables: {
       checks: { schema: { marker: { type: 'string', required: true } } },
+      do_checks: { storage: 'do', schema: { marker: { type: 'string', required: true } }, fts: ['marker'] },
+      other_do_checks: { storage: 'do', schema: { marker: { type: 'string', required: true } } },
     },
   },
   storage: { buckets: { smokefiles: {} } },
@@ -285,15 +287,21 @@ export default defineConfig({
     join(projectDir, 'functions', 'hello.ts'),
     `export async function GET({ admin }) {
   const { items } = await admin.table('checks').getList();
+  const { items: durable } = await admin.table('do_checks').getList();
+  const { items: other } = await admin.table('other_do_checks').getList();
   return Response.json({
     envMatches: process.env.FLAREBASE_DOCKER_SMOKE === ${JSON.stringify(smokeEnvValue)},
     volumeIdentityIsPrivate: process.env.FLAREBASE_DOCKER_DEPLOYMENT_ID === undefined,
     markers: items.map(({ marker }) => marker),
+    durable: durable.map(({ marker }) => marker),
+    other: other.map(({ marker }) => marker),
   });
 }
 
 export async function POST({ admin }) {
-  await admin.table('checks').insert({ marker: 'saved in Docker' });
+  await admin.table('checks').insert({ id: 'shared', marker: 'saved in Docker' });
+  await admin.table('do_checks').insert({ id: 'shared', marker: 'durable in Docker' });
+  await admin.table('other_do_checks').insert({ id: 'shared', marker: 'other object in Docker' });
   return Response.json({ ok: true });
 }
 `,
@@ -528,9 +536,12 @@ export async function POST({ admin }) {
   const recreatedId = startContainer();
   ensure(recreatedId && recreatedId !== containerId, 'The test did not create a new Docker container.');
   const restored = await waitForHttp(functionUrl, (response) => response.ok);
-  const { envMatches, volumeIdentityIsPrivate, markers } = await restored.json();
+  const { envMatches, volumeIdentityIsPrivate, markers, durable, other } = await restored.json();
   ensure(envMatches && volumeIdentityIsPrivate && markers.includes('saved in Docker'),
-    'Docker recreation did not preserve the record and environment, or exposed the launcher identity.');
+    'Docker recreation did not preserve the D1 record and environment, or exposed the launcher identity.');
+  ensure(JSON.stringify(durable) === '["durable in Docker"]'
+    && JSON.stringify(other) === '["other object in Docker"]',
+  'Docker recreation did not preserve both isolated DO tables.');
   ensure(readIdentity() === identity, 'Recreation rewrote the volume marker.');
   await verifyLogin();
   const restoredFile = await smokeFetch(`${baseUrl}/api/storage/smokefiles/recreate.txt`, { headers: serviceHeaders });
@@ -551,7 +562,7 @@ export async function POST({ admin }) {
     await verifyLogin();
     log('CLI --replace reused the verified volume and existing administrator.');
   }
-  log(`Docker smoke passed: named volume ownership, admin login, D1 row, R2 file and DO alarm after recreation on Wrangler/Miniflare ${versions}`);
+  log(`Docker smoke passed: named volume ownership, admin login, D1 and two isolated DO rows, R2 file and DO alarm after recreation on Wrangler/Miniflare ${versions}`);
   if (keepImage) {
     log(`Retained verified image for follow-up scanning: ${tag}`);
   }

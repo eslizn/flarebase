@@ -881,6 +881,7 @@ api.openapi(adminListTables, (c) => {
   return c.json({ tables: Object.entries(tables).map(([name, table]) => ({
     name,
     fieldCount: Object.keys(table.schema ?? {}).length,
+    storage: table.storage ?? 'd1',
   })) });
 });
 
@@ -1401,6 +1402,7 @@ api.openapi(adminGetSchema, (c) => {
   const tables = resolveDatabaseTables(config);
   const schema = Object.fromEntries(Object.entries(tables).map(([name, table]) => [name, {
     fields: table.schema ?? {},
+    storage: table.storage ?? 'd1',
     indexes: table.indexes ?? [],
     fts: table.fts ?? [],
     ...(!Object.hasOwn(config.database?.tables ?? {}, name) ? { managedByPlugin: true } : {}),
@@ -1711,6 +1713,9 @@ api.post('/dev/rename-table', async (c) => {
   const configTables = config.database?.tables ?? {};
   if (!Object.hasOwn(configTables, oldName)) {
     throw new FlareBaseError(404, 'Only a configured application table can be renamed.');
+  }
+  if (configTables[oldName].storage === 'do') {
+    throw new FlareBaseError(400, 'DO tables cannot be renamed.');
   }
   const tables = resolveDatabaseTables(config);
   if (Object.keys(tables).some(name => name.toLowerCase() === newName.toLowerCase())) {

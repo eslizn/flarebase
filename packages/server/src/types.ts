@@ -6,6 +6,7 @@ export interface Env {
   // ─── Durable Objects ───
   AUTH: DurableObjectNamespace;
   DATABASE_LIVE: DurableObjectNamespace;
+  TABLE_STORAGE?: DurableObjectNamespace;
   /** Room DO — per-room state synchronization, members, and signals */
   ROOMS: DurableObjectNamespace;
 

@@ -37,40 +37,54 @@ async function configure(config: FlareBaseConfig, functions: Record<string, Func
   };
 }
 
-it('runs app and versioned plugin DB triggers for committed rows without a control database', async () => {
+it.each(['d1', 'do'] as const)('runs app and plugin triggers for committed %s rows', async (storage) => {
+  const table = storage === 'do' ? 'primary_trigger_do_notes' : 'primary_trigger_notes';
+  const auditTable = `primary_trigger_${storage}_audit`;
+  const gateTable = `primary_trigger_${storage}_gate`;
   expect(env).not.toHaveProperty('CONTROL_DB');
   const pluginTrigger: FunctionDefinition = {
-    trigger: { type: 'db', table: 'primary_trigger_notes', event: 'insert' },
+    trigger: { type: 'db', table, event: 'insert' },
     async handler(value) {
       const ctx = value as FunctionContext;
-      await ctx.admin.table('primary_trigger_audit').insert({
+      await ctx.admin.table(auditTable).insert({
         event: 'plugin', rowId: ctx.data?.after?.id, trigger: ctx.trigger, marker: ctx.pluginConfig?.marker,
       });
     },
   };
   const track = (event: 'insert' | 'update' | 'delete'): FunctionDefinition => ({
-    trigger: { type: 'db', table: 'primary_trigger_notes', event },
+    trigger: { type: 'db', table, event },
     async handler(value) {
       const ctx = value as FunctionContext;
       // The callback runs after the committed snapshot is readable through the public table machinery.
       const rowId = ctx.data?.after?.id ?? ctx.data?.before?.id;
       let state = 'missing';
       try {
-        const stored = await ctx.admin.table('primary_trigger_notes').doc(String(rowId)).get();
+        const stored = await ctx.admin.table(table).doc(String(rowId)).get();
         state = String(stored.title);
       } catch (error) {
         if ((error as { status?: number }).status !== 404) throw error;
       }
-      await ctx.admin.table('primary_trigger_audit').insert({ event, rowId, state, trigger: ctx.trigger, images: ctx.data });
+      await ctx.admin.table(auditTable).insert({ event, rowId, state, trigger: ctx.trigger, images: ctx.data });
     },
   });
   const dispose = await configure({
     release: true,
-    database: { tables: { primary_trigger_notes: { schema: { title: { type: 'string', unique: true } } } } },
+    database: { tables: {
+      [table]: {
+        storage,
+        schema: { title: { type: 'string', unique: true } },
+        handlers: { hooks: {
+          async beforeInsert(_auth, _row, ctx) {
+            if (!await ctx.db.exists(gateTable, { id: 'enabled' })) throw new Error('Blocked by trusted table hook.');
+          },
+        } },
+      },
+      [gateTable]: {},
+    } },
     plugins: [{
       name: 'primary-trigger-plugin', version: '1.0.0', pluginApiVersion: 1, config: { marker: 'plugin-config' },
       functions: { created: pluginTrigger },
-      tables: { primary_trigger_audit: { schema: {
+      tables: { [auditTable]: { schema: {
         event: { type: 'string' }, rowId: { type: 'string' }, state: { type: 'string' },
         marker: { type: 'string' }, images: { type: 'json' }, trigger: { type: 'json' },
       } } },
@@ -81,8 +95,10 @@ it('runs app and versioned plugin DB triggers for committed rows without a contr
     'primary-trigger-delete': track('delete'),
   });
   try {
-    const path = '/api/db/tables/primary_trigger_notes';
-    const auditPath = '/api/db/tables/primary_trigger_audit';
+    const path = `/api/db/tables/${table}`;
+    const auditPath = `/api/db/tables/${auditTable}`;
+    expect((await send('POST', path, { id: 'not-authorized-by-hook', title: 'blocked' })).status).toBe(403);
+    expect((await send('POST', `/api/db/tables/${gateTable}`, { id: 'enabled' })).status).toBe(201);
     const events = async () => (await (await send('GET', auditPath)).json<{ items: Record<string, unknown>[] }>()).items;
     expect((await send('POST', path, { id: 'n1', title: 'first' })).status).toBe(201);
     await expect.poll(async () => (await events()).length).toBe(2);
@@ -110,7 +126,7 @@ it('runs app and versioned plugin DB triggers for committed rows without a contr
       state: 'missing', images: { before: { title: 'second' } },
     });
     for (const row of audit) {
-      expect(row.trigger).toMatchObject({ table: 'primary_trigger_notes' });
+      expect(row.trigger).toMatchObject({ table });
       expect(row.trigger).not.toHaveProperty('namespace');
       expect(row.trigger).not.toHaveProperty('id');
     }

@@ -33,7 +33,7 @@ npm run flarebase -- deploy --env-file .env.worker
   ├─ 2. Validate the primary database catalog
   ├─ 3. Bundle project configuration and functions (esbuild)
   ├─ 4. Deploy bundled Worker
-  └─ 5. The Worker initializes configured tables in the primary DB on demand
+  └─ 5. The Worker initializes configured D1 and DO tables on demand
 ```
 
 This means config changes require a redeployment — there is no runtime config fetch. This is intentional: config defines your schema and security rules, so changing it is equivalent to a schema migration and should go through a deploy cycle.

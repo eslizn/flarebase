@@ -46,7 +46,7 @@ export interface DatabaseQueryOptions {
   pagination?: PaginationOptions;
 }
 
-export type DatabaseCatalog = Readonly<Record<string, Pick<TableConfig, 'schema' | 'fts' | 'indexes' | 'migrations'>>>;
+export type DatabaseCatalog = Readonly<Record<string, Pick<TableConfig, 'schema' | 'fts' | 'indexes' | 'migrations' | 'storage'>>>;
 
 export interface DatabaseQuery {
   read(options: DatabaseQueryOptions): Promise<DatabaseRecord[]>;

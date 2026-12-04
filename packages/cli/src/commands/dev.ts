@@ -17,7 +17,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, relative, resolve, join } from 'node:path';
 import chalk from 'chalk';
-import type { PluginInstance } from '@flarebase/shared';
+import { resolveDatabaseTables, type PluginInstance } from '@flarebase/shared';
 import { loadConfigSafe } from '../lib/load-config.js';
 import { resolveRateLimitBindings } from '../lib/rate-limit-bindings.js';
 import { readExplicitEnvFile } from '../lib/env-file.js';
@@ -26,7 +26,7 @@ import {
   prepareWranglerDevTool,
 } from '../lib/runtime-scaffold.js';
 import { assertSingleD1ProjectConfig, resolveLocalDevBindings } from '../lib/project-runtime.js';
-import { acquirePrimaryD1StateLease, claimPrimaryD1State, resetPrimaryD1State } from '../lib/local-d1-state.js';
+import { acquirePrimaryD1StateLease, claimPrimaryD1State, planLocalTableStorage, resetPrimaryD1State } from '../lib/local-d1-state.js';
 import {
   generateFunctionRegistry,
   scanFunctions,
@@ -37,7 +37,7 @@ import {
   RUNTIME_PROCESS_ENV_COMPATIBILITY_FLAGS,
 } from '../lib/deploy-shared.js';
 import { isCliStructuredError, raiseCliError } from '../lib/agent-contract.js';
-import { isJson, isNonInteractive, isQuiet } from '../lib/cli-context.js';
+import { isJson, isQuiet } from '../lib/cli-context.js';
 import { createAppBundle, syncAppBundle, syncAppBundleFunctions } from '../lib/app-bundle.js';
 
 const DEFAULT_DEV_PORT = 8787;
@@ -972,11 +972,13 @@ export const devCommand = new Command('dev')
       const envValues = readReadyRuntimeEnv();
       const config = evaluateDevConfig(configPath, projectDir, envValues);
       console.log(chalk.dim(`  State: ${persistence.persistTo}`));
+      const recordTableStorage = planLocalTableStorage(projectDir, persistence.persistTo, resolveDatabaseTables(config));
       const initialBundle = createAppBundle(projectDir, {
         outputDir: devBundleOutput,
         overwrite: true,
         configEvaluationEnv: envValues,
       });
+      recordTableStorage();
       writeDevBundleVars(initialBundle.outputDir, envValues);
       devBundleDir = initialBundle.outputDir;
       if (config.release) {
@@ -1018,11 +1020,13 @@ export const devCommand = new Command('dev')
     const syncDevBundle = (): boolean => {
       try {
         const envValues = readReadyRuntimeEnv();
-        evaluateDevConfig(configPath, projectDir, envValues);
+        const config = evaluateDevConfig(configPath, projectDir, envValues);
         claimPrimaryD1State(projectDir, persistence.persistTo);
+        const recordTableStorage = planLocalTableStorage(projectDir, persistence.persistTo, resolveDatabaseTables(config));
         const result = syncAppBundle(projectDir, devBundleDir, {
           configEvaluationEnv: envValues,
         });
+        recordTableStorage();
         writeDevBundleVars(result.outputDir, envValues);
         devBundleDir = result.outputDir;
         return true;
@@ -1269,9 +1273,11 @@ export const devCommand = new Command('dev')
         const envValues = readReadyRuntimeEnv();
         config = evaluateDevConfig(configPath, projectDir, envValues);
         claimPrimaryD1State(projectDir, persistence.persistTo);
+        const recordTableStorage = planLocalTableStorage(projectDir, persistence.persistTo, resolveDatabaseTables(config));
         const bundle = syncAppBundle(projectDir, devBundleDir, {
           configEvaluationEnv: envValues,
         });
+        recordTableStorage();
         writeDevBundleVars(bundle.outputDir, envValues);
         devBundleDir = bundle.outputDir;
       } catch (err) {

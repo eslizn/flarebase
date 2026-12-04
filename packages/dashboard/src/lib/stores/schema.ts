@@ -1,7 +1,7 @@
 /**
  * Schema state store.
  *
- * Fetches the configured tables from the primary database catalog.
+ * Fetches the configured tables from the business table catalog.
  */
 
 import { writable, derived, get } from 'svelte/store';
@@ -14,6 +14,7 @@ import { buildAdminRecordsPath } from '$lib/database-target';
 
 export interface TableDef {
   managedByPlugin?: boolean;
+  storage?: 'd1' | 'do';
   fields: Record<string, SchemaField>;
   indexes?: IndexConfig[];
   fts?: string[];

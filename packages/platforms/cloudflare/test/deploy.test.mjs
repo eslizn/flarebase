@@ -1,11 +1,22 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cloudflareDeploy } from '../dist/deploy.js';
+import { cloudflareDeploy, readPublishedWorkerMigrationTag } from '../dist/deploy.js';
 
 const accountId = 'a'.repeat(32);
 const dbId = 'b'.repeat(32);
 const kvId = 'c'.repeat(32);
 const never = () => assert.fail('Unexpected network request');
+
+test('verifies the migration tag of the exact published Worker and fails closed on missing tags', async () => {
+  const read = (items) => readPublishedWorkerMigrationTag(accountId, 'worker-a', 'test-token', async (url, init) => {
+    assert.equal(new URL(url).pathname, `/client/v4/accounts/${accountId}/workers/scripts`);
+    assert.equal(init.redirect, 'error');
+    return Response.json({ success: true, result: items });
+  });
+  assert.equal(await read([{ id: 'worker-b', migration_tag: 'other' }, { id: 'worker-a', migration_tag: 'previous' }]), 'previous');
+  await assert.rejects(() => read([{ id: 'worker-b', migration_tag: 'other' }]), /Could not verify/);
+  await assert.rejects(() => read([{ id: 'worker-a' }]), /Could not verify/);
+});
 
 test('scopes synchronous provisioning to the selected account and staged Wrangler config', () => {
   const calls = [];

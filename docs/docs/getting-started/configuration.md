@@ -43,7 +43,7 @@ deny-by-default behavior without changing the instance's deployment target.
 
 Set top-level `main = "src/worker.ts"` in `wrangler.toml` to handle custom
 routes or export business Durable Objects in the same Worker. Keep the
-FlareBase bindings and migrations, then add the business bindings and
+FlareBase bindings, migrations, and class exports, then add the business bindings and
 migrations to the same file.
 
 ```typescript
@@ -79,7 +79,7 @@ flarebase.config.ts
 ├── baseUrl            ← Canonical server URL (OAuth callbacks, email links)
 ├── trustSelfHostedProxy ← Trust forwarded client IPs only behind your own proxy
 ├── release            ← Access policy for missing table rules: allow (false) or deny (true)
-├── database.tables    ← App business tables on the primary D1 binding
+├── database.tables    ← Business tables on D1 (default) or per-table SQLite DO
 ├── auth               ← Login methods: email, OAuth, phone, passkeys, MFA
 ├── email              ← Email provider for verification, password reset, magic link
 ├── sms                ← SMS provider for phone OTP authentication
@@ -100,8 +100,12 @@ flarebase.config.ts
 ```
 
 Every project uses one primary D1 database. App and plugin business tables
-share a catalog; auth and other internal data stay behind dedicated APIs.
-There is no database provider or tenant instance selection.
+share a catalog, and a table can opt in to a dedicated SQLite Durable Object
+using `storage: 'do'`. Authentication and control data stay in D1 behind
+dedicated APIs. For DO tables, FlareBase stages the owned `TABLE_STORAGE`
+binding and a SQLite class migration; do not define them in your project
+Wrangler file. Keep `.flarebase/table-storage-migrations.json` with your
+Cloudflare deployment records so future deploys preserve migration order.
 
 ## Basic Structure
 

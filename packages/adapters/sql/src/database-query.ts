@@ -22,10 +22,16 @@ export function createD1DatabaseQueries(
   db: D1RecordBinding,
   definition: (table: string) => TableDefinition,
 ): Pick<DatabasePort, 'query' | 'searchRelated'> {
-  async function execute(sql: string, params: unknown[]) {
+  return createSQLiteDatabaseQueries(async (sql, params) => {
     const { results } = await db.prepare(sql).bind(...params).all<DatabaseRecord>();
     return results ?? [];
-  }
+  }, definition);
+}
+
+export function createSQLiteDatabaseQueries(
+  execute: (sql: string, params: unknown[]) => Promise<DatabaseRecord[]>,
+  definition: (table: string) => TableDefinition,
+): Pick<DatabasePort, 'query' | 'searchRelated'> {
 
   async function requireHealthyIndex(table: string, fields: string[]) {
     const { sql, params } = buildSqliteFtsArtifactQuery(table);

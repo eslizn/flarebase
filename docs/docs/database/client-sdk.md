@@ -326,7 +326,7 @@ const counted = await client.table('posts')
 // Response: { items: [...], total: 150, hasMore: true, cursor: "last-item-id" }
 ```
 
-This behavior applies to business tables on the primary D1 database.
+This behavior applies to D1 and DO business tables.
 
 #### Bounding exact response bytes (JavaScript)
 

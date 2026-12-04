@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import type { TableConfig } from '@flarebase/shared';
 import {
   closeSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync,
   readdirSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync,
@@ -87,6 +89,41 @@ export function acquirePrimaryD1StateLease(projectDir: string, stateDir: string)
   } finally {
     closeSync(fd);
   }
+}
+
+/**
+ * Compare a newly staged catalog to the one recorded for the same leased dev slot.
+ * DO table names are storage identities; ordinary D1 editing remains unchanged.
+ */
+export function planLocalTableStorage(
+  projectDir: string, stateDir: string, tables: Record<string, TableConfig>,
+): () => void {
+  const root = checkPrimaryD1State(projectDir, stateDir, false);
+  const path = join(root, '.flarebase-table-storage.json');
+  const stat = inspect(path);
+  const next = Object.fromEntries(Object.entries(tables).map(([name, table]) => [name, table.storage ?? 'd1']));
+  if (stat) {
+    if (!stat.isFile() || stat.size > 512 * 1024) throw new Error('Invalid local table storage record.');
+    const prior: unknown = JSON.parse(readFileSync(path, 'utf8'));
+    if (!prior || typeof prior !== 'object' || Array.isArray(prior)) throw new Error('Invalid local table storage record.');
+    for (const [name, storage] of Object.entries(prior)) {
+      if (storage !== 'do' && storage !== 'd1') throw new Error('Invalid local table storage record.');
+      if ((!Object.hasOwn(next, name) && storage === 'do')
+        || (Object.hasOwn(next, name) && storage !== next[name])) {
+        throw new Error(`Cannot change the storage identity of table '${name}' in this dev slot. Restore its configuration or choose a fresh --isolated name.`);
+      }
+    }
+    if (JSON.stringify(prior) === JSON.stringify(next)) return () => {};
+  }
+  return () => {
+    const temporary = `${path}.${randomUUID()}.tmp`;
+    try {
+      writeFileSync(temporary, JSON.stringify(next) + '\n', { flag: 'wx', mode: 0o600 });
+      renameSync(temporary, path);
+    } finally {
+      if (inspect(temporary)) unlinkSync(temporary);
+    }
+  };
 }
 
 /** Move only the verified local D1 store aside; leave KV, R2, DO, and old layouts alone. */

@@ -45,11 +45,11 @@ export function createD1SchemaPort(db: D1RecordBinding, tables: DatabaseCatalog)
     findReferencingTable(table) {
       const name = table.toLowerCase();
       return Object.entries(tables).find(([, config]) =>
-        getDeclaredSQLiteForeignKeys(config).some(ref => ref.table.toLowerCase() === name),
+        config.storage !== 'do' && getDeclaredSQLiteForeignKeys(config).some(ref => ref.table.toLowerCase() === name),
       )?.[0];
     },
     async renameTable(table, target, { rollback = false } = {}) {
-      if (!Object.hasOwn(tables, table)) throw new FlareBaseError(404, 'Only a configured table can be renamed.');
+      if (!Object.hasOwn(tables, table) || tables[table].storage === 'do') throw new FlareBaseError(404, 'Only a configured D1 table can be renamed.');
       const [from, to] = rollback ? [target, table] : [table, target];
       return renamePrimaryD1Table(db, from, to, tables[table]);
     },
@@ -64,7 +64,7 @@ export function ensureD1Schema(db: D1RecordBinding, tables: DatabaseCatalog): Pr
     await db.prepare(META_TABLE_DDL).run();
     await db.prepare('PRAGMA foreign_keys = ON;').run();
     for (const [tableName, config] of Object.entries(tables)) {
-      await initD1Table(db, tableName, config);
+      if (config.storage !== 'do') await initD1Table(db, tableName, config);
     }
   })();
   schemaInitializations.set(db, initialization);

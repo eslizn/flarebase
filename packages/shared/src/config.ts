@@ -19,7 +19,7 @@ export interface SchemaField {
    * SQLite REFERENCES (FK) for this column. (#133 §35)
    * Object form: { table: 'users', onDelete: 'CASCADE' }
    * String short form: 'users' or 'users(id)'
-   * Note: PRAGMA foreign_keys = ON is set at DB init in database-do.ts.
+   * Physical foreign keys are only supported within one SQLite database.
    * Valid physical references automatically receive a non-unique index unless
    * the field is already a primary key/unique or leads an explicit index.
    * Auth-user references (`users`, `_users`, `_users_public`) are logical-only
@@ -53,7 +53,7 @@ export interface FkReference {
 export interface MigrationConfig {
   version: number;
   description: string;
-  /** SQLite migration SQL on the primary database. */
+  /** SQLite migration SQL on the table’s configured storage backend. */
   up: string;
 }
 
@@ -167,6 +167,8 @@ export interface TableHandlers {
 // ─── Table Config ───
 
 export interface TableConfig {
+  /** Table storage defaults to the primary D1 database; 'do' uses one SQLite object per table. */
+  storage?: 'd1' | 'do';
   /** Schema definition. Optional — omit for schemaless CRUD (no type validation/indexes/FTS). */
   schema?: Record<string, SchemaField | false>;
   access?: TableAccess;
@@ -1440,7 +1442,7 @@ export function assertSingleD1ProjectConfig(config?: object): void {
   const raw = config as Record<string, unknown> | undefined;
   for (const key of ['databases', 'd1'] as const) {
     if (raw?.[key] !== undefined) {
-      throw new Error(`config.${key} has been removed. Declare business tables in database.tables on the primary DB.`);
+      throw new Error(`config.${key} has been removed. Declare business tables in database.tables.`);
     }
   }
 }
@@ -1470,6 +1472,9 @@ export function resolveDatabaseTables(config: FlareBaseConfig): Record<string, T
       if (!table || typeof table !== 'object' || Array.isArray(table)) {
         throw new Error(`${owner}: table '${name}' must be an object.`);
       }
+      if (table.storage !== undefined && table.storage !== 'd1' && table.storage !== 'do') {
+        throw new Error(`${owner}: table '${name}' storage must be 'd1' or 'do'.`);
+      }
       if (seen.has(canonical)) {
         throw new Error(`${owner}: duplicate business table '${name}'.`);
       }
@@ -1485,9 +1490,21 @@ export function resolveDatabaseTables(config: FlareBaseConfig): Record<string, T
     }
     addTables(plugin.tables, `Plugin '${plugin.name}'`);
   }
+  const storageByName = new Map(entries.map(([name, table]) => [name.toLowerCase(), table.storage ?? 'd1']));
   for (const [name, table] of entries) {
+    for (const field of Object.values(table.schema ?? {})) {
+      const ref = field && field.references;
+      if (!ref) continue;
+      const target = typeof ref === 'string' ? /^([^()\s]+)(?:\([^()\s]+\))?$/.exec(ref.trim())?.[1] : ref.table;
+      // Auth-user references are metadata only, even when a business table has that name.
+      if (!target || ['users', '_users', '_users_public'].includes(target)) continue;
+      const canonical = target.toLowerCase();
+      if (table.storage === 'do' ? canonical !== name.toLowerCase() : storageByName.get(canonical) === 'do') {
+        throw new Error(`Table '${name}' cannot declare a foreign key to '${target}' across storage boundaries.`);
+      }
+    }
     if (table.fts?.length) {
-      // D1 creates the FTS virtual table and SQLite maintains its shadow tables.
+      // SQLite maintains shadow tables for the virtual table.
       const ftsName = `${name.toLowerCase()}_fts`;
       if ([ftsName, ...['data', 'idx', 'content', 'docsize', 'config'].map((part) => `${ftsName}_${part}`),
         ...['ai', 'ad', 'au'].map((trigger) => `${name.toLowerCase()}_${trigger}`)]

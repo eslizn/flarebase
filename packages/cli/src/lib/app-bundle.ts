@@ -18,7 +18,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSync } from 'esbuild';
-import { materializeConfig, type FlareBaseConfig, type PluginInstance } from '@flarebase/shared';
+import { materializeConfig, resolveDatabaseTables, type FlareBaseConfig, type PluginInstance } from '@flarebase/shared';
 import { buildBundleWithEsbuild } from './node-tools.js';
 import { readWranglerMain, setWranglerMain } from './cloudflare-wrangler-resources.js';
 import { loadConfigSafe } from './load-config.js';
@@ -41,6 +41,7 @@ import {
 import {
   assertNoProtectedWranglerRuntimeSelectors,
   normalizeLegacyFlareBaseAssetsDirectory,
+  configureTableStorageWrangler,
 } from './deploy-shared.js';
 import {
   buildManagedScheduleManifest,
@@ -116,6 +117,8 @@ export interface CreateAppBundleOptions {
   injectedEnv?: Record<string, string>;
   /** Exact environment used only while evaluating config metadata. */
   configEvaluationEnv?: NodeJS.ProcessEnv;
+  /** @internal The verified published Wrangler migration prefix for this deployment. */
+  tableStorageMigrationOrder?: readonly string[];
   portableDependencies?: boolean;
   dependencyProfile?: RuntimeDependencyProfile;
   /** Test-only fault hook for coherent publication boundary coverage. */
@@ -804,6 +807,10 @@ function buildAppBundleGeneration(
   );
   const functions = syncAppBundleFunctions(projectDir, outputDir, config.plugins);
   const serverEntry = stageProjectWranglerToml(projectDir, outputDir);
+  if (Object.values(resolveDatabaseTables(config as FlareBaseConfig)).some(table => table.storage === 'do')
+    || options.tableStorageMigrationOrder?.length) {
+    configureTableStorageWrangler(join(outputDir, 'wrangler.toml'), options.tableStorageMigrationOrder);
+  }
 
   const selfHost = replaceSelfHostRuntimeAssets(outputDir);
   options.publicationFaultInjector?.('after-self-host-assets');

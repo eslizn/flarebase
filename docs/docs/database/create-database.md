@@ -4,7 +4,9 @@ sidebar_position: 14
 
 # Set Up the Primary Database
 
-A FlareBase project has one primary D1 database, bound as `DB`. You do not
+A FlareBase project has one primary D1 database, bound as `DB`. It stores auth,
+control state and business tables by default. A table with `storage: 'do'`
+uses an automatically provisioned SQLite Durable Object instead. You do not
 create database blocks or choose a provider per namespace.
 
 ## Declare a table

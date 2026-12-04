@@ -31,7 +31,7 @@ Every App Function receives a `context` object that provides access to all Flare
 
 ## context.admin.table(name)
 
-Functions and plugins use `admin.table(name)` for trusted access to configured business tables in the single database. For example, `await admin.table('posts').where('status', '==', 'draft').getList()`. System tables are not accessible. The trusted server-only `searchRelated` capability validates the source and related tables against the same catalog and is not a public HTTP or SDK operation.
+Functions and plugins use `admin.table(name)` for trusted access to configured D1 and DO business tables. For example, `await admin.table('posts').where('status', '==', 'draft').getList()`. System tables are not accessible. The trusted server-only `searchRelated` capability validates the source and related tables against the same catalog, requires D1 tables, and is not a public HTTP or SDK operation.
 
 Raw SQL is not exposed through function contexts. Use the table API for application data.
 

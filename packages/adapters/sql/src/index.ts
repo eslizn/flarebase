@@ -1,7 +1,9 @@
-import { DatabaseWriteConflict, type DatabaseCatalog, type DatabasePatch, type DatabasePort, type DatabaseRecord } from '@flarebase/ports';
+import { DatabaseWriteConflict, type DatabaseCatalog, type DatabasePort, type DatabaseRecord } from '@flarebase/ports';
 import { createD1SchemaPort } from './d1-schema-init.js';
 import { createD1DatabaseQueries } from './database-query.js';
 import { createD1ResponseCursorStore } from './response-cursor-store.js';
+import { deleteStatement, identifier, importStatement, insertStatement, updateStatement } from './record-statements.js';
+export { createDurableSqlDatabasePort, type DurableSqlDatabase } from './do-database.js';
 
 export interface D1RecordStatement {
   bind(...values: unknown[]): D1RecordStatement;
@@ -19,59 +21,6 @@ export interface D1RecordBinding {
 const batchGuard = '_flarebase_batch_guard';
 const rejectBatch = `INSERT INTO "${batchGuard}" ("assertion") SELECT NULL WHERE`;
 
-function identifier(name: string): string {
-  return `"${name.replaceAll('"', '""')}"`;
-}
-
-/** Reuse one numbered binding so snapshot comparisons do not use a parameter per column. */
-function snapshotPredicate(expected: DatabaseRecord, firstParam: number) {
-  const entries = Object.entries(expected).filter(([column]) => column !== 'id');
-  return {
-    where: [
-      `"id" = ?${firstParam}`,
-      ...entries.map(([column], i) => `${identifier(column)} COLLATE BINARY IS json_extract(?${firstParam + 1}, '$[${i}]')`),
-    ].join(' AND '),
-    params: entries.length ? [JSON.stringify(entries.map(([, value]) => value))] : [],
-  };
-}
-
-function insertStatement(target: string, values: DatabaseRecord) {
-  const columns = Object.keys(values);
-  const write = columns.length
-    ? `(${columns.map(identifier).join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`
-    : 'DEFAULT VALUES';
-  return {
-    sql: `INSERT INTO ${target} ${write} RETURNING *`,
-    params: columns.map((column) => values[column] ?? null),
-  };
-}
-
-function updateStatement(target: string, id: string, expected: DatabaseRecord, patch: DatabasePatch) {
-  const params: unknown[] = [];
-  const set = Object.entries(patch).filter(([column]) => column !== 'id').map(([column, change]) => {
-    const field = identifier(column);
-    switch (change.kind) {
-      case 'unset': return `${field} = NULL`;
-      case 'set': return `${field} = ?${params.push(change.value ?? null)}`;
-      case 'increment': return `${field} = COALESCE(${field}, 0) + ?${params.push(change.value)}`;
-    }
-  });
-  const guard = snapshotPredicate(expected, params.length + 1);
-  return {
-    sql: set.length
-      ? `UPDATE ${target} SET ${set.join(', ')} WHERE ${guard.where} RETURNING *`
-      : `SELECT * FROM ${target} WHERE ${guard.where}`,
-    params: [...params, id, ...guard.params],
-    writes: set.length > 0,
-    guard,
-  };
-}
-
-function deleteStatement(target: string, id: string, expected: DatabaseRecord) {
-  const guard = snapshotPredicate(expected, 1);
-  return { sql: `DELETE FROM ${target} WHERE ${guard.where} RETURNING *`, params: [id, ...guard.params] };
-}
-
 function batchConflict(error: unknown): boolean {
   for (let current = error, depth = 0; current && depth < 5; depth++) {
     if (typeof current !== 'object') break;
@@ -84,7 +33,7 @@ function batchConflict(error: unknown): boolean {
 
 /** Adapt a D1 binding without exposing arbitrary SQL to port consumers. */
 export function createD1DatabasePort(db: D1RecordBinding, businessTables: DatabaseCatalog): DatabasePort {
-  const allowed = new Map(Object.entries(businessTables));
+  const allowed = new Map(Object.entries(businessTables).filter(([, table]) => table.storage !== 'do'));
   const definition = (table: string) => {
     const config = allowed.get(table);
     if (!config) throw new Error(`Unknown business table '${table}'.`);
@@ -123,18 +72,8 @@ export function createD1DatabasePort(db: D1RecordBinding, businessTables: Databa
       const target = tableIdentifier(table);
       if (!values.length) return;
       const statements = values.map((row) => {
-        const columns = Object.keys(row);
-        const fields = columns.map(identifier).join(', ');
-        const args = columns.map(() => '?').join(', ');
-        let sql = `INSERT INTO ${target} (${fields}) VALUES (${args})`;
-        if (upsert) {
-          const assignments = columns.filter(field => field !== 'id' && field !== 'createdAt').map(field =>
-            `${identifier(field)} = excluded.${identifier(field)}`);
-          sql += assignments.length
-            ? ` ON CONFLICT("id") DO UPDATE SET ${assignments.join(', ')}`
-            : ' ON CONFLICT("id") DO NOTHING';
-        }
-        return db.prepare(sql).bind(...columns.map(column => row[column] ?? null));
+        const { sql, params } = importStatement(target, row, upsert);
+        return db.prepare(sql).bind(...params);
       });
       await db.batch(statements);
     },

@@ -9,6 +9,8 @@ export function cloudflare(bindings: { DB: D1RecordBinding }, tables: DatabaseCa
   return { database: createD1DatabasePort(bindings.DB, tables) };
 }
 
+export { createDurableSqlDatabasePort } from '@flarebase/adapter-sql';
+
 export function cloudflareRealtime<Id>(binding: DurableHubBinding<Id>, hub: string, path: string): PubSubPort {
   return createDurablePubSub(binding, hub, path);
 }

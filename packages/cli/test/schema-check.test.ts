@@ -16,7 +16,6 @@ import {
   detectDestructiveChanges,
   filterAutoPassChanges,
   handleDestructiveChanges,
-  type SchemaSnapshot,
 } from '../src/lib/schema-check.js';
 
 let tmpDir: string;
@@ -72,6 +71,20 @@ describe('primary table snapshot', () => {
     expect(snapshot.tables.logs.latestMigrationVersion).toBe(3);
     expect(snapshot.tables.posts.latestMigrationVersion).toBe(0);
     expect(Object.keys(snapshot.tables.posts.schema)).toHaveLength(3);
+  });
+
+  it('round trips a mixed lock and never treats a migration as a backend transfer', () => {
+    const v3 = buildSnapshot({ posts: {} });
+    const mixed = buildSnapshot({ posts: {}, jobs: { storage: 'do' } });
+    expect(mixed).toMatchObject({ version: 4, tables: { posts: { storage: 'd1' }, jobs: { storage: 'do' } } });
+    saveSnapshot(tmpDir, mixed);
+    expect(loadSnapshot(tmpDir)).toEqual(mixed);
+    expect(detectDestructiveChanges(v3, mixed)).toEqual([]);
+    const moved = buildSnapshot({ posts: {}, jobs: { migrations: version(99) } });
+    expect(filterAutoPassChanges(detectDestructiveChanges(mixed, moved), mixed, moved))
+      .toEqual([expect.objectContaining({ type: 'storage_changed', table: 'jobs' })]);
+    expect(detectDestructiveChanges(mixed, buildSnapshot({ posts: {}, renamed: { storage: 'do' } })))
+      .toContainEqual(expect.objectContaining({ type: 'table_deleted', table: 'jobs' }));
   });
 
   it('preserves an empty primary catalog', () => {

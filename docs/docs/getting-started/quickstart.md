@@ -154,8 +154,9 @@ const posts = await client.table('posts')
 </TabItem>
 </Tabs>
 
-:::tip One database per deployment
+:::tip One table catalog per deployment
 Define tables under `database.tables` and access them with `client.table(name)`.
+Tables default to D1; use `storage: 'do'` for a dedicated SQLite Durable Object.
 Use fields such as `ownerId` or `workspaceId` and table access rules to control
 which rows a user can read or change. A query filter is not an access rule.
 

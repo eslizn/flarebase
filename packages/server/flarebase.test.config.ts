@@ -863,6 +863,22 @@ export default defineConfig({
 
     database: {
         tables: {
+        mixed_d1_probe: {
+            schema: { title: { type: 'string', required: true, unique: true } },
+            access: { read: () => true },
+        },
+        mixed_do_jobs: {
+            storage: 'do',
+            schema: { title: { type: 'string', required: true, unique: true }, visible: { type: 'boolean', default: true } },
+            fts: ['title'],
+            access: { read: (_auth, record) => record.visible === true },
+        },
+        mixed_do_notes: {
+            storage: 'do',
+            schema: { title: { type: 'string', required: true, unique: true } },
+            access: { read: () => true },
+        },
+        primary_trigger_do_notes: { storage: 'do', schema: { title: { type: 'string', unique: true } } },
         // Public CRUD, FTS, expand refs
         posts: {
             schema: {

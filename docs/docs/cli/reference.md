@@ -362,7 +362,7 @@ npm run flarebase -- seed --file flarebase.seed.json
 npm run flarebase -- seed --reset
 ```
 
-Load fixture data into business tables in the target project’s primary database. Use `--url` for an explicit server.
+Load fixture data into configured business tables in the target project. Use `--url` for an explicit server.
 
 With `--reset`, each table deletes at most 100 visible records atomically before inserting fixtures. If a table exceeds the limit or the reset is rejected, seeding stops; earlier tables may already have changed.
 

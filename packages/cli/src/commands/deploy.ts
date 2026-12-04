@@ -1,3 +1,5 @@
+import { readPublishedWorkerMigrationTag } from '@flarebase/platform-cloudflare/deploy';
+import { loadTableStorageMigrationOrder, persistTableStorageMigrationOrder, verifyStagedMigrationBase } from '../lib/table-storage-migrations.js';
 import { Command } from 'commander';
 import { resolveDatabaseTables, type FlareBaseConfig } from '@flarebase/shared';
 import {
@@ -270,7 +272,12 @@ export async function verifyBootstrapAdminDomain(
   return origin.origin;
 }
 
-function createDeployAppBundle(projectDir: string, outputDir: string, configEvaluationEnv?: NodeJS.ProcessEnv) {
+function createDeployAppBundle(
+  projectDir: string,
+  outputDir: string,
+  configEvaluationEnv?: NodeJS.ProcessEnv,
+  tableStorageMigrationOrder?: readonly string[],
+) {
   // Release values are runtime secrets, not build-time source. In particular,
   // never pass the runtime variables through CreateAppBundleOptions.injectedEnv because
   // that option intentionally writes literal values into generated-config.ts
@@ -279,6 +286,7 @@ function createDeployAppBundle(projectDir: string, outputDir: string, configEval
     outputDir,
     overwrite: true,
     configEvaluationEnv,
+    tableStorageMigrationOrder,
   });
 }
 
@@ -935,6 +943,14 @@ export const deployCommand = new Command('deploy')
       resolveWorkerNameFromProject(projectDir),
     );
 
+    const tableStorageMigrationOrder = loadTableStorageMigrationOrder(
+      projectDir, resolveWorkerNameFromProject(projectDir),
+    );
+    if (tableStorageMigrationOrder && storedPreviousManifest
+      && (tableStorageMigrationOrder.accountId !== storedPreviousManifest.accountId
+        || tableStorageMigrationOrder.workerId !== storedPreviousManifest.worker.ownership?.id)) {
+      throw new Error('Table storage migrations do not match the recorded deployment identity.');
+    }
     const sourceWrangler = resolveProjectWranglerPath(projectDir);
     const sourceBindings = sourceWrangler ? await assertLeanCoreWranglerStorage(sourceWrangler) : undefined;
     if (storedPreviousManifest) {
@@ -1039,6 +1055,9 @@ export const deployCommand = new Command('deploy')
         currentSnapshot = buildSnapshot(resolveDatabaseTables(configJson as FlareBaseConfig));
         const savedSnapshot = loadSnapshot(projectDir);
         hasSchemaSnapshot = savedSnapshot !== null;
+        if (savedSnapshot?.version === 4 && !tableStorageMigrationOrder) {
+          throw new Error('Restore .flarebase/table-storage-migrations.json for this mixed deployment before publishing.');
+        }
 
         if (savedSnapshot) {
           const changes = filterAutoPassChanges(
@@ -1092,6 +1111,7 @@ export const deployCommand = new Command('deploy')
         projectDir,
         join('.flarebase', 'targets', 'deploy-app-dry-run'),
         configEvaluationEnv,
+        tableStorageMigrationOrder?.tags,
       );
       const functionsCount = dryRunBundle.functions.length;
       if (!isQuiet() && existsSync(functionsDir) && functionsCount === 0) {
@@ -1161,6 +1181,7 @@ export const deployCommand = new Command('deploy')
       projectDir,
       join('.flarebase', 'targets', 'deploy-app'),
       configEvaluationEnv,
+      tableStorageMigrationOrder?.tags,
     );
     const functions = deployBundle.functions;
     if (existsSync(functionsDir) && functions.length === 0) {
@@ -1196,6 +1217,10 @@ export const deployCommand = new Command('deploy')
       return !!previousManifest || verified.deployed;
     };
     let workerAlreadyDeployed = ownedWorker.deployed;
+    if (workerAlreadyDeployed && (currentSnapshot?.version === 4 || tableStorageMigrationOrder)) {
+      const publishedTag = await readPublishedWorkerMigrationTag(primaryTarget.accountId, currentWorkerName, workerToken);
+      verifyStagedMigrationBase(deployWranglerPath, publishedTag);
+    }
     const listOwnedWorkerSecrets = () => workers.listSecretNames();
     if (workerAlreadyDeployed) {
       try {
@@ -1449,6 +1474,10 @@ export const deployCommand = new Command('deploy')
     try {
       // Wrangler uploads by name, so re-check the reserved ID immediately before spawning it.
       await checkWorker();
+      if (currentSnapshot?.version === 4 || tableStorageMigrationOrder) {
+        if (!tempWranglerPath) throw new Error('Missing staged Wrangler configuration for DO table storage.');
+        persistTableStorageMigrationOrder(projectDir, { ...primaryTarget, workerId: ownedWorker.id }, tempWranglerPath);
+      }
       ({ code: deployExitCode, output: deployOutput } = await deployment.publish({
         cwd: deployRuntimeDir,
         configPath: tempWranglerPath ?? undefined,

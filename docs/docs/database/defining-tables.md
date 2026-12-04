@@ -12,9 +12,10 @@ How to define tables, columns, types, and validation rules in your config.
 
 ## Use the primary table catalog
 
-Declare tables under `database.tables` in `flarebase.config.ts`. A project has
-one primary database; you do not create a namespace or select a provider for
-each table.
+Declare tables under `database.tables` in `flarebase.config.ts`. Tables default
+to the primary D1 database. Set `storage: 'do'` to put a table in its own
+SQLite-backed Durable Object. The table name selects the object automatically;
+the API and SDK do not take an instance key.
 
 ```typescript
 database: {
@@ -22,7 +23,10 @@ database: {
     logs: {
       schema: { message: { type: 'text', required: true } },
     },
-    markers: {},
+    markers: {
+      storage: 'do',
+      schema: { label: { type: 'string', required: true } },
+    },
   },
 }
 ```
@@ -30,6 +34,11 @@ database: {
 A table with no `schema` has only the automatic fields. The primary table API
 does not alter the schema when a record contains unrecognized fields; define a
 column before storing data in it.
+
+Use the same `client.table('markers')`, Admin SDK, table rules, and subscriptions
+as for D1. One object serves the whole DO table, so use D1 if you don't need a
+dedicated object. DO tables cannot be renamed or switched between storage
+backends in place. Move data explicitly rather than changing `storage`.
 
 ## How Config Translates to SQL
 
@@ -168,7 +177,7 @@ comments: {
 ```
 
 :::note
-Physical foreign keys apply to business tables in the primary catalog. Auth-user references do not generate physical constraints or automatic foreign-key indexes.
+Physical foreign keys stay within one SQLite database: a D1 table can reference another D1 table; a DO table can reference itself. Auth-user references do not generate physical constraints or automatic foreign-key indexes.
 :::
 
 ## Auto Fields

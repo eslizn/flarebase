@@ -1,6 +1,6 @@
 import { requireRequestBackground } from './request-ports.js';
 import type { RuntimeBackground } from '@flarebase/ports';
-/** Business-table operations on the primary D1 binding. */
+/** Business-table operations shared by the D1 and Durable Object stores. */
 import { evaluatePrimaryTableRule, mayEvaluatePrimaryTableRule } from './primary-table-rules.js';
 import type { Context } from 'hono';
 import type { HonoEnv } from './hono.js';
@@ -12,7 +12,7 @@ import type {
   SchemaField,
 } from '@flarebase/shared';
 import { FlareBaseError, getTableAccess, getTableHooks, resolveDatabaseTables } from '@flarebase/shared';
-import { cloudflare } from '@flarebase/platform-cloudflare';
+import { resolveBusinessTableStorage } from './business-table-storage.js';
 import {
   DatabaseWriteConflict,
   type DatabaseMutation, type DatabasePatch, type DatabasePort, type DatabaseQuery, type DatabaseRecord,
@@ -45,9 +45,9 @@ import {
 
 // ─── Types ───
 
-interface PrimaryD1ResolvedDb {
+interface ResolvedTableStorage {
   tables: Record<string, TableConfig>;
-  primary: DatabasePort;
+  store: DatabasePort;
 }
 
 // ─── Main Handler ───
@@ -117,12 +117,10 @@ export async function handlePrimaryD1Table(
   if (expand.length > 1 || (expand.length && kind !== 'get' && kind !== 'list' && kind !== 'search')) {
     throw new FlareBaseError(400, 'Use a single expand parameter on get, list or search.');
   }
-  const expansion = planPrimaryExpansion(expand[0], table, tables, { privileged, release, checkExpansionScope });
-  const db = c.env.DB;
-  if (!db) throw new FlareBaseError(500, 'DB D1 binding is not available in the environment.');
-  const { database } = cloudflare({ DB: db }, tables);
+  const expansion = planPrimaryExpansion(expand[0], tableName, table, tables, { privileged, release, checkExpansionScope });
+  const database = resolveBusinessTableStorage(c.env, tables, tableName);
   await database.schema.ensureReady();
-  const resolved: PrimaryD1ResolvedDb = { primary: database, tables };
+  const resolved: ResolvedTableStorage = { store: database, tables };
   const auth = c.get('auth') ?? null;
   if (upsert && (kind === 'insert' || kind === 'batch')) {
     return handlePrimaryUpsert(c, resolved, tableName, table, auth, operation,
@@ -141,7 +139,7 @@ export async function handlePrimaryD1Table(
       validateSearchRelatedInput(operation.input, tableName, tables));
     case 'count': return c.json({
       total: await countPrimaryRows(
-        resolved.primary,
+        resolved.store,
         tableName,
         table,
         primaryReadRule(table, privileged),
@@ -154,12 +152,20 @@ export async function handlePrimaryD1Table(
 
 async function handleSearchRelated(
   c: Context<HonoEnv>,
-  resolved: PrimaryD1ResolvedDb,
+  resolved: ResolvedTableStorage,
   tableName: string,
   tableConfig: TableConfig,
   input: SearchRelatedInput,
 ): Promise<Response> {
-  const { rows, total } = await normalizeD1Errors(() => resolved.primary.searchRelated(tableName, input));
+  const source = input.relation.ancestry?.grantSource;
+  const related = [
+    tableName, input.relation.table, source?.table,
+    ...(source?.principalAny.map(branch => branch.groupMembership?.table) ?? []),
+  ];
+  if (related.some(name => name !== undefined && resolved.tables[name]?.storage === 'do')) {
+    throw new FlareBaseError(400, 'Related search requires D1 tables.');
+  }
+  const { rows, total } = await withTableStorageErrors(() => resolved.store.searchRelated(tableName, input));
   const sourceItems = rows.map(row => normalizeRow(stripInternalFields(row), tableConfig));
   const hasMore = sourceItems.length > input.limit;
   const items = sourceItems.slice(0, input.limit);
@@ -194,7 +200,7 @@ function d1RuleRejectedMessage(
 
 // ─── D1 Query Helpers ───
 
-async function normalizeD1Errors<T>(execute: () => Promise<T>): Promise<T> {
+async function withTableStorageErrors<T>(execute: () => Promise<T>): Promise<T> {
   try {
     return await execute();
   } catch (error) {
@@ -207,33 +213,32 @@ async function normalizeD1Errors<T>(execute: () => Promise<T>): Promise<T> {
 // ─── Hook Context Builder ───
 
 function buildHookCtx(
-  store: DatabasePort,
   env: Env,
   executionCtx: RuntimeBackground | undefined,
   allowedTables: Record<string, TableConfig>,
 ): HookCtx {
   const runtimeServices = buildTableHookRuntimeServices(parseConfig(env), env);
-  const assertTable = (table: string): void => {
-    if (!Object.hasOwn(allowedTables, table)) {
-      throw new FlareBaseError(404, `Table '${table}' not found.`);
-    }
+  const getStore = async (table: string): Promise<DatabasePort> => {
+    const store = resolveBusinessTableStorage(env, allowedTables, table);
+    await store.schema.ensureReady();
+    return store;
   };
 
   return {
     db: {
       async get(table: string, id: string): Promise<Record<string, unknown> | null> {
-        assertTable(table);
-        const row = await normalizeD1Errors(() => store.readRecord(table, id));
+        const store = await getStore(table);
+        const row = await withTableStorageErrors(() => store.readRecord(table, id));
         return row ? stripInternalFields(row) : null;
       },
       async list(table: string, filter?: Record<string, unknown>): Promise<Array<Record<string, unknown>>> {
-        assertTable(table);
-        const rows = await normalizeD1Errors(() => store.readEqualRecords(table, filter ?? {}, 100));
+        const store = await getStore(table);
+        const rows = await withTableStorageErrors(() => store.readEqualRecords(table, filter ?? {}, 100));
         return rows.map(stripInternalFields);
       },
       async exists(table: string, filter: Record<string, unknown>): Promise<boolean> {
-        assertTable(table);
-        const rows = await normalizeD1Errors(() => store.readEqualRecords(table, filter, 1));
+        const store = await getStore(table);
+        const rows = await withTableStorageErrors(() => store.readEqualRecords(table, filter, 1));
         return rows.length > 0;
       },
     },
@@ -378,7 +383,7 @@ async function* authorizedPrimaryRows(
     const pagination = keyset
       ? { limit: PRIMARY_POLICY_SCAN_CHUNK, [backward ? 'before' : 'after']: cursor }
       : { limit: PRIMARY_POLICY_SCAN_CHUNK, offset: scanned };
-    const rows = await normalizeD1Errors(() => query.read({ ...options, pagination }));
+    const rows = await withTableStorageErrors(() => query.read({ ...options, pagination }));
     if (Date.now() >= deadline) throw budgetExceeded();
     for (const raw of rows) {
       if (++scanned > PRIMARY_POLICY_SCAN_LIMIT) throw budgetExceeded();
@@ -406,8 +411,8 @@ async function countPrimaryRows(
   auth: AuthContext | null,
   options: QueryOptions,
 ): Promise<number> {
-  const query = await normalizeD1Errors(() => store.query(tableName));
-  if (!rule) return normalizeD1Errors(() => query.count(options));
+  const query = await withTableStorageErrors(() => store.query(tableName));
+  if (!rule) return withTableStorageErrors(() => query.count(options));
   let count = 0;
   const filters = { filters: options.filters, orFilters: options.orFilters };
   for await (const _row of authorizedPrimaryRows(query, table, auth, rule, filters)) count++;
@@ -427,6 +432,7 @@ type PrimaryExpansion = {
 
 function planPrimaryExpansion(
   parameter: string | undefined,
+  sourceName: string,
   source: TableConfig,
   tables: Record<string, TableConfig>,
   authority: { privileged: boolean; release: boolean; checkExpansionScope?: (target: string) => boolean },
@@ -449,6 +455,9 @@ function planPrimaryExpansion(
     if (!name || !Object.hasOwn(tables, name) || authority.checkExpansionScope?.(name) === false) continue;
 
     const config = tables[name];
+    if (name !== sourceName && (source.storage === 'do' || config.storage === 'do')) {
+      throw new FlareBaseError(400, 'References cannot be expanded across storage boundaries.');
+    }
     const targetSchema = buildEffectiveSchema(config.schema);
     if (!Object.hasOwn(targetSchema, column)) continue;
     const targetField = targetSchema[column];
@@ -495,7 +504,7 @@ async function materializePrimaryExpansion(
     const keys = [...new Set(rows.map(row => expansionKey(row[field])))].filter(key => key !== undefined);
     for (let start = 0; start < keys.length; start += chunkSize) {
       const chunk = keys.slice(start, start + chunkSize);
-      const found = await normalizeD1Errors(() => store.readRecordsByField(target.name, target.column, chunk));
+      const found = await withTableStorageErrors(() => store.readRecordsByField(target.name, target.column, chunk));
       checkBudget();
       for (const stored of found) {
         const candidate = normalizeRow(stripInternalFields(stored), target.config);
@@ -522,7 +531,7 @@ function expandedRelationFields(
 
 async function handlePrimaryList(
   c: Context<HonoEnv>,
-  resolved: PrimaryD1ResolvedDb,
+  resolved: ResolvedTableStorage,
   tableName: string,
   table: TableConfig,
   auth: AuthContext | null,
@@ -530,14 +539,14 @@ async function handlePrimaryList(
   mode: 'list' | 'search',
   expansion: readonly PrimaryExpansion[],
 ): Promise<Response> {
-  const cursorStore = resolved.primary.responseCursors;
+  const cursorStore = resolved.store.responseCursors;
   const bounded = await prepareBoundedQuery(Object.fromEntries(new URL(c.req.url).searchParams), tableName, cursorStore, {
     search: mode === 'search',
   });
   const options = parsePrimaryQuery(bounded.params, mode);
   const search = options.search?.trim();
   if (mode === 'search' && !search) throw new FlareBaseError(400, 'A non-empty search term is required.');
-  const query = await normalizeD1Errors(() => resolved.primary.query(tableName, search));
+  const query = await withTableStorageErrors(() => resolved.store.query(tableName, search));
   const pagination = options.pagination ?? {};
   const keyset = pagination.after !== undefined || pagination.before !== undefined;
   const direction = pagination.before !== undefined ? 'desc' : 'asc';
@@ -575,18 +584,18 @@ async function handlePrimaryList(
     if (includeTotal) total = visibleCount;
   } else if (!rule) {
     if (perPage) {
-      const candidates = await normalizeD1Errors(() => query.read(options));
+      const candidates = await withTableStorageErrors(() => query.read(options));
       rows = candidates.map(row => normalizeRow(stripInternalFields(row), table));
       hasMore = rows.length === perPage;
     }
-    if (includeTotal) total = await normalizeD1Errors(() => query.count(options));
+    if (includeTotal) total = await withTableStorageErrors(() => query.count(options));
   }
 
   if (total !== null) hasMore = offset + rows.length < total && perPage > 0;
   const ids = rows.map(row => String(row.id ?? ''));
   const enrich = getTableHooks(table)?.onEnrich;
-  const hookCtx = enrich ? buildHookCtx(resolved.primary, c.env, requireRequestBackground(c), resolved.tables) : undefined;
-  const expanded = await materializePrimaryExpansion(resolved.primary, rows, expansion, options.fields, auth);
+  const hookCtx = enrich ? buildHookCtx(c.env, requireRequestBackground(c), resolved.tables) : undefined;
+  const expanded = await materializePrimaryExpansion(resolved.store, rows, expansion, options.fields, auth);
   const items: DatabaseRecord[] = [];
   for (const row of rows) {
     const relations = expanded.size ? expandedRelationFields(row, expanded) : undefined;
@@ -621,7 +630,7 @@ async function handlePrimaryList(
 
 async function handleGet(
   c: Context<HonoEnv>,
-  resolved: PrimaryD1ResolvedDb,
+  resolved: ResolvedTableStorage,
   tableName: string,
   tableConfig: TableConfig,
   id: string,
@@ -633,7 +642,7 @@ async function handleGet(
   const fieldsParam = new URL(c.req.url).searchParams.get('fields');
   const fields = fieldsParam ? fieldsParam.split(',').map(f => f.trim()) : undefined;
 
-  const stored = await normalizeD1Errors(() => resolved.primary.readRecord(tableName, id));
+  const stored = await withTableStorageErrors(() => resolved.store.readRecord(tableName, id));
   if (!stored) {
     return c.json({ code: 404, message: `Record '${id}' not found in '${tableName}'.` }, 404);
   }
@@ -651,13 +660,13 @@ async function handleGet(
   }
 
   // Primary reads authorize the entire row, even when projecting fewer fields.
-  const expanded = await materializePrimaryExpansion(resolved.primary, [row], expansion, fields, auth);
+  const expanded = await materializePrimaryExpansion(resolved.store, [row], expansion, fields, auth);
   const relations = expanded.size ? expandedRelationFields(row, expanded) : undefined;
   const respond = (output: Record<string, unknown>) => c.json(
     projectPrimaryRow(relations ? { ...output, ...relations } : output, fields),
   );
   if (tableHooks?.onEnrich) {
-    const hookCtx = buildHookCtx(resolved.primary, c.env, requireRequestBackground(c), resolved.tables);
+    const hookCtx = buildHookCtx(c.env, requireRequestBackground(c), resolved.tables);
     try {
       const enriched = await tableHooks.onEnrich(auth, row, hookCtx);
       if (enriched && typeof enriched === 'object') return respond({ ...row, ...enriched });
@@ -724,7 +733,7 @@ async function preparePrimaryInsert(
 
 async function handleInsert(
   c: Context<HonoEnv>,
-  resolved: PrimaryD1ResolvedDb,
+  resolved: ResolvedTableStorage,
   tableName: string,
   tableConfig: TableConfig,
   auth: AuthContext | null,
@@ -747,10 +756,10 @@ async function handleInsert(
       return c.json({ code: 403, message: d1RuleRejectedMessage(tableName, 'insert') }, 403);
     }
   }
-  const store = resolved.primary;
-  const hookCtx = buildHookCtx(resolved.primary, c.env, requireRequestBackground(c), resolved.tables);
+  const store = resolved.store;
+  const hookCtx = buildHookCtx(c.env, requireRequestBackground(c), resolved.tables);
   const data = await preparePrimaryInsert(tableConfig, auth, body, hookCtx);
-  const committed = await normalizeD1Errors(() => store.insertRecord(tableName, data));
+  const committed = await withTableStorageErrors(() => store.insertRecord(tableName, data));
   const inserted = normalizeRow(stripInternalFields(committed), tableConfig);
   const hook = tableHooks?.afterInsert;
   if (hook) runPrimaryAfterWrite(hookCtx, tableName, () => hook(inserted, hookCtx));
@@ -829,7 +838,7 @@ async function preparePrimaryExistingMutation(
 
 async function handlePrimaryExistingWrite(
   c: Context<HonoEnv>,
-  resolved: PrimaryD1ResolvedDb,
+  resolved: ResolvedTableStorage,
   tableName: string,
   table: TableConfig,
   { kind: operation, id }: { kind: 'update' | 'delete'; id: string },
@@ -837,7 +846,7 @@ async function handlePrimaryExistingWrite(
   privileged: boolean,
   release: boolean,
 ): Promise<Response> {
-  const store = resolved.primary;
+  const store = resolved.store;
   validatePrimaryRecordId(id);
   let body: DatabaseRecord = {};
   if (operation === 'update') {
@@ -855,7 +864,7 @@ async function handlePrimaryExistingWrite(
     assertPrimaryUpdate(body, table);
   }
 
-  const expected = await normalizeD1Errors(() => store.readRecord(tableName, id));
+  const expected = await withTableStorageErrors(() => store.readRecord(tableName, id));
   if (!expected) return c.json({ code: 404, message: `Record '${id}' not found in '${tableName}'.` }, 404);
   const before = normalizeRow(stripInternalFields(expected), table);
   const rule = getTableAccess(table)?.[operation];
@@ -863,12 +872,12 @@ async function handlePrimaryExistingWrite(
     return c.json({ code: 403, message: d1RuleRejectedMessage(tableName, operation, id) }, 403);
   }
   const hooks = getTableHooks(table);
-  const hookCtx = buildHookCtx(store, c.env, requireRequestBackground(c), resolved.tables);
+  const hookCtx = buildHookCtx(c.env, requireRequestBackground(c), resolved.tables);
   const command = await preparePrimaryExistingMutation(table, auth, operation, id, expected, before, body, hookCtx);
 
   const conflict = () => new FlareBaseError(409, 'Record changed after authorization. Read again and retry.');
   if (command.kind === 'delete') {
-    const deleted = await normalizeD1Errors(() => store.deleteRecord(tableName, id, expected));
+    const deleted = await withTableStorageErrors(() => store.deleteRecord(tableName, id, expected));
     if (!deleted) throw conflict();
     const hook = hooks?.afterDelete;
     if (hook) runPrimaryAfterWrite(hookCtx, tableName, () => hook(before, hookCtx));
@@ -877,7 +886,7 @@ async function handlePrimaryExistingWrite(
   }
 
   const { patch } = command;
-  const updated = await normalizeD1Errors(() => store.updateRecord(tableName, id, expected, patch));
+  const updated = await withTableStorageErrors(() => store.updateRecord(tableName, id, expected, patch));
   if (!updated) throw conflict();
   const after = normalizeRow(stripInternalFields(updated), table);
   const hook = hooks?.afterUpdate;
@@ -933,7 +942,7 @@ function schedulePrimaryWriteEffects(
 
 async function handlePrimaryUpsert(
   c: Context<HonoEnv>,
-  resolved: PrimaryD1ResolvedDb,
+  resolved: ResolvedTableStorage,
   tableName: string,
   table: TableConfig,
   auth: AuthContext | null,
@@ -958,9 +967,9 @@ async function handlePrimaryUpsert(
       throw new FlareBaseError(400, 'A record object is required for upsert.');
     }
   }
-  const store = resolved.primary;
+  const store = resolved.store;
   const hooks = getTableHooks(table);
-  const ctx = buildHookCtx(store, c.env, requireRequestBackground(c), resolved.tables);
+  const ctx = buildHookCtx(c.env, requireRequestBackground(c), resolved.tables);
   const keys = new Set<string | number>();
   const ids = new Set<string>();
   const prepared: PreparedPrimaryMutation[] = [];
@@ -988,8 +997,8 @@ async function handlePrimaryUpsert(
       keys.add(key);
     }
     const expected = target === 'id'
-      ? typeof value === 'string' ? await normalizeD1Errors(() => store.readRecord(tableName, value)) : null
-      : (await normalizeD1Errors(() => store.readEqualRecords(tableName, { [target]: key }, 1)))[0] ?? null;
+      ? typeof value === 'string' ? await withTableStorageErrors(() => store.readRecord(tableName, value)) : null
+      : (await withTableStorageErrors(() => store.readEqualRecords(tableName, { [target]: key }, 1)))[0] ?? null;
     let entry: PreparedPrimaryMutation;
     if (expected) {
       const id = expected.id;
@@ -1028,7 +1037,7 @@ async function handlePrimaryUpsert(
   }
   // A race on an absent key fails on the unique constraint. Existing rows are
   // guarded by their pre-write snapshots. Neither case switches hook branches.
-  const committed = await normalizeD1Errors(async () => {
+  const committed = await withTableStorageErrors(async () => {
     try {
       return await store.commitBatch(tableName, prepared.map(({ op }) => op));
     } catch (error) {
@@ -1071,10 +1080,10 @@ async function* filterBatchCandidates(
     filter: JSON.stringify(input.filter),
     ...(input.orFilter ? { orFilter: JSON.stringify(input.orFilter) } : {}),
   });
-  const query = await normalizeD1Errors(() => store.query(tableName));
+  const query = await withTableStorageErrors(() => store.query(tableName));
   let after: string | undefined;
   for (;;) {
-    const rows = await normalizeD1Errors(() => query.read({ ...options, pagination: { limit: PRIMARY_BATCH_READ_WINDOW, after } }));
+    const rows = await withTableStorageErrors(() => query.read({ ...options, pagination: { limit: PRIMARY_BATCH_READ_WINDOW, after } }));
     yield* rows;
     if (rows.length < PRIMARY_BATCH_READ_WINDOW) return;
     const id = rows.at(-1)?.id;
@@ -1087,16 +1096,16 @@ async function* filterBatchCandidates(
 
 async function handlePrimaryBatch(
   c: Context<HonoEnv>,
-  resolved: PrimaryD1ResolvedDb,
+  resolved: ResolvedTableStorage,
   tableName: string,
   table: TableConfig,
   { auth, privileged, release }: PrimaryWriteAuthority,
   operation: Extract<PrimaryTableOperation, { kind: 'batch' | 'batch-by-filter' }>,
 ): Promise<Response> {
-  const store = resolved.primary;
+  const store = resolved.store;
   const access = getTableAccess(table);
   const hooks = getTableHooks(table);
-  const ctx = buildHookCtx(resolved.primary, c.env, requireRequestBackground(c), resolved.tables);
+  const ctx = buildHookCtx(c.env, requireRequestBackground(c), resolved.tables);
   const prepared: PreparedPrimaryMutation[] = [];
   const bytes = new TextEncoder();
   let dataBytes = 0;
@@ -1179,7 +1188,7 @@ async function handlePrimaryBatch(
     }
     for (let start = 0; start < existing.length; start += PRIMARY_BATCH_READ_WINDOW) {
       const group = existing.slice(start, start + PRIMARY_BATCH_READ_WINDOW);
-      const found = await normalizeD1Errors(() => store.readRecords(tableName, group.map(item => item.id)));
+      const found = await withTableStorageErrors(() => store.readRecords(tableName, group.map(item => item.id)));
       const records = new Map(found.map(row => [row.id, row]));
       for (const { id, kind, data } of group) {
         const expected = records.get(id);
@@ -1192,7 +1201,7 @@ async function handlePrimaryBatch(
     }
   }
 
-  const committed = prepared.length ? await normalizeD1Errors(async () => {
+  const committed = prepared.length ? await withTableStorageErrors(async () => {
     try {
       return await store.commitBatch(tableName, prepared.map(({ op }) => op));
     } catch (error) {
@@ -1243,9 +1252,7 @@ export async function importPrimaryD1Records(
     throw new FlareBaseError(404, `Table '${tableName}' not found.`);
   }
 
-  const db = env.DB;
-  if (!db) throw new FlareBaseError(500, 'DB D1 binding is not available in the environment.');
-  const { database } = cloudflare({ DB: db }, tables);
+  const database = resolveBusinessTableStorage(env, tables, tableName);
   await database.schema.ensureReady();
   const tableConfig = tables[tableName];
   const effectiveSchema = buildEffectiveSchema(tableConfig.schema);
@@ -1289,7 +1296,7 @@ export async function importPrimaryD1Records(
 
   if (!values.length) return { imported: 0, errors };
   try {
-    await normalizeD1Errors(() => database.importRecords(tableName, values, upsertMode));
+    await withTableStorageErrors(() => database.importRecords(tableName, values, upsertMode));
     return { imported: values.length, errors };
   } catch (error) {
     if (error instanceof FlareBaseError && error.status < 500) {

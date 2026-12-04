@@ -1,6 +1,6 @@
 # FlareBase
 
-FlareBase 是基于 Cloudflare Workers 的后端框架，包含认证、数据库、实时订阅、存储、函数、房间、推送和 `/admin` 管理端。同一业务项目可用 Wrangler 本地开发、部署至 Cloudflare，或通过 Docker 自托管。
+FlareBase 是基于 Cloudflare Workers 的后端框架，包含认证、数据库、实时订阅、存储、函数、房间、推送和 `/admin` 管理端。同一业务项目可用 Wrangler 本地开发、部署至 Cloudflare，或通过 Docker 自托管。业务表默认使用主 D1，也可以用 `storage: "do"` 为单张表配置独立的 SQLite Durable Object；两类表共用表 API 和 SDK。
 
 ## 在业务项目中安装
 

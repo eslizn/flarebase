@@ -573,6 +573,94 @@ function parseQuotedArray(value: string): string[] {
   return [...value.matchAll(/["']([^"']+)["']/g)].map((match) => match[1]);
 }
 
+export const TABLE_STORAGE_MIGRATION_TAG = 'flarebase-table-storage-v1';
+const TABLE_STORAGE_BINDING = 'TABLE_STORAGE';
+const TABLE_STORAGE_CLASS = 'TableStorageDO';
+
+/** Augment the staged Wrangler file only. Keep user migration blocks and their ordering intact. */
+export function configureTableStorageWrangler(path: string, priorTags: readonly string[] = []): string[] {
+  const { rawConfig, redirected } = readLocalWranglerConfig(path);
+  const original = readFileSync(path, 'utf8');
+  if (redirected || Object.hasOwn(rawConfig, 'exports')
+    || Object.values(rawConfig.env ?? {}).some(env => env && typeof env === 'object' && ('durable_objects' in env || 'migrations' in env))) {
+    throw new Error('DO tables require top-level Wrangler bindings and [[migrations]], without redirects or declarative exports.');
+  }
+  const masked = maskTomlComments(original);
+  const bindings = rawConfig.durable_objects?.bindings ?? [];
+  if (!Array.isArray(bindings) || bindings.some(binding =>
+    binding.name === TABLE_STORAGE_BINDING || binding.class_name === TABLE_STORAGE_CLASS)) {
+    throw new Error('TABLE_STORAGE and TableStorageDO are framework-owned; remove the conflicting Wrangler binding.');
+  }
+  for (const table of ['kv_namespaces', 'r2_buckets', 'd1_databases', 'vectorize', 'hyperdrive', 'services']) {
+    if (arrayTableBlocks(masked, table).some(block => quotedAssignment(block, 'binding') === TABLE_STORAGE_BINDING)) {
+      throw new Error('TABLE_STORAGE is a reserved framework binding.');
+    }
+  }
+  if (Object.hasOwn(rawConfig.vars ?? {}, TABLE_STORAGE_BINDING)) {
+    throw new Error('TABLE_STORAGE is a reserved framework binding.');
+  }
+
+  const headers = [...masked.matchAll(/^[ \t]*\[\[migrations\]\][ \t]*(?:\r?\n|$)/gm)];
+  const configured = rawConfig.migrations ?? [];
+  if (!Array.isArray(configured) || headers.length !== configured.length) {
+    throw new Error('DO tables require migrations in top-level [[migrations]] blocks.');
+  }
+  const blocks = new Map<string, string>();
+  const blockRanges: { start: number; end: number }[] = [];
+  for (const [index, header] of headers.entries()) {
+    const start = header.index;
+    const bodyStart = start + header[0].length;
+    const next = /^[ \t]*\[\[?[^\n\]]+\]\]?[ \t]*(?:\r?$)/m.exec(masked.slice(bodyStart));
+    const end = next ? bodyStart + next.index : original.length;
+    const tag = configured[index]?.tag;
+    if (!tag || blocks.has(tag) || tag === TABLE_STORAGE_MIGRATION_TAG
+      || quotedAssignment(masked.slice(bodyStart, end), 'tag') !== tag
+      || /["']TableStorageDO["']/.test(masked.slice(bodyStart, end))) {
+      throw new Error('DO tables require unique migration tags and an unused framework-owned migration tag and class.');
+    }
+    blockRanges.push({ start, end });
+    blocks.set(tag, original.slice(start, end).trimEnd());
+  }
+  const configuredTags = [...blocks.keys()];
+  const recordedUserTags = priorTags.filter(tag => tag !== TABLE_STORAGE_MIGRATION_TAG);
+  if (!recordedUserTags.every((tag, index) => configuredTags[index] === tag)) {
+    throw new Error('Published Wrangler migration tags must remain an unchanged prefix: restore their original order.');
+  }
+  blocks.set(TABLE_STORAGE_MIGRATION_TAG, [
+    '[[migrations]]',
+    `tag = "${TABLE_STORAGE_MIGRATION_TAG}"`,
+    `new_sqlite_classes = ["${TABLE_STORAGE_CLASS}"]`,
+  ].join('\n'));
+  const nextTags = priorTags.length
+    ? [...priorTags, ...configuredTags.slice(recordedUserTags.length)]
+    : [...configuredTags, TABLE_STORAGE_MIGRATION_TAG];
+  let normalized = original;
+  for (const { start, end } of blockRanges.reverse()) {
+    normalized = normalized.slice(0, start) + normalized.slice(end);
+  }
+
+  const entry = `{ name = "${TABLE_STORAGE_BINDING}", class_name = "${TABLE_STORAGE_CLASS}" }`;
+  const root = rootTableRange(maskTomlComments(normalized), 'durable_objects');
+  if (!root) {
+    if (bindings.length) throw new Error('DO tables require a top-level [durable_objects] bindings array.');
+    normalized += `\n[durable_objects]\nbindings = [${entry}]\n`;
+  } else {
+    const body = maskTomlComments(normalized.slice(root.bodyStart, root.bodyEnd));
+    const match = /\bbindings\s*=\s*\[([\s\S]*?)\]/m.exec(body);
+    if (!match) throw new Error('DO tables require a top-level [durable_objects] bindings array.');
+    const start = root.bodyStart + match.index + match[0].indexOf('[') + 1;
+    const end = root.bodyStart + match.index + match[0].length - 1;
+    const middle = body.slice(match.index + match[0].indexOf('[') + 1, match.index + match[0].length - 1).trimEnd();
+    const separator = middle && !middle.endsWith(',') ? ',' : '';
+    const insertion = start + middle.length;
+    normalized = normalized.slice(0, insertion) + separator + normalized.slice(insertion, end)
+      + `\n  ${entry},\n` + normalized.slice(end);
+  }
+
+  writeFileSync(path, `${normalized.trimEnd()}\n\n${nextTags.map(tag => blocks.get(tag)).join('\n\n')}\n`);
+  return nextTags;
+}
+
 function ensureSelfHostRuntimeBindings(
   wranglerToml: string,
   workerName: string,
@@ -739,6 +827,12 @@ export function generateTempWranglerToml(
 
   const original = readFileSync(wranglerPath, 'utf-8');
   assertNoProtectedWranglerRuntimeSelectors(original);
+  if (original.includes(TABLE_STORAGE_MIGRATION_TAG)
+    && (bindings.some(binding => binding.binding === TABLE_STORAGE_BINDING)
+      || rateLimitBindings.some(binding => binding.binding === TABLE_STORAGE_BINDING)
+      || sendEmailBinding === TABLE_STORAGE_BINDING)) {
+    throw new Error('TABLE_STORAGE is a reserved framework binding.');
+  }
   if (options.requirePrimaryD1) {
     const d1 = bindings.filter((binding) => binding.type === 'd1_database');
     if (d1.length !== 1 || d1[0].binding !== 'DB' || d1[0].id !== 'local') {

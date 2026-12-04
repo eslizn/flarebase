@@ -12,7 +12,7 @@ Run server-side code automatically when database records are created, updated, o
 
 ## Overview
 
-A DB trigger fires **after** a CUD (Create/Update/Delete) operation completes. Triggers execute asynchronously via `ctx.waitUntil()` — they never block or delay the API response to the client. Triggers run for committed changes to configured tables in the primary D1 database.
+A DB trigger fires **after** a CUD (Create/Update/Delete) operation completes. Triggers execute asynchronously via `ctx.waitUntil()` — they never block or delay the API response to the client. Triggers run for committed changes to configured D1 and DO tables.
 
 ```typescript
 // functions/onPostCreated.ts

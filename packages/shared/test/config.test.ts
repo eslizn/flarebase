@@ -23,6 +23,25 @@ describe('defineConfig', () => {
     expect(() => materializeConfig(config)).toThrow(`${field} has been removed`);
   });
 
+  it('validates mixed storage and rejects cross-store physical references', () => {
+    const selfReference = { type: 'string', references: 'topics(id)' } as const;
+    const valid = defineConfig({ database: { tables: {
+      posts: { storage: 'd1' },
+      topics: { storage: 'do', schema: { parentId: selfReference } },
+    } } });
+    expect(resolveDatabaseTables(valid).topics.storage).toBe('do');
+    expect(() => materializeConfig({ database: { tables: { bad: { storage: 'other' } } } } as unknown as FlareBaseConfig))
+      .toThrow(/storage must be/);
+    expect(() => defineConfig({ database: { tables: {
+      posts: { schema: { topicId: selfReference } },
+      topics: { storage: 'do' },
+    } } })).toThrow(/across storage boundaries/);
+    expect(() => defineConfig({ database: { tables: {
+      topics: { storage: 'do' },
+      notes: { storage: 'do', schema: { topicId: selfReference } },
+    } } })).toThrow(/across storage boundaries/);
+  });
+
   it('rejects a PostgreSQL migration on the primary database', () => {
     const config = { database: { tables: { posts: { migrations: [{
       version: 2, description: 'Test migration', up: 'SELECT 1', upPg: 'SELECT 2',
@@ -68,7 +87,7 @@ describe('defineConfig', () => {
               title: { type: 'string', required: true },
             },
             access: {
-              read: (auth) => true,
+              read: () => true,
               insert: (auth) => auth !== null,
             },
           },

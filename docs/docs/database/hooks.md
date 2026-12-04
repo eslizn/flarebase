@@ -286,7 +286,7 @@ onEnrich: async (auth, record, ctx) => {
 
 ## Hook Context
 
-`HookCtx` provides a read-only table helper for the primary database and
+`HookCtx` provides a read-only helper for configured D1 and DO tables and
 separate helpers for background work, broadcasts, and push:
 
 | Property | Type | Description |

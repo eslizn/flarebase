@@ -9,8 +9,8 @@
  *
  */
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
-import { accessSync, constants, existsSync } from 'node:fs';
-import { resolve, join } from 'node:path';
+import { accessSync, constants } from 'node:fs';
+import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import chalk from 'chalk';
 import * as joseLib from 'jose';
@@ -430,6 +430,10 @@ async function handleRoute(
     const body = await readBody(req);
     rejectOldSchemaSelectors(body);
 
+    const tables = resolveSidecarTables(opts);
+    if (Object.hasOwn(tables, tableName) && tables[tableName].storage === 'do') {
+      throw new Error('DO tables cannot be removed with the schema editor.');
+    }
     await configEditor.removeTable(editorOpts, tableName);
     json(res, 200, { ok: true, message: `Table '${tableName}' deleted.` });
     return;

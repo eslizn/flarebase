@@ -13,6 +13,32 @@ const DEPLOY_SUBPROCESS_TIMEOUT_MS = 10 * 60 * 1_000;
 const DEPLOY_SUBPROCESS_FORCE_KILL_DELAY_MS = 5_000;
 const WRANGLER_RESOURCE_COMMAND_TIMEOUT_MS = 30_000;
 
+export async function readPublishedWorkerMigrationTag(
+  accountId: string,
+  workerName: string,
+  apiToken: string,
+  request: typeof fetch = fetch,
+): Promise<string> {
+  if (!ACCOUNT_ID.test(accountId) || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workerName) || !apiToken) {
+    throw new Error('A verified Worker identity is required to read its migration tag.');
+  }
+  const response = await request(`https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/scripts`, {
+    headers: { Authorization: `Bearer ${apiToken}` },
+    redirect: 'error',
+    signal: AbortSignal.timeout(15_000),
+  });
+  const envelope = await response.json() as { success?: boolean; result?: unknown } | null;
+  const scripts = envelope?.result;
+  const script: { migration_tag?: unknown } | undefined =
+    response.ok && envelope?.success === true && Array.isArray(scripts)
+      ? scripts.find(item => item && typeof item === 'object' && item.id === workerName)
+      : undefined;
+  if (typeof script?.migration_tag !== 'string' || !script.migration_tag.trim()) {
+    throw new Error('Could not verify the published Worker migration tag; no table storage migration was uploaded.');
+  }
+  return script.migration_tag;
+}
+
 export function registerDeploySubprocessTimeout(
   child: Pick<ChildProcess, 'kill'>,
   onTimeout: () => void,

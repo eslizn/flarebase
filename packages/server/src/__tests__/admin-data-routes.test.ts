@@ -23,10 +23,10 @@ function createApp() {
 describe('admin data routes', () => {
   afterEach(() => setConfig({}));
 
-  it('uses the same flat table catalog for list and schema, including plugins', async () => {
+  it('uses the same flat catalog for D1 and plugin DO tables in list and schema', async () => {
     setConfig(defineConfig({
       database: { tables: { posts: { schema: { title: { type: 'string' } }, fts: ['title'] } } },
-      plugins: [{ name: 'audit', pluginApiVersion: 1, config: {}, tables: { events: {} } }],
+      plugins: [{ name: 'audit', pluginApiVersion: 1, config: {}, tables: { events: { storage: 'do' } } }],
       serviceKeys,
     }));
     const app = createApp();
@@ -35,12 +35,15 @@ describe('admin data routes', () => {
       app.request('/admin/api/data/schema', { headers }, {} as Env),
     ]);
     expect(list.status).toBe(200);
-    await expect(list.json()).resolves.toEqual({ tables: [{ name: 'posts', fieldCount: 1 }, { name: 'events', fieldCount: 0 }] });
+    await expect(list.json()).resolves.toEqual({ tables: [
+      { name: 'posts', fieldCount: 1, storage: 'd1' },
+      { name: 'events', fieldCount: 0, storage: 'do' },
+    ] });
     expect(schema.status).toBe(200);
     await expect(schema.json()).resolves.toEqual({
       schema: {
-        posts: { fields: { title: { type: 'string' } }, indexes: [], fts: ['title'] },
-        events: { fields: {}, indexes: [], fts: [], managedByPlugin: true },
+        posts: { fields: { title: { type: 'string' } }, storage: 'd1', indexes: [], fts: ['title'] },
+        events: { fields: {}, storage: 'do', indexes: [], fts: [], managedByPlugin: true },
       },
     });
   });

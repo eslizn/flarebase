@@ -12,7 +12,7 @@ This feature is in **beta**. Core behavior is stable and ready to try, but some 
 
 <OverviewHero
   title="Database"
-  tagline="Business tables use one Cloudflare D1 database. The API includes CRUD, atomic single-table batches, queries, full-text search, access rules, schema validation, and migrations."
+  tagline="Business tables can use the primary Cloudflare D1 database or a dedicated SQLite Durable Object. Both support CRUD, atomic single-table batches, queries, full-text search, access rules, schema validation, and migrations."
   platforms={["JavaScript", "React Native"]}
 />
 
@@ -34,14 +34,14 @@ This feature is in **beta**. Core behavior is stable and ready to try, but some 
   { icon: "🔎", title: "Full-Text Search", description: "FTS5 with trigram tokenizer — works with CJK and all languages" },
   { icon: "⚡", title: "Subscriptions", description: "onSnapshot subscriptions with server-side filtering and automatic delta sync" },
   { icon: "🔒", title: "Access Rules", description: "Deny-by-default, per-operation rules with auth and resource context" },
-  { icon: "🪝", title: "Table Hooks", description: "Validate writes, enrich reads, and run inline side effects inside the active DB backend" },
+  { icon: "🪝", title: "Table Hooks", description: "Validate writes, enrich reads, and run inline side effects around table operations" },
   { icon: "⚙️", title: "Database Triggers", description: "Run server-side code automatically on insert, update, or delete" },
   { icon: "🔄", title: "Migrations", description: "Lazy migration engine — automatic for additions, explicit SQL for destructive changes" },
 ]} />
 
 ## Configured Business Tables
 
-Define business tables under `database.tables`. The table API and SDK expose only those business tables, plus tables provided by enabled plugins. Authentication and system metadata live in the same D1 database but are not exposed by the table API.
+Define business tables under `database.tables`. The table API and SDK expose only those business tables, plus tables provided by enabled plugins. D1 is the default; declare `storage: 'do'` to give an individual table its own SQLite Durable Object. Authentication and control state stay in the primary D1 database and are not exposed by the table API.
 
 ## Quick Example
 

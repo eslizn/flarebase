@@ -7,11 +7,11 @@ sidebar_position: 0
 
 # Why FlareBase?
 
-FlareBase is an open-source backend for Cloudflare Workers. It provides authentication, a single D1 database, object storage, realtime, and functions in a TypeScript project. Durable Objects support stateful features such as Room and Live; they are not separate tenant databases.
+FlareBase is an open-source backend for Cloudflare Workers. It provides authentication, a primary D1 database, object storage, realtime, and functions in a TypeScript project. Durable Objects support features such as Room and Live as well as opt-in SQLite business tables.
 
-## One Database per Deployment
+## One Business-Table Catalog
 
-Application tables live under `database.tables`; authentication and internal control state use the same primary D1 binding but are not exposed through the table API. Application access rules provide logical isolation between users and workspaces. Tenants share capacity, so measure representative load and choose separate deployments when you need independent resources.
+Application tables live under `database.tables` and default to D1. A table with `storage: 'do'` uses one dedicated SQLite Durable Object, not one database per tenant. Authentication and control state stay in D1 and are not exposed through the table API. Application access rules provide logical isolation between users and workspaces. Tenants share capacity, so measure representative load and choose separate deployments when you need independent resources.
 
 [Data Isolation](/docs/why-flarebase/data-isolation) · [Cost Analysis](/docs/why-flarebase/cost-analysis)
 

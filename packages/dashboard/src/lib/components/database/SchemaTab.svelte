@@ -58,6 +58,7 @@
 	let indexes = $derived<IndexConfig[]>(tableDef?.indexes ?? []);
 	let ftsFields = $derived(tableDef?.fts ?? []);
 	let canEdit = $derived(isDevMode && !tableDef?.managedByPlugin);
+	let isDoTable = $derived(tableDef?.storage === 'do');
 
 	let eligibleFtsFields = $derived(
 		Object.entries(fields)
@@ -249,7 +250,11 @@
 			</div>
 		{/if}
 
-		{#if canEdit}
+		{#if isDoTable}
+			<p>Storage: Durable Object (SQLite). This table cannot be renamed.</p>
+		{/if}
+
+		{#if canEdit && !isDoTable}
 			<div class="schema-actions">
 				{#if renaming}
 					<div class="rename-inline">

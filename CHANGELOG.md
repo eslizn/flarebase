@@ -4,13 +4,17 @@
 
 ### Breaking changes
 
-- Each deployment uses a single D1 binding (`DB`) for auth, control state, and business tables. Replace namespace/provider configuration with `database.tables` and SDK `db(...).table(...)` calls with `table(...)`.
+- Each deployment uses a single D1 binding (`DB`) for auth, control state, and business tables without an explicit storage type. Replace namespace/provider configuration with `database.tables` and SDK `db(...).table(...)` calls with `table(...)`.
 - Cloudflare resources and Docker data volumes must belong to a fresh 1.0 deployment. Existing 0.5 resources and volumes are not adopted or migrated. Issue new Service Keys separately for each deployment.
 - CLI and self-host launchers no longer discover project env files by name. Copy the single `.env.example` to a private file and select it with `--env-file`, or inject runtime variables through the supported launcher or platform. The example is not a runtime input.
 - Framework-level backup/export, old provider migration, and raw database SQL/transaction APIs are removed. Table-level schema migrations and seed/import remain.
 - Database record IDs `count` and `search` are reserved. Upsert requires a trusted server path or a Service Key with write scope for that table. Database subscriptions use flat table and record channels; reconnecting does not replay missed events.
 - Rooms use one `room` configuration and `client.room(roomId)`. Plugin tables and HTTP functions share the application catalog without automatic plugin prefixes.
 - Push uses FCM only. KV HTTP operations require matching namespace scopes; there is no public HTTP route for internal OAuth state.
+
+### Database
+
+- Opt in to a SQLite-backed Durable Object per business table with `storage: 'do'`. D1 and DO tables share the same table API, SDK, access rules, and management interface in one deployment. Table renames, backend changes, and cross-store SQL are not supported for DO tables.
 
 ### Delivery
 

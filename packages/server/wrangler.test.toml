@@ -12,11 +12,12 @@ bindings = [
   { name = "DATABASE_LIVE", class_name = "DatabaseLiveDO" },
   { name = "ROOMS", class_name = "RoomsDO" },
   { name = "LOGS", class_name = "LogsDO" },
+  { name = "TABLE_STORAGE", class_name = "TableStorageDO" },
 ]
 
 [[migrations]]
 tag = "v1"
-new_sqlite_classes = ["AuthDO", "LogsDO", "DatabaseLiveDO", "RoomsDO"]
+new_sqlite_classes = ["AuthDO", "LogsDO", "DatabaseLiveDO", "RoomsDO", "TableStorageDO"]
 
 # ─── R2 (local emulation) ───
 [[r2_buckets]]
