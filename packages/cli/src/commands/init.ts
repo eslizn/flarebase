@@ -1,6 +1,5 @@
 import { Command } from 'commander';
-import { randomBytes } from 'node:crypto';
-import { copyFileSync, writeFileSync, mkdirSync, existsSync, chmodSync, readFileSync } from 'node:fs';
+import { copyFileSync, writeFileSync, mkdirSync, existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,14 +10,15 @@ import { deriveProjectSlug, ensureLocalWranglerToml, ensureRuntimeScaffold } fro
 
 /**
  * `flarebase init [dir]` — Project scaffolding.
- * Creates flarebase.config.ts, functions/ directory, env files, and .gitignore.
+ * Creates flarebase.config.ts, functions/, .env.example, and .gitignore.
  */
 export const initCommand = new Command('init')
   .description('Initialize a new FlareBase project')
   .argument('[dir]', 'Project directory', '.')
   .option('--no-dev', 'Skip automatically starting the dev server after scaffolding')
+  .option('--env-file <path>', 'Explicit runtime variables file for auto-starting dev')
   .option('--open', 'Open the Admin Dashboard when auto-starting the dev server')
-  .action(async (dir: string, options: { dev: boolean; open: boolean }) => {
+  .action(async (dir: string, options: { dev: boolean; open: boolean; envFile?: string }) => {
     const projectDir = resolve(dir);
     const dependency = readFrameworkDependency(projectDir)
       ?? readFrameworkDependency(findAppProjectRoot());
@@ -71,43 +71,16 @@ export const initCommand = new Command('init')
       console.log(chalk.yellow('  ⏭'), 'functions/ (already exists)');
     }
 
-    // Create .env.development for local development secrets
-    const envDevPath = join(projectDir, '.env.development');
-    if (!existsSync(envDevPath)) {
-      const devUserSecret = generateDevSecret();
-      const devAdminSecret = generateDevSecret();
-      writeFileSync(
-        envDevPath,
-        ENV_DEVELOPMENT_TEMPLATE
-          .replace('JWT_USER_SECRET=', `JWT_USER_SECRET=${devUserSecret}`)
-          .replace('JWT_ADMIN_SECRET=', `JWT_ADMIN_SECRET=${devAdminSecret}`),
-        { encoding: 'utf-8', mode: 0o600 },
-      );
-      console.log(chalk.green('  ✓'), '.env.development (JWT secrets auto-generated)');
+    const envTemplatePath = fileURLToPath(new URL('../templates/.env.example', import.meta.url));
+    const envTemplate = readFileSync(
+      existsSync(envTemplatePath) ? envTemplatePath : new URL('../../../../.env.example', import.meta.url),
+      'utf-8',
+    );
 
-      // Also save to .flarebase/secrets.json for local key management
-      const flarebaseDir = join(projectDir, '.flarebase');
-      const secretsJsonPath = join(flarebaseDir, 'secrets.json');
-      if (!existsSync(flarebaseDir)) mkdirSync(flarebaseDir, { recursive: true });
-      writeFileSync(
-        secretsJsonPath,
-        JSON.stringify({ JWT_USER_SECRET: devUserSecret, JWT_ADMIN_SECRET: devAdminSecret }, null, 2),
-        { encoding: 'utf-8', mode: 0o600 },
-      );
-      chmodSync(secretsJsonPath, 0o600);
-    }
-
-    // Create example env files (committed to repo for onboarding)
-    const envDevExamplePath = join(projectDir, '.env.development.example');
-    if (!existsSync(envDevExamplePath)) {
-      writeFileSync(envDevExamplePath, ENV_DEVELOPMENT_TEMPLATE);
-      console.log(chalk.green('  ✓'), '.env.development.example');
-    }
-
-    const envReleaseExamplePath = join(projectDir, '.env.release.example');
-    if (!existsSync(envReleaseExamplePath)) {
-      writeFileSync(envReleaseExamplePath, ENV_RELEASE_TEMPLATE);
-      console.log(chalk.green('  ✓'), '.env.release.example');
+    const envExamplePath = join(projectDir, '.env.example');
+    if (!existsSync(envExamplePath)) {
+      writeFileSync(envExamplePath, envTemplate, { encoding: 'utf-8', flag: 'wx' });
+      console.log(chalk.green('  ✓'), '.env.example');
     }
 
     const packageJsonPath = join(projectDir, 'package.json');
@@ -173,9 +146,10 @@ export const initCommand = new Command('init')
     if (installed) ensureRuntimeScaffold(projectDir);
 
     console.log(chalk.green('Project initialized.'));
-    if (!options.dev || !installed) {
+    const hasProcessSecrets = !!process.env.JWT_USER_SECRET?.trim() && !!process.env.JWT_ADMIN_SECRET?.trim();
+    if (!options.dev || !installed || (!options.envFile && !hasProcessSecrets)) {
       if (!installed) console.log('Run npm install to install the pinned FlareBase package.');
-      console.log('Edit flarebase.config.ts and run npm run dev to open /admin.');
+      console.log('Copy .env.example to a private file (e.g. .env.local), then run npm run dev -- --env-file .env.local.');
       console.log('Use npm run deploy for Cloudflare or npm run docker:build for Docker.');
       return;
     }
@@ -183,13 +157,10 @@ export const initCommand = new Command('init')
     // Run dev in the project directory (same process, no redundant npx spawn)
     process.chdir(projectDir);
     const { devCommand } = await import('./dev.js');
-    const devArgs = options.open ? ['--open'] : [];
+    const devArgs: string[] = options.open ? ['--open'] : [];
+    if (options.envFile) devArgs.push('--env-file', resolve(projectDir, options.envFile));
     await devCommand.parseAsync(devArgs, { from: 'user' });
   });
-
-function generateDevSecret(): string {
-  return randomBytes(32).toString('hex');
-}
 
 // ─── Templates ───
 
@@ -323,8 +294,9 @@ const GITIGNORE_RULES = [
   '.wrangler/',
   '.wrangler.generated.*',
   '.dev.vars',
-  '.env.development',
-  '.env.release',
+  '.env',
+  '.env.*',
+  '!.env.example',
   '.flarebase/',
   'flarebase.d.ts',
   '*.local',
@@ -381,7 +353,7 @@ function hasInstalledFramework(projectDir: string): boolean {
 }
 
 function buildPackageJsonObject(name: string, dependency?: string, localEntry?: string) {
-  const run = localEntry ? 'node "' + localEntry + '"' : 'node scripts/flarebase.mjs';
+  const run = localEntry ? 'node -- "' + localEntry + '"' : 'node -- scripts/flarebase.mjs';
   return {
     name,
     private: true,
@@ -410,7 +382,10 @@ function ensureScaffoldPackageJson(
   existing.type ??= generated.type;
   const scripts = ensureStringMap(existing, 'scripts');
   for (const [key, value] of Object.entries(generated.scripts)) {
-    scripts[key] ??= value;
+    // Rewrite only the old generated command, not user-defined scripts.
+    if (scripts[key] === undefined || scripts[key] === value.replace('node -- ', 'node ')) {
+      scripts[key] = value;
+    }
   }
   ensureStringMap(existing, 'engines').node ??= generated.engines.node;
   if (generated.dependencies) {
@@ -435,7 +410,9 @@ function ensureScaffoldGitignore(gitignorePath: string): boolean {
       .map((line) => line.trim())
       .filter((line) => line.length > 0),
   );
-  const missingRules = GITIGNORE_RULES.filter((rule) => !existingRules.has(rule));
+  const missingRules = GITIGNORE_RULES.filter((rule) =>
+    !existingRules.has(rule) || (rule === '!.env.example' && !existingRules.has('.env.*')),
+  );
 
   if (missingRules.length === 0) {
     return false;
@@ -511,41 +488,3 @@ function ensureStringMap(
   target[key] = next;
   return next;
 }
-
-const ENV_DEVELOPMENT_TEMPLATE = `# FlareBase Development Environment Variables
-# This file is git-ignored. Copy from .env.development.example to get started.
-#
-# JWT secrets below are auto-generated by FlareBase project scaffolding.
-# Add any development/test API keys below.
-
-JWT_USER_SECRET=
-JWT_ADMIN_SECRET=
-
-# Example: Stripe test keys
-# STRIPE_SECRET_KEY=sk_test_...
-# STRIPE_WEBHOOK_SECRET=whsec_...
-
-# Example: Email provider (Resend, etc.)
-# EMAIL_API_KEY=re_test_...
-`;
-
-const ENV_RELEASE_TEMPLATE = `# FlareBase Production Environment Variables
-# This file is git-ignored. Copy from .env.release.example to get started.
-#
-# On \`flarebase deploy\`, these are auto-synced to Cloudflare Secrets.
-# SERVICE_KEY is auto-managed by the deploy pipeline — do not include it here.
-
-JWT_USER_SECRET=
-JWT_ADMIN_SECRET=
-
-# Docker only: the CLI generates this once. For raw Docker/Compose, set the value
-# once with openssl rand -hex 16 and keep it when recreating containers.
-# FLAREBASE_DOCKER_DEPLOYMENT_ID=
-
-# Example: Stripe live keys
-# STRIPE_SECRET_KEY=sk_live_...
-# STRIPE_WEBHOOK_SECRET=whsec_...
-
-# Example: Email provider (Resend, etc.)
-# EMAIL_API_KEY=re_...
-`;

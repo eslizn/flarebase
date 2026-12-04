@@ -16,6 +16,6 @@ mkdirSync(distDir, { recursive: true });
 rmSync(distTemplatesDir, { recursive: true, force: true });
 cpSync(srcTemplatesDir, distTemplatesDir, { recursive: true });
 
-for (const file of ['Dockerfile', '.dockerignore']) {
+for (const file of ['Dockerfile', '.dockerignore', '.env.example']) {
   copyFileSync(resolve(packageDir, '..', '..', file), resolve(distTemplatesDir, file));
 }

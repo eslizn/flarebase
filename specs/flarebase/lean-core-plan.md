@@ -74,8 +74,23 @@
 - Worker 及框架托管的 R2、KV、Vectorize 和 Turnstile 同样按账号、部署标识和可核验的资源身份登记。首次部署遇到现有但未登记的同名资源时，在绑定或改写前停止；重部署和 `destroy` 只操作已确认归属的托管资源，不根据 Wrangler 配置或名称补认领。显式配置的外部 KV/Vectorize 只绑定，不归入托管删除清单。具体各类远端核验与失败测试在 Phase 4 实现。
 - Docker 首次安装只在新卷或尚未写入数据的独立卷初始化，并写入部署归属和数据格式标记；同一部署重建容器时凭匹配的标记复用。已有数据但归属缺失或不匹配时，在初始化前拒绝，不根据路径或卷名推定归属。
   正式入口将独立持久卷挂载在 `/data`，以 `.flarebase-docker-volume.json` 比对原环境文件里的 `FLAREBASE_DOCKER_DEPLOYMENT_ID`。CLI 首次生成部署 ID，原生 Docker / Compose 需显式提供；`--replace` 在删除现有容器前只读核验原卷，不能借此切换卷。
-- 1.0 的 `SERVICE_KEY` 与配置中的 Service Key 重新签发，开发和生产各用各的，不复制旧密钥。`serviceKeys.keys[].constraints` 中出现旧 `env` 或 `tenant` 时，在配置校验或启动时拒绝，不得静默剥除；保留 `expiresAt`、`ipCidr`、`release` 和现有开发/发布环境文件。
+- 1.0 的 `SERVICE_KEY` 与配置中的 Service Key 按部署重新签发，不复制旧密钥。`serviceKeys.keys[].constraints` 中出现旧 `env` 或 `tenant` 时，在配置校验或启动时拒绝，不得静默剥除；保留 `expiresAt`、`ipCidr` 和安全策略 `release`。部署输入不再使用内置的开发/发布环境文件名，见 §2.5。
 - 不要求灾难恢复演练通过才发布。文档明确不再提供框架级备份/导出，灾难恢复由部署方负责；Miniflare 跨进程和 Docker 同卷重建的持久性仍是发布门槛。托管资源开通、归属、失败续跑和销毁以模拟 Cloudflare API 验收，不要求访问真实账户。
+
+### 2.5 部署配置输入
+
+一份发布物可以部署多次，每次由启动器或部署平台提供该实例的变量、密钥和独立的持久化资源。应用不辨认开发、预发、生产等阶段名；CLI 也不自动发现项目根目录的环境文件。仓库和脚手架只发布一份不含凭据的 `.env.example`，它不是运行输入。不同部署可从这份模板分别填值，不共用密钥。
+
+- **入口职责**：`dev`、`deploy`、Docker CLI 和 portable launcher 接受显式选择的配置来源，遵守各自的运行/控制凭据隔离；不探测或合并项目的 `.env`、`.env.local`、`.env.development`、`.env.release` 或项目根目录的 `.dev.vars`。显式路径不存在或无法读取时不得回退到其他文件。Wrangler 工作目录中生成的 `.dev.vars` 仍可作为传输实现，不是用户配置来源。
+- **管理端**：本地 sidecar 不再提供 OAuth 环境目标；只有启动时明确指定了可写入的文件，才可保存受该文件管理的 OAuth 设置。进程变量或平台密钥不由 Dashboard 回写。Project Info 显示当前实例的能力，不用本地编辑能力推断部署阶段。
+- **不变的安全边界**：CLI/适配器拥有运行时信任标记，部署方不能将它当作阶段参数；`release` 仍控制缺省访问策略。Cloudflare Secret 应与对应 Worker 版本一起提交；D1 和 Docker 卷的归属校验以及拒绝旧 Service Key 约束不因改名或换入口而削弱。
+
+实施与验收：
+
+- [x] 仓库、CLI 打包及 `init` 统一使用 `.env.example`，模板保持空密钥、不覆盖已有模板；文档入口引用同一份模板。
+- [x] 本地 `dev` 和 Docker CLI 在已存在的显式文件中补齐缺项，不覆盖已有值；不指定文件时不创建隐式凭据文件。Cloudflare 延续由部署流程管理、与 Worker 版本绑定的密钥，不从本地开发输入复制。
+- [x] 改造各入口和 sidecar；移除部署命令跨开发/发布文件扫描和复制 OAuth 凭据的逻辑。本地、Docker 和候选包测试改为显式提供配置。
+- [x] 验证隐式文件不被读取、显式配置覆盖正确且不会串用、缺失输入会报错、导出部署包不包含显式配置的密钥。覆盖 Miniflare、管理端同源转发、Cloudflare dry-run / 资源模拟测试和 Docker 同卷重建，不访问真实 Cloudflare。
 
 ## 3. 目标架构
 

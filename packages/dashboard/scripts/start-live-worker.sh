@@ -29,6 +29,10 @@ export default {
 };
 EOF
 
-node "$ROOT_DIR/packages/cli/dist/index.js" dev --port "$API_PORT" --host 127.0.0.1 --isolated browser &
+umask 077
+printf '# Explicit, disposable browser fixture\n' > .env.browser-test
+printf 'FLAREBASE_LOCAL_DEV_BUILD=1\n' > .env.development
+printf 'FLAREBASE_LOCAL_DEV_BUILD=1\n' > .dev.vars
+node -- "$ROOT_DIR/packages/cli/dist/index.js" dev --env-file .env.browser-test --port "$API_PORT" --host 127.0.0.1 --isolated browser &
 WORKER_PID="$!"
 wait "$WORKER_PID"

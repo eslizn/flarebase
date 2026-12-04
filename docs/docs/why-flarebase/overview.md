@@ -20,7 +20,7 @@ Application tables live under `database.tables`; authentication and internal con
 ```bash
 npm run flarebase -- dev
 npm run flarebase -- deploy
-npm run flarebase -- docker run
+npm run flarebase -- docker run --env-file .env.container
 ```
 
 A 1.0 deployment needs its own Cloudflare resources or Docker volume; it does not adopt 0.5 deployments.

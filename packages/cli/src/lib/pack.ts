@@ -906,13 +906,13 @@ function finalizePackWrangler(
 }
 
 function buildLauncherSource(manifest: FlareBasePackManifest): string {
-  return `#!/usr/bin/env node
+  return `#!/usr/bin/env -S node --
 import { createHash, randomBytes } from 'node:crypto';
 import { createWriteStream, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const DEFAULT_HOST = ${JSON.stringify(manifest.launcher.defaultHost)};
@@ -1178,7 +1178,10 @@ function verifySelfHostAssets(manifestPath, artifactRoot) {
 }
 
 function parseEnvFile(filePath) {
-  if (!filePath || !existsSync(filePath)) return {};
+  if (!filePath) return {};
+  if (basename(filePath) === '.env.example' || !lstatSync(filePath, { throwIfNoEntry: false })?.isFile()) {
+    throw new Error('--env-file must point to an existing private regular file, not .env.example.');
+  }
   const content = readFileSync(filePath, 'utf-8');
   const values = {};
 
@@ -1609,21 +1612,11 @@ const logPath = join(dataRoot, 'launcher.log');
 const scheduleStatePath = join(dataRoot, 'self-host-schedule-state.json');
 mkdirSync(dataRoot, { recursive: true });
 
-const envFileCandidates = [
-  join(process.cwd(), '.env'),
-  join(process.cwd(), '.env.local'),
-  join(artifactRoot, '.env'),
-  join(artifactRoot, '.env.local'),
-  options.envFile ? resolve(process.cwd(), options.envFile) : '',
-].filter(Boolean);
 // Files named by the operator are explicit application configuration. Ambient
 // process values are limited to FlareBase's runtime keys, standard secrets,
 // file-declared keys, and FLAREBASE_RUNTIME_ENV_ALLOWLIST. This keeps unrelated
 // shell/tooling credentials out without preventing custom application env.
-const fileEnv = Object.assign(
-  {},
-  ...envFileCandidates.map((filePath) => parseEnvFile(filePath)),
-);
+const fileEnv = parseEnvFile(options.envFile ? resolve(process.cwd(), options.envFile) : '');
 const mergedEnv = Object.assign(
   {},
   fileEnv,
@@ -1803,7 +1796,7 @@ if (process.env.CI && !wranglerEnv.WRANGLER_CI_DISABLE_CONFIG_WATCHING) {
 }
 
 await internalReservation.release();
-const child = spawn(process.execPath, wranglerArgs, {
+const child = spawn(process.execPath, ['--', ...wranglerArgs], {
   cwd: workDir,
   stdio: ['ignore', 'pipe', 'pipe'],
   env: wranglerEnv,
@@ -2040,7 +2033,7 @@ function writeLauncherFiles(outputDir: string, manifest: FlareBasePackManifest):
     `#!/usr/bin/env bash
 set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "$0")" && pwd)"
-exec node "$SCRIPT_DIR/${manifest.launcher.entry}" "$@"
+exec node -- "$SCRIPT_DIR/${manifest.launcher.entry}" "$@"
 `,
     'utf-8',
   );
@@ -2048,7 +2041,7 @@ exec node "$SCRIPT_DIR/${manifest.launcher.entry}" "$@"
     runCmdPath,
     `@echo off
 set SCRIPT_DIR=%~dp0
-node "%SCRIPT_DIR%\\${manifest.launcher.entry}" %*
+node -- "%SCRIPT_DIR%\\${manifest.launcher.entry}" %*
 `,
     'utf-8',
   );
@@ -2095,7 +2088,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "$0")" && pwd)"
 APP_DIR="$(cd -- "$SCRIPT_DIR/../Resources/app" && pwd)"
 export DYLD_LIBRARY_PATH="$SCRIPT_DIR/../Frameworks\${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
-exec "$SCRIPT_DIR/node" "$APP_DIR/launcher.mjs" "$@"
+exec "$SCRIPT_DIR/node" -- "$APP_DIR/launcher.mjs" "$@"
 `,
     'utf-8',
   );
@@ -2192,7 +2185,7 @@ function createPortableDirectoryArtifact(
       stagedLauncherPath,
       `@echo off
 set SCRIPT_DIR=%~dp0
-"%SCRIPT_DIR%bin\\node.exe" "%SCRIPT_DIR%app\\launcher.mjs" %*
+"%SCRIPT_DIR%bin\\node.exe" -- "%SCRIPT_DIR%app\\launcher.mjs" %*
 `,
       'utf-8',
     );
@@ -2205,7 +2198,7 @@ set SCRIPT_DIR=%~dp0
       `#!/usr/bin/env bash
 set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "$0")" && pwd)"
-${libraryEnvExport}exec "$SCRIPT_DIR/bin/${embeddedNodeName}" "$SCRIPT_DIR/app/launcher.mjs" "$@"
+${libraryEnvExport}exec "$SCRIPT_DIR/bin/${embeddedNodeName}" -- "$SCRIPT_DIR/app/launcher.mjs" "$@"
 `,
       'utf-8',
     );

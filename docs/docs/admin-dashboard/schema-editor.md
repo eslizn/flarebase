@@ -15,7 +15,7 @@ The schema editor is available only when running `npm run flarebase -- dev`. It 
 The schema editor uses a **CLI sidecar** architecture. Since the Cloudflare Workers runtime (`workerd`) cannot access `node:fs` or AST manipulation libraries, the CLI process starts a separate HTTP server alongside `wrangler dev` to handle file system operations.
 
 ```
-Dashboard UI ── POST /schema/tables ──> CLI Sidecar (:8788)
+Dashboard UI ── POST /admin/api/data/dev-sidecar/schema/tables ──> local dev proxy ──> CLI Sidecar (loopback)
                                               │  ts-morph AST manipulation
                                               v
                                         flarebase.config.ts modified
@@ -30,7 +30,7 @@ Dashboard UI ── POST /schema/tables ──> CLI Sidecar (:8788)
 |-----------|----------|------|
 | **Config Editor** | `packages/cli/src/lib/config-editor.ts` | Uses `ts-morph` to modify `flarebase.config.ts` via AST manipulation. Preserves comments, formatting, and function code (rules, hooks). |
 | **Sidecar Server** | `packages/cli/src/lib/dev-sidecar.ts` | Loopback-only HTTP server. Requires a valid Admin JWT and an active Worker session. |
-| **Dev Info Endpoint** | `GET /admin/api/data/dev-info` | Returns `{ devMode, sidecarPort }` so the dashboard can auto-discover the sidecar. |
+| **Dev Info Endpoint** | `GET /admin/api/data/dev-info` | Returns `devMode` to enable editing and a diagnostic `sidecarPort`. The browser does not connect to that port. |
 
 ## Enabling the Schema Editor
 
@@ -79,7 +79,7 @@ The Worker only accepts a short-lived signed rename command from the local sidec
 
 When you make a change in the schema editor:
 
-1. The dashboard sends a REST request to the CLI sidecar (port `:8788`)
+1. The dashboard sends a configuration request to the main dev origin. The local dev proxy forwards it to the loopback CLI sidecar.
 2. The sidecar uses `ts-morph` to parse `flarebase.config.ts` as an AST
 3. The AST is navigated: `default export` -> `defineConfig()` -> `databases` -> `{dbKey}` -> `tables` -> `{tableName}` -> `schema`
 4. The targeted node is modified while preserving all surrounding code (comments, rules, hooks)
@@ -94,13 +94,13 @@ Changes are reflected immediately -- there is no manual reload or restart needed
 
 The sidecar server enforces security:
 
-- **Admin JWT verification**: Every request to the sidecar is authenticated using the same Admin JWT (HS256) as the main Admin Dashboard. The secret is read from `.env.development`.
-- **CORS**: The sidecar allows cross-origin requests so the dashboard UI (served by the Worker on the main port) can communicate with the sidecar on a different port.
+- **Admin JWT verification**: Every request to the sidecar is authenticated using the same Admin JWT (HS256) as the main Admin Dashboard. The sidecar uses the same explicit runtime variable source as the Worker.
+- **Single browser origin**: The dashboard never contacts the sidecar directly. The local dev proxy forwards only approved configuration routes to the CLI-owned loopback port.
 - **Dev mode only**: The sidecar is never started in production (`flarebase deploy`). It only runs during `flarebase dev`.
 
 ## Dev Info Discovery
 
-The dashboard auto-discovers the sidecar port by calling:
+The dashboard checks whether local configuration editing is available by calling:
 
 ```
 GET /admin/api/data/dev-info
@@ -115,7 +115,7 @@ Response:
 }
 ```
 
-When `devMode` is `false` (production), the schema editor UI is hidden entirely. When `devMode` is `true`, the dashboard uses `sidecarPort` to route schema editing requests to `http://localhost:{sidecarPort}`.
+When `devMode` is `false` (production), the schema editor UI is hidden. In local development, the dev proxy forwards approved schema, Auth Settings, and email template requests to the loopback sidecar, which verifies the active administrator session through the Worker. For a forwarded preview, only the Worker port needs to be forwarded.
 
 ## Limitations
 

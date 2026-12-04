@@ -120,6 +120,15 @@ describe('Turnstile deployment contract', () => {
     });
   });
 
+  it('uses the selected manual CAPTCHA secret without mutating process.env', async () => {
+    delete process.env.TURNSTILE_SECRET;
+    await expect(provision(
+      { siteKey: 'site' }, { baseUrl: 'https://api.example.test' },
+      undefined, undefined, 'explicit-fixture',
+    )).resolves.toMatchObject({ siteKey: 'site', secretKey: 'explicit-fixture', managed: false });
+    expect(process.env.TURNSTILE_SECRET).toBeUndefined();
+  });
+
   it('never reclassifies an owned widget as a manual key', async () => {
     const managed = identity('site-live');
     const owned = openTurnstileOwnership(projectDir, { accountId, workerId, workerName: 'synthetic-app' },

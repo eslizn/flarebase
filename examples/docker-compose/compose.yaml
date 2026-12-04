@@ -10,7 +10,7 @@ services:
         target: /data
         volume:
           nocopy: true
-    env_file: .env.release
+    env_file: "${FLAREBASE_ENV_FILE:?Set FLAREBASE_ENV_FILE to your private runtime file}"
     environment:
       PORT: "8787"
       HOST: 0.0.0.0

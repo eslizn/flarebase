@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
@@ -182,7 +182,8 @@ try {
   `], opts);
   assert(existsSync(join(project, 'Dockerfile')));
   const fixtureSecret = randomBytes(32).toString('hex');
-  appendFileSync(join(project, '.env.development'), `\nSERVICE_KEY=${fixtureSecret}\n`, { mode: 0o600 });
+  const runtimeEnv = join(project, '.env.smoke');
+  writeFileSync(runtimeEnv, `SERVICE_KEY=${fixtureSecret}\n`, { mode: 0o600 });
   function setRevision(marker) {
     writeFileSync(join(project, 'functions', 'persistence-version.ts'), `
       import { defineFunction } from 'flarebase';
@@ -269,7 +270,7 @@ try {
 
   const base = `http://127.0.0.1:${port}`;
   async function startDev(marker) {
-    child = spawn('npm', ['run', 'dev', '--', '--host', '127.0.0.1', '--port', String(port)], {
+    child = spawn('npm', ['run', 'dev', '--', '--env-file', runtimeEnv, '--host', '127.0.0.1', '--port', String(port)], {
       cwd: project,
       env,
       detached: true,

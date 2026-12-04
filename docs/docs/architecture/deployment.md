@@ -175,7 +175,7 @@ with partial bindings.
 A single container includes the full FlareBase stack — no sidecars, no external databases, no docker-compose orchestration:
 
 ```bash
-npm run flarebase -- docker run
+npm run flarebase -- docker run --env-file .env.container
 ```
 
 The generated container exposes only the gateway port. Wrangler listens on a
@@ -219,12 +219,12 @@ To recreate the same Docker deployment, retain both the named `/data` volume and
 npm run docker:build
 
 # Run with persistent storage
-npm run docker:run
+npm run docker:run -- --env-file .env.container
 
 # Or manually with Docker
 docker run \
   --mount type=volume,source=flarebase-data,target=/data,volume-nocopy \
-  --env-file .env.release \
+  --env-file .env.container \
   -p 127.0.0.1:8787:8787 \
   flarebase:latest
 ```
@@ -236,8 +236,8 @@ To manage the same image with Compose, see the [Docker self-hosting guide](/docs
 | Context              | Secrets Source                          |
 | -------------------- | --------------------------------------- |
 | Cloudflare Edge      | Workers Secrets (`wrangler secret put`) |
-| Docker (development) | `.env.development` file                 |
-| Docker (production)  | `.env.release` file                     |
+| Local CLI            | Explicit `--env-file` or process variables |
+| Docker               | Explicit `--env-file` or platform variables |
 
 ### Health Check
 

@@ -36,6 +36,66 @@ test.describe.serial('live admin smoke', () => {
 		diagnostics.assertNoUnexpectedErrors();
 	});
 
+	test('loads only local Auth Settings when the browser can reach only the Worker', async ({ page }) => {
+		await ensureAdminSession(page);
+		const origin = new URL(page.url()).origin;
+		const path = '/admin/api/data/dev-sidecar/auth/settings';
+		const unauthenticated = await page.request.get(path);
+		expect(unauthenticated.status()).toBe(401);
+		const invalidSession = await page.request.get(path, {
+			headers: { Authorization: 'Bearer invalid-preview-session' },
+		});
+		expect(invalidSession.status()).toBe(401);
+
+		// A forwarded preview makes only the Worker origin reachable from the browser.
+		await page.route(url => url.origin !== origin, route => route.abort('connectionrefused'));
+		const responses: string[] = [];
+		page.on('response', (response) => {
+			const url = new URL(response.url());
+			if (url.origin === origin && url.pathname === path && response.request().method() === 'GET') {
+				responses.push(`${response.status()} ${url.pathname}${url.search}`);
+			}
+		});
+		await page.locator('.sidebar').getByRole('link', { name: 'Auth Settings' }).click();
+		await expect(page.getByRole('button', { name: 'Save Changes' })).toBeVisible();
+		expect(responses).toEqual([`200 ${path}`]);
+		await expect(page.getByRole('tablist', { name: 'OAuth environment target' })).toHaveCount(0);
+		await expect(page.locator('.sidebar').getByText('DEV', { exact: true })).toHaveCount(0);
+	});
+
+	test('fills wide management pages and wraps Auth Settings on narrow screens', async ({ page }) => {
+		await page.setViewportSize({ width: 1720, height: 1000 });
+		await ensureAdminSession(page);
+		const shell = page.locator('main .page-shell');
+		for (const path of ['/admin', '/admin/settings', '/admin/auth/settings']) {
+			if (new URL(page.url()).pathname !== path) await page.goto(path);
+			await expect(shell.getByRole('heading', { level: 2 })).toBeVisible();
+			expect(await shell.evaluate((element) =>
+				Math.abs(element.clientWidth - element.closest('main')!.clientWidth),
+			)).toBeLessThanOrEqual(1);
+		}
+		await expect(page.getByRole('button', { name: 'Save Changes' })).toBeVisible();
+		const topCards = page.locator('.settings-grid > .card:not(.card--wide)');
+		const cardRows = () => topCards.evaluateAll((cards) =>
+			new Set(cards.map((card) => (card as HTMLElement).offsetTop)).size,
+		);
+		expect(await cardRows()).toBe(1);
+
+		await page.setViewportSize({ width: 390, height: 844 });
+		await expect.poll(cardRows).toBe(3);
+		const navigationToggle = page.getByRole('button', { name: 'Toggle menu' });
+		const breadcrumb = page.getByRole('navigation', { name: 'Breadcrumb' }).getByText('Auth Settings');
+		await expect(navigationToggle).toBeVisible();
+		await expect(breadcrumb).toBeVisible();
+		const menuBox = (await navigationToggle.boundingBox())!;
+		const breadcrumbBox = (await breadcrumb.boundingBox())!;
+		expect(breadcrumbBox.x).toBeGreaterThanOrEqual(menuBox.x + menuBox.width);
+		expect(await shell.evaluate((element) => {
+			const main = element.closest('main')!;
+			return main.scrollWidth - main.clientWidth;
+		})).toBe(0);
+	});
+
 	test('creates a primary table through the Schema Editor and loads real storage buckets', async ({ page }) => {
 		let waitingForSchemaReload = false;
 		const diagnostics = monitorBrowserDiagnostics(page, {

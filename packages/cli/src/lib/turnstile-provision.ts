@@ -301,6 +301,7 @@ export async function provisionTurnstile(
   configJson: Record<string, unknown>,
   ownership?: TurnstileOwnership,
   beforeManagedMutation?: () => Promise<void>,
+  manualSecret?: string,
 ): Promise<TurnstileProvisionResult | null> {
   if (!captchaConfig) return null;
 
@@ -317,6 +318,7 @@ export async function provisionTurnstile(
       throw new Error('An owned Turnstile widget cannot be reclassified as manual CAPTCHA.');
     }
     const secretKey = captchaConfig.secretKey?.trim()
+      || manualSecret?.trim()
       || process.env.TURNSTILE_SECRET?.trim();
     if (!secretKey) {
       throw new Error(

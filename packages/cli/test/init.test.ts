@@ -14,7 +14,7 @@ const GIT_DEPENDENCY = 'git+ssh://git@github.com/eslizn/flarebase.git#v0.5.0';
 
 function workspaceRunner(projectDir: string): string {
   const cli = fileURLToPath(new URL('../dist/index.js', import.meta.url));
-  return `node "${relative(projectDir, cli).replace(/\\/g, '/')}"`;
+  return `node -- "${relative(projectDir, cli).replace(/\\/g, '/')}"`;
 }
 
 describe('CLI: init command', () => {
@@ -46,10 +46,12 @@ describe('CLI: init command', () => {
     expect(existsSync(join(testDir, 'config', 'rate-limits.ts'))).toBe(true);
     expect(existsSync(join(testDir, 'functions'))).toBe(true);
     expect(existsSync(join(testDir, 'functions', 'health.ts'))).toBe(true);
-    //: .dev.vars → .env.development
-    expect(existsSync(join(testDir, '.env.development'))).toBe(true);
-    expect(existsSync(join(testDir, '.env.development.example'))).toBe(true);
-    expect(existsSync(join(testDir, '.env.release.example'))).toBe(true);
+    expect(existsSync(join(testDir, '.env.development'))).toBe(false);
+    expect(readFileSync(join(testDir, '.env.example'), 'utf-8')).toBe(
+      readFileSync(new URL('../../../.env.example', import.meta.url), 'utf-8'),
+    );
+    expect(existsSync(join(testDir, '.env.development.example'))).toBe(false);
+    expect(existsSync(join(testDir, '.env.release.example'))).toBe(false);
     expect(existsSync(join(testDir, '.gitignore'))).toBe(true);
     expect(existsSync(join(testDir, 'AGENTS.md'))).toBe(true);
     expect(existsSync(join(testDir, '.github', 'copilot-instructions.md'))).toBe(true);
@@ -69,45 +71,13 @@ describe('CLI: init command', () => {
     expect(existsSync(join(testDir, '.flarebase', 'runtime', 'server', 'app-assets', 'admin', '_app', 'version.json'))).toBe(true);
   });
 
-  it('should generate .env.development with 64-char hex secrets', async () => {
+  it('forwards the explicitly selected env file to dev without adding --open', async () => {
     const { initCommand } = await import('../src/commands/init.js');
-
-    const freshDir = join(tmpdir(), `flarebase-test-secrets-${Date.now()}`);
-    mkdirSync(freshDir, { recursive: true });
-
-    try {
-      await initCommand.parseAsync([freshDir], { from: 'user' });
-
-      //: secrets are now in .env.development
-      const content = readFileSync(join(freshDir, '.env.development'), 'utf-8');
-      const userMatch = content.match(/JWT_USER_SECRET=([a-f0-9]+)/);
-      const adminMatch = content.match(/JWT_ADMIN_SECRET=([a-f0-9]+)/);
-
-      expect(userMatch).toBeTruthy();
-      expect(userMatch![1]).toHaveLength(64);
-      expect(adminMatch).toBeTruthy();
-      expect(adminMatch![1]).toHaveLength(64);
-
-      // Secrets should be different
-      expect(userMatch![1]).not.toBe(adminMatch![1]);
-    } finally {
-      process.chdir(originalCwd);
-      rmSync(freshDir, { recursive: true, force: true });
-    }
-  });
-
-  it('should chdir to project dir and call devCommand without opening the dashboard by default', async () => {
-    const { initCommand } = await import('../src/commands/init.js');
-
-    await initCommand.parseAsync([testDir], { from: 'user' });
-
-    // devCommand keeps the dashboard closed by default.
-    expect(mockParseAsync).toHaveBeenCalledWith([], { from: 'user' });
-
-    // Verify process.chdir was called (CWD should now be testDir)
-    // Note: we can't check this after mock since we restore CWD in afterEach,
-    // but we can verify the mock was called which means chdir happened before it
-    expect(mockParseAsync).toHaveBeenCalledTimes(1);
+    const path = join(testDir, '.env.instance');
+    writeFileSync(path, '# Selected configuration\n');
+    await initCommand.parseAsync([testDir, '--env-file', '.env.instance'], { from: 'user' });
+    expect(mockParseAsync).toHaveBeenCalledExactlyOnceWith(['--env-file', path], { from: 'user' });
+    expect(readFileSync(path, 'utf-8')).toBe('# Selected configuration\n');
   });
 
   it('should allow init scaffolding without starting dev via --no-dev', async () => {
@@ -146,9 +116,9 @@ describe('CLI: init command', () => {
 
     expect(packageJson.name).toBe('existing-app');
     expect(packageJson.scripts.test).toBe('vitest');
-    expect(packageJson.scripts.dev).toBe('node scripts/flarebase.mjs dev');
-    expect(packageJson.scripts.deploy).toBe('node scripts/flarebase.mjs deploy');
-    expect(packageJson.scripts.typegen).toBe('node scripts/flarebase.mjs typegen');
+    expect(packageJson.scripts.dev).toBe('node -- scripts/flarebase.mjs dev');
+    expect(packageJson.scripts.deploy).toBe('node -- scripts/flarebase.mjs deploy');
+    expect(packageJson.scripts.typegen).toBe('node -- scripts/flarebase.mjs typegen');
     expect(packageJson.dependencies).toEqual({ flarebase: GIT_DEPENDENCY });
     expect(readFileSync(join(testDir, 'scripts', 'flarebase.mjs'), 'utf-8')).toContain("from 'flarebase/tooling'");
   });
@@ -169,8 +139,7 @@ describe('CLI: init command', () => {
     expect(gitignore).toContain('coverage/\n');
     expect(gitignore).toContain('custom.env\n');
     expect(gitignore).toContain('node_modules/\n');
-    expect(gitignore).toContain('.env.development\n');
-    expect(gitignore).toContain('.env.release\n');
+    expect(gitignore).toContain('.env\n.env.*\n!.env.example\n');
     expect(gitignore).toContain('.flarebase/\n');
     expect(gitignore.match(/^dist\/$/gm)).toHaveLength(1);
   });
@@ -259,9 +228,11 @@ describe('CLI: init command', () => {
   it('should forward --open to dev when auto-starting', async () => {
     const { initCommand } = await import('../src/commands/init.js');
 
-    await initCommand.parseAsync([testDir, '--open'], { from: 'user' });
+    const file = join(testDir, '.env.instance');
+    writeFileSync(file, '');
+    await initCommand.parseAsync([testDir, '--open', '--env-file', file], { from: 'user' });
 
-    expect(mockParseAsync).toHaveBeenCalledWith(['--open'], { from: 'user' });
+    expect(mockParseAsync).toHaveBeenCalledWith(['--open', '--env-file', file], { from: 'user' });
   });
 
   it('should import the generated rate limit defaults from config/rate-limits.ts', async () => {

@@ -244,7 +244,7 @@
 	}
 </script>
 
-<PageShell title="Project Info" description="Environment and resource overview with admin account controls" docsHref={adminDashboardDocs}>
+<PageShell title="Project Info" description="Instance settings and resource overview with admin account controls" docsHref={adminDashboardDocs}>
 	{#if loading}
 		<div class="settings-grid">
 			{#each Array(5) as _}
@@ -265,20 +265,19 @@
 		<div class="settings-error">{loadError || 'Failed to load configuration. Check that the FlareBase admin API is running and retry.'}</div>
 	{:else}
 		<div class="settings-grid">
-			<!-- Environment -->
 			<div class="settings-card">
-				<h3 class="settings-card__title">Environment</h3>
+				<h3 class="settings-card__title">Instance</h3>
 				<div class="settings-rows">
 					<div class="settings-row">
-						<span class="settings-key">Mode</span>
-						<Badge variant={config.devMode ? 'warning' : 'success'}>
-							{config.devMode ? 'Development' : 'Production'}
+						<span class="settings-key">Local configuration editing</span>
+						<Badge variant={config.devMode ? 'success' : 'default'}>
+							{config.devMode ? 'Available' : 'Unavailable'}
 						</Badge>
 					</div>
 					<div class="settings-row">
-						<span class="settings-key">Release</span>
+						<span class="settings-key">Access policy</span>
 						<Badge variant={config.release ? 'success' : 'default'}>
-							{config.release ? 'Enabled (deny-by-default)' : 'Disabled (dev permissive)'}
+							{config.release ? 'Deny by default' : 'Allow by default'}
 						</Badge>
 					</div>
 					<div class="settings-row">
@@ -604,7 +603,7 @@
 
 	.settings-grid {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(350px, 1fr));
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 350px), 1fr));
 		gap: var(--space-4);
 	}
 

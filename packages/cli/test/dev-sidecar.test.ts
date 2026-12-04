@@ -193,6 +193,42 @@ describe('auth settings sidecar', () => {
     rmSync(projectDir, { recursive: true, force: true });
   });
 
+  it('omits process-managed credentials and rejects OAuth writes without an env file', async () => {
+    const config = `export default { auth: { allowedOAuthProviders: ['google'], oauth: { google: {
+      clientId: 'fixture', clientSecret: process.env.FLAREBASE_OAUTH_GOOGLE_CLIENT_SECRET,
+    } } } };`;
+    writeConfig(config);
+    const server = startSidecar({
+      ...sidecarOptions(),
+      port: 0,
+      readRuntimeEnv: () => ({ FLAREBASE_OAUTH_GOOGLE_CLIENT_SECRET: 'process-only' }),
+    });
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Expected a TCP port.');
+    try {
+      const jwt = await new SignJWT({ sub: 'local-admin' }).setProtectedHeader({ alg: 'HS256' })
+        .setIssuer('flarebase:admin').setExpirationTime('1m').sign(new TextEncoder().encode('secret'));
+      vi.stubGlobal('fetch', vi.fn(async () => Response.json({ devMode: true })));
+      const url = `http://127.0.0.1:${address.port}/auth/settings`;
+      const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${jwt}` };
+      const settings = await realFetch(url, { headers });
+      expect(settings.status).toBe(200);
+      const result = await settings.json();
+      expect(result).toMatchObject({ oauthEditable: false, providers: ['google'] });
+      expect(result).not.toHaveProperty('oauth');
+      const denied = await realFetch(url, {
+        method: 'PUT', headers, body: JSON.stringify({ allowedOAuthProviders: [] }),
+      });
+      expect(denied.status).toBe(400);
+      expect(readFileSync(configPath, 'utf-8')).toBe(config);
+    } finally {
+      vi.unstubAllGlobals();
+      server.close();
+      await once(server, 'close');
+    }
+  });
+
   it('writes enabled oauth providers to the targeted env file', async () => {
     writeConfig(`import { defineConfig } from '@flarebase/shared';
 
@@ -220,7 +256,8 @@ export default defineConfig({
 });
 `);
 
-    writeFileSync(join(projectDir, '.env.development'), [
+    const envFile = join(projectDir, '.env.instance');
+    writeFileSync(envFile, [
       '# FlareBase local development secrets',
       '',
       'JWT_ADMIN_SECRET=secret',
@@ -229,16 +266,13 @@ export default defineConfig({
       'FLAREBASE_OAUTH_GOOGLE_CLIENT_SECRET=gsecret',
       '',
     ].join('\n'), 'utf-8');
-    writeFileSync(join(projectDir, '.dev.vars'), [
-      'JWT_ADMIN_SECRET=secret',
-      'FLAREBASE_AUTH_ALLOWED_OAUTH_PROVIDERS=google',
-      'FLAREBASE_OAUTH_GOOGLE_CLIENT_ID=gid',
-      'FLAREBASE_OAUTH_GOOGLE_CLIENT_SECRET=gsecret',
-      '',
-    ].join('\n'), 'utf-8');
+    const ignored = join(projectDir, '.env.release');
+    const ignoredContent = 'FLAREBASE_AUTH_ALLOWED_OAUTH_PROVIDERS=github\n';
+    writeFileSync(ignored, ignoredContent);
 
     const server = startSidecar({
       ...sidecarOptions(),
+      envFile,
       port: 0,
     });
     await once(server, 'listening');
@@ -252,7 +286,7 @@ export default defineConfig({
       const token = await new SignJWT({ sub: 'local-admin' }).setProtectedHeader({ alg: 'HS256' })
         .setIssuer('flarebase:admin').setExpirationTime('1m').sign(new TextEncoder().encode('secret'));
       vi.stubGlobal('fetch', vi.fn(async () => Response.json({ devMode: true })));
-      const response = await realFetch(`http://127.0.0.1:${address.port}/auth/settings?target=development`, {
+      const response = await realFetch(`http://127.0.0.1:${address.port}/auth/settings`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -297,15 +331,17 @@ export default defineConfig({
       });
 
       expect(response.status).toBe(200);
-      expect(readFileSync(join(projectDir, '.env.development'), 'utf-8')).toContain(
+      expect(readFileSync(envFile, 'utf-8')).toContain(
         'FLAREBASE_AUTH_ALLOWED_OAUTH_PROVIDERS=google,discord',
       );
-      expect(readFileSync(join(projectDir, '.env.development'), 'utf-8')).toContain(
+      expect(readFileSync(envFile, 'utf-8')).toContain(
         'FLAREBASE_OAUTH_DISCORD_CLIENT_ID=did',
       );
-      expect(readFileSync(join(projectDir, '.dev.vars'), 'utf-8')).toContain(
-        'FLAREBASE_AUTH_ALLOWED_OAUTH_PROVIDERS=google,discord',
-      );
+      expect(readFileSync(ignored, 'utf-8')).toBe(ignoredContent);
+      const blocked = await realFetch(`http://127.0.0.1:${address.port}/auth/settings?target=release`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(blocked.status).toBe(400);
     } finally {
       vi.unstubAllGlobals();
       server.close();

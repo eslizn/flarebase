@@ -28,7 +28,7 @@ import { tmpdir } from 'node:os';
 import { createServer as createNetServer } from 'node:net';
 import { _internals } from '../src/commands/deploy.js';
 import { _devInternals, resolveLocalDevBindings } from '../src/commands/dev.js';
-import { parseEnvFile } from '../src/lib/dev-sidecar.js';
+import { readExplicitEnvFile as parseEnvFile } from '../src/lib/env-file.js';
 import { acquirePrimaryD1StateLease, claimPrimaryD1State, PRIMARY_D1_STATE_MARKER, resetPrimaryD1State } from '../src/lib/local-d1-state.js';
 import { buildManagedR2BucketName } from '../src/lib/managed-resource-names.js';
 import {
@@ -212,17 +212,17 @@ describe('Runtime config scaffold', () => {
     expect(() => _devInternals.collectDevRuntimeConfigEnv(
       { FLAREBASE_LOCAL_DEV_BUILD: 'true' },
       {},
-    )).toThrow(/FLAREBASE_LOCAL_DEV_BUILD.*compile-time selector.*\.env\.development.*\.dev\.vars/i);
+    )).toThrow(/FLAREBASE_LOCAL_DEV_BUILD.*compile-time selector.*--env-file/i);
     expect(() => _devInternals.collectDevRuntimeConfigEnv(
       {},
       { FLAREBASE_LOCAL_DEV_BUILD: 'true' },
-    )).toThrow(/FLAREBASE_LOCAL_DEV_BUILD.*ambient shell/i);
+    )).toThrow(/FLAREBASE_LOCAL_DEV_BUILD.*process environment/i);
     expect(() => _devInternals.writeDevBundleVars(tmpDir, {
       FLAREBASE_LOCAL_DEV_BUILD: 'true',
     })).toThrow(/FLAREBASE_LOCAL_DEV_BUILD.*compile-time selector/i);
     expect(() => _devInternals.resolveWranglerDevProcessEnv({
       FLAREBASE_LOCAL_DEV_BUILD: 'true',
-    })).toThrow(/FLAREBASE_LOCAL_DEV_BUILD.*ambient shell/i);
+    })).toThrow(/FLAREBASE_LOCAL_DEV_BUILD.*process environment/i);
   });
 
   it('keeps development env-file values ahead of shell values', () => {
@@ -269,44 +269,28 @@ describe('Runtime config scaffold', () => {
     }
   });
 
-  it('includes a shell-only rate-limit profile in the real dev sync path', () => {
-    writeFileSync(join(tmpDir, '.env.development'), 'SYNTHETIC_FILE_VALUE=from-file\n');
-    const previousProfile = process.env.HANJI_RATE_LIMIT_PROFILE;
-    const previousFileValue = process.env.SYNTHETIC_FILE_VALUE;
-    process.env.HANJI_RATE_LIMIT_PROFILE = 'development';
-
-    try {
-      expect(_devInternals.syncDevEnvToProcess(tmpDir)).toMatchObject({
-        SYNTHETIC_FILE_VALUE: 'from-file',
-        HANJI_RATE_LIMIT_PROFILE: 'development',
-      });
-    } finally {
-      if (previousProfile === undefined) delete process.env.HANJI_RATE_LIMIT_PROFILE;
-      else process.env.HANJI_RATE_LIMIT_PROFILE = previousProfile;
-      if (previousFileValue === undefined) delete process.env.SYNTHETIC_FILE_VALUE;
-      else process.env.SYNTHETIC_FILE_VALUE = previousFileValue;
-    }
+  it('uses the latest explicit file snapshot without mutating the process environment', () => {
+    const file = join(tmpDir, '.env.instance');
+    const shell = { HANJI_RATE_LIMIT_PROFILE: 'development' };
+    const read = () => _devInternals.collectDevRuntimeConfigEnv(parseEnvFile(file), shell, true);
+    writeFileSync(file, 'SYNTHETIC_FILE_VALUE=from-file\n');
+    expect(read()).toEqual({ SYNTHETIC_FILE_VALUE: 'from-file', ...shell });
+    writeFileSync(file, 'STILL_PRESENT=second\n');
+    expect(read()).toEqual({ STILL_PRESENT: 'second', ...shell });
+    expect(process.env.SYNTHETIC_FILE_VALUE).toBeUndefined();
   });
 
-  it('removes a deleted env-file key from subsequent config evaluation', () => {
-    const staleKey = 'SYNTHETIC_REMOVED_CONFIG_VALUE';
-    const previousValue = process.env[staleKey];
-    writeFileSync(join(tmpDir, '.env.development'), `${staleKey}=first\n`);
+  it('uses process OAuth only when no file was selected', () => {
+    const shell = { FLAREBASE_OAUTH_GOOGLE_CLIENT_SECRET: 'process-only' };
+    expect(_devInternals.collectDevRuntimeConfigEnv({}, shell)).toEqual(shell);
+    expect(_devInternals.collectDevRuntimeConfigEnv({}, shell, true)).toEqual({});
+  });
 
-    try {
-      expect(_devInternals.syncDevEnvToProcess(tmpDir)[staleKey]).toBe('first');
-      expect(process.env[staleKey]).toBe('first');
-
-      writeFileSync(join(tmpDir, '.env.development'), 'STILL_PRESENT=second\n');
-      const refreshed = _devInternals.syncDevEnvToProcess(tmpDir);
-      expect(refreshed).not.toHaveProperty(staleKey);
-      expect(process.env[staleKey]).toBe(previousValue);
-    } finally {
-      writeFileSync(join(tmpDir, '.env.development'), '');
-      _devInternals.syncDevEnvToProcess(tmpDir);
-      if (previousValue === undefined) delete process.env[staleKey];
-      else process.env[staleKey] = previousValue;
-    }
+  it('does not allow a selected file to change the launcher trust mode', () => {
+    expect(() => _devInternals.collectDevRuntimeConfigEnv({ FLAREBASE_RUNTIME_MODE: 'cloudflare' }, {}))
+      .toThrow(/FLAREBASE_RUNTIME_MODE is managed by the launcher/);
+    expect(() => _devInternals.collectDevRuntimeConfigEnv({}, { FLAREBASE_RUNTIME_MODE: 'cloudflare' }))
+      .toThrow(/FLAREBASE_RUNTIME_MODE is managed by the launcher/);
   });
 
   it('does not copy the package registry into the runtime scaffold', () => {
@@ -803,44 +787,36 @@ describe('Wrangler dev arguments', () => {
     }
   });
 
-  it('auto-generates missing JWT secrets on first dev run', () => {
-    const result = _devInternals.ensureDevJwtSecrets(tmpDir);
-
-    expect(result.generatedKeys.sort()).toEqual(['JWT_ADMIN_SECRET', 'JWT_USER_SECRET']);
-    expect(result.primaryPath).toBe(join(tmpDir, '.env.development'));
-
-    const envDev = parseEnvFile(join(tmpDir, '.env.development'));
-    const devVars = parseEnvFile(join(tmpDir, '.dev.vars'));
-    expect(envDev.JWT_USER_SECRET).toMatch(/^[a-f0-9]{64}$/);
-    expect(envDev.JWT_ADMIN_SECRET).toMatch(/^[a-f0-9]{64}$/);
-    expect(devVars.JWT_USER_SECRET).toBe(envDev.JWT_USER_SECRET);
-    expect(devVars.JWT_ADMIN_SECRET).toBe(envDev.JWT_ADMIN_SECRET);
+  it('backfills both missing JWT secrets only into the explicit file', () => {
+    const file = join(tmpDir, '.env.instance');
+    writeFileSync(file, '# instance\n');
+    writeFileSync(join(tmpDir, '.env.development'), 'JWT_USER_SECRET=ignored\n');
+    expect(_devInternals.ensureDevJwtSecrets(file, {}).sort()).toEqual(['JWT_ADMIN_SECRET', 'JWT_USER_SECRET']);
+    const vars = parseEnvFile(file);
+    expect(vars.JWT_USER_SECRET).toMatch(/^[a-f0-9]{64}$/);
+    expect(vars.JWT_ADMIN_SECRET).toMatch(/^[a-f0-9]{64}$/);
+    expect(vars.JWT_ADMIN_SECRET).not.toBe(vars.JWT_USER_SECRET);
+    expect(existsSync(join(tmpDir, '.dev.vars'))).toBe(false);
+    expect(parseEnvFile(join(tmpDir, '.env.development'))).toEqual({ JWT_USER_SECRET: 'ignored' });
   });
 
-  it('backfills missing admin secret into existing .env.development', () => {
-    writeFileSync(join(tmpDir, '.env.development'), 'JWT_USER_SECRET=keep-user\nCUSTOM=1\n');
-
-    const result = _devInternals.ensureDevJwtSecrets(tmpDir);
-    expect(result.generatedKeys).toEqual(['JWT_ADMIN_SECRET']);
-
-    const envDev = parseEnvFile(join(tmpDir, '.env.development'));
-    expect(envDev.JWT_USER_SECRET).toBe('keep-user');
-    expect(envDev.JWT_ADMIN_SECRET).toMatch(/^[a-f0-9]{64}$/);
-    expect(envDev.CUSTOM).toBe('1');
+  it('fills a missing key without changing existing values', () => {
+    const file = join(tmpDir, '.env.instance');
+    writeFileSync(file, 'JWT_USER_SECRET=keep-user\nCUSTOM=1\n');
+    expect(_devInternals.ensureDevJwtSecrets(file, {})).toEqual(['JWT_ADMIN_SECRET']);
+    expect(parseEnvFile(file)).toEqual({
+      JWT_USER_SECRET: 'keep-user', JWT_ADMIN_SECRET: expect.stringMatching(/^[a-f0-9]{64}$/), CUSTOM: '1',
+    });
+    expect(_devInternals.ensureDevJwtSecrets(file, {})).toEqual([]);
   });
 
-  it('backfills missing JWT secrets into legacy .dev.vars without forcing .env.development', () => {
-    writeFileSync(join(tmpDir, '.dev.vars'), 'JWT_USER_SECRET=legacy-user\nCUSTOM=1\n');
-
-    const result = _devInternals.ensureDevJwtSecrets(tmpDir);
-    expect(result.generatedKeys).toEqual(['JWT_ADMIN_SECRET']);
-    expect(result.primaryPath).toBe(join(tmpDir, '.dev.vars'));
+  it('requires process credentials when no file was selected', () => {
+    expect(() => _devInternals.ensureDevJwtSecrets(undefined, {})).toThrow(/JWT_USER_SECRET.*JWT_ADMIN_SECRET/);
+    expect(_devInternals.ensureDevJwtSecrets(undefined, {
+      JWT_USER_SECRET: 'explicit-user', JWT_ADMIN_SECRET: 'explicit-admin',
+    })).toEqual([]);
     expect(existsSync(join(tmpDir, '.env.development'))).toBe(false);
-
-    const devVars = parseEnvFile(join(tmpDir, '.dev.vars'));
-    expect(devVars.JWT_USER_SECRET).toBe('legacy-user');
-    expect(devVars.JWT_ADMIN_SECRET).toMatch(/^[a-f0-9]{64}$/);
-    expect(devVars.CUSTOM).toBe('1');
+    expect(existsSync(join(tmpDir, '.dev.vars'))).toBe(false);
   });
 });
 

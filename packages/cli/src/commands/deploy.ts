@@ -70,11 +70,10 @@ import { isCliStructuredError, raiseCliError, raiseNeedsInput } from '../lib/age
 import {
   resolveOptionalServiceKey,
 } from '../lib/resolve-options.js';
-import { parseDevVars, parseEnvFile } from '../lib/dev-sidecar.js';
+import { readExplicitEnvFile } from '../lib/env-file.js';
 import { ensureCloudflareAuth, ensureWranglerToml, resolveApiToken } from '../lib/cf-auth.js';
 import { spin } from '../lib/spinner.js';
 import { isJson, isNonInteractive, isQuiet } from '../lib/cli-context.js';
-import { promptConfirm } from '../lib/prompts.js';
 import {
   finalizeTurnstileProvision,
   injectCaptchaSiteKey,
@@ -98,7 +97,6 @@ import { parseWranglerResourceConfig } from '../lib/cloudflare-wrangler-resource
 import {
   buildManagedWorkerResourceName,
 } from '../lib/managed-resource-names.js';
-import { upsertEnvValue } from '../lib/local-secrets.js';
 import {
   resolveProjectWorkerName,
   resolveProjectWranglerPath,
@@ -112,7 +110,6 @@ import {
   type EnsureBootstrapAdminResult,
 } from '../lib/admin-bootstrap.js';
 
-const RELEASE_ENV_HEADER = '# FlareBase production secrets';
 const ANSI_ESCAPE_REGEX = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*[a-zA-Z]`, 'g');
 const PROJECT_POST_SCAFFOLD_HOOK_TIMEOUT_MS = 5 * 60_000;
 const PERSISTED_SECRETS_MAX_BYTES = 64 * 1024;
@@ -120,19 +117,7 @@ const PERSISTED_SECRETS_MAX_ENTRIES = 256;
 const PERSISTED_SECRET_VALUE_MAX_BYTES = 16 * 1024;
 const MANAGED_SECRET_NAMES = ['SERVICE_KEY', 'JWT_USER_SECRET', 'JWT_ADMIN_SECRET'] as const;
 
-type AuthEnvField = 'clientId' | 'clientSecret' | 'issuer' | 'scopes';
-type AuthProviderInspection = {
-  provider: string;
-  devEnabled: boolean;
-  releaseEnabled: boolean;
-  summary: string;
-  canCopyToRelease: boolean;
-  requiredFields: AuthEnvField[];
-  missingReleaseFields: AuthEnvField[];
-  missingDevelopmentFields: AuthEnvField[];
-  developmentValues: Partial<Record<AuthEnvField, string>>;
-  releaseValues: Partial<Record<AuthEnvField, string>>;
-};
+
 
 export function extractWorkerUrlFromWranglerDeployOutput(output: string): string {
   const matches = [...output.matchAll(/https:\/\/[^\s<>"'`]+/g)].map((match) => match[0]);
@@ -285,14 +270,15 @@ export async function verifyBootstrapAdminDomain(
   return origin.origin;
 }
 
-function createDeployAppBundle(projectDir: string, outputDir: string) {
+function createDeployAppBundle(projectDir: string, outputDir: string, configEvaluationEnv?: NodeJS.ProcessEnv) {
   // Release values are runtime secrets, not build-time source. In particular,
-  // never pass .env.release through CreateAppBundleOptions.injectedEnv because
+  // never pass the runtime variables through CreateAppBundleOptions.injectedEnv because
   // that option intentionally writes literal values into generated-config.ts
   // for local development bundles.
   return createAppBundle(projectDir, {
     outputDir,
     overwrite: true,
+    configEvaluationEnv,
   });
 }
 
@@ -306,7 +292,7 @@ function assertNoReservedReleaseSecretVars(vars: Record<string, string>): void {
   if (reserved.length === 0) return;
 
   throw new Error(
-    `.env.release must not define protected hosted runtime binding(s): ${reserved.join(', ')}. `
+    `The deployment env file must not define protected hosted runtime binding(s): ${reserved.join(', ')}. `
     + 'Production config and email action URLs are bundled from flarebase.config.ts; test/mock endpoint overrides are local-only. '
     + 'Remove those exact entries; they are never valid production secrets.',
   );
@@ -318,7 +304,7 @@ function assertNoDeployOnlyReleaseSecretVars(vars: Record<string, string>): void
   if (forbidden.length === 0) return;
 
   throw new Error(
-    `.env.release must not define deploy/control credential(s): ${forbidden.join(', ')}. `
+    `The deployment env file must not define deploy/control credential(s): ${forbidden.join(', ')}. `
     + 'Pass deployment credentials through the CLI process environment instead. They are not Worker application secrets.',
   );
 }
@@ -536,7 +522,7 @@ export function validateConfig(
   ) {
     errors.push(
       'Release CAPTCHA must not embed captcha.secretKey in flarebase.config.ts. '
-      + 'Remove it and set TURNSTILE_SECRET in .env.release or Workers Secrets.',
+      + 'Remove it and supply TURNSTILE_SECRET through --env-file or the CLI process environment.',
     );
   }
 
@@ -659,9 +645,7 @@ export const _internals = {
   injectCaptchaSiteKey,
   resolveAdminUrlFromRuntime,
   resolveReleaseSecretVars,
-  inspectAuthEnv,
   collectAuthEnvWarnings,
-  copyDevelopmentAuthProviderToRelease,
   scavengeStaleDeploySecrets,
   registerDeploySecretCleanup,
   registerDeploySubprocessTimeout,
@@ -893,6 +877,7 @@ export function runProjectPostScaffoldHook(
 export const deployCommand = new Command('deploy')
   .alias('dp')
   .description('Deploy to Cloudflare')
+  .option('--env-file <path>', 'Read application variables and secrets from this explicit file')
   .option('--dry-run', 'Validate config without deploying')
   .option('--bootstrap-admin-email <email>', 'Bootstrap admin email to ensure for release deployments')
   .option('--bootstrap-admin-url <https-origin>', 'Verified Cloudflare Custom Domain for post-deploy checks')
@@ -905,6 +890,7 @@ export const deployCommand = new Command('deploy')
   )
   .action(async (options: {
     dryRun?: boolean;
+    envFile?: string;
     ifDestructive?: string;
     bootstrapAdminEmail?: string;
     bootstrapAdminUrl?: string;
@@ -967,20 +953,14 @@ export const deployCommand = new Command('deploy')
 
     const functionsDir = join(projectDir, 'functions');
 
-    if (!isDryRun && isTTY && !isJson() && !isNonInteractive()) {
-      await promptToSyncAuthReleaseEnv(projectDir);
-    }
-
-    const envReleasePath = join(projectDir, '.env.release');
-    const releaseVars = existsSync(envReleasePath) ? parseEnvFile(envReleasePath) : {};
+    let releaseVars: Record<string, string>;
     try {
-      assertNoReservedReleaseSecretVars(releaseVars);
-      assertNoDeployOnlyReleaseSecretVars(releaseVars);
+      releaseVars = resolveReleaseSecretVars(options.envFile);
     } catch (error) {
       raiseCliError({
         code: 'deploy_reserved_release_secret',
-        message: error instanceof Error ? error.message : 'Reserved release secret detected.',
-        hint: 'Remove the entries named in the error from .env.release. Keep deploy/control credentials in the CLI process environment and production behavior in flarebase.config.ts.',
+        message: error instanceof Error ? error.message : 'Invalid deployment env file.',
+        hint: 'Use --env-file for application variables. Keep deploy/control credentials in the CLI process environment.',
       });
     }
     try {
@@ -992,11 +972,7 @@ export const deployCommand = new Command('deploy')
         hint: 'Unset the named local/test environment variables and rerun deploy. NODE_ENV=production is allowed.',
       });
     }
-    for (const [key, value] of Object.entries(releaseVars)) {
-      if (!(key in process.env)) {
-        process.env[key] = value;
-      }
-    }
+    const configEvaluationEnv = { ...process.env, ...releaseVars };
 
     // ─── Config Validation ───
     const warnings: string[] = [];
@@ -1005,7 +981,7 @@ export const deployCommand = new Command('deploy')
 
     if (existsSync(configPath)) {
       try {
-        configJson = loadConfigSafe(configPath, projectDir);
+        configJson = loadConfigSafe(configPath, projectDir, { env: configEvaluationEnv });
 
         if (configJson) {
           validateConfig(configJson, warnings, errors);
@@ -1029,7 +1005,7 @@ export const deployCommand = new Command('deploy')
       }
     }
 
-    warnings.push(...collectAuthEnvWarnings(projectDir));
+    warnings.push(...collectAuthEnvWarnings(releaseVars));
 
     for (const w of warnings) {
       if (isJson()) console.error(chalk.yellow('⚠'), w);
@@ -1115,6 +1091,7 @@ export const deployCommand = new Command('deploy')
       const dryRunBundle = createDeployAppBundle(
         projectDir,
         join('.flarebase', 'targets', 'deploy-app-dry-run'),
+        configEvaluationEnv,
       );
       const functionsCount = dryRunBundle.functions.length;
       if (!isQuiet() && existsSync(functionsDir) && functionsCount === 0) {
@@ -1159,14 +1136,8 @@ export const deployCommand = new Command('deploy')
         console.log(chalk.green('✓'), 'Schema snapshot: would be created on first deploy');
       }
 
-      // Check for .env.release secrets
-      const envReleasePath = join(projectDir, '.env.release');
-      if (existsSync(envReleasePath)) {
-        const envContent = readFileSync(envReleasePath, 'utf-8');
-        const secretCount = envContent
-          .split('\n')
-          .filter((l) => l.trim() && !l.startsWith('#') && l.includes('=')).length;
-        console.log(chalk.green('✓'), `Secrets: ${secretCount} from .env.release`);
+      if (Object.keys(releaseVars).length > 0) {
+        console.log(chalk.green('✓'), `Explicit runtime values: ${Object.keys(releaseVars).length}`);
       }
 
       console.log();
@@ -1189,6 +1160,7 @@ export const deployCommand = new Command('deploy')
     const deployBundle = createDeployAppBundle(
       projectDir,
       join('.flarebase', 'targets', 'deploy-app'),
+      configEvaluationEnv,
     );
     const functions = deployBundle.functions;
     if (existsSync(functionsDir) && functions.length === 0) {
@@ -1390,6 +1362,7 @@ export const deployCommand = new Command('deploy')
             configJson,
             turnstileOwnership,
             renewManagedTurnstileLease,
+            releaseVars.TURNSTILE_SECRET,
           );
           if (!turnstileProvision) {
             throw new Error('CAPTCHA runtime configuration could not be provisioned.');
@@ -1442,7 +1415,7 @@ export const deployCommand = new Command('deploy')
         projectDir,
         cfAuth.accountId,
         workerAlreadyDeployed,
-        { storeCfCredentials, turnstileSecret, remoteSecretNames: workerAlreadyDeployed ? listOwnedWorkerSecrets() : undefined },
+        { storeCfCredentials, turnstileSecret, envVars: releaseVars, remoteSecretNames: workerAlreadyDeployed ? listOwnedWorkerSecrets() : undefined },
       );
       if (tempDeploySecretsPath) {
         disposeTempDeploySecretCleanup = registerDeploySecretCleanup(tempDeploySecretsPath);
@@ -1829,11 +1802,12 @@ function prepareAtomicDeploySecrets(
   options: {
     storeCfCredentials: boolean;
     turnstileSecret?: string;
+    envVars?: Record<string, string>;
     /** Internal test seam; production always queries Wrangler. */
     remoteSecretNames?: Set<string>;
   },
 ): string | null {
-  const vars = resolveReleaseSecretVars(projectDir);
+  const vars = { ...options.envVars };
   assertNoReservedReleaseSecretVars(vars);
   const secretNames = workerAlreadyDeployed
     ? (options.remoteSecretNames ?? listWranglerSecretNames(projectDir))
@@ -1943,21 +1917,21 @@ function prepareAtomicDeploySecrets(
   return secretsPath;
 }
 
-function resolveReleaseSecretVars(projectDir: string): Record<string, string> {
-  const envReleasePath = join(projectDir, '.env.release');
-  if (!existsSync(envReleasePath)) return {};
-
-  const vars = parseEnvFile(envReleasePath);
+function resolveReleaseSecretVars(
+  envFile?: string,
+  shellEnv: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+  const vars = readExplicitEnvFile(envFile);
+  // Deploy never sends Docker identities or undeclared process values.
+  for (const key of parseCsvEnv(shellEnv.FLAREBASE_RUNTIME_ENV_ALLOWLIST)) {
+    if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) && shellEnv[key]) vars[key] = shellEnv[key];
+  }
   delete vars.FLAREBASE_DOCKER_DEPLOYMENT_ID;
   assertNoReservedReleaseSecretVars(vars);
   assertNoDeployOnlyReleaseSecretVars(vars);
   for (const key of Object.keys(vars)) {
-    const override = process.env[key];
-    if (typeof override === 'string' && override.length > 0) {
-      vars[key] = override;
-    }
+    if (shellEnv[key]) vars[key] = shellEnv[key];
   }
-
   return vars;
 }
 
@@ -2003,220 +1977,18 @@ function getOAuthEnvKeys(provider: string): {
   };
 }
 
-function getRequiredAuthFields(provider: string): AuthEnvField[] {
-  return provider.startsWith('oidc:')
-    ? ['clientId', 'clientSecret', 'issuer']
-    : ['clientId', 'clientSecret'];
-}
-
-function getOptionalAuthFields(provider: string): AuthEnvField[] {
-  return provider.startsWith('oidc:') ? ['scopes'] : [];
-}
-
-function getAuthFieldValues(
-  vars: Record<string, string>,
-  provider: string,
-): Partial<Record<AuthEnvField, string>> {
-  const envKeys = getOAuthEnvKeys(provider);
-  const values: Partial<Record<AuthEnvField, string>> = {};
-
-  if (vars[envKeys.clientId]) values.clientId = vars[envKeys.clientId];
-  if (vars[envKeys.clientSecret]) values.clientSecret = vars[envKeys.clientSecret];
-  if (envKeys.issuer && vars[envKeys.issuer]) values.issuer = vars[envKeys.issuer];
-  if (envKeys.scopes && vars[envKeys.scopes]) values.scopes = vars[envKeys.scopes];
-
-  return values;
-}
-
-function formatAuthFieldList(fields: AuthEnvField[]): string {
-  return fields.join(', ');
-}
-
-function inspectAuthEnv(projectDir: string): AuthProviderInspection[] {
-  const developmentVars = parseDevVars(projectDir);
-  const releaseVars = resolveReleaseSecretVars(projectDir);
-
-  const developmentProviders = parseCsvEnv(developmentVars.FLAREBASE_AUTH_ALLOWED_OAUTH_PROVIDERS);
-  const releaseProviders = parseCsvEnv(releaseVars.FLAREBASE_AUTH_ALLOWED_OAUTH_PROVIDERS);
-  const seenProviders = new Set<string>();
-  const providers = [...developmentProviders, ...releaseProviders].filter((provider) => {
-    if (seenProviders.has(provider)) return false;
-    seenProviders.add(provider);
-    return true;
+function collectAuthEnvWarnings(vars: Record<string, string>): string[] {
+  const missing = parseCsvEnv(vars.FLAREBASE_AUTH_ALLOWED_OAUTH_PROVIDERS).flatMap((provider) => {
+    const keys = getOAuthEnvKeys(provider);
+    const required = { clientId: keys.clientId, clientSecret: keys.clientSecret, issuer: keys.issuer };
+    const fields = Object.entries(required).filter(([, key]) => key && !vars[key]).map(([field]) => field);
+    return fields.length > 0 ? [`${provider} (${fields.join(', ')})`] : [];
   });
-
-  const inspections: AuthProviderInspection[] = [];
-  for (const provider of providers) {
-    const devEnabled = developmentProviders.includes(provider);
-    const releaseEnabled = releaseProviders.includes(provider);
-    const requiredFields = getRequiredAuthFields(provider);
-    const developmentValues = getAuthFieldValues(developmentVars, provider);
-    const releaseValues = getAuthFieldValues(releaseVars, provider);
-    const missingReleaseFields = requiredFields.filter((field) => !releaseValues[field]);
-    const missingDevelopmentFields = requiredFields.filter((field) => !developmentValues[field]);
-
-    const summaryParts: string[] = [];
-    if (devEnabled && !releaseEnabled) {
-      summaryParts.push('enabled in Development but disabled in Release');
-    }
-    if (releaseEnabled && missingReleaseFields.length > 0) {
-      summaryParts.push(`enabled in Release but missing ${formatAuthFieldList(missingReleaseFields)}`);
-    }
-    if (summaryParts.length === 0) continue;
-
-    const canCopyToRelease = devEnabled && !releaseEnabled
-      ? requiredFields.every((field) => !!releaseValues[field] || !!developmentValues[field])
-      : missingReleaseFields.every((field) => !!developmentValues[field]);
-
-    if (!canCopyToRelease && missingDevelopmentFields.length > 0) {
-      summaryParts.push(`Development is also missing ${formatAuthFieldList(missingDevelopmentFields)}`);
-    }
-
-    inspections.push({
-      provider,
-      devEnabled,
-      releaseEnabled,
-      summary: summaryParts.join('; '),
-      canCopyToRelease,
-      requiredFields,
-      missingReleaseFields,
-      missingDevelopmentFields,
-      developmentValues,
-      releaseValues,
-    });
-  }
-
-  return inspections;
+  return missing.length > 0
+    ? [`OAuth settings not supplied for ${missing.join('; ')}. Provide them through --env-file or ensure they exist in Workers Secrets.`]
+    : [];
 }
 
-function collectAuthEnvWarnings(projectDir: string): string[] {
-  const warnings: string[] = [];
-  const inspections = inspectAuthEnv(projectDir);
-
-  const devOnlyProviders = inspections
-    .filter((inspection) => inspection.devEnabled && !inspection.releaseEnabled)
-    .map((inspection) => inspection.provider);
-  if (devOnlyProviders.length > 0) {
-    warnings.push(
-      `OAuth provider(s) enabled in Development but not Release: ${devOnlyProviders.join(', ')}. ` +
-      'Deploy reads .env.release and Cloudflare Secrets only, so these providers will stay disabled in production.',
-    );
-  }
-
-  const releaseProvidersMissingSecrets = inspections
-    .filter((inspection) => inspection.releaseEnabled && inspection.missingReleaseFields.length > 0)
-    .map((inspection) => `${inspection.provider} (${formatAuthFieldList(inspection.missingReleaseFields)})`);
-
-  if (releaseProvidersMissingSecrets.length > 0) {
-    warnings.push(
-      `Release OAuth provider(s) are enabled but missing required secrets in .env.release: ${releaseProvidersMissingSecrets.join('; ')}.`,
-    );
-  }
-
-  return warnings;
-}
-
-function copyDevelopmentAuthProviderToRelease(
-  projectDir: string,
-  inspection: AuthProviderInspection,
-): { enabledInRelease: boolean; copiedFields: AuthEnvField[] } {
-  const envReleasePath = join(projectDir, '.env.release');
-  const releaseFileVars = existsSync(envReleasePath) ? parseEnvFile(envReleasePath) : {};
-  const releaseAllowlist = parseCsvEnv(releaseFileVars.FLAREBASE_AUTH_ALLOWED_OAUTH_PROVIDERS);
-  let enabledInRelease = false;
-
-  if (!releaseAllowlist.includes(inspection.provider)) {
-    releaseAllowlist.push(inspection.provider);
-    upsertEnvValue(
-      envReleasePath,
-      'FLAREBASE_AUTH_ALLOWED_OAUTH_PROVIDERS',
-      releaseAllowlist.join(','),
-      RELEASE_ENV_HEADER,
-    );
-    enabledInRelease = true;
-  }
-
-  const envKeys = getOAuthEnvKeys(inspection.provider);
-  const copiedFields: AuthEnvField[] = [];
-  for (const field of [...inspection.requiredFields, ...getOptionalAuthFields(inspection.provider)]) {
-    const envKey = field === 'clientId'
-      ? envKeys.clientId
-      : field === 'clientSecret'
-        ? envKeys.clientSecret
-        : field === 'issuer'
-          ? envKeys.issuer
-          : envKeys.scopes;
-    if (!envKey) continue;
-
-    const developmentValue = inspection.developmentValues[field];
-    if (!developmentValue || inspection.releaseValues[field]) continue;
-
-    upsertEnvValue(envReleasePath, envKey, developmentValue, RELEASE_ENV_HEADER);
-    copiedFields.push(field);
-  }
-
-  return { enabledInRelease, copiedFields };
-}
-
-async function promptToSyncAuthReleaseEnv(projectDir: string): Promise<void> {
-  const inspections = inspectAuthEnv(projectDir);
-  if (inspections.length === 0) return;
-
-  console.log();
-  console.log(chalk.yellow('⚠ Auth release environment differences detected:'));
-  for (const inspection of inspections) {
-    const guidance = inspection.canCopyToRelease
-      ? inspection.releaseEnabled
-        ? 'The CLI can fill the missing Release values from Development.'
-        : 'The CLI can enable this provider in Release and fill any missing values from Development.'
-      : inspection.missingDevelopmentFields.length > 0
-        ? `Development is missing ${formatAuthFieldList(inspection.missingDevelopmentFields)}, so the CLI cannot auto-copy it yet.`
-        : 'The CLI cannot auto-copy this provider yet.';
-    console.log(chalk.yellow(`  • ${inspection.provider}: ${inspection.summary}. ${guidance}`));
-  }
-
-  const actionableInspections = inspections.filter((inspection) => inspection.canCopyToRelease);
-  if (actionableInspections.length === 0) {
-    console.log();
-    return;
-  }
-
-  console.log();
-  const shouldReview = await promptConfirm(
-    'Review these providers one by one and optionally copy Development values into Release now?',
-    false,
-  );
-  if (!shouldReview) {
-    console.log();
-    return;
-  }
-
-  console.log();
-  for (const inspection of actionableInspections) {
-    const question = inspection.releaseEnabled
-      ? `${inspection.provider}: copy the missing ${formatAuthFieldList(inspection.missingReleaseFields)} from Development into Release?`
-      : `${inspection.provider}: enable this provider in Release and copy any missing values from Development?`;
-    const shouldCopy = await promptConfirm(question, false);
-    if (!shouldCopy) continue;
-
-    const result = copyDevelopmentAuthProviderToRelease(projectDir, inspection);
-    const changes: string[] = [];
-    if (result.enabledInRelease) changes.push('enabled in Release');
-    if (result.copiedFields.length > 0) {
-      changes.push(`copied ${formatAuthFieldList(result.copiedFields)} to .env.release`);
-    }
-    if (changes.length === 0) {
-      changes.push('Release already had the needed values, so no file changes were required');
-    }
-    console.log(chalk.green('✓'), `${inspection.provider}: ${changes.join('; ')}.`);
-  }
-  console.log();
-}
-
-/**
- * Store the deploy manifest in KV so the Worker can read it at runtime
- * for self-destruct ("Delete App" from dashboard).
- */
 function storeManifestInKv(
   manifest: CloudflareDeployManifest,
   write: (namespaceId: string, serializedManifest: string) => void,

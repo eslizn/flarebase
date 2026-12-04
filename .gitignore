@@ -19,8 +19,7 @@ flarebase.config.ts.bak
 flarebase.d.ts
 flarebase-schema.lock.json
 wrangler.toml
-!.env.development.example
-!.env.release.example
+!.env.example
 
 # JavaScript and TypeScript
 .svelte-kit/

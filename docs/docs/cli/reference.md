@@ -111,12 +111,12 @@ The bundle includes the runtime scaffold, bundled config modules, bundled functi
 ### `dev`
 
 ```bash
-npm run flarebase -- dev
-npm run flarebase -- dev --port 8787
-npm run flarebase -- dev --host 0.0.0.0
-npm run flarebase -- dev --isolated
+npm run flarebase -- dev --env-file .env.local
+npm run flarebase -- dev --env-file .env.local --port 8787
+npm run flarebase -- dev --env-file .env.local --host 0.0.0.0
+npm run flarebase -- dev --env-file .env.local --isolated
 npm run flarebase -- dev --isolated qa-session --reset-local-db
-npm run flarebase -- dev --open
+npm run flarebase -- dev --env-file .env.local --open
 ```
 
 Boot the local runtime with config and function hot reload. The default local surface includes the REST API plus the database subscription WebSocket endpoint at `/api/db/subscribe`.
@@ -151,7 +151,7 @@ npm run flarebase -- deploy --bootstrap-admin-url https://api.example.com
 npm run flarebase -- deploy --if-destructive reject
 ```
 
-Validate config, upload release secrets when `.env.release` exists, provision managed Cloudflare resources, and deploy the Worker.
+Validate config, upload explicitly selected application secrets, provision managed Cloudflare resources, and deploy the Worker.
 
 `--bootstrap-admin-url` selects a Cloudflare Custom Domain for post-deploy checks and administrator initialization. The CLI verifies that the domain is enabled on the deployed production Worker before using it.
 
@@ -215,7 +215,7 @@ Keep the completed manifest with the deployment. If it is missing or invalid,
 restore the recorded deployment state rather than using an old manifest or
 attempting to infer ownership from `wrangler.toml`.
 
-Values from `.env.release` are applied through Wrangler's temporary,
+There is no default env file. To upload values from the CLI process rather than a file, explicitly name the keys in `FLAREBASE_RUNTIME_ENV_ALLOWLIST` (comma-separated). Deploy/control credentials cannot be uploaded this way. Values from `deploy --env-file <path>` are applied through Wrangler's temporary,
 version-bound secrets file. Deploy and deploy dry-run do not copy those
 plaintext values into `generated-config.ts`, the application bundle, or pack
 artifacts.
@@ -225,7 +225,7 @@ Deploy rejects protected names such as `FLAREBASE_CONFIG`, `FLAREBASE_TEST`,
 `FLAREBASE_TEST_BUILD`, `FLAREBASE_LOCAL_DEV_BUILD`, `FLAREBASE_USE_TEST_CONFIG`, `VITEST*`, `NODE_ENV`,
 `FLAREBASE_RUNTIME_MODE`, `FLAREBASE_DEV_SIDECAR_PORT`,
 `FLAREBASE_INTERNAL_WORKER_URL`, `FLAREBASE_EMAIL_API_URL`, `FLAREBASE_SMS_API_URL`, and
-`FLAREBASE_APP_WEB_*_URL` in `.env.release` or source Wrangler `[vars]`
+`FLAREBASE_APP_WEB_*_URL` through `--env-file` or source Wrangler `[vars]`
 (`FLAREBASE_RUNTIME_MODE` itself is normalized as a CLI-owned public var). It also inspects an existing
 Worker's secret-name list before provisioning and publishing. If a legacy
 protected secret exists, verify the Worker, inspect `npm run flarebase -- secret list`,
@@ -248,7 +248,7 @@ The trusted local build permits its loopback sidecar port only when the
 CLI-owned runtime mode is `local-development`. A runtime var, secret, env file,
 or ambient shell value with either selector name never grants authority.
 
-Deployment/control credentials are not application secrets. `.env.release`
+Deployment/control credentials are not application secrets. The selected application env file
 and existing Worker-secret preflight reject Cloudflare account/API tokens,
 npm and GitHub tokens. Supply them only to the CLI process. The sole
 exception is the explicit self-destruct opt-in, which maps the selected scoped
@@ -457,9 +457,9 @@ Scaffold a plugin package with server and optional client SDK boilerplate.
 ```bash
 npm run flarebase -- docker build
 npm run flarebase -- docker build --context-only
-npm run flarebase -- docker run
-npm run flarebase -- docker run --port 3000 --detach
-npm run flarebase -- docker run --bootstrap-admin-email admin@example.com
+npm run flarebase -- docker run --env-file .env.container
+npm run flarebase -- docker run --env-file .env.container --port 3000 --detach
+npm run flarebase -- docker run --env-file .env.container --bootstrap-admin-email admin@example.com
 ```
 
 Build and run the self-hosted Docker image.
@@ -511,8 +511,8 @@ If `frontend.directory` is configured, the packed artifact also includes the mer
 
 These launchers bind to `127.0.0.1` by default and persist local state in an
 app-specific data directory unless you override it with `--data-dir` or
-`--persist-to`. Runtime application variables come from optional
-`.env`/`.env.local` files, an explicit `--env-file`, standard FlareBase runtime
+`--persist-to`. Runtime application variables come from
+an explicit `--env-file` (or `FLAREBASE_ENV_FILE`), standard FlareBase runtime
 keys in the launcher's process environment, and custom process keys named by
 `FLAREBASE_RUNTIME_ENV_ALLOWLIST` (a comma-separated list). Other ambient shell,
 package-manager, CI, and tooling variables are not forwarded automatically;

@@ -50,17 +50,18 @@ Install the pinned private Git dependency and initialize the project scripts usi
 Use the [Quickstart](/docs/getting-started/quickstart), then run the following command.
 
 ~~~bash
-npm run dev -- --open
+npm run dev -- --env-file .env.local --open
 ~~~
 
 ### Ship to Cloudflare
 
 ```bash
-cp .env.release.example .env.release
-npm run flarebase -- deploy
+cp .env.example .env.worker
+# Fill in the runtime values for this deployment.
+npm run flarebase -- deploy --env-file .env.worker
 ```
 
-`deploy` validates the config, provisions the managed Cloudflare resources your project needs, uploads release secrets when `.env.release` exists, and writes local state under `.flarebase/`.
+`deploy` validates the config, provisions the managed Cloudflare resources your project needs, uploads secrets from explicitly selected inputs, and writes local state under `.flarebase/`.
 
 ### Clean up a deployed project
 

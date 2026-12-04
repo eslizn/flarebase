@@ -2,6 +2,11 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+CLI_ENTRY="$ROOT_DIR/packages/cli/dist/index.js"
+if [[ ! -f "$CLI_ENTRY" ]]; then
+    echo "Build the CLI first: pnpm --filter @flarebase/cli build" >&2
+    exit 1
+fi
 STATE_DIRS=(
     "$ROOT_DIR/.wrangler/state"
     "$ROOT_DIR/packages/server/.wrangler/state"
@@ -108,7 +113,7 @@ trap cleanup EXIT INT TERM
 FLAREBASE_ADMIN_PORT="$ADMIN_PORT" FLAREBASE_SERVER_PORT="$SERVER_PORT" pnpm --filter @flarebase/dashboard run dev &
 DASH_PID=$!
 
-pnpm exec tsx packages/cli/src/index.ts dev --port "$SERVER_PORT" &
+node -- "$CLI_ENTRY" dev --port "$SERVER_PORT" "$@" &
 SERVER_PID=$!
 
 wait "$SERVER_PID"

@@ -1,16 +1,5 @@
-/**
- * Tests for Dual .env File Strategy.
- *
- * 테스트 범위:
- * 1. parseEnvFile — 범용 KEY=VALUE 파서 (주석, 따옴표, 빈 값, 누락 파일)
- * 2. parseDevVars — .env.development → .dev.vars fallback 체인
- * 3. dev 명령어 — .env.development → .dev.vars 동기화
- * 4. deploy syncEnvSecrets — .env.release → JSON 변환 + SERVICE_KEY 제외
- * 5. init 명령어 — .env.development 생성, example 파일, gitignore
- * 6. 하위 호환 — 기존 .dev.vars만 있는 프로젝트
- */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { existsSync, rmSync, mkdirSync, writeFileSync, readFileSync, copyFileSync } from 'node:fs';
+import { existsSync, rmSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -20,7 +9,7 @@ vi.mock('../src/commands/dev.js', () => ({
 }));
 
 // ─── Import targets ───
-import { parseEnvFile, parseDevVars } from '../src/lib/dev-sidecar.js';
+import { readExplicitEnvFile as parseEnvFile } from '../src/lib/env-file.js';
 
 let tmpDir: string;
 const originalCwd = process.cwd();
@@ -126,9 +115,15 @@ describe('parseEnvFile — basic parsing', () => {
     expect(result).not.toHaveProperty('INVALID_LINE');
   });
 
-  it('returns empty object for non-existent file', () => {
-    const result = parseEnvFile(join(tmpDir, 'nonexistent.env'));
-    expect(result).toEqual({});
+  it('fails on a missing explicit path instead of falling back', () => {
+    writeFileSync(join(tmpDir, '.env'), 'SECRET=must-not-be-read\n');
+    expect(() => parseEnvFile(join(tmpDir, 'nonexistent.env'))).toThrow(/existing regular file/);
+  });
+
+  it('rejects the public scaffold template as a runtime file', () => {
+    const path = join(tmpDir, '.env.example');
+    writeFileSync(path, '');
+    expect(() => parseEnvFile(path)).toThrow(/private file/);
   });
 
   it('returns empty object for file with only comments', () => {
@@ -193,115 +188,16 @@ describe('parseEnvFile — real-world .env.development template', () => {
   });
 });
 
-// ======================================================================
-// 2. parseDevVars — fallback 체인
-// ======================================================================
-
-describe('parseDevVars — .env.development → .dev.vars fallback', () => {
-  it('reads .env.development when it exists', () => {
-    writeFileSync(join(tmpDir, '.env.development'), 'JWT_USER_SECRET=from_env_dev\n');
-    // Also create .dev.vars with different value
-    writeFileSync(join(tmpDir, '.dev.vars'), 'JWT_USER_SECRET=from_dev_vars\n');
-
-    const result = parseDevVars(tmpDir);
-    // .env.development takes priority
-    expect(result.JWT_USER_SECRET).toBe('from_env_dev');
-  });
-
-  it('falls back to .dev.vars when .env.development does not exist', () => {
-    // Only .dev.vars exists (existing project, no migration yet)
-    writeFileSync(
-      join(tmpDir, '.dev.vars'),
-      'JWT_USER_SECRET=from_dev_vars\nJWT_ADMIN_SECRET=admin_abc\n',
-    );
-
-    const result = parseDevVars(tmpDir);
-    expect(result.JWT_USER_SECRET).toBe('from_dev_vars');
-    expect(result.JWT_ADMIN_SECRET).toBe('admin_abc');
-  });
-
-  it('returns empty object when neither file exists', () => {
-    const result = parseDevVars(tmpDir);
-    expect(result).toEqual({});
-  });
-
-  it('.env.development completely supersedes .dev.vars (no merge)', () => {
-    writeFileSync(join(tmpDir, '.env.development'), 'KEY_A=from_dev\n');
-    writeFileSync(join(tmpDir, '.dev.vars'), 'KEY_A=from_vars\nKEY_B=only_in_vars\n');
-
-    const result = parseDevVars(tmpDir);
-    expect(result.KEY_A).toBe('from_dev');
-    // KEY_B from .dev.vars is NOT included — .env.development is the sole source
-    expect(result).not.toHaveProperty('KEY_B');
-  });
-});
-
-// ======================================================================
-// 3. dev 명령어 — .env.development → .dev.vars 동기화
-// ======================================================================
-
-describe('dev sync — .env.development → .dev.vars copy', () => {
-  it('copies .env.development to .dev.vars when it exists', () => {
-    const envDevContent = 'JWT_USER_SECRET=dev123\nSTRIPE_KEY=sk_test_xxx\n';
-    writeFileSync(join(tmpDir, '.env.development'), envDevContent);
-
-    // Simulate dev.ts sync logic
-    const envDevPath = join(tmpDir, '.env.development');
-    if (existsSync(envDevPath)) {
-      copyFileSync(envDevPath, join(tmpDir, '.dev.vars'));
+describe('explicit source selection', () => {
+  it('does not read any conventional file by default or merge other files into a chosen source', () => {
+    process.chdir(tmpDir);
+    for (const path of ['.env', '.env.local', '.env.development', '.env.release', '.dev.vars']) {
+      writeFileSync(path, 'IGNORED_KEY=legacy\n');
     }
-
-    const devVarsContent = readFileSync(join(tmpDir, '.dev.vars'), 'utf-8');
-    expect(devVarsContent).toBe(envDevContent);
-  });
-
-  it('does nothing when .env.development does not exist', () => {
-    // Pre-existing .dev.vars should remain untouched
-    const originalContent = 'EXISTING=value\n';
-    writeFileSync(join(tmpDir, '.dev.vars'), originalContent);
-
-    const envDevPath = join(tmpDir, '.env.development');
-    if (existsSync(envDevPath)) {
-      copyFileSync(envDevPath, join(tmpDir, '.dev.vars'));
-    }
-
-    const devVarsContent = readFileSync(join(tmpDir, '.dev.vars'), 'utf-8');
-    expect(devVarsContent).toBe(originalContent);
-  });
-
-  it('overwrites existing .dev.vars completely', () => {
-    writeFileSync(join(tmpDir, '.dev.vars'), 'OLD_KEY=old_value\n');
-    writeFileSync(join(tmpDir, '.env.development'), 'NEW_KEY=new_value\n');
-
-    const envDevPath = join(tmpDir, '.env.development');
-    if (existsSync(envDevPath)) {
-      copyFileSync(envDevPath, join(tmpDir, '.dev.vars'));
-    }
-
-    const devVarsContent = readFileSync(join(tmpDir, '.dev.vars'), 'utf-8');
-    expect(devVarsContent).toBe('NEW_KEY=new_value\n');
-    expect(devVarsContent).not.toContain('OLD_KEY');
-  });
-
-  it('wrangler can read the synced .dev.vars (valid KEY=VALUE format)', () => {
-    const envDev = [
-      '# Comments are fine',
-      'JWT_USER_SECRET=abc123',
-      'JWT_ADMIN_SECRET=def456',
-      '',
-      '# Stripe test keys',
-      'STRIPE_SECRET_KEY=sk_test_xyz',
-    ].join('\n');
-    writeFileSync(join(tmpDir, '.env.development'), envDev);
-    copyFileSync(join(tmpDir, '.env.development'), join(tmpDir, '.dev.vars'));
-
-    // Verify .dev.vars is valid for both wrangler and parseEnvFile
-    const parsed = parseEnvFile(join(tmpDir, '.dev.vars'));
-    expect(parsed).toEqual({
-      JWT_USER_SECRET: 'abc123',
-      JWT_ADMIN_SECRET: 'def456',
-      STRIPE_SECRET_KEY: 'sk_test_xyz',
-    });
+    const selected = join(tmpDir, '.env.instance');
+    writeFileSync(selected, 'SELECTED_KEY=explicit\n');
+    expect(parseEnvFile()).toEqual({});
+    expect(parseEnvFile(selected)).toEqual({ SELECTED_KEY: 'explicit' });
   });
 });
 
@@ -401,90 +297,40 @@ describe('deploy syncEnvSecrets — .env.release → JSON transform', () => {
 // ======================================================================
 
 describe('init command — env file generation', () => {
-  it('creates .env.development with auto-generated JWT secrets', async () => {
+  it('does not create default credential files or a deployment secret store', async () => {
     const { initCommand } = await import('../src/commands/init.js');
-    const freshDir = join(
-      tmpdir(),
-      `eb-init-env-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-    );
-    mkdirSync(freshDir, { recursive: true });
-
-    try {
-      await initCommand.parseAsync([freshDir], { from: 'user' });
-
-      // .env.development should exist with secrets
-      const envDevPath = join(freshDir, '.env.development');
-      expect(existsSync(envDevPath)).toBe(true);
-
-      const content = readFileSync(envDevPath, 'utf-8');
-      const userMatch = content.match(/JWT_USER_SECRET=([a-f0-9]+)/);
-      const adminMatch = content.match(/JWT_ADMIN_SECRET=([a-f0-9]+)/);
-
-      expect(userMatch).toBeTruthy();
-      expect(userMatch![1]).toHaveLength(64);
-      expect(adminMatch).toBeTruthy();
-      expect(adminMatch![1]).toHaveLength(64);
-
-      // Secrets should be different
-      expect(userMatch![1]).not.toBe(adminMatch![1]);
-    } finally {
-      cleanupTestDir(freshDir);
+    await initCommand.parseAsync([tmpDir, '--no-dev'], { from: 'user' });
+    for (const path of ['.env', '.env.development', '.env.release', '.dev.vars', '.flarebase/secrets.json']) {
+      expect(existsSync(join(tmpDir, path))).toBe(false);
     }
   });
 
-  it('creates .env.development.example (committed template)', async () => {
+  it('creates a single credential-free .env.example without overwriting a customized copy', async () => {
     const { initCommand } = await import('../src/commands/init.js');
-    const freshDir = join(
-      tmpdir(),
-      `eb-init-example-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-    );
-    mkdirSync(freshDir, { recursive: true });
-
+    const freshDir = mkdtempSync(join(tmpdir(), 'flarebase-env-example-'));
     try {
-      await initCommand.parseAsync([freshDir], { from: 'user' });
+      await initCommand.parseAsync([freshDir, '--no-dev'], { from: 'user' });
 
-      const examplePath = join(freshDir, '.env.development.example');
-      expect(existsSync(examplePath)).toBe(true);
-
+      const examplePath = join(freshDir, '.env.example');
       const content = readFileSync(examplePath, 'utf-8');
-      expect(content).toContain('JWT_USER_SECRET=');
-      expect(content).toContain('JWT_ADMIN_SECRET=');
-      expect(content).toContain('Development');
+      expect(content.match(/^JWT_USER_SECRET=.*$/gm)).toEqual(['JWT_USER_SECRET=']);
+      expect(content.match(/^JWT_ADMIN_SECRET=.*$/gm)).toEqual(['JWT_ADMIN_SECRET=']);
+      expect(content).toContain('# SERVICE_KEY=');
+      expect(content).toContain('# FLAREBASE_DOCKER_DEPLOYMENT_ID=');
+      expect(content).toContain('# FLAREBASE_OAUTH_GOOGLE_CLIENT_SECRET=');
+      expect(existsSync(join(freshDir, '.env.development.example'))).toBe(false);
+      expect(existsSync(join(freshDir, '.env.release.example'))).toBe(false);
 
-      // Example should NOT have auto-generated secrets (empty values)
-      const userMatch = content.match(/JWT_USER_SECRET=([a-f0-9]+)/);
-      expect(userMatch).toBeNull(); // empty value in template
+      const customized = content + '# Workspace-specific setting\n';
+      writeFileSync(examplePath, customized);
+      await initCommand.parseAsync([freshDir, '--no-dev'], { from: 'user' });
+      expect(readFileSync(examplePath, 'utf-8')).toBe(customized);
     } finally {
       cleanupTestDir(freshDir);
     }
   });
 
-  it('creates .env.release.example (committed template)', async () => {
-    const { initCommand } = await import('../src/commands/init.js');
-    const freshDir = join(
-      tmpdir(),
-      `eb-init-release-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-    );
-    mkdirSync(freshDir, { recursive: true });
-
-    try {
-      await initCommand.parseAsync([freshDir], { from: 'user' });
-
-      const examplePath = join(freshDir, '.env.release.example');
-      expect(existsSync(examplePath)).toBe(true);
-
-      const content = readFileSync(examplePath, 'utf-8');
-      expect(content).toContain('JWT_USER_SECRET=');
-      expect(content).toContain('JWT_ADMIN_SECRET=');
-      expect(content).toContain('Production');
-      expect(content).toContain('SERVICE_KEY');
-      expect(content).toContain('auto-managed');
-    } finally {
-      cleanupTestDir(freshDir);
-    }
-  });
-
-  it('.gitignore includes .env.development and .env.release', async () => {
+  it('.gitignore excludes private env files but keeps the example', async () => {
     const { initCommand } = await import('../src/commands/init.js');
     const freshDir = join(
       tmpdir(),
@@ -499,8 +345,7 @@ describe('init command — env file generation', () => {
       expect(existsSync(gitignorePath)).toBe(true);
 
       const content = readFileSync(gitignorePath, 'utf-8');
-      expect(content).toContain('.env.development');
-      expect(content).toContain('.env.release');
+      expect(content).toContain('.env\n.env.*\n!.env.example\n');
       expect(content).toContain('.dev.vars'); // backward compat
       expect(content).toContain('.wrangler.generated.*');
       expect(content).toContain('flarebase.d.ts');
@@ -509,102 +354,13 @@ describe('init command — env file generation', () => {
     }
   });
 
-  it('.flarebase/secrets.json backup matches .env.development secrets', async () => {
+  it('never modifies an existing environment file during scaffolding', async () => {
     const { initCommand } = await import('../src/commands/init.js');
-    const freshDir = join(
-      tmpdir(),
-      `eb-init-secrets-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-    );
-    mkdirSync(freshDir, { recursive: true });
-
-    try {
-      await initCommand.parseAsync([freshDir], { from: 'user' });
-
-      const envDev = readFileSync(join(freshDir, '.env.development'), 'utf-8');
-      const secretsJson = JSON.parse(
-        readFileSync(join(freshDir, '.flarebase', 'secrets.json'), 'utf-8'),
-      );
-
-      const userSecret = envDev.match(/JWT_USER_SECRET=([a-f0-9]+)/)![1];
-      const adminSecret = envDev.match(/JWT_ADMIN_SECRET=([a-f0-9]+)/)![1];
-
-      expect(secretsJson.JWT_USER_SECRET).toBe(userSecret);
-      expect(secretsJson.JWT_ADMIN_SECRET).toBe(adminSecret);
-    } finally {
-      cleanupTestDir(freshDir);
-    }
-  });
-
-  it('does not overwrite existing .env.development', async () => {
-    const { initCommand } = await import('../src/commands/init.js');
-    const freshDir = join(
-      tmpdir(),
-      `eb-init-nooverwrite-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-    );
-    mkdirSync(freshDir, { recursive: true });
-
-    try {
-      // Pre-create .env.development with known content
-      const preExisting = 'JWT_USER_SECRET=my_custom_secret\n';
-      writeFileSync(join(freshDir, '.env.development'), preExisting);
-
-      await initCommand.parseAsync([freshDir], { from: 'user' });
-
-      // Should NOT overwrite
-      const content = readFileSync(join(freshDir, '.env.development'), 'utf-8');
-      expect(content).toBe(preExisting);
-    } finally {
-      cleanupTestDir(freshDir);
-    }
-  });
-});
-
-// ======================================================================
-// 6. 하위 호환 — 기존 .dev.vars 프로젝트
-// ======================================================================
-
-describe('Backward compatibility — existing .dev.vars projects', () => {
-  it('parseDevVars works with legacy .dev.vars only', () => {
-    writeFileSync(
-      join(tmpDir, '.dev.vars'),
-      'JWT_USER_SECRET=legacy_secret\nJWT_ADMIN_SECRET=legacy_admin\n',
-    );
-
-    const result = parseDevVars(tmpDir);
-    expect(result.JWT_USER_SECRET).toBe('legacy_secret');
-    expect(result.JWT_ADMIN_SECRET).toBe('legacy_admin');
-  });
-
-  it('dev sync skips when only .dev.vars exists (no copy)', () => {
-    const originalContent = 'JWT_USER_SECRET=legacy\n';
-    writeFileSync(join(tmpDir, '.dev.vars'), originalContent);
-
-    // Simulate dev.ts sync — should NOT touch .dev.vars
-    const envDevPath = join(tmpDir, '.env.development');
-    if (existsSync(envDevPath)) {
-      copyFileSync(envDevPath, join(tmpDir, '.dev.vars'));
-    }
-
-    expect(readFileSync(join(tmpDir, '.dev.vars'), 'utf-8')).toBe(originalContent);
-  });
-
-  it('deploy works without .env.release (no sync, no error)', () => {
-    // Simulate syncEnvSecrets early return
-    const envReleasePath = join(tmpDir, '.env.release');
-    expect(existsSync(envReleasePath)).toBe(false);
-    // No error thrown — function should just return
-  });
-
-  it('migration path: .dev.vars → .env.development coexistence', () => {
-    // User has old .dev.vars, then creates .env.development
-    writeFileSync(join(tmpDir, '.dev.vars'), 'JWT_USER_SECRET=old\nOLD_KEY=legacy\n');
-    writeFileSync(join(tmpDir, '.env.development'), 'JWT_USER_SECRET=new\nNEW_KEY=modern\n');
-
-    // parseDevVars prefers .env.development
-    const result = parseDevVars(tmpDir);
-    expect(result.JWT_USER_SECRET).toBe('new');
-    expect(result.NEW_KEY).toBe('modern');
-    expect(result).not.toHaveProperty('OLD_KEY'); // not merged
+    const file = join(tmpDir, '.env.development');
+    const original = 'JWT_USER_SECRET=existing\n';
+    writeFileSync(file, original);
+    await initCommand.parseAsync([tmpDir, '--no-dev'], { from: 'user' });
+    expect(readFileSync(file, 'utf-8')).toBe(original);
   });
 });
 

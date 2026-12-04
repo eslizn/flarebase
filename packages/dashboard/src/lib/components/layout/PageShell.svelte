@@ -46,8 +46,7 @@
 
 <style>
 	.page-shell {
-		padding: var(--space-5) var(--space-6);
-		max-width: 1200px;
+		padding: var(--space-5) clamp(var(--space-3), 2vw, var(--space-6));
 	}
 
 	.page-shell__header {
@@ -60,7 +59,7 @@
 	}
 
 	.page-shell__info {
-		min-width: 180px;
+		min-width: 0;
 	}
 
 	.page-shell__title {
@@ -80,7 +79,7 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
-		flex-shrink: 0;
+		flex-wrap: wrap;
 	}
 
 	.page-shell__docs-link {

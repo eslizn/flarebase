@@ -2,7 +2,7 @@
  * Dev mode info store.
  *
  * Calls GET /admin/api/data/dev-info once (per auth session) and caches the result.
- * Used by the API client to discover the sidecar port for schema mutations.
+ * The browser uses devMode to enable editing; the CLI dev proxy handles forwarding.
  */
 
 import { writable, get } from 'svelte/store';

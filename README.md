@@ -22,7 +22,8 @@ FlareBase 是基于 Cloudflare Workers 的后端框架，包含认证、数据�
 ```bash
 npm install
 node --input-type=module -e 'import { run } from "flarebase/tooling"; process.exitCode = await run(["init", "--no-dev"])'
-npm run dev
+cp .env.example .env.local
+npm run dev -- --env-file .env.local
 ```
 
 初始化会生成 `flarebase.config.ts`、示例函数和项目脚本，并保留已有的项目文件。启动后访问 [管理端](http://localhost:8787/admin) 或 [健康检查](http://localhost:8787/api/health)。
@@ -31,8 +32,8 @@ SDK 已包含在同一个 Git 依赖中。业务项目从 `flarebase` 导入配�
 
 ## 部署和运维
 
-- Cloudflare Workers 在 `flarebase.config.ts` 中设置 `release: true`，配置 release 环境和 Cloudflare 凭据，运行 `npm run deploy -- --dry-run` 校验，随后用 `npm run deploy` 部署。
-- Docker 通过 `npm run docker:build` 构建。配置 `.env.release` 后，用 `npm run docker:run -- --bootstrap-admin-email <email> --bootstrap-admin-password-file <file>` 启动。也可在业务项目中使用 [Compose 示例](examples/docker-compose/compose.yaml) 启动同一镜像，初始化步骤见[自托管文档](docs/docs/getting-started/self-hosting.md#docker-compose)。
+- Cloudflare Workers 在 `flarebase.config.ts` 中设置 `release: true`，通过 `--env-file <文件>` 或 Workers Secrets 提供实例配置，通过 CLI 进程提供 Cloudflare 凭据。可先运行 `npm run deploy -- --dry-run --env-file .env.worker` 校验。
+- Docker 通过 `npm run docker:build` 构建。从 `.env.example` 创建单独的私有文件后，用 `npm run docker:run -- --env-file .env.container --bootstrap-admin-email <email> --bootstrap-admin-password-file <file>` 启动。也可在业务项目中使用 [Compose 示例](examples/docker-compose/compose.yaml) 启动同一镜像，初始化步骤见[自托管文档](docs/docs/getting-started/self-hosting.md#docker-compose)。
 - 执行 `npm run flarebase -- --help` 查看表级迁移、密钥、插件、日志和 `pack` 等操作。1.0 不接管或迁移 0.5 的数据资源和 Docker 卷；需要独立新部署。更换 Git 版本不等于迁移数据。
 
 ## 维护与发布

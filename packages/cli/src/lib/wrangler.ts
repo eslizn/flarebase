@@ -1,6 +1,5 @@
 import {
   chmodSync,
-  copyFileSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -145,6 +144,7 @@ function validatePreparedRuntime(
 export function prepareWranglerDevTool(
   baseDir = process.cwd(),
   cacheRoot = join(baseDir, '.flarebase', 'dev', 'wrangler-runtime'),
+  sidecarPort?: number,
 ): PreparedWranglerDevTool {
   const packageJsonPath = resolveWranglerPackageJson(baseDir);
   if (!packageJsonPath) {
@@ -187,7 +187,18 @@ export function prepareWranglerDevTool(
     if (!existsSync(path)) throw new Error(`${label} is missing: ${path}`);
   }
 
-  const proxyAssetHash = sha256File(FLAREBASE_DEV_PROXY_ASSET);
+  let proxySource = readFileSync(FLAREBASE_DEV_PROXY_ASSET, 'utf8');
+  if (sidecarPort !== undefined) {
+    if (!Number.isInteger(sidecarPort) || sidecarPort < 1 || sidecarPort > 65535) {
+      throw new Error('Invalid development sidecar port.');
+    }
+    const marker = 'const LOCAL_DEV_SIDECAR_PORT = null;';
+    if (proxySource.split(marker).length !== 2) {
+      throw new Error('FlareBase development proxy is missing its sidecar configuration marker.');
+    }
+    proxySource = proxySource.replace(marker, `const LOCAL_DEV_SIDECAR_PORT = ${sidecarPort};`);
+  }
+  const proxyAssetHash = createHash('sha256').update(proxySource).digest('hex');
   const fingerprint = createHash('sha256')
     .update(version)
     .update(sha256File(sourceBin))
@@ -212,10 +223,7 @@ export function prepareWranglerDevTool(
         errorOnExist: true,
       });
       chmodSync(stagedRuntimeDir, 0o700);
-      copyFileSync(
-        FLAREBASE_DEV_PROXY_ASSET,
-        join(stagedRuntimeDir, 'wrangler-dist', 'ProxyWorker.js'),
-      );
+      writeFileSync(join(stagedRuntimeDir, 'wrangler-dist', 'ProxyWorker.js'), proxySource);
       rmSync(join(stagedRuntimeDir, 'node_modules'), { recursive: true, force: true });
       symlinkSync(dependencyRoot, join(stagedRuntimeDir, 'node_modules'), 'dir');
       writeFileSync(

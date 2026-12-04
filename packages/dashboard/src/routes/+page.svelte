@@ -208,9 +208,9 @@
 							<span class="overview-info__value">{data.project.serviceKeyCount}</span>
 						</div>
 						<div class="overview-info__row">
-							<span class="overview-info__label">Mode</span>
+							<span class="overview-info__label">Local configuration editing</span>
 							<span class="overview-info__value overview-info__badge" class:overview-info__badge--dev={data.project.devMode}>
-								{data.project.devMode ? 'Development' : 'Production'}
+								{data.project.devMode ? 'Available' : 'Unavailable'}
 							</span>
 						</div>
 					</div>
@@ -244,7 +244,7 @@
 <style>
 	.overview-metrics {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+		grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
 		gap: var(--space-3);
 		margin-bottom: var(--space-4);
 	}

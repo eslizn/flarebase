@@ -27,10 +27,11 @@ Configure Git read access for the private FlareBase repository. With npm 12, add
 ```bash
 npm install
 node --input-type=module -e 'import { run } from "flarebase/tooling"; process.exitCode = await run(["init", "--no-dev"])'
-npm run dev
+cp .env.example .env.local
+npm run dev -- --env-file .env.local
 ```
 
-The initializer writes `flarebase.config.ts`, a sample function, development environment files, and npm scripts. Open the [Admin Dashboard](http://localhost:8787/admin) or call `GET /api/functions/health`. Use `npm run dev -- --open` to open the dashboard automatically.
+The initializer writes `flarebase.config.ts`, a sample function, a single credential-free `.env.example`, and npm scripts. Open the [Admin Dashboard](http://localhost:8787/admin) or call `GET /api/functions/health`. Use `npm run dev -- --env-file .env.local --open` to open the dashboard automatically.
 
 ## 2. Choose an SDK entry point
 
@@ -169,10 +170,10 @@ npm run flarebase -- deploy
 
 # Docker self-hosting
 npm run flarebase -- docker build
-npm run flarebase -- docker run
+npm run flarebase -- docker run --env-file .env.container
 
 # Direct run (any Node.js server)
-npm run flarebase -- dev
+npm run flarebase -- dev --env-file .env.local
 
 # Portable local handoff
 npm run flarebase -- pack --format portable

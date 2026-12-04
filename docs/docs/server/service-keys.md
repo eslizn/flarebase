@@ -39,11 +39,11 @@ The secret value is **any string you choose**. Pick something long and random:
 Add the secret to your environment file. Pick something long and random:
 
 ```env
-# .env.development (local) or .env.release (production)
+# Private file selected with --env-file, or process variables
 SERVICE_KEY_BACKEND=my-super-secret-key-abc123xyz
 ```
 
-Production secrets in `.env.release` are uploaded automatically when you run `npm run flarebase -- deploy`.
+To upload application secrets use `npm run flarebase -- deploy --env-file <path>`, or set them through Workers Secrets.
 
 ### 3. Use with the Admin SDK
 
@@ -143,7 +143,7 @@ Secret is written directly in config. **Never use in production.**
 When configuring `secretSource: 'dashboard'`, the secret value you store can be **any string**. Optionally, you can use the structured `jb_{kid}_{secret}` format to enable faster lookup:
 
 ```env
-# .env.development or .env.release
+# Private file selected with --env-file
 # Structured format (recommended for scoped keys): jb_{kid}_{your-secret-value}
 SERVICE_KEY_ANALYTICS=jb_analytics_abc123xyz456secretvalue
 

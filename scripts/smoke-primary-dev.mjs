@@ -16,12 +16,14 @@ const entry = join(root, 'packages', 'cli', 'dist', 'index.js');
 const temp = join(root, '.tmp');
 mkdirSync(temp, { recursive: true });
 const project = mkdtempSync(join(temp, 'flat-schema-dev-smoke.'));
+const runtimeEnv = join(project, '.env.smoke');
+writeFileSync(runtimeEnv, '# Explicit runtime variables for the probe\n', { mode: 0o600 });
 const childEnv = { ...process.env, NO_COLOR: '1', WRANGLER_SEND_METRICS: 'false' };
 delete childEnv.CLOUDFLARE_API_TOKEN;
 delete childEnv.CLOUDFLARE_ACCOUNT_ID;
 
 function runCli(...args) {
-  const child = spawn(process.execPath, [entry, ...args], { cwd: project, env: childEnv });
+  const child = spawn(process.execPath, ['--', entry, ...args], { cwd: project, env: childEnv });
   let output = '';
   for (const stream of [child.stdout, child.stderr]) {
     stream.setEncoding('utf8').on('data', (chunk) => { output = (output + chunk).slice(-24_000); });
@@ -87,7 +89,7 @@ async function json(status, path, body, token) {
 }
 
 function dev(name) {
-  return runCli('dev', '--port', String(port), '--host', '127.0.0.1', '--isolated', name);
+  return runCli('dev', '--env-file', runtimeEnv, '--port', String(port), '--host', '127.0.0.1', '--isolated', name);
 }
 
 async function ready(run) {

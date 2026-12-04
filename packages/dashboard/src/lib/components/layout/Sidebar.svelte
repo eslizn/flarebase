@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/stores';
 	import { base } from '$app/paths';
-	import { devInfoStore } from '$lib/stores/devInfo';
 
 	interface NavItem {
 		label: string;
@@ -104,12 +103,6 @@
 			</a>
 		{/if}
 	</div>
-
-	{#if $devInfoStore.devMode}
-		<div class="sidebar__dev-badge">
-			{#if !collapsed}DEV{/if}
-		</div>
-	{/if}
 
 	<nav class="sidebar__nav">
 		<div class="sidebar__section sidebar__section--overview">
@@ -233,18 +226,6 @@
 	.sidebar__brand-text {
 		font-size: 15px;
 		font-weight: 600;
-		white-space: nowrap;
-	}
-
-	.sidebar__dev-badge {
-		margin: var(--space-2) var(--space-4) 0;
-		padding: 2px 8px;
-		background: #fef3c7;
-		color: #92400e;
-		font-size: 11px;
-		font-weight: 600;
-		border-radius: 9999px;
-		text-align: center;
 		white-space: nowrap;
 	}
 

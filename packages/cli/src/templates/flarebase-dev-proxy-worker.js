@@ -1,6 +1,6 @@
 // Derived from Cloudflare Wrangler's development ProxyWorker, licensed under
 // MIT OR Apache-2.0. FlareBase owns the bounded request scheduling below.
-/* global Headers, HTMLRewriter, ReadableStream, Request, Response, TransformStream, URL, WebSocketPair, clearTimeout, fetch, setTimeout */
+/* global AbortSignal, Headers, HTMLRewriter, ReadableStream, Request, Response, TransformStream, URL, Uint8Array, WebSocketPair, clearTimeout, fetch, setTimeout */
 
 const MAX_DOWNSTREAM_CONCURRENCY = 1;
 const MAX_PENDING_REQUESTS = 512;
@@ -8,6 +8,103 @@ const BOUNDED_RESPONSE_PREFETCH_BYTES = 64 * 1024;
 const DOWNSTREAM_IDLE_ABANDON_MS = 15 * 1000;
 const LIVE_RELOAD_PROTOCOL = 'WRANGLER_PROXYWORKER_LIVE_RELOAD_PROTOCOL';
 const LIVE_RELOAD_PATHNAME = '/cdn-cgi/live-reload';
+const LOCAL_DEV_SIDECAR_PORT = null;
+const SIDECAR_PATH_PREFIX = '/admin/api/data/dev-sidecar/';
+const SIDECAR_BODY_LIMIT = 1024 * 1024;
+const CONFIG_ROUTES = [
+  { path: /^auth\/settings$/, methods: ['GET', 'PUT'] },
+  { path: /^email\/templates$/, methods: ['GET', 'PUT'] },
+  { path: /^schema\/storage\/buckets$/, methods: ['POST'] },
+  { path: /^schema\/tables$/, methods: ['POST'] },
+  { path: /^schema\/tables\/[a-zA-Z][a-zA-Z0-9_]*$/, methods: ['DELETE'] },
+  { path: /^schema\/tables\/[a-zA-Z][a-zA-Z0-9_]*\/(?:rename|fts)$/, methods: ['PUT'] },
+  { path: /^schema\/tables\/[a-zA-Z][a-zA-Z0-9_]*\/(?:columns|indexes)$/, methods: ['POST'] },
+  { path: /^schema\/tables\/[a-zA-Z][a-zA-Z0-9_]*\/columns\/[a-zA-Z_][a-zA-Z0-9_]*$/, methods: ['PUT', 'DELETE'] },
+  { path: /^schema\/tables\/[a-zA-Z][a-zA-Z0-9_]*\/indexes\/[0-9]+$/, methods: ['DELETE'] },
+];
+
+const CONFIG_RESPONSE_HEADERS = {
+  'Content-Type': 'application/json',
+  'Cache-Control': 'no-store',
+  'X-Content-Type-Options': 'nosniff',
+};
+
+function configError(status, message) {
+  return new Response(JSON.stringify({ code: status, message }), {
+    status, headers: CONFIG_RESPONSE_HEADERS,
+  });
+}
+
+async function readConfigBody(body) {
+  const chunks = [];
+  let length = 0;
+  const reader = body.getReader();
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    length += value.byteLength;
+    if (length > SIDECAR_BODY_LIMIT) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+async function forwardConfiguration(request, url) {
+  if (LOCAL_DEV_SIDECAR_PORT === null) return configError(404, 'Not found.');
+  const authorization = request.headers.get('authorization');
+  if (!authorization?.startsWith('Bearer ')) {
+    return configError(401, 'An active admin session is required.');
+  }
+  const path = url.pathname.slice(SIDECAR_PATH_PREFIX.length);
+  if (!CONFIG_ROUTES.some(route => route.path.test(path) && route.methods.includes(request.method))) {
+    return configError(404, 'Not found.');
+  }
+
+  const target = new URL(`http://127.0.0.1:${LOCAL_DEV_SIDECAR_PORT}/${path}`);
+  for (const [key, value] of url.searchParams) {
+    if (path !== 'auth/settings' || key !== 'target' || target.searchParams.has(key)
+      || (value !== 'development' && value !== 'release')) {
+      return configError(400, 'Unsupported development configuration query.');
+    }
+    target.searchParams.set(key, value);
+  }
+
+  const headers = new Headers({ Authorization: authorization });
+  let body;
+  if (request.body !== null) {
+    if (request.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') {
+      return configError(415, 'Development configuration requests must use application/json.');
+    }
+    body = await readConfigBody(request.body);
+    if (body === null) return configError(413, 'Configuration request body exceeds 1 MiB.');
+    headers.set('Content-Type', 'application/json');
+  }
+
+  let response;
+  try {
+    response = await fetch(target, {
+      method: request.method, headers, body, redirect: 'manual',
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch {
+    return configError(502, 'Could not reach the local development configuration service.');
+  }
+  if (response.status < 200 || (response.status >= 300 && response.status < 400)
+    || response.headers.get('content-type')?.split(';', 1)[0] !== 'application/json') {
+    await response.body?.cancel();
+    return configError(502, 'Unexpected response from the local development configuration service.');
+  }
+  return new Response(response.body, { status: response.status, headers: CONFIG_RESPONSE_HEADERS });
+}
 
 function createDeferred() {
   let resolve;
@@ -70,6 +167,12 @@ class ProxyWorker {
     }
     if (isRequestFromProxyController(request, this.env)) {
       return this.processProxyControllerRequest(request);
+    }
+    const url = new URL(request.url);
+    if (url.pathname.startsWith(SIDECAR_PATH_PREFIX)) {
+      // The sidecar verifies the admin session via the Worker. It cannot do so
+      // while the enclosing request is holding the only downstream Worker slot.
+      return forwardConfiguration(request, url);
     }
     return this.proxyRequest(request);
   }

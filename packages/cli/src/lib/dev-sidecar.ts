@@ -2,14 +2,14 @@
  * Dev Sidecar HTTP Server — Schema editing bridge for admin dashboard.
  *
  * Runs alongside `wrangler dev` on port+1 (default :8788).
- * The dashboard UI calls this directly for schema mutations.
+ * The local Wrangler proxy forwards dashboard configuration requests here.
  * After modifying flarebase.config.ts, the existing fs.watch in dev.ts
  * detects the change and auto-restarts wrangler.
  *
  *
  */
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
-import { readFileSync, existsSync } from 'node:fs';
+import { accessSync, constants, existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import chalk from 'chalk';
@@ -17,6 +17,7 @@ import * as joseLib from 'jose';
 import * as configEditor from './config-editor.js';
 import { loadConfigSafe } from './load-config.js';
 import { removeEnvValue, upsertEnvValue } from './local-secrets.js';
+import { readExplicitEnvFile } from './env-file.js';
 import { execTsxSync } from './node-tools.js';
 import { resolveDatabaseTables, type FlareBaseConfig, type SchemaField, type IndexConfig } from '@flarebase/shared';
 // ─── Types ───
@@ -27,14 +28,9 @@ export interface SidecarOptions {
   configPath: string;
   projectDir: string;
   adminSecret: string;
+  envFile?: string;
+  readRuntimeEnv?: () => Record<string, string>;
 }
-
-type AuthSettingsTarget = 'development' | 'release';
-
-const LOCAL_ENV_HEADER = '# FlareBase local development secrets';
-const RELEASE_ENV_HEADER = '# FlareBase production secrets';
-const MANAGED_AUTH_ENV_KEYS = ['FLAREBASE_AUTH_ALLOWED_OAUTH_PROVIDERS'];
-const MANAGED_AUTH_ENV_PREFIXES = ['FLAREBASE_OAUTH_', 'FLAREBASE_OIDC_'];
 
 // ─── JWT Verification (HS256, matching server's jose-based signing) ───
 
@@ -51,7 +47,8 @@ async function verifyAdminJwt(token: string, secret: string): Promise<boolean> {
 async function verifyAuth(req: IncomingMessage, opts: SidecarOptions): Promise<boolean> {
   const authorization = req.headers.authorization;
   if (!authorization?.startsWith('Bearer ')) return false;
-  if (!(await verifyAdminJwt(authorization.slice(7), opts.adminSecret))) return false;
+  const secret = opts.readRuntimeEnv?.().JWT_ADMIN_SECRET ?? opts.adminSecret;
+  if (!(await verifyAdminJwt(authorization.slice(7), secret))) return false;
   // The Worker holds the session authority and rejects revoked/deleted admins.
   try {
     const response = await fetch(`http://127.0.0.1:${opts.workerPort}/admin/api/data/dev-info`, {
@@ -113,52 +110,20 @@ function sanitizeForLog(value: string): string {
   return cleaned.replace(/[^ -~]/g, '?');
 }
 
-function parseAuthSettingsTarget(value: string | null): AuthSettingsTarget {
-  return value === 'release' ? 'release' : 'development';
-}
-
-function isManagedAuthEnvKey(key: string): boolean {
-  return (
-    MANAGED_AUTH_ENV_KEYS.includes(key) ||
-    MANAGED_AUTH_ENV_PREFIXES.some((prefix) => key.startsWith(prefix))
-  );
-}
-
-function readAuthEnvValues(projectDir: string, target: AuthSettingsTarget): Record<string, string> {
-  if (target === 'release') {
-    return parseEnvFile(join(projectDir, '.env.release'));
-  }
-
-  return parseDevVars(projectDir);
-}
-
-function syncSidecarProcessEnv(
-  projectDir: string,
-  target: AuthSettingsTarget = 'development',
-): Record<string, string> {
-  const envValues = readAuthEnvValues(projectDir, target);
-
-  for (const key of Object.keys(process.env)) {
-    if (!isManagedAuthEnvKey(key)) continue;
-    if (!(key in envValues)) {
-      delete process.env[key];
-    }
-  }
-
-  for (const [key, value] of Object.entries(envValues)) {
-    process.env[key] = value;
-  }
-
-  return envValues;
-}
-
-function loadSidecarConfig(
-  opts: SidecarOptions,
-  target: AuthSettingsTarget = 'development',
-): FlareBaseConfig {
-  syncSidecarProcessEnv(opts.projectDir, target);
+function loadSidecarConfig(opts: SidecarOptions): FlareBaseConfig {
   return loadConfigSafe(opts.configPath, opts.projectDir, {
+    env: opts.readRuntimeEnv?.() ?? readExplicitEnvFile(opts.envFile),
   }) as FlareBaseConfig;
+}
+
+function canEditOAuthSettings(envFile?: string): envFile is string {
+  if (!envFile) return false;
+  try {
+    accessSync(envFile, constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function normalizeEnvSegment(value: string): string {
@@ -192,118 +157,36 @@ function getOAuthEnvKeys(provider: string): {
   };
 }
 
-function getEnvTargets(
-  projectDir: string,
-  target: AuthSettingsTarget,
-): Array<{ filePath: string; header: string }> {
-  if (target === 'release') {
-    return [
-      {
-        filePath: join(projectDir, '.env.release'),
-        header: RELEASE_ENV_HEADER,
-      },
-    ];
-  }
-
-  const envDevelopmentPath = join(projectDir, '.env.development');
-  const devVarsPath = join(projectDir, '.dev.vars');
-
-  if (existsSync(envDevelopmentPath) || !existsSync(devVarsPath)) {
-    return [
-      { filePath: envDevelopmentPath, header: LOCAL_ENV_HEADER },
-      { filePath: devVarsPath, header: LOCAL_ENV_HEADER },
-    ];
-  }
-
-  return [{ filePath: devVarsPath, header: LOCAL_ENV_HEADER }];
-}
-
-function updateEnvValue(
-  projectDir: string,
-  target: AuthSettingsTarget,
-  key: string,
-  value: string | null,
-): void {
-  for (const { filePath, header } of getEnvTargets(projectDir, target)) {
-    if (value === null || value.trim() === '') {
-      removeEnvValue(filePath, key);
-      continue;
-    }
-
-    upsertEnvValue(filePath, key, value, header);
-  }
-
-  if (value === null || value.trim() === '') {
-    delete process.env[key];
-  } else {
-    process.env[key] = value;
-  }
-}
-
-function syncOAuthSecretsToLocalEnv(
-  projectDir: string,
-  target: AuthSettingsTarget,
+function syncOAuthSettings(
+  envFile: string,
   allowedOAuthProviders: string[] | undefined,
-  oauth:
-    | Record<
-        string,
-        {
-          clientId?: string | null;
-          clientSecret?: string | null;
-          issuer?: string | null;
-          scopes?: string[];
-        }
-      >
-    | undefined,
+  oauth: Record<string, {
+    clientId: string | null;
+    clientSecret: string | null;
+    issuer: string | null;
+    scopes: string[];
+  }> | undefined,
 ): void {
-  updateEnvValue(
-    projectDir,
-    target,
-    'FLAREBASE_AUTH_ALLOWED_OAUTH_PROVIDERS',
-    Array.isArray(allowedOAuthProviders) && allowedOAuthProviders.length > 0
-      ? allowedOAuthProviders.join(',')
-      : null,
-  );
-
-  if (!oauth) return;
-
-  for (const [provider, config] of Object.entries(oauth)) {
-    const envKeys = getOAuthEnvKeys(provider);
-    updateEnvValue(
-      projectDir,
-      target,
-      envKeys.clientId,
-      typeof config.clientId === 'string' ? config.clientId : null,
-    );
-    updateEnvValue(
-      projectDir,
-      target,
-      envKeys.clientSecret,
-      typeof config.clientSecret === 'string' ? config.clientSecret : null,
-    );
-
-    if (envKeys.issuer) {
-      updateEnvValue(
-        projectDir,
-        target,
-        envKeys.issuer,
-        typeof config.issuer === 'string' ? config.issuer : null,
-      );
-    }
-    if (envKeys.scopes) {
-      const scopesValue = Array.isArray(config.scopes)
-        ? config.scopes
-            .map((scope) => scope.trim())
-            .filter(Boolean)
-            .join(',')
-        : null;
-      updateEnvValue(
-        projectDir,
-        target,
-        envKeys.scopes,
-        scopesValue && scopesValue.length > 0 ? scopesValue : null,
-      );
-    }
+  // Revalidate the startup-selected path before writing. Neither the request
+  // nor project files may select a different destination.
+  readExplicitEnvFile(envFile);
+  const updates = new Map<string, string | null>();
+  if (allowedOAuthProviders !== undefined) {
+    updates.set('FLAREBASE_AUTH_ALLOWED_OAUTH_PROVIDERS', allowedOAuthProviders.join(','));
+  }
+  for (const [provider, config] of Object.entries(oauth ?? {})) {
+    const keys = getOAuthEnvKeys(provider);
+    updates.set(keys.clientId, config.clientId);
+    updates.set(keys.clientSecret, config.clientSecret);
+    if (keys.issuer) updates.set(keys.issuer, config.issuer);
+    if (keys.scopes) updates.set(keys.scopes, config.scopes.map((scope) => scope.trim()).filter(Boolean).join(','));
+  }
+  for (const value of updates.values()) {
+    if (value && /[\r\n\0]/.test(value)) throw new Error('OAuth environment values must be single-line strings.');
+  }
+  for (const [key, value] of updates) {
+    if (value?.trim()) upsertEnvValue(envFile, key, value, '# FlareBase runtime variables');
+    else removeEnvValue(envFile, key);
   }
 }
 
@@ -712,9 +595,11 @@ async function handleRoute(
     segments[1] === 'settings' &&
     segments.length === 2
   ) {
-    const target = parseAuthSettingsTarget(url.searchParams.get('target'));
-    const config = loadSidecarConfig(opts, target);
-    json(res, 200, { ok: true, target, ...readAuthSettings(config) });
+    if (url.searchParams.has('target')) throw new Error('Auth environment targets have been removed.');
+    const settings = readAuthSettings(loadSidecarConfig(opts));
+    const oauthEditable = canEditOAuthSettings(opts.envFile);
+    if (!oauthEditable) delete settings.oauth;
+    json(res, 200, { ok: true, oauthEditable, ...settings });
     return;
   }
 
@@ -725,8 +610,15 @@ async function handleRoute(
     segments[1] === 'settings' &&
     segments.length === 2
   ) {
-    const target = parseAuthSettingsTarget(url.searchParams.get('target'));
+    if (url.searchParams.has('target')) throw new Error('Auth environment targets have been removed.');
     const body = await readBody(req);
+    const updatesOAuth = 'allowedOAuthProviders' in body || 'oauth' in body;
+    if (updatesOAuth && !canEditOAuthSettings(opts.envFile)) {
+      throw new Error('Start dev with a private writable --env-file to edit OAuth settings.');
+    }
+    const allowedOAuthProviders = Array.isArray(body.allowedOAuthProviders)
+      ? body.allowedOAuthProviders.filter((provider): provider is string => typeof provider === 'string')
+      : undefined;
     const session = body.session as Record<string, unknown> | undefined;
     const magicLink = body.magicLink as Record<string, unknown> | undefined;
     const emailOtp = body.emailOtp as Record<string, unknown> | undefined;
@@ -751,25 +643,12 @@ async function handleRoute(
           )
         : undefined;
 
-    syncOAuthSecretsToLocalEnv(
-      opts.projectDir,
-      target,
-      Array.isArray(body.allowedOAuthProviders)
-        ? body.allowedOAuthProviders.filter(
-            (provider): provider is string => typeof provider === 'string',
-          )
-        : undefined,
-      normalizedOAuth,
-    );
+    if (updatesOAuth && opts.envFile) syncOAuthSettings(opts.envFile, allowedOAuthProviders, normalizedOAuth);
 
     await configEditor.setAuthSettings(editorOpts, {
       emailAuth: typeof body.emailAuth === 'boolean' ? body.emailAuth : undefined,
       anonymousAuth: typeof body.anonymousAuth === 'boolean' ? body.anonymousAuth : undefined,
-      allowedOAuthProviders: Array.isArray(body.allowedOAuthProviders)
-        ? body.allowedOAuthProviders.filter(
-            (provider): provider is string => typeof provider === 'string',
-          )
-        : undefined,
+      allowedOAuthProviders,
       allowedRedirectUrls: Array.isArray(body.allowedRedirectUrls)
         ? body.allowedRedirectUrls.filter((url): url is string => typeof url === 'string')
         : undefined,
@@ -815,7 +694,7 @@ async function handleRoute(
       oauth: normalizedOAuth,
     });
 
-    json(res, 200, { ok: true, target, message: 'Auth settings updated.' });
+    json(res, 200, { ok: true, message: 'Auth settings updated.' });
     return;
   }
 
@@ -891,7 +770,7 @@ async function handleRoute(
           `(async()=>{const moduleUrl=process.argv[1];const mod=await import(moduleUrl);const d=mod.default??mod;const e=d.email??{};console.log(JSON.stringify({appName:e.appName||'FlareBase',subjects:e.subjects||{},templates:e.templates||{}}));})().catch((error)=>{console.error(error instanceof Error?error.message:String(error));process.exit(1);});`,
           moduleUrl,
         ],
-        { cwd: projectDir, encoding: 'utf-8', timeout: 10000, stdio: ['pipe', 'pipe', 'ignore'] },
+        { cwd: projectDir, encoding: 'utf-8', timeout: 10000, stdio: ['pipe', 'pipe', 'ignore'], env: opts.readRuntimeEnv?.() },
       ).trim();
       const emailConfig = JSON.parse(result);
       json(res, 200, { ok: true, ...emailConfig });
@@ -950,46 +829,4 @@ export function startSidecar(opts: SidecarOptions): Server {
   });
 
   return server;
-}
-
-// ─── Env File Parser ───
-
-/**
- * Parse a KEY=VALUE env file (supports comments, quoted values).
- * Shared by dev (`.env.development`) and deploy (`.env.release`).
- */
-export function parseEnvFile(filePath: string): Record<string, string> {
-  const vars: Record<string, string> = {};
-  try {
-    const content = readFileSync(filePath, 'utf-8');
-    for (const line of content.split('\n')) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith('#')) continue;
-      const eqIdx = trimmed.indexOf('=');
-      if (eqIdx === -1) continue;
-      const key = trimmed.slice(0, eqIdx).trim();
-      let value = trimmed.slice(eqIdx + 1).trim();
-      // Strip surrounding quotes
-      if (
-        (value.startsWith('"') && value.endsWith('"')) ||
-        (value.startsWith("'") && value.endsWith("'"))
-      ) {
-        value = value.slice(1, -1);
-      }
-      vars[key] = value;
-    }
-  } catch {
-    // File not found or unreadable
-  }
-  return vars;
-}
-
-/**
- * Parse development environment variables.
- * Priority: `.env.development` → `.dev.vars` (backward compat).
- */
-export function parseDevVars(projectDir: string): Record<string, string> {
-  const envDevPath = join(projectDir, '.env.development');
-  if (existsSync(envDevPath)) return parseEnvFile(envDevPath);
-  return parseEnvFile(join(projectDir, '.dev.vars'));
 }

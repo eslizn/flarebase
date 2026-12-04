@@ -257,7 +257,7 @@ When these links are opened in the harness, FlareBase verifies the token and the
 :::info Local external-provider dev mode
 If you want local `wrangler dev` to send real external email instead of local capture/fallback delivery, set `FLAREBASE_AUTH_FORCE_LOCAL_DELIVERY=false`.
 
-In this repository, local worker startup also uses a generated dev shim. If you change `.env.development` while running `wrangler dev` directly, make sure the generated local config has been refreshed before restarting the worker.
+In this repository, local worker startup also uses a generated dev shim. If you change your environment inputs while running `wrangler dev` directly, make sure the generated local config has been refreshed before restarting the worker.
 :::
 
 ## Smoke Test Strategy Across Providers

@@ -63,6 +63,7 @@ import AuthSettingsPage from './+page.svelte';
 
 function buildSettings(overrides: Record<string, unknown> = {}) {
 	return {
+		oauthEditable: true,
 		providers: ['google'],
 		emailAuth: true,
 		anonymousAuth: false,
@@ -107,79 +108,53 @@ describe('auth settings page', () => {
 		mocks.setDevMode(true);
 	});
 
-	it('loads development and release oauth settings and saves the selected target through the sidecar', async () => {
-		mocks.schemaMutation.mockImplementation((path: string, opts?: { method?: string; body?: unknown }) => {
-			if (path === 'auth/settings?target=development' && !opts?.method) {
-				return Promise.resolve(buildSettings());
-			}
-
-			if (path === 'auth/settings?target=release' && !opts?.method) {
-				return Promise.resolve(buildSettings({
-					providers: ['google', 'github'],
-					oauth: {
-						google: {
-							clientId: 'release-gid',
-							clientSecret: 'release-gsecret',
-						},
-						github: {
-							clientId: 'release-ghid',
-							clientSecret: 'release-ghsecret',
-						},
-					},
-				}));
-			}
-
-			if (path === 'auth/settings?target=release' && opts?.method === 'PUT') {
-				return Promise.resolve({ ok: true });
-			}
-
-			return Promise.reject(new Error(`Unexpected call: ${path}`));
-		});
-
+	it('loads, resets and saves only the local OAuth settings through the sidecar', async () => {
+		mocks.schemaMutation.mockResolvedValueOnce(buildSettings()).mockResolvedValueOnce({ ok: true });
 		render(AuthSettingsPage);
 
 		expect(await screen.findByDisplayValue('gid')).toBeInTheDocument();
-		expect(screen.queryByDisplayValue('release-gid')).not.toBeInTheDocument();
+		expect(mocks.schemaMutation.mock.calls).toEqual([['auth/settings']]);
+		expect(screen.queryByRole('tablist', { name: 'OAuth environment target' })).not.toBeInTheDocument();
 
-		await fireEvent.click(screen.getByRole('tab', { name: 'Release' }));
-		expect(await screen.findByDisplayValue('release-gid')).toBeInTheDocument();
-		expect(screen.getByDisplayValue('release-ghid')).toBeInTheDocument();
+		const secret = screen.getByPlaceholderText('Google client secret');
+		const save = screen.getByRole('button', { name: 'Save Changes' });
+		await fireEvent.input(secret, { target: { value: '' } });
+		await fireEvent.click(save);
+		expect(mocks.toastError).toHaveBeenCalledWith('Google requires both a client ID and client secret.');
+		expect(mocks.schemaMutation).toHaveBeenCalledTimes(1);
 
-		await fireEvent.input(screen.getByPlaceholderText('GitHub client secret'), {
-			target: { value: 'release-ghsecret-next' },
-		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+		expect(secret).toHaveValue('gsecret');
+		expect(save).toBeDisabled();
+
+		await fireEvent.input(secret, { target: { value: 'gsecret-next' } });
+		await fireEvent.click(save);
 
 		await waitFor(() => {
-			expect(screen.getByRole('button', { name: 'Save Changes' })).toBeEnabled();
+			expect(mocks.addToast).toHaveBeenCalledWith({
+				type: 'success',
+				message: 'Local auth settings saved.',
+			});
 		});
-
-		await fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
-
-		await waitFor(() => {
-			expect(mocks.schemaMutation).toHaveBeenCalledWith('auth/settings?target=release', {
+		expect(mocks.schemaMutation.mock.calls).toEqual([
+			['auth/settings'],
+			['auth/settings', {
 				method: 'PUT',
 				body: expect.objectContaining({
 					emailAuth: true,
-					allowedOAuthProviders: ['google', 'github'],
+					allowedOAuthProviders: ['google'],
 					oauth: expect.objectContaining({
-						github: {
-							clientId: 'release-ghid',
-							clientSecret: 'release-ghsecret-next',
-						},
+						google: { clientId: 'gid', clientSecret: 'gsecret-next' },
 					}),
 				}),
-			});
-		});
-
-		expect(mocks.addToast).toHaveBeenCalledWith({
-			type: 'success',
-			message: 'Release auth settings saved to flarebase.config.ts and .env.release.',
-		});
+			}],
+		]);
+		expect(save).toBeDisabled();
 	});
 
 	it('includes newly enabled oauth providers in the save payload', async () => {
 		mocks.schemaMutation.mockImplementation((path: string, opts?: { method?: string; body?: unknown }) => {
-			if (path === 'auth/settings?target=development' && !opts?.method) {
+			if (path === 'auth/settings' && !opts?.method) {
 				return Promise.resolve(buildSettings({
 					providers: ['google'],
 					oauth: {
@@ -195,19 +170,7 @@ describe('auth settings page', () => {
 				}));
 			}
 
-			if (path === 'auth/settings?target=release' && !opts?.method) {
-				return Promise.resolve(buildSettings({
-					providers: ['google'],
-					oauth: {
-						google: {
-							clientId: 'release-gid',
-							clientSecret: 'release-gsecret',
-						},
-					},
-				}));
-			}
-
-			if (path === 'auth/settings?target=development' && opts?.method === 'PUT') {
+			if (path === 'auth/settings' && opts?.method === 'PUT') {
 				return Promise.resolve({ ok: true });
 			}
 
@@ -231,13 +194,28 @@ describe('auth settings page', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
 
 		await waitFor(() => {
-			expect(mocks.schemaMutation).toHaveBeenCalledWith('auth/settings?target=development', {
+			expect(mocks.schemaMutation).toHaveBeenCalledWith('auth/settings', {
 				method: 'PUT',
 				body: expect.objectContaining({
 					allowedOAuthProviders: ['google', 'discord'],
 				}),
 			});
 		});
+	});
+
+	it('allows editing core auth without a file, but sends no OAuth configuration', async () => {
+		mocks.schemaMutation.mockResolvedValueOnce(buildSettings({ oauthEditable: false, oauth: undefined }))
+			.mockResolvedValueOnce({ ok: true });
+		render(AuthSettingsPage);
+		const toggle = await screen.findByRole('switch', { name: 'Enable Google' });
+		expect(toggle).toBeDisabled();
+		expect(screen.queryByPlaceholderText('Google client secret')).not.toBeInTheDocument();
+		await fireEvent.click(screen.getByRole('switch', { name: 'Anonymous Sign-In' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+		const body = mocks.schemaMutation.mock.calls[1][1].body;
+		expect(body.anonymousAuth).toBe(true);
+		expect(body).not.toHaveProperty('allowedOAuthProviders');
+		expect(body).not.toHaveProperty('oauth');
 	});
 
 	it('falls back to read-only worker data outside dev mode', async () => {
@@ -274,7 +252,9 @@ describe('auth settings page', () => {
 		expect(await screen.findByText(/runtime auth configuration only/i)).toBeInTheDocument();
 		expect(mocks.apiFetch).toHaveBeenCalledWith('data/auth/settings');
 		expect(screen.queryByRole('button', { name: 'Save Changes' })).not.toBeInTheDocument();
-		expect(screen.queryByRole('tab', { name: 'Release' })).not.toBeInTheDocument();
+		expect(mocks.schemaMutation).not.toHaveBeenCalled();
+		expect(screen.getByRole('switch', { name: 'Enable Google' })).toHaveAttribute('aria-checked', 'true');
+		expect(screen.queryByPlaceholderText('Google client secret')).not.toBeInTheDocument();
 	});
 
 	it('falls back to read-only data when the dev sidecar is stale', async () => {

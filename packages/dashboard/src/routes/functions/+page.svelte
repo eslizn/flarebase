@@ -255,6 +255,7 @@
 	/* Sidebar */
 	.fn-sidebar {
 		width: 260px;
+		max-width: 100%;
 		flex-shrink: 0;
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-md);
@@ -314,11 +315,16 @@
 	.fn-empty { padding: var(--space-4); text-align: center; color: var(--color-text-tertiary); font-size: 12px; }
 
 	/* Main */
-	.fn-main { flex: 1; display: flex; flex-direction: column; gap: var(--space-4); }
+	.fn-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-4); }
+
+	@media (max-width: 900px) {
+		.fn-layout { flex-direction: column; }
+		.fn-sidebar { width: 100%; max-height: 40vh; }
+	}
 
 	.fn-exec { display: flex; flex-direction: column; gap: var(--space-3); }
 	.fn-exec__header { padding: var(--space-2) 0; }
-	.fn-path { font-size: 14px; color: var(--color-text); }
+	.fn-path { font-size: 14px; color: var(--color-text); overflow-wrap: anywhere; }
 
 	.fn-exec__controls { display: flex; align-items: center; gap: var(--space-2); }
 

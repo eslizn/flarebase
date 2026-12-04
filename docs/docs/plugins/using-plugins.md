@@ -38,7 +38,7 @@ Plugin authors can also expose a serializable `manifest` from `definePlugin()`. 
 `definePlugin()` also stamps the current public `pluginApiVersion` onto the resolved plugin instance. If the plugin was built against a different contract, deploy fails fast instead of loading a partially incompatible plugin.
 
 :::tip
-Store sensitive values (API keys, secrets) in `.env.development` / `.env.release` and reference them via `process.env` when building `flarebase.config.ts`, just like the rest of your server configuration.
+Store sensitive values (API keys, secrets) in an explicitly selected private env file or your platform’s secret store and reference them via `process.env` when building `flarebase.config.ts`, just like the rest of your server configuration.
 :::
 
 ## Multiple Plugins

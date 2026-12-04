@@ -173,4 +173,42 @@
 		background: var(--color-bg-secondary);
 		color: var(--color-text);
 	}
+
+	@media (max-width: 768px) {
+		.header {
+			/* Leave room for the navigation toggle on the left. */
+			padding-inline: calc(var(--space-7) + var(--space-3)) var(--space-3);
+			gap: var(--space-2);
+		}
+
+		.header__breadcrumbs {
+			min-width: 0;
+		}
+
+		.header__separator,
+		.header__crumb:not(.header__crumb--current) {
+			display: none;
+		}
+
+		.header__crumb--current,
+		.header__email {
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+
+		.header__email {
+			max-width: 36vw;
+		}
+
+		.header__right {
+			gap: var(--space-2);
+		}
+	}
+
+	@media (max-width: 520px) {
+		.header__email {
+			display: none;
+		}
+	}
 </style>

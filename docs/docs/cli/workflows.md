@@ -15,7 +15,8 @@ This page is organized by real tasks instead of by command name.
 Install and initialize the private Git package with the [Quickstart](/docs/getting-started/quickstart).
 
 ~~~bash
-npm run dev
+cp .env.example .env.local
+npm run dev -- --env-file .env.local
 ~~~
 
 By default, local dev runs the API on `http://localhost:8787`. The Admin Dashboard is available at `http://localhost:8787/admin`, and `--open` will open it in your browser automatically.
@@ -23,11 +24,11 @@ By default, local dev runs the API on `http://localhost:8787`. The Admin Dashboa
 Common `dev` patterns:
 
 ```bash
-npm run flarebase -- dev --port 8787
-npm run flarebase -- dev --host 0.0.0.0
-npm run flarebase -- dev --isolated
-npm run flarebase -- dev --isolated qa-session
-npm run flarebase -- dev --open
+npm run flarebase -- dev --env-file .env.local --port 8787
+npm run flarebase -- dev --env-file .env.local --host 0.0.0.0
+npm run flarebase -- dev --env-file .env.local --isolated
+npm run flarebase -- dev --env-file .env.local --isolated qa-session
+npm run flarebase -- dev --env-file .env.local --open
 ```
 
 Use `--isolated` when you need a clean local state directory without disturbing your default dev state.
@@ -50,7 +51,9 @@ that no dev process is using the slot before removing that lock file.
 Use `flarebase dev` as the standard local entrypoint. It reads `flarebase.config.ts` and injects the managed bindings required for local development, including single-instance D1 namespaces.
 
 Config evaluation and the local Worker receive the same values from
-`.env.development`/`.dev.vars`. Shell-only `NODE_ENV` and
+the selected `--env-file` or the process environment. The CLI does not discover
+project env files. The explicit file takes precedence and receives missing JWT
+keys; without a file, provide both JWT keys through the process. Shell-only `NODE_ENV` and
 `*_RATE_LIMIT_PROFILE` values are also propagated. To expose another
 shell-only value to `flarebase.config.ts` and the local Worker, list its exact
 name in `FLAREBASE_CONFIG_ENV_ALLOWLIST` (comma-separated). `flarebase dev`
@@ -89,23 +92,22 @@ Use `migration create` when you need a scaffolded SQL snippet to paste back into
 Prepare production secrets:
 
 ```bash
-cp .env.release.example .env.release
+cp .env.example .env.worker
 ```
 
 Deploy:
 
 ```bash
-npm run flarebase -- deploy
+npm run flarebase -- deploy --env-file .env.worker
 ```
 
 Preview only:
 
 ```bash
-npm run flarebase -- deploy --dry-run
+npm run flarebase -- deploy --env-file .env.worker --dry-run
 ```
 
-Destructive changes without an explicit migration are rejected under either
-deployment profile and in dry runs. CI can specify the default policy explicitly:
+Destructive changes without an explicit migration are rejected for deployments and dry runs. CI can specify the default policy explicitly:
 
 ```bash
 npm run flarebase -- deploy --if-destructive reject
@@ -126,7 +128,7 @@ What `deploy` manages for you:
 
 - validates `flarebase.config.ts`
 - bundles functions and runtime scaffolding
-- attaches `.env.release` and CLI-managed secrets to the same Worker version as
+- attaches explicitly supplied and CLI-managed secrets to the same Worker version as
   the code/config upload (a mode-0600 temporary file is removed immediately)
 - checks the remote Worker before changing service/JWT secrets. If an existing
   Worker has a CLI-managed secret but the private `.flarebase/secrets.json`
@@ -278,9 +280,10 @@ Build and run the Docker image:
 
 ```bash
 npm run flarebase -- docker build
-npm run flarebase -- docker run
-npm run flarebase -- docker run --port 3000 --detach
-npm run flarebase -- docker run --bootstrap-admin-email admin@example.com
+cp .env.example .env.container
+npm run flarebase -- docker run --env-file .env.container
+npm run flarebase -- docker run --env-file .env.container --port 3000 --detach
+npm run flarebase -- docker run --env-file .env.container --bootstrap-admin-email admin@example.com
 ```
 
 Set up shell completion:

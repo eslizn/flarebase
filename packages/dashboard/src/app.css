@@ -235,6 +235,7 @@ button, input, select, textarea {
 
 .range-selector {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   background: var(--color-bg-tertiary);
   border-radius: var(--radius-md);
@@ -265,7 +266,7 @@ button, input, select, textarea {
 
 .analytics-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
   gap: var(--space-3);
   margin-bottom: var(--space-4);
 }
@@ -276,12 +277,12 @@ button, input, select, textarea {
 
 .analytics-bottom {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-4);
 }
 
 @media (max-width: 768px) {
   .analytics-bottom {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }

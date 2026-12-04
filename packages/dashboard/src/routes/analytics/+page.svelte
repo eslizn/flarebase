@@ -287,12 +287,14 @@
 <style>
   .analytics-actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-4);
   }
 
   .analytics-actions__ranges {
     display: flex;
+    flex-wrap: wrap;
     background: var(--color-bg-tertiary);
     border-radius: var(--radius-md);
     padding: 2px;
@@ -406,9 +408,9 @@
 
   .analytics-actions__custom {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
-    margin-left: var(--space-2);
   }
 
   .custom-date-input {

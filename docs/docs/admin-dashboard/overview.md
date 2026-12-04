@@ -51,7 +51,7 @@ For the current page-by-page route map, see [Navigation Map](/docs/admin-dashboa
 ### Auth & Users
 
 - **Users**: Browse, search, filter, and manage user accounts. Change roles, disable accounts, invalidate sessions.
-- **Auth Settings**: In local dev, auth settings write back to `flarebase.config.ts`; outside dev they remain runtime read-only.
+- **Auth Settings**: In local dev, core auth settings write back to `flarebase.config.ts` and OAuth settings and credentials can be edited only in the private file explicitly selected with `dev --env-file`. Outside dev, this page shows the current instance's runtime settings without credentials. Configure deployed OAuth providers and secrets through your deployment.
 
 ### Storage
 
@@ -74,7 +74,7 @@ For the current page-by-page route map, see [Navigation Map](/docs/admin-dashboa
 ### System
 
 - **API Docs**: Embedded docs surface at `/admin/docs` for fast lookup while you work in the dashboard.
-- **Settings**: Environment overview showing dev/production mode, release status, the primary D1 table count, auth settings, storage buckets, and KV and Vectorize bindings.
+- **Project Info**: Shows whether local configuration editing is available, the access policy, the primary D1 table count, auth settings, storage buckets, and KV and Vectorize bindings.
 
 ## Dashboard Sessions
 

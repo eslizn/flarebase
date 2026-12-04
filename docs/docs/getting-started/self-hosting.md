@@ -42,14 +42,15 @@ SQLite runs in the same thread as the application, so single-query latency is si
 # Build image
 npm run flarebase -- docker build
 
-# Run container (background) — configures .env.release on first use
-npm run flarebase -- docker run -d
+# Run the container with a private file for this deployment
+cp .env.example .env.container
+npm run flarebase -- docker run --env-file .env.container -d
 
 ```
 
 Rebuild with the generated 1.0 Dockerfile before using the 1.0 CLI. Existing 0.5 data volumes cannot be reused.
 
-On first run, `npm run flarebase -- docker run` generates any missing runtime credentials and a `FLAREBASE_DOCKER_DEPLOYMENT_ID` in the selected environment file (default `.env.release`). Keep that file and the same named volume when recreating a deployment. A new deployment needs its own environment file and empty named volume. A populated, unmarked, malformed, or foreign volume is rejected before the runtime starts; there is no automatic migration. With `--replace`, the CLI verifies the existing container's volume before removing the container.
+On first run, `npm run flarebase -- docker run` generates any missing runtime credentials and a `FLAREBASE_DOCKER_DEPLOYMENT_ID` in the explicitly selected `--env-file`. Keep that file and the same named volume when recreating a deployment. A new deployment needs its own environment file and empty named volume. A populated, unmarked, malformed, or foreign volume is rejected before the runtime starts; there is no automatic migration. With `--replace`, the CLI verifies the existing container's volume before removing the container.
 
 If your project defines `frontend.directory` in `flarebase.config.ts`, `npm run flarebase -- docker build` also copies that prebuilt static bundle into the container image and serves it on the same origin as the API. Build the frontend before you run the Docker build so the bundle exists on disk.
 
@@ -74,18 +75,18 @@ Copy the [Compose example](https://github.com/eslizn/flarebase/blob/master/examp
 
 ```bash
 npm run docker:build
-docker compose up -d --wait
+FLAREBASE_ENV_FILE=.env.container docker compose up -d --wait
 npm run flarebase -- admin bootstrap --url http://127.0.0.1:8787 --email admin@example.com
 ```
 
-Set `FLAREBASE_SERVICE_KEY` in the current shell to the service key from `.env.release` before running `admin bootstrap`. The command prompts for the first administrator's password. To use a custom image tag, run `npm run docker:build -- --tag <image:tag>` and set `FLAREBASE_IMAGE` for Compose. Set `FLAREBASE_PORT` to choose a different host port.
+Set `FLAREBASE_SERVICE_KEY` in the current shell to the service key from `.env.container` before running `admin bootstrap`. The command prompts for the first administrator's password. To use a custom image tag, run `npm run docker:build -- --tag <image:tag>` and set `FLAREBASE_IMAGE` for Compose. Set `FLAREBASE_PORT` to choose a different host port.
 
 ### Environment Variables
 
-Set the container environment through `.env.release`. For raw Docker or Compose, generate `FLAREBASE_DOCKER_DEPLOYMENT_ID` once with `openssl rand -hex 16`, enter the unquoted value, and keep it with the volume. This variable is for Docker only and is never sent to Cloudflare or passed to the application Worker.
+Set the container environment through `.env.container`. For raw Docker or Compose, generate `FLAREBASE_DOCKER_DEPLOYMENT_ID` once with `openssl rand -hex 16`, enter the unquoted value, and keep it with the volume. This variable is for Docker only and is never sent to Cloudflare or passed to the application Worker.
 
 ```bash
-# .env.release
+# .env.container
 JWT_USER_SECRET=your-secure-jwt-secret
 SERVICE_KEY=your-service-key
 JWT_ADMIN_SECRET=your-admin-jwt-secret
@@ -94,7 +95,7 @@ FLAREBASE_DOCKER_DEPLOYMENT_ID=
 ```
 
 ```bash
-docker run --env-file .env.release -p 127.0.0.1:8787:8787 \
+docker run --env-file .env.container -p 127.0.0.1:8787:8787 \
   --mount type=volume,source=flarebase-data,target=/data,volume-nocopy flarebase:latest
 ```
 
@@ -176,7 +177,7 @@ Build a protected directory or portable artifact for the target host:
 
 # Directory artifact (requires Node.js on the target host)
 npm run flarebase -- pack --format dir --output ./dist/my-app
-node ./dist/my-app/launcher.mjs
+node -- ./dist/my-app/launcher.mjs
 
 # Or a target-platform artifact with an embedded runtime
 npm run flarebase -- pack --format portable --output ./dist/my-app
@@ -246,7 +247,7 @@ gateway sends one normalized value for each field with its internal proof.
 
 Pass the trust list as an environment variable to the container or pack launcher.
 
-```bash title=".env.release"
+```bash title=".env.container"
 # Example for a proxy connecting over loopback. Use the addresses seen by the gateway.
 FLAREBASE_TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128
 ```

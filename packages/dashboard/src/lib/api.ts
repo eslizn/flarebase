@@ -2,12 +2,12 @@
  * Two-mode API client for the FlareBase admin dashboard.
  *
  * 1. api.fetch<T>(path, opts) — calls the Worker server at {apiOrigin}/admin/api/{path}
- * 2. api.schemaMutation<T>(path, opts) — calls the dev sidecar at http://localhost:{port}/{path}
+ * 2. api.schemaMutation<T>(path, opts) — calls local configuration routes on the main admin origin
  *
  * Features:
  * - JWT auto-attach from auth store
  * - Auto-refresh on 401 (try refresh, logout on failure)
- * - Sidecar port auto-discovery via GET {apiOrigin}/admin/api/data/dev-info
+ * - Development mode discovery via GET {apiOrigin}/admin/api/data/dev-info
  * - Structured error parsing: server returns { code, message }
  */
 
@@ -113,7 +113,7 @@ async function apiFetch<T = unknown>(path: string, opts: RequestOpts = {}): Prom
 
 /**
  * Call the dev sidecar for schema mutations.
- * Automatically discovers the sidecar port on first call.
+ * Uses the main admin origin; the browser never connects to the sidecar port.
  * Throws if not in dev mode or sidecar is unavailable.
  */
 async function schemaMutation<T = unknown>(path: string, opts: RequestOpts = {}): Promise<T> {
@@ -125,11 +125,11 @@ async function schemaMutation<T = unknown>(path: string, opts: RequestOpts = {})
 		info = get(devInfoStore);
 	}
 
-	if (!info.devMode || info.sidecarPort === null) {
+	if (!info.devMode) {
 		throw new ApiError(0, 'NOT_DEV_MODE', 'Schema mutations require dev mode with sidecar');
 	}
 
-	const url = `http://127.0.0.1:${info.sidecarPort}/${path}`;
+	const url = getAdminApiUrl(`data/dev-sidecar/${path}`);
 	try {
 		return await rawFetch<T>(url, opts);
 	} catch (err) {

@@ -1,5 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 /**
  * Upsert `values` into an env file while preserving existing comments,
@@ -41,42 +40,6 @@ export function upsertEnvFile(filePath: string, values: Record<string, string>, 
   chmodSync(filePath, 0o600);
 }
 
-function readSecretsJson(projectDir: string): Record<string, string> {
-  const filePath = join(projectDir, '.flarebase', 'secrets.json');
-  if (!existsSync(filePath)) return {};
-  try {
-    return JSON.parse(readFileSync(filePath, 'utf-8')) as Record<string, string>;
-  } catch {
-    return {};
-  }
-}
-
-function writeSecretsJson(projectDir: string, values: Record<string, string>): void {
-  const flarebaseDir = join(projectDir, '.flarebase');
-  if (!existsSync(flarebaseDir)) mkdirSync(flarebaseDir, { recursive: true });
-  const filePath = join(flarebaseDir, 'secrets.json');
-  writeFileSync(filePath, JSON.stringify(values, null, 2) + '\n', 'utf-8');
-  chmodSync(filePath, 0o600);
-}
-
-export function writeLocalSecrets(projectDir: string, values: Record<string, string>): void {
-  const envDevPath = join(projectDir, '.env.development');
-  const devVarsPath = join(projectDir, '.dev.vars');
-  const primaryPath = (existsSync(envDevPath) || !existsSync(devVarsPath))
-    ? envDevPath
-    : devVarsPath;
-
-  // Patch only the generated secrets into each file, preserving any existing
-  // comments, ordering, and hand-maintained keys.
-  upsertEnvFile(primaryPath, values, '# FlareBase local development secrets');
-
-  if (primaryPath !== devVarsPath) {
-    upsertEnvFile(devVarsPath, values, '# FlareBase local development secrets (synced)');
-  }
-
-  writeSecretsJson(projectDir, { ...readSecretsJson(projectDir), ...values });
-}
-
 export function upsertEnvValue(
   filePath: string,
   key: string,
@@ -95,7 +58,8 @@ export function upsertEnvValue(
   let replaced = false;
 
   for (const line of lines) {
-    if (line.trimStart().startsWith(`${key}=`)) {
+    const separator = line.indexOf('=');
+    if (separator !== -1 && line.slice(0, separator).trim() === key) {
       if (!replaced) {
         updatedLines.push(`${key}=${value}`);
         replaced = true;

@@ -31,9 +31,7 @@ import {
 const {
   scanFunctions,
   generateFunctionRegistry,
-  inspectAuthEnv,
   collectAuthEnvWarnings,
-  copyDevelopmentAuthProviderToRelease,
   parseKvNamespaceListOutput,
   parseD1DatabaseListOutput,
   assertRequiredBindingCoverage,
@@ -400,7 +398,8 @@ describe('version-bound deploy secrets', () => {
   });
 
   it('prepares first-deploy secrets in one mode-0600 file without persisting Turnstile', () => {
-    writeFileSync(join(tmpDir, '.env.release'), [
+    const file = join(tmpDir, '.env.instance');
+    writeFileSync(file, [
       'SYNTHETIC_SECRET=from-release-env',
       'SERVICE_KEY=must-be-ignored',
     ].join('\n'));
@@ -412,6 +411,7 @@ describe('version-bound deploy secrets', () => {
       {
         storeCfCredentials: false,
         turnstileSecret: 'synthetic-turnstile-secret',
+        envVars: resolveReleaseSecretVars(file, {}),
       },
     );
 
@@ -439,17 +439,12 @@ describe('version-bound deploy secrets', () => {
   });
 
   it('never writes reserved runtime names into a Wrangler secrets file', () => {
-    writeFileSync(join(tmpDir, '.env.release'), [
-      'SAFE_SECRET=synthetic',
-      'FLAREBASE_TEST=1',
-    ].join('\n'));
-
     expect(() => prepareAtomicDeploySecrets(
       tmpDir,
       '0123456789abcdef0123456789abcdef',
       false,
-      { storeCfCredentials: false },
-    )).toThrow(/\.env\.release must not define.*FLAREBASE_TEST/i);
+      { storeCfCredentials: false, envVars: { SAFE_SECRET: 'synthetic', FLAREBASE_TEST: '1' } },
+    )).toThrow(/deployment env file must not define.*FLAREBASE_TEST/i);
     expect(existsSync(join(tmpDir, '.flarebase'))).toBe(false);
   });
 
@@ -815,10 +810,9 @@ describe('Cloudflare resource provisioning fail-closed', () => {
     }
   });
 
-  it('does not inject .env.release plaintext into deploy-generated config or bundled config', { timeout: 30_000 }, () => {
+  it('does not inject explicit runtime secrets into deploy-generated config or bundled config', { timeout: 30_000 }, () => {
     const envKey = 'FLAREBASE_DEPLOY_SECRET_SENTINEL';
     const sentinel = 'deploy-release-secret-sentinel-7d67f0f4';
-    const previous = process.env[envKey];
     writeFileSync(
       join(tmpDir, 'flarebase.config.ts'),
       `export default {
@@ -826,33 +820,28 @@ describe('Cloudflare resource provisioning fail-closed', () => {
   runtimeSecretValue: process.env.${envKey},
 };\n`,
     );
-    writeFileSync(join(tmpDir, '.env.release'), `${envKey}=${sentinel}\n`);
-    process.env[envKey] = sentinel;
+    const file = join(tmpDir, '.env.instance');
+    writeFileSync(file, `${envKey}=${sentinel}\n`);
+    const bundle = createDeployAppBundle(
+      tmpDir,
+      join('.flarebase', 'targets', 'deploy-secret-safety'),
+      resolveReleaseSecretVars(file, {}),
+    );
+    const generatedConfig = readFileSync(
+      join(bundle.outputDir, '.flarebase', 'runtime', 'server', 'src', 'generated-config.ts'),
+      'utf8',
+    );
+    const bundledConfig = readFileSync(
+      join(bundle.outputDir, '.flarebase', 'runtime', 'server', 'bundle', 'config', 'flarebase.config.bundle.js'),
+      'utf8',
+    );
 
-    try {
-      const bundle = createDeployAppBundle(
-        tmpDir,
-        join('.flarebase', 'targets', 'deploy-secret-safety'),
-      );
-      const generatedConfig = readFileSync(
-        join(bundle.outputDir, '.flarebase', 'runtime', 'server', 'src', 'generated-config.ts'),
-        'utf8',
-      );
-      const bundledConfig = readFileSync(
-        join(bundle.outputDir, '.flarebase', 'runtime', 'server', 'bundle', 'config', 'flarebase.config.bundle.js'),
-        'utf8',
-      );
-
-      expect(generatedConfig).not.toContain(sentinel);
-      expect(generatedConfig).not.toContain('const injectedEnv =');
-      expect(bundledConfig).not.toContain(sentinel);
-      expect(JSON.stringify(bundle.manifest)).not.toContain(sentinel);
-      expect(existsSync(join(bundle.outputDir, '.env.release'))).toBe(false);
-      expect(findSentinelInSmallRegularFiles(bundle.outputDir, sentinel)).toEqual([]);
-    } finally {
-      if (previous === undefined) delete process.env[envKey];
-      else process.env[envKey] = previous;
-    }
+    expect(generatedConfig).not.toContain(sentinel);
+    expect(generatedConfig).not.toContain('const injectedEnv =');
+    expect(bundledConfig).not.toContain(sentinel);
+    expect(JSON.stringify(bundle.manifest)).not.toContain(sentinel);
+    expect(existsSync(join(bundle.outputDir, '.env.instance'))).toBe(false);
+    expect(findSentinelInSmallRegularFiles(bundle.outputDir, sentinel)).toEqual([]);
   });
 
   it('fails a release after publish when Wrangler cannot prove the verification URL', () => {
@@ -963,12 +952,21 @@ describe('resolveAdminUrlFromRuntime', () => {
 });
 
 describe('resolveReleaseSecretVars', () => {
+  it('uses only the chosen file or explicitly allowlisted process values', () => {
+    writeFileSync(join(tmpDir, '.env.release'), 'OAUTH_TEST=must-not-be-read\n');
+    const shell = { GITHUB_TOKEN: 'not forwarded', VAR: 'explicit', FLAREBASE_RUNTIME_ENV_ALLOWLIST: 'VAR' };
+    expect(resolveReleaseSecretVars(undefined, shell)).toEqual({ VAR: 'explicit' });
+    expect(() => resolveReleaseSecretVars(join(tmpDir, 'missing.env'), shell)).toThrow(/existing regular file/);
+    expect(() => resolveReleaseSecretVars(undefined, {
+      ...shell, FLAREBASE_RUNTIME_ENV_ALLOWLIST: 'GITHUB_TOKEN',
+    })).toThrow(/deploy\/control credential.*GITHUB_TOKEN/i);
+  });
   it('does not forward the Docker volume identity to Cloudflare', () => {
     writeFileSync(join(tmpDir, '.env.release'), [
       `FLAREBASE_DOCKER_DEPLOYMENT_ID=${'a'.repeat(32)}`,
       'UNCHANGED=value-from-file',
     ].join('\n'));
-    expect(resolveReleaseSecretVars(tmpDir)).toEqual({ UNCHANGED: 'value-from-file' });
+    expect(resolveReleaseSecretVars(join(tmpDir, '.env.release'))).toEqual({ UNCHANGED: 'value-from-file' });
   });
 
   it('prefers explicit shell env over .env.release values for matching keys', () => {
@@ -985,7 +983,7 @@ describe('resolveReleaseSecretVars', () => {
     process.env.FLAREBASE_EMAIL_API_KEY = 'new-email-key';
 
     try {
-      expect(resolveReleaseSecretVars(tmpDir)).toEqual({
+      expect(resolveReleaseSecretVars(join(tmpDir, '.env.release'))).toEqual({
         MOCK_SERVER_URL: 'https://new-tunnel.example.com',
         FLAREBASE_EMAIL_API_KEY: 'new-email-key',
         UNCHANGED: 'value-from-file',
@@ -1005,7 +1003,7 @@ describe('resolveReleaseSecretVars', () => {
       'FLAREBASE_RUNTIME_MODE=self-hosted',
     ].join('\n'));
 
-    expect(() => resolveReleaseSecretVars(tmpDir)).toThrow(
+    expect(() => resolveReleaseSecretVars(join(tmpDir, '.env.release'))).toThrow(
       /FLAREBASE_USE_TEST_CONFIG, NODE_ENV, FLAREBASE_RUNTIME_MODE/i,
     );
   });
@@ -1016,105 +1014,25 @@ describe('resolveReleaseSecretVars', () => {
       'GITHUB_TOKEN=must-stay-with-cli',
     ].join('\n'));
 
-    expect(() => resolveReleaseSecretVars(tmpDir)).toThrow(
+    expect(() => resolveReleaseSecretVars(join(tmpDir, '.env.release'))).toThrow(
       /deploy\/control credential.*GITHUB_TOKEN/i,
     );
   });
 });
 
 describe('collectAuthEnvWarnings', () => {
-  it('warns when a provider is enabled only in development', () => {
-    writeFileSync(join(tmpDir, '.env.development'), [
-      'FLAREBASE_AUTH_ALLOWED_OAUTH_PROVIDERS=google,discord',
-      'FLAREBASE_OAUTH_GOOGLE_CLIENT_ID=gid',
-      'FLAREBASE_OAUTH_GOOGLE_CLIENT_SECRET=gsecret',
-      'FLAREBASE_OAUTH_DISCORD_CLIENT_ID=did',
-      'FLAREBASE_OAUTH_DISCORD_CLIENT_SECRET=dsecret',
-      '',
-    ].join('\n'));
-    writeFileSync(join(tmpDir, '.env.release'), [
-      'FLAREBASE_AUTH_ALLOWED_OAUTH_PROVIDERS=google',
-      'FLAREBASE_OAUTH_GOOGLE_CLIENT_ID=rgid',
-      'FLAREBASE_OAUTH_GOOGLE_CLIENT_SECRET=rgsecret',
-      '',
-    ].join('\n'));
-
-    expect(collectAuthEnvWarnings(tmpDir)).toEqual(expect.arrayContaining([
-      expect.stringContaining('OAuth provider(s) enabled in Development but not Release: discord'),
-    ]));
-  });
-
-  it('warns when a release-enabled provider is missing required secrets', () => {
-    writeFileSync(join(tmpDir, '.env.release'), [
-      'FLAREBASE_AUTH_ALLOWED_OAUTH_PROVIDERS=google,discord,oidc:custom',
-      'FLAREBASE_OAUTH_GOOGLE_CLIENT_ID=rgid',
-      'FLAREBASE_OAUTH_GOOGLE_CLIENT_SECRET=rgsecret',
-      'FLAREBASE_OIDC_CUSTOM_CLIENT_ID=oidc-id',
-      'FLAREBASE_OIDC_CUSTOM_CLIENT_SECRET=oidc-secret',
-      '',
-    ].join('\n'));
-
-    expect(collectAuthEnvWarnings(tmpDir)).toEqual(expect.arrayContaining([
-      expect.stringContaining(
-        'Release OAuth provider(s) are enabled but missing required secrets in .env.release: discord (clientId, clientSecret); oidc:custom (issuer).',
-      ),
-    ]));
-  });
-});
-
-describe('auth release sync helpers', () => {
-  it('inspects provider mismatches and marks copyable ones', () => {
-    writeFileSync(join(tmpDir, '.env.development'), [
-      'FLAREBASE_AUTH_ALLOWED_OAUTH_PROVIDERS=google,discord',
-      'FLAREBASE_OAUTH_GOOGLE_CLIENT_ID=gid',
-      'FLAREBASE_OAUTH_GOOGLE_CLIENT_SECRET=gsecret',
-      'FLAREBASE_OAUTH_DISCORD_CLIENT_ID=did',
-      'FLAREBASE_OAUTH_DISCORD_CLIENT_SECRET=dsecret',
-      '',
-    ].join('\n'));
-    writeFileSync(join(tmpDir, '.env.release'), [
-      'FLAREBASE_AUTH_ALLOWED_OAUTH_PROVIDERS=google',
-      'FLAREBASE_OAUTH_GOOGLE_CLIENT_ID=rgid',
-      'FLAREBASE_OAUTH_GOOGLE_CLIENT_SECRET=rgsecret',
-      '',
-    ].join('\n'));
-
-    expect(inspectAuthEnv(tmpDir)).toEqual(expect.arrayContaining([
-      expect.objectContaining({
-        provider: 'discord',
-        devEnabled: true,
-        releaseEnabled: false,
-        canCopyToRelease: true,
-      }),
-    ]));
-  });
-
-  it('copies a development-only provider into .env.release without overwriting existing release values', () => {
-    writeFileSync(join(tmpDir, '.env.development'), [
-      'FLAREBASE_AUTH_ALLOWED_OAUTH_PROVIDERS=discord',
-      'FLAREBASE_OAUTH_DISCORD_CLIENT_ID=did',
-      'FLAREBASE_OAUTH_DISCORD_CLIENT_SECRET=dsecret',
-      '',
-    ].join('\n'));
-    writeFileSync(join(tmpDir, '.env.release'), [
-      'FLAREBASE_AUTH_ALLOWED_OAUTH_PROVIDERS=',
-      'FLAREBASE_OAUTH_DISCORD_CLIENT_ID=release-did',
-      '',
-    ].join('\n'));
-
-    const discordInspection = inspectAuthEnv(tmpDir).find((entry) => entry.provider === 'discord');
-    expect(discordInspection).toBeTruthy();
-
-    const result = copyDevelopmentAuthProviderToRelease(tmpDir, discordInspection!);
-    expect(result).toEqual({
-      enabledInRelease: true,
-      copiedFields: ['clientSecret'],
-    });
-
-    const releaseEnv = readFileSync(join(tmpDir, '.env.release'), 'utf-8');
-    expect(releaseEnv).toContain('FLAREBASE_AUTH_ALLOWED_OAUTH_PROVIDERS=discord');
-    expect(releaseEnv).toContain('FLAREBASE_OAUTH_DISCORD_CLIENT_ID=release-did');
-    expect(releaseEnv).toContain('FLAREBASE_OAUTH_DISCORD_CLIENT_SECRET=dsecret');
+  it('checks only the chosen deployment values, including required OIDC settings', () => {
+    const vars = {
+      FLAREBASE_AUTH_ALLOWED_OAUTH_PROVIDERS: 'google,discord,oidc:custom',
+      FLAREBASE_OAUTH_GOOGLE_CLIENT_ID: 'fixture-id',
+      FLAREBASE_OAUTH_GOOGLE_CLIENT_SECRET: 'fixture-value',
+      FLAREBASE_OIDC_CUSTOM_CLIENT_ID: 'fixture-id',
+      FLAREBASE_OIDC_CUSTOM_CLIENT_SECRET: 'fixture-value',
+    };
+    expect(collectAuthEnvWarnings(vars)).toEqual([
+      expect.stringContaining('discord (clientId, clientSecret); oidc:custom (issuer)'),
+    ]);
+    expect(collectAuthEnvWarnings({})).toEqual([]);
   });
 });
 

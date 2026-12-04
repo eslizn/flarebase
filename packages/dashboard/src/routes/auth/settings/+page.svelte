@@ -31,14 +31,9 @@
 	] as const;
 
 	type OAuthProviderId = (typeof OAUTH_PROVIDERS)[number]['id'];
-	type AuthEnvTarget = 'development' | 'release';
-
-	const AUTH_ENV_TARGETS = [
-		{ id: 'development', label: 'Development' },
-		{ id: 'release', label: 'Release' }
-	] as const satisfies ReadonlyArray<{ id: AuthEnvTarget; label: string }>;
 
 	interface AuthSettings {
+		oauthEditable?: boolean;
 		providers: string[];
 		emailAuth: boolean;
 		anonymousAuth: boolean;
@@ -96,7 +91,7 @@
 	type SavePayload = {
 		emailAuth: boolean;
 		anonymousAuth: boolean;
-		allowedOAuthProviders: OAuthProviderId[];
+		allowedOAuthProviders?: OAuthProviderId[];
 		allowedRedirectUrls: string[];
 		session: {
 			accessTokenTTL: string | null;
@@ -118,7 +113,7 @@
 			rpID: string | null;
 			origin: string[];
 		};
-		oauth: Record<OAuthProviderId, {
+		oauth?: Record<OAuthProviderId, {
 			clientId: string | null;
 			clientSecret: string | null;
 		}>;
@@ -127,13 +122,13 @@
 	let loading = $state(true);
 	let saving = $state(false);
 	let editable = $state(false);
+	let oauthEditable = $state(false);
 	let staleSidecar = $state(false);
 	let loadError = $state('');
-	let selectedTarget = $state<AuthEnvTarget>('development');
 	let sharedForm = $state<SharedAuthSettingsForm | null>(null);
 	let savedSharedForm = $state<SharedAuthSettingsForm | null>(null);
-	let oauthForms = $state<Record<AuthEnvTarget, OAuthSettingsForm> | null>(null);
-	let savedOauthForms = $state<Record<AuthEnvTarget, OAuthSettingsForm> | null>(null);
+	let oauthForm = $state<OAuthSettingsForm | null>(null);
+	let savedOAuthForm = $state<OAuthSettingsForm | null>(null);
 
 	function normalizeLines(value: string): string[] {
 		return value
@@ -202,10 +197,6 @@
 		return clone;
 	}
 
-	function buildPath(target: AuthEnvTarget): string {
-		return `auth/settings?target=${target}`;
-	}
-
 	function buildPayload(
 		currentSharedForm: SharedAuthSettingsForm,
 		currentOAuthForm: OAuthSettingsForm,
@@ -214,7 +205,7 @@
 			.filter((provider) => currentOAuthForm[provider.id].enabled)
 			.map((provider) => provider.id);
 
-		const oauth = {} as SavePayload['oauth'];
+		const oauth = {} as NonNullable<SavePayload['oauth']>;
 		for (const provider of OAUTH_PROVIDERS) {
 			oauth[provider.id] = {
 				clientId: normalizeOptionalString(currentOAuthForm[provider.id].clientId),
@@ -225,7 +216,6 @@
 		return {
 			emailAuth: currentSharedForm.emailAuth,
 			anonymousAuth: currentSharedForm.anonymousAuth,
-			allowedOAuthProviders,
 			allowedRedirectUrls: normalizeLines(currentSharedForm.allowedRedirectUrlsText),
 			session: {
 				accessTokenTTL: normalizeOptionalString(currentSharedForm.sessionAccessTokenTTL),
@@ -247,12 +237,8 @@
 				rpID: normalizeOptionalString(currentSharedForm.passkeysRpID),
 				origin: normalizeLines(currentSharedForm.passkeysOriginText)
 			},
-			oauth
+			...(oauthEditable ? { allowedOAuthProviders, oauth } : {})
 		};
-	}
-
-	function getCurrentOAuthForm(): OAuthSettingsForm | null {
-		return oauthForms ? oauthForms[selectedTarget] : null;
 	}
 
 	function validateForm(
@@ -261,7 +247,7 @@
 	): string | null {
 		for (const provider of OAUTH_PROVIDERS) {
 			const config = currentOAuthForm[provider.id];
-			if (!config.enabled) continue;
+			if (!oauthEditable || !config.enabled) continue;
 			if (!config.clientId.trim() || !config.clientSecret.trim()) {
 				return `${provider.label} requires both a client ID and client secret.`;
 			}
@@ -286,61 +272,33 @@
 		return null;
 	}
 
-	function applySettings(
-		developmentSettings: AuthSettings,
-		releaseSettings?: AuthSettings,
-	): void {
-		const nextSharedForm = toSharedForm(developmentSettings);
-		const nextSavedOauthForms = {
-			development: toOAuthForm(developmentSettings),
-			release: toOAuthForm(releaseSettings ?? developmentSettings)
-		} satisfies Record<AuthEnvTarget, OAuthSettingsForm>;
-
-		savedSharedForm = cloneSharedForm(nextSharedForm);
-		sharedForm = cloneSharedForm(nextSharedForm);
-		savedOauthForms = {
-			development: cloneOAuthForm(nextSavedOauthForms.development),
-			release: cloneOAuthForm(nextSavedOauthForms.release)
-		};
-		oauthForms = {
-			development: cloneOAuthForm(nextSavedOauthForms.development),
-			release: cloneOAuthForm(nextSavedOauthForms.release)
-		};
+	function applySettings(settings: AuthSettings): void {
+		oauthEditable = editable && settings.oauthEditable === true;
+		savedSharedForm = toSharedForm(settings);
+		savedOAuthForm = toOAuthForm(settings);
+		resetForm();
 	}
 
 	function resetForm() {
-		if (!savedSharedForm || !savedOauthForms || !oauthForms) return;
+		if (!savedSharedForm || !savedOAuthForm) return;
 		sharedForm = cloneSharedForm(savedSharedForm);
-		oauthForms = {
-			...oauthForms,
-			[selectedTarget]: cloneOAuthForm(savedOauthForms[selectedTarget])
-		};
+		oauthForm = cloneOAuthForm(savedOAuthForm);
 	}
 
-	const hasChanges = $derived(
-		(() => {
-			const currentOAuthForm = getCurrentOAuthForm();
-			if (!sharedForm || !savedSharedForm || !currentOAuthForm || !savedOauthForms) return false;
-
-			return JSON.stringify(buildPayload(sharedForm, currentOAuthForm))
-				!== JSON.stringify(buildPayload(savedSharedForm, savedOauthForms[selectedTarget]));
-		})()
-	);
+	const hasChanges = $derived.by(() => {
+		if (!sharedForm || !savedSharedForm || !oauthForm || !savedOAuthForm) return false;
+		return JSON.stringify(buildPayload(sharedForm, oauthForm))
+			!== JSON.stringify(buildPayload(savedSharedForm, savedOAuthForm));
+	});
 
 	const enabledProviderCount = $derived(
-		(() => {
-			const currentOAuthForm = getCurrentOAuthForm();
-			return currentOAuthForm
-				? OAUTH_PROVIDERS.filter((provider) => currentOAuthForm[provider.id]?.enabled).length
-				: 0;
-		})(),
+		OAUTH_PROVIDERS.filter((provider) => oauthForm?.[provider.id].enabled).length
 	);
 
 	async function saveSettings() {
-		const currentOAuthForm = getCurrentOAuthForm();
-		if (!editable || !sharedForm || !currentOAuthForm || !savedOauthForms) return;
+		if (!editable || saving || !sharedForm || !oauthForm) return;
 
-		const validationError = validateForm(sharedForm, currentOAuthForm);
+		const validationError = validateForm(sharedForm, oauthForm);
 		if (validationError) {
 			toastError(validationError);
 			return;
@@ -348,26 +306,18 @@
 
 		saving = true;
 		try {
-			const payload = buildPayload(sharedForm, currentOAuthForm);
-			await api.schemaMutation(buildPath(selectedTarget), {
+			const submittedSharedForm = cloneSharedForm(sharedForm);
+			const submittedOAuthForm = cloneOAuthForm(oauthForm);
+			await api.schemaMutation('auth/settings', {
 				method: 'PUT',
-				body: payload
+				body: buildPayload(submittedSharedForm, submittedOAuthForm)
 			});
 
-			savedSharedForm = cloneSharedForm(sharedForm);
-			savedOauthForms = {
-				...savedOauthForms,
-				[selectedTarget]: cloneOAuthForm(currentOAuthForm)
-			};
-			oauthForms = {
-				...oauthForms!,
-				[selectedTarget]: cloneOAuthForm(currentOAuthForm)
-			};
+			savedSharedForm = submittedSharedForm;
+			savedOAuthForm = submittedOAuthForm;
 			addToast({
 				type: 'success',
-				message: selectedTarget === 'release'
-					? 'Release auth settings saved to flarebase.config.ts and .env.release.'
-					: 'Development auth settings saved to flarebase.config.ts and local env files.'
+				message: 'Local auth settings saved.'
 			});
 		} catch (err) {
 			toastError(describeActionError(err, 'Failed to save auth settings.'));
@@ -382,9 +332,7 @@
 			editable = get(devInfoStore).devMode;
 			if (editable) {
 				try {
-					const developmentSettings = await api.schemaMutation<AuthSettings>(buildPath('development'));
-					const releaseSettings = await api.schemaMutation<AuthSettings>(buildPath('release'));
-					applySettings(developmentSettings, releaseSettings);
+					applySettings(await api.schemaMutation<AuthSettings>('auth/settings'));
 				} catch (err) {
 					if (err instanceof ApiError && err.status === 404) {
 						staleSidecar = true;
@@ -432,17 +380,13 @@
 			<span class="spinner"></span>
 			Loading settings...
 		</div>
-	{:else if !sharedForm || !oauthForms}
+	{:else if !sharedForm || !oauthForm}
 		<div class="error-state">{loadError || 'Failed to load authentication settings. Check that the FlareBase admin API is running and retry.'}</div>
 	{:else}
 		<div class="settings-grid">
 			<div class="card">
 				<div class="card__header">
-					<div>
-						<h3 class="card__title">Core Methods</h3>
-						<p class="card__subtitle">Shared across Development and Release.</p>
-					</div>
-					<Badge variant="default" text="Shared Config" />
+					<h3 class="card__title">Core Methods</h3>
 				</div>
 				<div class="card__body card__body--stack">
 					<div class="toggle-row">
@@ -503,10 +447,7 @@
 
 			<div class="card">
 				<div class="card__header">
-					<div>
-						<h3 class="card__title">Passkeys</h3>
-						<p class="card__subtitle">Shared across Development and Release.</p>
-					</div>
+					<h3 class="card__title">Passkeys</h3>
 					<Badge variant={sharedForm.passkeysEnabled ? 'success' : 'default'} text={sharedForm.passkeysEnabled ? 'Enabled' : 'Disabled'} />
 				</div>
 				<div class="card__body card__body--stack">
@@ -528,11 +469,7 @@
 
 			<div class="card card--wide">
 				<div class="card__header">
-					<div>
-						<h3 class="card__title">Allowed Redirect URLs</h3>
-						<p class="card__subtitle">Shared across Development and Release.</p>
-					</div>
-					<Badge variant="default" text="Shared Config" />
+					<h3 class="card__title">Allowed Redirect URLs</h3>
 				</div>
 				<div class="card__body">
 					<label class="textarea-field">
@@ -552,65 +489,42 @@
 				<div class="card__header card__header--wrap">
 					<div>
 						<h3 class="card__title">OAuth Providers</h3>
-						<p class="card__subtitle">Provider allowlists and credentials are stored per target environment.</p>
+						<p class="card__subtitle">{oauthEditable ? 'Configure OAuth for this local workspace.' : 'OAuth providers configured for this instance.'}</p>
 					</div>
-					<div class="oauth-header-controls">
-						<Badge variant={enabledProviderCount > 0 ? 'primary' : 'default'} text={`${enabledProviderCount} enabled`} />
-						{#if editable}
-							<div class="target-switch" role="tablist" aria-label="OAuth environment target">
-								{#each AUTH_ENV_TARGETS as target (target.id)}
-									<button
-										type="button"
-										class:target-switch__button--active={selectedTarget === target.id}
-										class="target-switch__button"
-										role="tab"
-										aria-selected={selectedTarget === target.id}
-										onclick={() => {
-											selectedTarget = target.id;
-										}}
-									>
-										{target.label}
-									</button>
-								{/each}
-							</div>
-						{/if}
-					</div>
+					<Badge variant={enabledProviderCount > 0 ? 'primary' : 'default'} text={`${enabledProviderCount} enabled`} />
 				</div>
 				<div class="card__body provider-grid">
 					{#each OAUTH_PROVIDERS as provider (provider.id)}
 						<div class="provider-card">
 							<div class="provider-card__header">
-								<div>
-									<h4 class="provider-card__title">{provider.label}</h4>
-									<p class="provider-card__hint">Toggle the provider and set its OAuth credentials.</p>
-								</div>
+								<h4 class="provider-card__title">{provider.label}</h4>
 								<div class="provider-card__status">
 									<Badge
-										variant={oauthForms[selectedTarget][provider.id].enabled ? 'success' : 'default'}
-										text={oauthForms[selectedTarget][provider.id].enabled ? 'Enabled' : 'Disabled'}
+										variant={oauthForm[provider.id].enabled ? 'success' : 'default'}
+										text={oauthForm[provider.id].enabled ? 'Enabled' : 'Disabled'}
 									/>
 									<Toggle
 										label={`Enable ${provider.label}`}
-										bind:checked={oauthForms[selectedTarget][provider.id].enabled}
-										disabled={!editable}
+										bind:checked={oauthForm[provider.id].enabled}
+										disabled={!oauthEditable}
 									/>
 								</div>
 							</div>
-							<div class="provider-card__fields">
-								<Input
-									label="Client ID"
-									bind:value={oauthForms[selectedTarget][provider.id].clientId}
-									placeholder={`${provider.label} client ID`}
-									disabled={!editable}
-								/>
-								<Input
-									label="Client Secret"
-									type="password"
-									bind:value={oauthForms[selectedTarget][provider.id].clientSecret}
-									placeholder={`${provider.label} client secret`}
-									disabled={!editable}
-								/>
-							</div>
+							{#if oauthEditable}
+								<div class="provider-card__fields">
+									<Input
+										label="Client ID"
+										bind:value={oauthForm[provider.id].clientId}
+										placeholder={`${provider.label} client ID`}
+									/>
+									<Input
+										label="Client Secret"
+										type="password"
+										bind:value={oauthForm[provider.id].clientSecret}
+										placeholder={`${provider.label} client secret`}
+									/>
+								</div>
+							{/if}
 						</div>
 					{/each}
 				</div>
@@ -619,7 +533,12 @@
 
 		<div class="notice">
 			{#if editable}
-				Core auth behavior is written to <code>flarebase.config.ts</code> and shared across environments. OAuth provider enablement and secrets follow the selected target: <code>Development</code> writes to <code>.env.development</code> and syncs <code>.dev.vars</code>, while <code>Release</code> writes to <code>.env.release</code>, which the deploy pipeline syncs to Cloudflare secrets.
+				Core auth settings are saved to <code>flarebase.config.ts</code>.
+				{#if oauthEditable}
+					OAuth settings are saved to the file selected at startup.
+				{:else}
+					To edit OAuth settings, start dev with <code>--env-file</code> pointing to a private file.
+				{/if}
 			{:else if staleSidecar}
 				The dashboard detected an older dev sidecar that does not support auth editing yet. Restart <code>pnpm dev</code> to enable edits.
 			{:else}
@@ -662,12 +581,14 @@
 	}
 
 	.settings-grid {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+		display: flex;
+		flex-wrap: wrap;
 		gap: var(--space-4);
 	}
 
 	.card {
+		flex: 1 1 320px;
+		min-width: 0;
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-md);
 		background: var(--color-bg);
@@ -675,7 +596,7 @@
 	}
 
 	.card--wide {
-		grid-column: 1 / -1;
+		flex-basis: 100%;
 	}
 
 	.card__header {
@@ -772,39 +693,8 @@
 
 	.provider-grid {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
 		gap: var(--space-3);
-	}
-
-	.oauth-header-controls {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: var(--space-3);
-	}
-
-	.target-switch {
-		display: inline-flex;
-		padding: 2px;
-		border: 1px solid var(--color-border);
-		border-radius: 999px;
-		background: var(--color-bg);
-	}
-
-	.target-switch__button {
-		border: 0;
-		background: transparent;
-		color: var(--color-text-secondary);
-		border-radius: 999px;
-		padding: 0.35rem 0.75rem;
-		font-size: 0.8125rem;
-		font-weight: 600;
-		cursor: pointer;
-	}
-
-	.target-switch__button--active {
-		background: var(--color-primary);
-		color: var(--color-primary-foreground, white);
 	}
 
 	.provider-card {
@@ -828,12 +718,6 @@
 		font-size: 0.95rem;
 		font-weight: 600;
 		color: var(--color-text);
-	}
-
-	.provider-card__hint {
-		margin: 0;
-		font-size: 0.8125rem;
-		color: var(--color-text-secondary);
 	}
 
 	.provider-card__status {

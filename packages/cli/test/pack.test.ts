@@ -713,6 +713,8 @@ export default defineConfig({
 
     const runtimeEnvPath = join(projectDir, 'pack-runtime.env');
     writeFileSync(runtimeEnvPath, 'EXPLICIT_APP_SECRET=synthetic-explicit-value\n');
+    writeFileSync(join(projectDir, 'packed', '.env'), 'LEGACY_ENV_SENTINEL=must-not-be-read\n');
+    writeFileSync(join(projectDir, 'packed', '.env.local'), 'LEGACY_ENV_LOCAL_SENTINEL=must-not-be-read\n');
     const liveDataRoot = join(projectDir, 'launcher-live-data');
     const liveWorkDir = join(liveDataRoot, manifest.launcher.runtimeDir);
     const liveDevVarsPath = join(liveWorkDir, '.dev.vars');
@@ -726,7 +728,7 @@ export default defineConfig({
     const launcher = spawn(
       process.execPath,
       [
-        join(projectDir, 'packed', 'launcher.mjs'),
+        '--', join(projectDir, 'packed', 'launcher.mjs'),
         '--host',
         '127.0.0.1',
         '--port',
@@ -837,6 +839,8 @@ export default defineConfig({
         'FLAREBASE_RUNTIME_ENV_ALLOWLIST',
         'GITHUB_TOKEN',
         'HOME',
+        'LEGACY_ENV_SENTINEL',
+        'LEGACY_ENV_LOCAL_SENTINEL',
         'NPM_TOKEN',
         'PATH',
         'SHELL',
@@ -865,7 +869,7 @@ export default defineConfig({
     const childDeathLauncher = spawn(
       process.execPath,
       [
-        join(projectDir, 'packed', 'launcher.mjs'),
+        '--', join(projectDir, 'packed', 'launcher.mjs'),
         '--host',
         '127.0.0.1',
         '--port',
@@ -902,7 +906,7 @@ export default defineConfig({
     const dryRun = await runBufferedProcess(
       process.execPath,
       [
-        join(projectDir, 'packed', 'launcher.mjs'),
+        '--', join(projectDir, 'packed', 'launcher.mjs'),
         '--dry-run',
         '--json',
         '--env-file',
@@ -994,7 +998,7 @@ export default defineConfig({
     const failedLaunch = await runBufferedProcess(
       process.execPath,
       [
-        join(projectDir, 'packed', 'launcher.mjs'),
+        '--', join(projectDir, 'packed', 'launcher.mjs'),
         '--host',
         '127.0.0.1',
         '--port',
@@ -1038,7 +1042,7 @@ export default defineConfig({
       const collidedLaunch = await runBufferedProcess(
         process.execPath,
         [
-          join(projectDir, 'packed', 'launcher.mjs'),
+          '--', join(projectDir, 'packed', 'launcher.mjs'),
           '--host',
           '127.0.0.1',
           '--port',
@@ -1072,7 +1076,7 @@ export default defineConfig({
       const fallbackLaunch = await runBufferedProcess(
         process.execPath,
         [
-          join(projectDir, 'packed', 'launcher.mjs'),
+          '--', join(projectDir, 'packed', 'launcher.mjs'),
           '--dry-run',
           '--json',
           '--data-dir',
@@ -1348,7 +1352,7 @@ export default defineConfig({
 
     const dryRun = await runBufferedProcess(
       process.execPath,
-      [join(projectDir, 'artifact', 'launcher.mjs'), '--dry-run', '--json'],
+      ['--', join(projectDir, 'artifact', 'launcher.mjs'), '--dry-run', '--json'],
       {
         cwd: join(projectDir, 'artifact'),
         encoding: 'utf-8',
@@ -1621,12 +1625,12 @@ export default defineConfig({
     const [dryA, dryB] = await Promise.all([
       runBufferedProcess(
         process.execPath,
-        [launcherPath, '--dry-run', '--json', '--port', String(independentPortA), '--data-dir', independentA],
+        ['--', launcherPath, '--dry-run', '--json', '--port', String(independentPortA), '--data-dir', independentA],
         { cwd: join(projectDir, 'packed'), encoding: 'utf-8' },
       ),
       runBufferedProcess(
         process.execPath,
-        [launcherPath, '--dry-run', '--json', '--port', String(independentPortB), '--data-dir', independentB],
+        ['--', launcherPath, '--dry-run', '--json', '--port', String(independentPortB), '--data-dir', independentB],
         { cwd: join(projectDir, 'packed'), encoding: 'utf-8' },
       ),
     ]);
@@ -1640,7 +1644,7 @@ export default defineConfig({
     writeFileSync(join(malformedDataRoot, 'launcher-claim.sqlite'), 'not a sqlite database\n');
     const malformed = await runBufferedProcess(
       process.execPath,
-      [launcherPath, '--dry-run', '--json', '--data-dir', malformedDataRoot],
+      ['--', launcherPath, '--dry-run', '--json', '--data-dir', malformedDataRoot],
       { cwd: join(projectDir, 'packed'), encoding: 'utf-8' },
     );
     expect(malformed.status).not.toBe(0);
@@ -1694,7 +1698,7 @@ export default defineConfig({
 
     const dryRun = await runBufferedProcess(
       process.execPath,
-      [join(projectDir, 'packed', 'launcher.mjs'), '--dry-run', '--json'],
+      ['--', join(projectDir, 'packed', 'launcher.mjs'), '--dry-run', '--json'],
       {
         cwd: join(projectDir, 'packed'),
         encoding: 'utf-8',

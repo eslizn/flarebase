@@ -83,7 +83,7 @@ Packed launchers default to a local-friendly runtime model:
 - reuse that port across restarts unless overridden
 - persist data in an app-specific OS data directory by default
 - support explicit overrides such as `--port`, `--data-dir`, and `--persist-to`
-- load application variables from `.env`, `.env.local`, `--env-file`, standard
+- load application variables from an explicit `--env-file` (or `FLAREBASE_ENV_FILE`), standard
   FlareBase runtime process variables, and custom process keys named by
   `FLAREBASE_RUNTIME_ENV_ALLOWLIST`
 - keep the generated runtime `.dev.vars` owner-only and transient; it is

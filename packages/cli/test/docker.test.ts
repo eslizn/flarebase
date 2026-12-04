@@ -1705,11 +1705,13 @@ describe('Docker volume ownership', () => {
 
   it('generates one stable identity in the environment file and preserves the value', () => {
     const envPath = join(tmpDir, '.env.release');
+    writeFileSync(envPath, 'JWT_USER_SECRET=explicit\n');
     const first = _internals.ensureEnvFileSecrets(envPath);
     const contents = readFileSync(envPath, 'utf8');
-    expect(first).toMatchObject({ created: true, deploymentId: expect.stringMatching(/^[a-f0-9]{32}$/) });
+    expect(first).toMatchObject({ deploymentId: expect.stringMatching(/^[a-f0-9]{32}$/) });
+    expect(contents).toContain('JWT_USER_SECRET=explicit\n');
     expect(contents).toContain(`FLAREBASE_DOCKER_DEPLOYMENT_ID=${first.deploymentId}\n`);
-    expect(_internals.ensureEnvFileSecrets(envPath)).toEqual({ created: false, deploymentId: first.deploymentId, addedKeys: [] });
+    expect(_internals.ensureEnvFileSecrets(envPath)).toEqual({ deploymentId: first.deploymentId, addedKeys: [] });
     expect(readFileSync(envPath, 'utf8')).toBe(contents);
   });
 

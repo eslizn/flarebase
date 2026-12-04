@@ -7,7 +7,6 @@ import {
   existsSync,
   watch,
   readFileSync,
-  copyFileSync,
   unlinkSync,
   readdirSync,
   mkdirSync,
@@ -21,8 +20,8 @@ import chalk from 'chalk';
 import type { PluginInstance } from '@flarebase/shared';
 import { loadConfigSafe } from '../lib/load-config.js';
 import { resolveRateLimitBindings } from '../lib/rate-limit-bindings.js';
-import { parseDevVars } from '../lib/dev-sidecar.js';
-import { upsertEnvFile, writeLocalSecrets } from '../lib/local-secrets.js';
+import { readExplicitEnvFile } from '../lib/env-file.js';
+import { upsertEnvFile } from '../lib/local-secrets.js';
 import {
   prepareWranglerDevTool,
 } from '../lib/runtime-scaffold.js';
@@ -46,7 +45,7 @@ const DEFAULT_WRANGLER_INSPECTOR_PORT = 9231;
 const MANAGED_AUTH_ENV_KEYS = ['FLAREBASE_AUTH_ALLOWED_OAUTH_PROVIDERS'];
 const MANAGED_AUTH_ENV_PREFIXES = ['FLAREBASE_OAUTH_', 'FLAREBASE_OIDC_'];
 const DEV_CONFIG_ENV_ALLOWLIST_KEY = 'FLAREBASE_CONFIG_ENV_ALLOWLIST';
-const DEV_CONFIG_ENV_DEFAULT_KEYS = new Set(['NODE_ENV']);
+const DEV_CONFIG_ENV_DEFAULT_KEYS = new Set(['NODE_ENV', 'JWT_USER_SECRET', 'JWT_ADMIN_SECRET', 'SERVICE_KEY']);
 const DEV_CONFIG_ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const RATE_LIMIT_PROFILE_ENV_PATTERN = /(?:^|_)RATE_LIMIT_PROFILE$/;
 const PORT_SEARCH_LIMIT = 50;
@@ -73,7 +72,6 @@ function resolveDevRateLimitBindings(): ReturnType<typeof resolveRateLimitBindin
 }
 
 const activePortReservations = new Set<string>();
-const activeDevEnvOverrides = new Map<string, string | undefined>();
 let portReservationCleanupRegistered = false;
 const ANSI_ESCAPE_PATTERN = new RegExp(String.raw`\u001B\[[0-?]*[ -/]*[@-~]`, 'g');
 
@@ -200,21 +198,23 @@ function assertNoLocalDevBuildMarker(
   ) {
     throw new Error(
       `${LOCAL_DEV_BUILD_MARKER} is a CLI-owned compile-time selector and cannot be set `
-      + 'through .env.development, .dev.vars, or the ambient shell environment.',
+      + 'through --env-file or the process environment.',
     );
+  }
+  if (Object.hasOwn(fileEnv, 'FLAREBASE_RUNTIME_MODE') || typeof shellEnv.FLAREBASE_RUNTIME_MODE === 'string') {
+    throw new Error('FLAREBASE_RUNTIME_MODE is managed by the launcher and cannot be overridden.');
   }
 }
 
 /**
  * Build the exact environment used by config evaluation and the local Worker.
- * Values from .env.development/.dev.vars keep their existing precedence. Shell
- * values are added only when they are safe, non-secret defaults used by config
- * (`NODE_ENV`, `*_RATE_LIMIT_PROFILE`) or explicitly named in
- * FLAREBASE_CONFIG_ENV_ALLOWLIST.
+ * The selected file takes precedence. Only known inputs and explicitly
+ * allowlisted process keys are passed on; never copy the whole shell.
  */
 function collectDevRuntimeConfigEnv(
   fileEnv: Record<string, string>,
   shellEnv: Record<string, string | undefined>,
+  hasFile = false,
 ): Record<string, string> {
   assertNoLocalDevBuildMarker(fileEnv, shellEnv);
   const runtimeEnv = { ...fileEnv };
@@ -229,8 +229,11 @@ function collectDevRuntimeConfigEnv(
     if (typeof value !== 'string' || Object.prototype.hasOwnProperty.call(runtimeEnv, key)) {
       continue;
     }
+    // Keep file-managed OAuth separate from any credentials inherited by the CLI.
+    if (isManagedAuthEnvKey(key) && hasFile) continue;
     if (
       DEV_CONFIG_ENV_DEFAULT_KEYS.has(key)
+      || isManagedAuthEnvKey(key)
       || RATE_LIMIT_PROFILE_ENV_PATTERN.test(key)
       || explicitAllowlist.has(key)
     ) {
@@ -333,11 +336,6 @@ interface ReservedDevPorts extends ResolvedDevPorts {
 interface DevPersistence {
   persistTo: string;
   label: string;
-}
-
-interface GeneratedDevSecretsResult {
-  generatedKeys: string[];
-  primaryPath: string | null;
 }
 
 interface ReserveDevPortOptions {
@@ -776,85 +774,6 @@ function resolveWorkerCompileDefinitions(): string[] {
   return [LOCAL_DEV_BUILD_DEFINE];
 }
 
-function parseEnvFileContent(content: string): Record<string, string> {
-  const result: Record<string, string> = {};
-  for (const line of content.split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const eqIdx = trimmed.indexOf('=');
-    if (eqIdx <= 0) continue;
-    result[trimmed.slice(0, eqIdx).trim()] = trimmed.slice(eqIdx + 1).trim();
-  }
-  return result;
-}
-
-function syncEnvDevelopmentToDevVars(projectDir: string, log = false): boolean {
-  const envDevPath = join(projectDir, '.env.development');
-  const devVarsPath = join(projectDir, '.dev.vars');
-  if (!existsSync(envDevPath)) return false;
-
-  // No hand-maintained .dev.vars yet — safe to create a fresh copy.
-  if (!existsSync(devVarsPath)) {
-    copyFileSync(envDevPath, devVarsPath);
-    if (log) {
-      console.log(chalk.green('✓'), '.env.development → .dev.vars synced');
-      console.log();
-    }
-    return true;
-  }
-
-  // .dev.vars exists: merge in .env.development values without clobbering the
-  // user's file (preserve their comments, ordering, and extra keys).
-  const envDevValues = parseEnvFileContent(readFileSync(envDevPath, 'utf-8'));
-  const devVarsValues = parseEnvFileContent(readFileSync(devVarsPath, 'utf-8'));
-
-  const changedKeys = Object.keys(envDevValues).filter(
-    (key) => devVarsValues[key] !== envDevValues[key],
-  );
-  if (changedKeys.length === 0) {
-    return true; // Already in sync.
-  }
-
-  upsertEnvFile(devVarsPath, envDevValues, '# FlareBase local development secrets (synced)');
-  if (log) {
-    console.log(
-      chalk.yellow('⚠'),
-      `.dev.vars already existed — merged ${changedKeys.length} value(s) from .env.development instead of overwriting.`,
-    );
-    console.log(chalk.dim(`  Updated keys: ${changedKeys.join(', ')}`));
-    console.log();
-  }
-  return true;
-}
-
-function syncDevEnvToProcess(projectDir: string): Record<string, string> {
-  const envValues = parseDevVars(projectDir);
-
-  for (const [key, originalValue] of activeDevEnvOverrides) {
-    if (Object.prototype.hasOwnProperty.call(envValues, key)) continue;
-    if (originalValue === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = originalValue;
-    }
-    activeDevEnvOverrides.delete(key);
-  }
-
-  for (const key of Object.keys(process.env)) {
-    if (!isManagedAuthEnvKey(key)) continue;
-    if (!(key in envValues)) {
-      delete process.env[key];
-    }
-  }
-  for (const [key, value] of Object.entries(envValues)) {
-    if (!activeDevEnvOverrides.has(key)) {
-      activeDevEnvOverrides.set(key, process.env[key]);
-    }
-    process.env[key] = value;
-  }
-  return collectDevRuntimeConfigEnv(envValues, process.env);
-}
-
 function evaluateDevConfig(
   configPath: string,
   projectDir: string,
@@ -867,29 +786,19 @@ function evaluateDevConfig(
   return config;
 }
 
-export function ensureDevJwtSecrets(projectDir: string): GeneratedDevSecretsResult {
-  const envDevPath = join(projectDir, '.env.development');
-  const devVarsPath = join(projectDir, '.dev.vars');
-  const primaryPath = (existsSync(envDevPath) || !existsSync(devVarsPath)) ? envDevPath : devVarsPath;
-  const current = parseDevVars(projectDir);
-  const updates: Record<string, string> = {};
+function missingDevJwtSecrets(env: Record<string, string>): string[] {
+  return ['JWT_USER_SECRET', 'JWT_ADMIN_SECRET'].filter((key) => !env[key]?.trim());
+}
 
-  if (!current.JWT_USER_SECRET) {
-    updates.JWT_USER_SECRET = generateDevSecret();
+export function ensureDevJwtSecrets(envFile?: string, shellEnv = process.env): string[] {
+  const current = collectDevRuntimeConfigEnv(readExplicitEnvFile(envFile), shellEnv, !!envFile);
+  const missing = missingDevJwtSecrets(current);
+  if (missing.length === 0) return [];
+  if (!envFile) {
+    throw new Error(`Set ${missing.join(', ')} in the process environment or use --env-file with a private file.`);
   }
-  if (!current.JWT_ADMIN_SECRET) {
-    updates.JWT_ADMIN_SECRET = generateDevSecret();
-  }
-
-  const generatedKeys = Object.keys(updates);
-  if (generatedKeys.length > 0) {
-    writeLocalSecrets(projectDir, updates);
-  }
-
-  return {
-    generatedKeys,
-    primaryPath: generatedKeys.length > 0 ? primaryPath : null,
-  };
+  upsertEnvFile(envFile, Object.fromEntries(missing.map((key) => [key, generateDevSecret()])), '# FlareBase runtime variables');
+  return missing;
 }
 
 /**
@@ -910,6 +819,7 @@ export const devCommand = new Command('dev')
   .option('--isolated [name]', 'Use an isolated local state directory (defaults to the selected port)')
   .option('--reset-local-db', 'Archive the selected local D1 store and exit without starting dev')
   .option('--open', 'Open admin dashboard in browser')
+  .option('--env-file <path>', 'Read runtime variables from this explicit file')
   .action(async (options: {
     port: string;
     autoPort?: boolean;
@@ -918,10 +828,19 @@ export const devCommand = new Command('dev')
     open: boolean;
     isolated?: DevIsolationOption;
     resetLocalDb?: boolean;
+    envFile?: string;
   }, command: Command) => {
     const projectDir = resolve('.');
     const configPath = join(projectDir, 'flarebase.config.ts');
     const configDir = join(projectDir, 'config');
+    const envFile = options.envFile === undefined ? undefined : resolve(options.envFile);
+    const readRuntimeEnv = () => collectDevRuntimeConfigEnv(readExplicitEnvFile(envFile), process.env, !!envFile);
+    const readReadyRuntimeEnv = () => {
+      const values = readRuntimeEnv();
+      const missing = missingDevJwtSecrets(values);
+      if (missing.length > 0) throw new Error(`Missing runtime values: ${missing.join(', ')}.`);
+      return values;
+    };
     const devBundleOutput = join('.flarebase', 'targets', 'dev-app-primary');
     let devBundleDir = resolve(projectDir, devBundleOutput);
 
@@ -933,14 +852,16 @@ export const devCommand = new Command('dev')
       });
     }
 
+    let generatedDevSecrets: string[] = [];
     try {
       // Refuse a retired layout before touching local secrets, state, or a dev bundle.
-      evaluateDevConfig(configPath, projectDir, collectDevRuntimeConfigEnv(parseDevVars(projectDir), process.env));
+      evaluateDevConfig(configPath, projectDir, readRuntimeEnv());
+      if (!options.resetLocalDb) generatedDevSecrets = ensureDevJwtSecrets(envFile);
     } catch (error) {
       raiseCliError({
         code: 'dev_runtime_config_failed',
         message: error instanceof Error ? error.message : String(error),
-        hint: 'Fix flarebase.config.ts before starting dev.',
+        hint: 'Check flarebase.config.ts and the selected runtime variable source before starting dev.',
       });
     }
 
@@ -1013,7 +934,6 @@ export const devCommand = new Command('dev')
     }
     const localApiUrl = `http://localhost:${resolvedPorts.port}`;
     const localAdminUrl = `${localApiUrl}/admin`;
-    const generatedDevSecrets = ensureDevJwtSecrets(projectDir);
 
     console.log(chalk.blue('⚡ Starting FlareBase dev server...'));
     if (resolvedPorts.portChanged) {
@@ -1039,17 +959,17 @@ export const devCommand = new Command('dev')
         console.log(chalk.dim(`  Inspector: ${resolvedPorts.inspectorPort}`));
       }
     }
-    if (generatedDevSecrets.generatedKeys.length > 0 && generatedDevSecrets.primaryPath) {
-      const label = generatedDevSecrets.generatedKeys.length === 1 ? 'secret' : 'secrets';
+    if (generatedDevSecrets.length > 0 && envFile) {
+      const label = generatedDevSecrets.length === 1 ? 'secret' : 'secrets';
       console.log(
         chalk.green('✓'),
-        `Generated missing local JWT ${label} in ${generatedDevSecrets.primaryPath.replace(`${projectDir}/`, '')}`,
+        `Generated missing local JWT ${label} in ${(relative(projectDir, envFile) || envFile)}`,
       );
     }
 
     // Display release mode
     try {
-      const envValues = syncDevEnvToProcess(projectDir);
+      const envValues = readReadyRuntimeEnv();
       const config = evaluateDevConfig(configPath, projectDir, envValues);
       console.log(chalk.dim(`  State: ${persistence.persistTo}`));
       const initialBundle = createAppBundle(projectDir, {
@@ -1096,9 +1016,8 @@ export const devCommand = new Command('dev')
 
     const functionsDir = join(projectDir, 'functions');
     const syncDevBundle = (): boolean => {
-      const envValues = syncDevEnvToProcess(projectDir);
-
       try {
+        const envValues = readReadyRuntimeEnv();
         evaluateDevConfig(configPath, projectDir, envValues);
         claimPrimaryD1State(projectDir, persistence.persistTo);
         const result = syncAppBundle(projectDir, devBundleDir, {
@@ -1119,7 +1038,7 @@ export const devCommand = new Command('dev')
     };
     const syncDevFunctions = (): boolean => {
       try {
-        const config = evaluateDevConfig(configPath, projectDir, syncDevEnvToProcess(projectDir));
+        const config = evaluateDevConfig(configPath, projectDir, readReadyRuntimeEnv());
         syncAppBundleFunctions(projectDir, devBundleDir, config.plugins as PluginInstance[] | undefined);
         return true;
       } catch (err) {
@@ -1286,41 +1205,35 @@ export const devCommand = new Command('dev')
       }
     }
 
-    const localEnvWatchPath = existsSync(join(projectDir, '.env.development'))
-      ? join(projectDir, '.env.development')
-      : join(projectDir, '.dev.vars');
-    let envPathDebounce: ReturnType<typeof setTimeout> | null = null;
-    let lastEnvSignature = getPathSignature(localEnvWatchPath);
-    try {
-      const watcher = watch(localEnvWatchPath, () => {
-        if (envPathDebounce) clearTimeout(envPathDebounce);
-        envPathDebounce = setTimeout(() => {
-          const nextSignature = getPathSignature(localEnvWatchPath);
-          if (!nextSignature || nextSignature === lastEnvSignature) return;
-          lastEnvSignature = nextSignature;
-          if (localEnvWatchPath.endsWith('.env.development')) {
-            syncEnvDevelopmentToDevVars(projectDir, false);
-          }
-          onConfigChange(localEnvWatchPath.endsWith('.env.development') ? '.env.development' : '.dev.vars');
-        }, 150);
-      });
-      cleanupHandles.push(watcher);
-      console.log(chalk.dim(`  👀 Watching ${relative(projectDir, localEnvWatchPath) || '.env.development'} for changes`));
-    } catch {
-      // file watch error — non-fatal
+    if (envFile) {
+      let envPathDebounce: ReturnType<typeof setTimeout> | null = null;
+      let lastEnvSignature = getPathSignature(envFile);
+      try {
+        const watcher = watch(dirname(envFile), (_event, filename) => {
+          if (filename && filename !== basename(envFile)) return;
+          if (envPathDebounce) clearTimeout(envPathDebounce);
+          envPathDebounce = setTimeout(() => {
+            const nextSignature = getPathSignature(envFile);
+            if (nextSignature === lastEnvSignature) return;
+            lastEnvSignature = nextSignature;
+            onConfigChange(basename(envFile));
+          }, 150);
+        });
+        cleanupHandles.push(watcher);
+        console.log(chalk.dim(`  👀 Watching ${relative(projectDir, envFile) || envFile} for changes`));
+      } catch (error) {
+        console.warn('Could not watch --env-file:', (error as Error).message);
+      }
     }
 
     console.log();
-
-    // ─── Sync .env.development → .dev.vars ───
-    syncEnvDevelopmentToDevVars(projectDir, true);
 
     // ─── Start Schema Editor Sidecar ───
     const sidecarPort = resolvedPorts.sidecarPort;
 
     try {
-      const { startSidecar, parseDevVars } = await import('../lib/dev-sidecar.js');
-      const devVars = parseDevVars(projectDir);
+      const { startSidecar } = await import('../lib/dev-sidecar.js');
+      const devVars = readReadyRuntimeEnv();
       const adminSecret = devVars.JWT_ADMIN_SECRET;
 
       if (adminSecret) {
@@ -1330,11 +1243,13 @@ export const devCommand = new Command('dev')
           configPath,
           projectDir,
           adminSecret,
+          envFile,
+          readRuntimeEnv,
         });
       } else {
         console.log(
           chalk.dim(
-            '  📐 Schema Editor sidecar skipped — API server will continue to run. Add JWT_ADMIN_SECRET to .env.development or .dev.vars to enable the local schema editor.',
+            '  📐 Schema Editor sidecar skipped — API server will continue to run. Provide JWT_ADMIN_SECRET to enable the local schema editor.',
           ),
         );
       }
@@ -1351,7 +1266,7 @@ export const devCommand = new Command('dev')
 
       let config: Record<string, unknown> | undefined;
       try {
-        const envValues = syncDevEnvToProcess(projectDir);
+        const envValues = readReadyRuntimeEnv();
         config = evaluateDevConfig(configPath, projectDir, envValues);
         claimPrimaryD1State(projectDir, persistence.persistTo);
         const bundle = syncAppBundle(projectDir, devBundleDir, {
@@ -1381,7 +1296,6 @@ export const devCommand = new Command('dev')
     }
 
     function startWrangler() {
-      syncEnvDevelopmentToDevVars(projectDir, false);
       const recentWranglerStderr: string[] = [];
       let wranglerStderrDisplayRemainder = '';
       let wranglerStderrCaptureRemainder = '';
@@ -1394,7 +1308,7 @@ export const devCommand = new Command('dev')
         }));
         return;
       }
-      const wranglerTool = prepareWranglerDevTool(projectDir);
+      const wranglerTool = prepareWranglerDevTool(projectDir, undefined, sidecarServer ? sidecarPort : undefined);
 
       const wranglerArgs = [...wranglerTool.argsPrefix, 'dev', '--port', String(resolvedPorts.port)];
       if (options.host) {
@@ -1652,7 +1566,6 @@ export const _devInternals = {
   writeDevBundleVars,
   resolveWranglerDevProcessEnv,
   requiredDevCompatibilityFlags: DEV_REQUIRED_COMPATIBILITY_FLAGS,
-  syncDevEnvToProcess,
   evaluateDevConfig,
   resolveDevRateLimitBindings,
   appendRecentOutputChunk,

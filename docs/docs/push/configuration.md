@@ -91,7 +91,7 @@ The Service Account JSON must be set as an environment variable. **Never commit 
 
 ### Local Development
 
-In your `.env.development` file:
+In the private file selected with `dev --env-file`:
 
 ```env
 PUSH_FCM_SERVICE_ACCOUNT='{"type":"service_account","project_id":"my-firebase-project","private_key":"-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n","client_email":"firebase-adminsdk-xxxxx@my-firebase-project.iam.gserviceaccount.com"}'
@@ -102,7 +102,7 @@ PUSH_FCM_SERVICE_ACCOUNT='{"type":"service_account","project_id":"my-firebase-pr
 
 ### Production
 
-Add the same variable to your `.env.release` file. It will be uploaded automatically when you run `npm run flarebase -- deploy`.
+Set this key separately for each deployment. Supply it via `deploy --env-file <path>` or Workers Secrets.
 
 ## Step 5: iOS APNs Key (Required)
 

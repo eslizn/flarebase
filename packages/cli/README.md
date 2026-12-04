@@ -3,7 +3,8 @@
 The private Git package exposes the Node entry point at `flarebase/tooling`. Business projects install `flarebase` and initialize their npm scripts using the [repository quickstart](../../README.md).
 
 ```bash
-npm run dev
+cp .env.example .env.local
+npm run dev -- --env-file .env.local
 npm run deploy -- --dry-run
 npm run docker:build
 npm run flarebase -- --help

@@ -16,7 +16,7 @@
         "dev:turbo": "turbo run dev",
         "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md}\"",
         "security:audit": "node ./scripts/security-audit.mjs",
-        "flarebase": "node packages/cli/dist/index.js",
+        "flarebase": "node -- packages/cli/dist/index.js",
         "release:stage": "node ./scripts/package-release.mjs"
     },
     "devDependencies": {

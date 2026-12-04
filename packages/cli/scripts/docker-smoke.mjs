@@ -503,7 +503,7 @@ export async function POST({ admin }) {
   ensure(uploaded.status === 201, `Could not write the Docker smoke object: HTTP ${uploaded.status}.`);
 
   const cliArgs = [
-    cliEntry, '--json', 'docker', 'run', '--tag', tag, '--detach', '--replace', '--name', containerName,
+    '--', cliEntry, '--json', 'docker', 'run', '--tag', tag, '--detach', '--replace', '--name', containerName,
     '--port', `127.0.0.1:${port}`, '--bootstrap-admin-email', admin.email,
   ];
   runExpectFailure(process.execPath, [...cliArgs, '--volume', legacyVolume, '--env-file', envFile],

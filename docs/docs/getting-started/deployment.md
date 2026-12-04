@@ -56,16 +56,16 @@ Container-based self-hosting. Runs the same runtime as edge deployment — ident
 
 ```bash
 npm run flarebase -- docker build
-npm run flarebase -- docker run
+cp .env.example .env.container
+npm run flarebase -- docker run --env-file .env.container
 ```
 
-`docker run` automatically creates `.env.release` with secure random JWT secrets and a root `SERVICE_KEY` if the file doesn't exist yet. It also asks for the bootstrap admin email before starting the container, then creates the first admin account over the protected admin API if none exist yet. To customize secrets or use an existing file:
+`docker run` requires an explicit existing file. It generates missing JWT keys,
+a root `SERVICE_KEY` and Docker deployment identity in that file, then asks
+for bootstrap admin details if not supplied. Keep the private file and its
+named volume for future container recreations.
 
-```bash
-npm run flarebase -- docker run --env-file .env.release
-```
-
-### `.env.release` Reference
+### Docker Runtime Variables
 
 | Variable | Required | Description |
 |----------|----------|-------------|
@@ -82,7 +82,7 @@ Or run the equivalent container command yourself:
 
 ```bash
 docker run --mount type=volume,source=flarebase-data,target=/data,volume-nocopy \
-  -p 8787:8787 --env-file .env.release flarebase
+  -p 8787:8787 --env-file .env.container flarebase
 ```
 
 Or with Docker Compose:
@@ -100,7 +100,7 @@ services:
         target: /data
         volume:
           nocopy: true
-    env_file: .env.release
+    env_file: .env.container
     healthcheck:
       test: ['CMD', 'wget', '-q', '--spider', 'http://localhost:8787/api/health']
       interval: 30s
@@ -172,23 +172,16 @@ For `directory`, `mountPath`, `spaFallback`, and route behavior, see [Static Fro
 
 ## Environment Variables
 
-FlareBase uses separate files for development and production secrets:
-
-| File | Purpose | Used by |
-|------|---------|---------|
-| `.env.development` | Local dev secrets | `npm run flarebase -- dev` |
-| `.env.release` | Production secrets | `npm run flarebase -- deploy` |
+Copy the one `.env.example` for each instance that needs a private file.
+Choose the file explicitly; the CLI does not scan the project for env files.
+Keep development and deployed credentials independent.
 
 ### Edge (Cloudflare Workers)
 
-The simplest approach — put your production secrets in `.env.release` and deploy:
-
 ```bash
-# Copy the example template and fill in your production keys
-cp .env.release.example .env.release
-
-# Deploy — secrets are auto-uploaded to Cloudflare
-npm run flarebase -- deploy
+cp .env.example .env.worker
+# Fill in the runtime values for this instance, then deploy.
+npm run flarebase -- deploy --env-file .env.worker
 ```
 
 Or set secrets manually one at a time:
@@ -206,8 +199,8 @@ npm run flarebase -- secret set JWT_ADMIN_SECRET
 
 ```bash
 # Use the env file directly
-npm run flarebase -- docker run --env-file .env.release
+npm run flarebase -- docker run --env-file .env.container
 
-# Or pass variables inline
-JWT_USER_SECRET=your-secret npm run flarebase -- dev
+# Or provide JWT_USER_SECRET and JWT_ADMIN_SECRET through the process environment
+npm run flarebase -- dev
 ```

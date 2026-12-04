@@ -75,9 +75,9 @@ npm run flarebase -- dev --port 8788
 
 **Symptom:** Existing tokens return `401 Unauthorized` or `invalid signature` after restarting `npm run flarebase -- dev`.
 
-**Why:** The dev server auto-generates JWT signing keys on first run and stores them in `.env.development`. If that file is deleted or regenerated, old tokens become invalid.
+**Why:** The dev server fills missing JWT signing keys only in the file selected with `--env-file`. If those keys change, old tokens become invalid.
 
-**Fix:** Clear your client-side tokens and sign in again. If you need stable keys across restarts, keep `.env.development` intact and do not delete it.
+**Fix:** Clear your client-side tokens and sign in again. If you need stable keys across restarts, keep the same private file or process values.
 
 ### Tokens expire immediately
 
@@ -284,7 +284,7 @@ Do not rewrite old migration history or connect 1.0 to a 0.5 deployment.
 
 **Fix:**
 
-1. Check if your production environment variables are set. The deploy does not copy `.env.development` to production. Set secrets via the Cloudflare dashboard or Wrangler:
+1. Check if your production environment variables are set. The deploy does not read a local dev env file automatically. Set secrets via the Cloudflare dashboard or Wrangler:
    ```bash
    npx wrangler secret put JWT_USER_SECRET
    npx wrangler secret put JWT_ADMIN_SECRET
