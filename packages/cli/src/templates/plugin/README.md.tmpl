@@ -4,9 +4,11 @@ FlareBase plugin for {{PLUGIN_DESCRIPTION}}.
 
 ## Installation
 
+Install FlareBase from a [published GitHub tag](https://github.com/eslizn/flarebase/tags) before installing the plugin.
+
 ```bash
-npm install {{PLUGIN_NAME}}                         # server plugin
-npm install {{PLUGIN_NAME}}-client @flarebase/web  # optional typed web client
+npm install {{PLUGIN_NAME}}         # server plugin
+npm install {{PLUGIN_NAME}}-client  # optional typed web client
 ```
 
 ## Configuration
@@ -30,7 +32,7 @@ export default defineConfig({
 ### Client SDK
 
 ```typescript
-import { createClient } from '@flarebase/web';
+import { createClient } from 'flarebase/web';
 import { createPlugin } from '{{PLUGIN_NAME}}-client';
 
 const client = createClient('https://my-app.flarebase.example');

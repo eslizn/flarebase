@@ -4,7 +4,7 @@ import { resolve } from 'path';
 /**
  * E2E vitest config — requires wrangler dev --port 8688.
  *
- * Run: pnpm test:e2e
+ * Orchestrated by scripts/run-e2e.mjs in this directory.
  */
 export default defineConfig({
   test: {

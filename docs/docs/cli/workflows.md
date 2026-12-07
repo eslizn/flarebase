@@ -12,7 +12,7 @@ This page is organized by real tasks instead of by command name.
 
 ## 1. Scaffold And Run Locally
 
-Install and initialize the private Git package with the [Quickstart](/docs/getting-started/quickstart).
+Install and initialize the GitHub package with the [Quickstart](/docs/getting-started/quickstart).
 
 ~~~bash
 cp .env.example .env.local

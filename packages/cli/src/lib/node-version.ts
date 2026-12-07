@@ -1,6 +1,7 @@
-const MIN_NODE_MAJOR = 22;
+const MIN_NODE_MAJOR = 26;
 const MIN_NODE_MINOR = 0;
 const MIN_NODE_PATCH = 0;
+export const MIN_NODE_VERSION = `${MIN_NODE_MAJOR}.${MIN_NODE_MINOR}.${MIN_NODE_PATCH}`;
 
 interface ParsedNodeVersion {
   major: number;
@@ -36,7 +37,7 @@ export function assertSupportedNodeVersion(version = getCurrentNodeVersion()): v
   const parsed = parseNodeVersion(version);
   if (!parsed || !isSupportedNodeVersion(parsed)) {
     throw new Error(
-      `FlareBase CLI requires Node.js >= ${MIN_NODE_MAJOR}.${MIN_NODE_MINOR}.${MIN_NODE_PATCH}, but found ${version}.`,
+      `FlareBase CLI requires Node.js >= ${MIN_NODE_VERSION}, but found ${version}.`,
     );
   }
 }

@@ -37,7 +37,6 @@
         "test": "vitest run test/unit/"
     },
     "dependencies": {
-        "@codemirror/lang-html": "^6.4.11",
         "@flarebase/core": "workspace:*"
     },
     "devDependencies": {

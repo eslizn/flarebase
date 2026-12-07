@@ -22,14 +22,14 @@
 
 ## 快速开始
 
-**准备：** Node.js 22+、私有 Git 仓库读取权限。使用 npm 12 时，在项目的 `.npmrc` 中添加 `allow-git=root`。
+**准备：** Node.js 26+ 和 Git。从公开 GitHub 标签安装，不需要 GitHub 登录、SSH 密钥或 npm 账号。使用 npm 12 时，在项目的 `.npmrc` 中添加 `allow-git=root`。
 
-**1. 安装。** 把下面的依赖合并到业务项目的 `package.json`，并将示例标签 `v1.0.0` 替换为实际发布的 Git 标签。合入 `master` 不会自动发布安装包。
+**1. 安装。** 把下面的依赖合并到业务项目的 `package.json`，并将示例标签 `v1.0.0` 替换为[已发布的 Git 标签](https://github.com/eslizn/flarebase/tags)。标签包含预构建安装包；不要用源码分支 `master` 代替，也不要运行 `npm install flarebase`（它会从 npm 注册表取包）。
 
 ```json
 {
   "dependencies": {
-    "flarebase": "git+ssh://git@github.com/eslizn/flarebase.git#v1.0.0"
+    "flarebase": "git+https://github.com/eslizn/flarebase.git#v1.0.0"
   },
   "devDependencies": {
     "wrangler": "4.114.0"
@@ -87,8 +87,8 @@ const { items } = await client.table('posts')
 
 参阅 [开发指南](CONTRIBUTING.md) 和 [更新日志](CHANGELOG.md)。贡献者可运行 `pnpm install --frozen-lockfile`、`pnpm build` 和 `pnpm test:unit`；维护者用 `pnpm release:stage <空目录>` 生成候选包。
 
-发布 CI 在独立业务项目中验证 Miniflare 重启、workerd 容器替换和 Cloudflare 部署预检。维护者可从 `FlareBase` 工作流手动发布已验证的候选包，包内的 `build-info.json` 记录对应的源码提交。
+发布 CI 在独立业务项目中验证 Miniflare 重启、workerd 容器替换和 Cloudflare 部署预检。维护者可从 `FlareBase` 工作流手动推送已验证的 Git 标签；推送后会再验证一次无凭据的 HTTPS 安装。包内的 `build-info.json` 记录对应的源码提交。
 
 ## 许可证
 
-FlareBase 基于 [EdgeBase v0.5.0](https://github.com/edgebase/edgebase/releases/tag/v0.5.0) 的源码快照 `7e621cb69fd1d6d2bd697e29e9ea1f5394b50733`，保留其 MIT 许可和版权声明。详见 [LICENSE](LICENSE)。
+FlareBase 基于 [EdgeBase v0.5.0](https://github.com/edge-base/edgebase/releases/tag/v0.5.0) 的源码快照 `7e621cb69fd1d6d2bd697e29e9ea1f5394b50733`，保留其 MIT 许可和版权声明。详见 [LICENSE](LICENSE)。

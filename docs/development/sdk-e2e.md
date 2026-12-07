@@ -3,7 +3,7 @@
 Use the repository's pinned Node.js and pnpm versions. Install dependencies and run `pnpm build` before running these commands from the repository root.
 
 ```bash
-node scripts/run-with-services.mjs --server --mock-fcm --cwd packages/sdk/js -- pnpm run test:e2e
+node scripts/run-with-services.mjs --server --mock-fcm -- node packages/sdk/js/scripts/run-e2e.mjs
 pnpm --dir packages/server run test:e2e
 ```
 

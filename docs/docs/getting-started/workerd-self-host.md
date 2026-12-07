@@ -15,7 +15,7 @@ D1, KV, R2, static assets, and Cron Triggers are experimental in standalone work
 
 Copy `Dockerfile`, `prepare.mjs`, and `workerd.json` from the [repository template](https://github.com/eslizn/flarebase/tree/master/examples/workerd-self-host) to `deploy/workerd/` in an initialized business project. From its root:
 
-1. Use Node.js 22+ and the Wrangler version pinned by the project. Build any frontend assets referenced in `flarebase.config.ts`.
+1. Use Node.js 26+ and the Wrangler version pinned by the project. Build any frontend assets referenced in `flarebase.config.ts`.
 2. Set `release: true` and keep the root Service Key declaration from `init`, which references the runtime secret `SERVICE_KEY`. Do not embed secret values.
 3. Review `deploy/workerd/workerd.json`. It supplies the framework's `DB`, `KV`, `STORAGE`, and Durable Object bindings. Add your own named bindings, DO classes, and application cron expressions. Keep the system maintenance cron (`0 3 * * *`). The template does not provision Cloudflare resources or import their data.
 

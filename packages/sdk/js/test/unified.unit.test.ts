@@ -14,7 +14,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('@flarebase/sdk unified exports', () => {
+describe('flarebase/sdk compatibility exports', () => {
   it('re-exports the core field operation helpers without wrapping them', () => {
     expect(unifiedIncrement).toBe(increment);
     expect(unifiedDeleteField).toBe(deleteField);

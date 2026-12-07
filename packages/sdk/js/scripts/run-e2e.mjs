@@ -57,11 +57,12 @@ await ensureBuildArtifacts();
 
 for (const [relativeDir, configPath, testPaths] of suites) {
   const paths = Array.isArray(testPaths) ? testPaths : [testPaths];
+  const testRoot = path.join(packageDir, relativeDir);
   const result = await runCommand(
     'pnpm',
-    ['exec', 'vitest', 'run', '--config', configPath, ...paths],
+    ['exec', 'vitest', 'run', '--root', testRoot, '--config', configPath, ...paths],
     {
-      cwd: path.join(packageDir, relativeDir),
+      cwd: repoRootDir,
       env: {
         TMPDIR: tempDir,
         TMP: tempDir,

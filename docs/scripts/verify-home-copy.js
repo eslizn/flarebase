@@ -93,7 +93,7 @@ function main() {
       file: path.join(docsRoot, 'docs', 'sdks', 'overview.md'),
       snippets: [
         metadata.sdkHeadline,
-        'git+ssh://git@github.com/eslizn/flarebase.git#',
+        'git+https://github.com/eslizn/flarebase.git#',
       ],
     },
   ];

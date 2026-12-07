@@ -49,7 +49,7 @@ If your deployment provisions R2, enable it in the Cloudflare Dashboard first: *
 :::
 
 :::tip CI/CD
-For non-interactive environments, set `CLOUDFLARE_API_TOKEN` as an environment variable instead.
+Run the CLI with Node.js 26 or newer. In Cloudflare Workers Builds, select Node.js 26 with `NODE_VERSION` or a project-root `.node-version` file. For non-interactive deployments, provide `CLOUDFLARE_API_TOKEN` as an environment variable.
 :::
 
 ## Local Development
@@ -64,7 +64,7 @@ npm run flarebase -- dev --env-file .env.local
 |---------|--------|
 | Best for | Development and testing |
 | Data | Local filesystem |
-| Requirements | Node.js 22+ and the pinned Wrangler peer |
+| Requirements | Node.js 26+ and the pinned Wrangler peer |
 
 If your app defines a prebuilt frontend, see the [Static Frontend Guide](/docs/getting-started/static-frontend).
 

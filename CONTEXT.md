@@ -1,6 +1,6 @@
 # FlareBase
 
-FlareBase 是业务项目可从私有 Git 仓库安装的后端框架，包含运行时和管理端。框架 CLI 的生产部署目标是 Cloudflare Workers；本地开发使用 Wrangler。业务项目可自行打包到独立的 workerd 进程，示例不构成新的 CLI 部署目标。
+FlareBase 是通过公共 GitHub 版本标签交付的后端框架，包含运行时和管理端。框架 CLI 的生产部署目标是 Cloudflare Workers；本地开发使用 Wrangler。业务项目可自行打包到独立的 workerd 进程，示例不构成新的 CLI 部署目标。
 
 ## 术语
 
@@ -8,4 +8,4 @@ FlareBase 是业务项目可从私有 Git 仓库安装的后端框架，包含�
 
 **管理端** 用来配置和管理业务项目所运行的 FlareBase 实例的 Web 界面。
 
-**发布标签** 同一私有 Git 仓库中指向预构建安装包的版本标签，供业务项目固定框架版本。
+**发布标签** 指向预构建安装包的 Git 标签，供业务项目通过 HTTPS 固定框架版本；源码分支不是安装包。

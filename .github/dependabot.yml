@@ -11,7 +11,7 @@ updates:
         patterns: ['*']
 
   - package-ecosystem: docker
-    directory: /
+    directory: /examples/workerd-self-host
     schedule:
       interval: weekly
     cooldown:

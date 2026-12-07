@@ -13,7 +13,7 @@ FlareBase ships with a built-in Admin Dashboard at `/admin` for local and produc
 - Local: `http://localhost:8787/admin`
 - Edge deployment: `https://your-project.flarebase.example/admin`
 
-The dashboard's **Docs** buttons open files in the private FlareBase GitHub repository. Give dashboard operators read access to the repository and have them sign in to that GitHub account before following the links.
+The dashboard's **Docs** buttons open documentation in the [FlareBase GitHub repository](https://github.com/eslizn/flarebase).
 
 ## First Login
 

@@ -9,17 +9,17 @@ FlareBase ships JavaScript and TypeScript SDKs for Web, Node.js, and React Nativ
 
 ## Install from Git
 
-Add a released tag to your application's `package.json`. Use the SSH URL for your private repository.
+Add a [published GitHub tag](https://github.com/eslizn/flarebase/tags) to your application's `package.json`, replacing the example version below. The public HTTPS URL requires no GitHub credentials.
 
 ```json
 {
   "dependencies": {
-    "flarebase": "git+ssh://git@github.com/eslizn/flarebase.git#v0.5.0"
+    "flarebase": "git+https://github.com/eslizn/flarebase.git#v1.0.0"
   }
 }
 ```
 
-Configure Git read access and set `allow-git=root` in the project `.npmrc` when using npm 12. Run `npm install` and commit the resulting `package-lock.json`. See the [Quickstart](/docs/getting-started/quickstart) to initialize a backend.
+Set `allow-git=root` in the project `.npmrc` when using npm 12. Run `npm install` and commit the resulting `package-lock.json`. See the [Quickstart](/docs/getting-started/quickstart) to initialize a backend.
 
 ## Choose an entry point
 

@@ -11,12 +11,12 @@ Get FlareBase running in under 5 minutes.
 
 ## 1. Install and start
 
-Configure Git read access for the private FlareBase repository. With npm 12, add `allow-git=root` to the project's `.npmrc`. Pin a published Git tag containing the prebuilt package. The `v1.0.0` tag below is an example, not a publication announcement; a merge to `master` does not publish it. For Cloudflare development or deployment, also install the pinned Wrangler peer; an SDK-only project does not need it.
+Install from a [published GitHub tag](https://github.com/eslizn/flarebase/tags) over HTTPS. You need Node.js 26+ and Git, but no GitHub login, SSH key, or npm account. With npm 12, add `allow-git=root` to the project's `.npmrc`. Replace the example `v1.0.0` with a published tag containing the prebuilt package, not the `master` source branch. For Cloudflare development or deployment, also install the pinned Wrangler peer; an SDK-only project does not need it.
 
 ```json
 {
   "dependencies": {
-    "flarebase": "git+ssh://git@github.com/eslizn/flarebase.git#v1.0.0"
+    "flarebase": "git+https://github.com/eslizn/flarebase.git#v1.0.0"
   },
   "devDependencies": {
     "wrangler": "4.114.0"

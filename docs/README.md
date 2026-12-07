@@ -10,7 +10,7 @@ Docusaurus-based docs site for FlareBase.
 
 ## Prerequisites
 
-- Node.js 22+ (use Node.js 26 LTS for repository development, as specified in `.node-version`)
+- Node.js 26+ (the development version is pinned in `.node-version`)
 - pnpm 9+
 
 ## Install
@@ -119,6 +119,7 @@ Recommended Pages settings:
 - Build command: `pnpm install --frozen-lockfile && pnpm --filter docs build`
 - Build output directory: `docs/build`
 - Root directory: repository root
+- Node.js: use the root `.node-version` (26), or set `NODE_VERSION=26` if the Pages project overrides it
 
 Preview URLs are provided automatically per PR in Cloudflare Pages.
 

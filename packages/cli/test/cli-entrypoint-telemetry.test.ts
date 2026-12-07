@@ -141,11 +141,19 @@ describe('CLI entrypoint telemetry', () => {
     const result = await runCliResult(
       homeDir,
       ['telemetry', 'status'],
-      { FLAREBASE_NODE_VERSION_OVERRIDE: '21.99.0' },
+      { FLAREBASE_NODE_VERSION_OVERRIDE: '25.99.0' },
     );
 
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('Node.js >= 22.0.0');
-    expect(result.stderr).toContain('Install Node.js 22.0.0 or newer');
+    expect(result.stderr).toContain('Node.js >= 26.0.0');
+    expect(result.stderr).toContain('Install Node.js 26.0.0 or newer');
+  });
+
+  it('accepts the minimum supported Node.js version', async () => {
+    const result = await runCliResult(createHomeDir(), ['--json', 'telemetry', 'status'], {
+      FLAREBASE_NODE_VERSION_OVERRIDE: '26.0.0',
+    });
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({ enabled: false, eventCount: 0 });
   });
 });

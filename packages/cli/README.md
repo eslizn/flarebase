@@ -1,6 +1,6 @@
 # FlareBase project commands
 
-The private Git package exposes the Node entry point at `flarebase/tooling`. Business projects install `flarebase` and initialize their npm scripts using the [repository quickstart](../../README.md).
+The GitHub package exposes the Node entry point at `flarebase/tooling`. Business projects install `flarebase` and initialize their npm scripts using the [repository quickstart](../../README.md).
 
 ```bash
 cp .env.example .env.local

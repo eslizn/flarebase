@@ -78,7 +78,7 @@ export const createPluginCommand = new Command('create-plugin')
 
       const { version } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf-8')) as { version: string };
       const dependency = readFrameworkDependency(findAppProjectRoot())
-        ?? `git+ssh://git@github.com/eslizn/flarebase.git#v${version}`;
+        ?? `git+https://github.com/eslizn/flarebase.git#v${version}`;
       const vars: Record<string, string> = {
         PLUGIN_NAME: name,
         PLUGIN_NAME_CAMEL: toCamelCase(name),

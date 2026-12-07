@@ -10,7 +10,7 @@ vi.mock('../src/commands/dev.js', () => ({
   devCommand: { parseAsync: mockParseAsync },
 }));
 
-const GIT_DEPENDENCY = 'git+ssh://git@github.com/eslizn/flarebase.git#v0.5.0';
+const GIT_DEPENDENCY = 'git+https://github.com/eslizn/flarebase.git#v1.0.0';
 
 function workspaceRunner(projectDir: string): string {
   const cli = fileURLToPath(new URL('../dist/index.js', import.meta.url));
@@ -59,7 +59,7 @@ describe('CLI: init command', () => {
     const generatedPackage = JSON.parse(readFileSync(join(testDir, 'package.json'), 'utf-8')) as {
       engines?: { node?: string };
     };
-    expect(generatedPackage.engines?.node).toBe('>=22.0.0');
+    expect(generatedPackage.engines?.node).toBe('>=26.0.0');
     expect(existsSync(join(testDir, 'wrangler.toml'))).toBe(true);
     expect(existsSync(join(testDir, 'node_modules', '@flarebase', 'shared', 'package.json'))).toBe(true);
     expect(existsSync(join(testDir, '.flarebase', 'runtime', 'server', 'src', 'index.ts'))).toBe(true);
@@ -102,6 +102,7 @@ describe('CLI: init command', () => {
         scripts: {
           test: 'vitest',
         },
+        engines: { node: '>=22.0.0', npm: '>=12' },
         dependencies: { flarebase: GIT_DEPENDENCY },
       }, null, 2),
     );
@@ -111,6 +112,7 @@ describe('CLI: init command', () => {
     const packageJson = JSON.parse(readFileSync(join(testDir, 'package.json'), 'utf-8')) as {
       name: string;
       scripts: Record<string, string>;
+      engines?: Record<string, string>;
       dependencies?: Record<string, string>;
     };
 
@@ -119,8 +121,19 @@ describe('CLI: init command', () => {
     expect(packageJson.scripts.dev).toBe('node -- scripts/flarebase.mjs dev');
     expect(packageJson.scripts.deploy).toBe('node -- scripts/flarebase.mjs deploy');
     expect(packageJson.scripts.typegen).toBe('node -- scripts/flarebase.mjs typegen');
+    expect(packageJson.engines).toEqual({ node: '>=26.0.0', npm: '>=12' });
     expect(packageJson.dependencies).toEqual({ flarebase: GIT_DEPENDENCY });
     expect(readFileSync(join(testDir, 'scripts', 'flarebase.mjs'), 'utf-8')).toContain("from 'flarebase/tooling'");
+  });
+
+  it('preserves a custom Node.js engine constraint', async () => {
+    const { initCommand } = await import('../src/commands/init.js');
+    const manifest = join(testDir, 'package.json');
+    writeFileSync(manifest, JSON.stringify({ engines: { node: '26.x' } }));
+
+    await initCommand.parseAsync([testDir, '--no-dev'], { from: 'user' });
+
+    expect(JSON.parse(readFileSync(manifest, 'utf-8')).engines.node).toBe('26.x');
   });
 
   it('should append missing FlareBase ignore rules to an existing .gitignore', async () => {

@@ -5,6 +5,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import chalk from 'chalk';
 import { findAppProjectRoot } from '../lib/app-bundle.js';
+import { MIN_NODE_VERSION } from '../lib/node-version.js';
 import { readFrameworkDependency } from '../lib/project-runtime.js';
 import { deriveProjectSlug, ensureLocalWranglerToml, ensureRuntimeScaffold } from '../lib/runtime-scaffold.js';
 
@@ -358,7 +359,7 @@ function buildPackageJsonObject(name: string, dependency?: string, localEntry?: 
       deploy: run + ' deploy',
       typegen: run + ' typegen',
     },
-    engines: { node: '>=22.0.0' },
+    engines: { node: `>=${MIN_NODE_VERSION}` },
     ...(dependency ? { dependencies: { flarebase: dependency } } : {}),
   };
 }
@@ -379,7 +380,10 @@ function ensureScaffoldPackageJson(
       scripts[key] = value;
     }
   }
-  ensureStringMap(existing, 'engines').node ??= generated.engines.node;
+  const engines = ensureStringMap(existing, 'engines');
+  if (engines.node == null || engines.node === '>=22.0.0') {
+    engines.node = generated.engines.node;
+  }
   if (generated.dependencies) {
     ensureStringMap(existing, 'dependencies').flarebase ??= generated.dependencies.flarebase;
   }

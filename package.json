@@ -7,12 +7,13 @@
         "preinstall": "node ./scripts/check-node-version.mjs",
         "build": "pnpm -r --filter '@flarebase/*' --if-present run build",
         "lint": "pnpm -r --if-present run lint",
-        "test": "pnpm -r --if-present run test && pnpm --dir packages/server run test:integration",
-        "test:unit": "pnpm -r --if-present run test",
+        "test": "pnpm test:unit && pnpm --dir packages/server run test:integration",
+        "test:unit": "pnpm -r --if-present run test && pnpm run test:sdk:unit",
+        "test:sdk:unit": "TMPDIR=/tmp vitest run --root packages/sdk/js --config vitest.config.ts",
         "dev": "./scripts/dev.sh",
         "build:turbo": "turbo run build",
         "lint:turbo": "turbo run lint",
-        "test:turbo": "turbo run test",
+        "test:turbo": "turbo run test && pnpm run test:sdk:unit",
         "dev:turbo": "turbo run dev",
         "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md}\"",
         "security:audit": "node ./scripts/security-audit.mjs",
@@ -23,14 +24,16 @@
         "@eslint/js": "^9.39.2",
         "@types/ws": "^8.18.1",
         "eslint": "^9.20.0",
+        "happy-dom": "^20.8.9",
         "prettier": "^3.5.0",
         "turbo": "^2.9.14",
         "typescript": "^5.7.0",
         "typescript-eslint": "^8.55.0",
+        "vitest": "^3.2.6",
         "ws": "^8.21.0"
     },
     "engines": {
-        "node": ">=22.0.0"
+        "node": ">=26.0.0"
     },
     "packageManager": "pnpm@9.15.0",
     "pnpm": {

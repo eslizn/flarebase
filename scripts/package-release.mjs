@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -10,7 +11,6 @@ const workspaces = [
   { path: 'packages/server', files: ['openapi.json'] },
   { path: 'packages/cli', entry: './tooling', files: ['dist'] },
   { path: 'packages/plugins/core', entry: './plugin', files: ['dist'] },
-  { path: 'packages/sdk/js', entry: './sdk', files: ['dist'] },
   ...['core', 'web', 'admin', 'ssr', 'auth-ui-react'].map((name) => ({
     path: `packages/sdk/js/packages/${name}`,
     entry: `./${name}`,
@@ -78,6 +78,26 @@ function writeEntry(output, workspace, exports) {
   }
 }
 
+function writeSdkCompatibilityEntry(output, exports, peerNames) {
+  const entry = './payload/entries/sdk';
+  const source = readFileSync(join(repository, 'packages/sdk/js/src/index.ts'), 'utf8');
+  writeFileSync(join(output, `${entry}.js`), source);
+  writeFileSync(join(output, `${entry}.d.ts`), source);
+
+  // Keep a CJS build of the aggregate SDK entry while the role packages stay ESM-only.
+  const { buildSync } = createRequire(join(repository, 'packages/cli/package.json'))('esbuild');
+  buildSync({
+    stdin: { contents: source, resolveDir: dirname(join(output, entry)), loader: 'ts' },
+    outfile: join(output, `${entry}.cjs`),
+    bundle: true,
+    format: 'cjs',
+    platform: 'node',
+    target: 'node26',
+    external: peerNames,
+  });
+  exports['./sdk'] = { types: `${entry}.d.ts`, import: `${entry}.js`, require: `${entry}.cjs` };
+}
+
 const target = process.argv[2];
 if (!target) throw new Error('Usage: node scripts/package-release.mjs <empty-output-directory>');
 const output = resolve(target);
@@ -127,6 +147,7 @@ for (const workspace of workspaces) {
   });
   writeEntry(output, workspace, exports);
 }
+writeSdkCompatibilityEntry(output, exports, Object.keys(peers));
 
 writeJson(join(output, 'package.json'), {
   name: 'flarebase',

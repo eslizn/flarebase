@@ -4,7 +4,7 @@
 
 ## 打包业务项目
 
-把本目录的 `Dockerfile`、`prepare.mjs` 和 `workerd.json` 复制到已初始化的业务项目 `deploy/workerd/`。在项目根目录运行，要求 Node.js 22+、已安装项目依赖及其锁定的 Wrangler，并先构建配置中引用的前端产物。
+把本目录的 `Dockerfile`、`prepare.mjs` 和 `workerd.json` 复制到已初始化的业务项目 `deploy/workerd/`。在项目根目录运行，要求 Node.js 26+、已安装项目依赖及其锁定的 Wrangler，并先构建配置中引用的前端产物。
 
 - 在 `flarebase.config.ts` 设置 `release: true`。保留 `init` 生成的 root Service Key 声明（`secretSource: 'dashboard'`、`secretRef: 'SERVICE_KEY'`），不要把值写进配置。
 - `deploy/workerd/workerd.json` 是自托管实例的资源配置，不替换项目用于 Cloudflare 的 `wrangler.toml`。模板包含主库 `DB`、内部 `KV`、默认存储 `STORAGE` 和 FlareBase 的 Durable Objects。按项目补充自定义 DO、命名 KV/R2 绑定及定时表达式；保留 FlareBase 日常维护的 `0 3 * * *`。Cloudflare CLI 不会为这里配置资源。

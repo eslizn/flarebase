@@ -21,7 +21,7 @@ import { telemetryCommand } from './commands/telemetry.js';
 import { describeCommand } from './commands/describe.js';
 import { setContext } from './lib/cli-context.js';
 import { isCliStructuredError, raiseCliError, renderStructuredIssue } from './lib/agent-contract.js';
-import { assertSupportedNodeVersion } from './lib/node-version.js';
+import { assertSupportedNodeVersion, MIN_NODE_VERSION } from './lib/node-version.js';
 import { recordEvent, showTelemetryNoticeOnce } from './lib/telemetry.js';
 
 // ─── Dynamic version from package.json ───
@@ -108,7 +108,7 @@ program.hook('preAction', (thisCommand, actionCommand) => {
     raiseCliError({
       code: 'unsupported_node_version',
       message: (error as Error).message,
-      hint: 'Install Node.js 22.0.0 or newer, then rerun the command.',
+      hint: `Install Node.js ${MIN_NODE_VERSION} or newer, then rerun the command.`,
     });
   }
   _startTime = Date.now();

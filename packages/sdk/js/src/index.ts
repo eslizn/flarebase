@@ -1,12 +1,12 @@
 /**
- * @flarebase/sdk — Unified FlareBase SDK (Client + Admin).
- * Re-exports all public APIs from @flarebase/core, @flarebase/web, and @flarebase/admin.
+ * Compatibility entry for flarebase/sdk, not a standalone workspace package.
+ * New consumers can import their specific role from flarebase/web or flarebase/admin.
  */
 
 // Core (shared types, HTTP, Collection, Storage, FieldOps)
 export * from '@flarebase/core';
 
-// Client SDK (browser / React Native)
+// Browser client SDK
 export * from '@flarebase/web';
 
 // Admin SDK (server-side)

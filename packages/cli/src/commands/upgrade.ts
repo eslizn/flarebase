@@ -45,7 +45,7 @@ export const upgradeCommand = new Command('upgrade')
       raiseCliError({
         code: 'upgrade_failed',
         message: error instanceof Error ? error.message.split('\n', 1)[0] : 'Upgrade failed.',
-        hint: 'Run npm run flarebase -- upgrade <tag> with a published version and Git read access.',
+        hint: 'Run npm run flarebase -- upgrade <tag> with a published Git release tag.',
       });
     }
   });

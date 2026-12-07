@@ -10,10 +10,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { verifyWorkerdRelease } from './smoke-workerd-release.mjs';
 
-const [gitDependency, option, ...extraArgs] = process.argv.slice(2);
+const [gitDependency, ...options] = process.argv.slice(2);
 if (!gitDependency?.startsWith('git+') || !gitDependency.includes('#')
-  || (option && option !== '--workerd') || extraArgs.length) {
-  throw new Error('Usage: node scripts/smoke-git-release.mjs <Git dependency with a version ref> [--workerd]');
+  || options.some((option) => option !== '--workerd' && option !== '--audit')) {
+  throw new Error('Usage: node scripts/smoke-git-release.mjs <Git dependency with a version ref> [--workerd] [--audit]');
 }
 
 const project = mkdtempSync(join(tmpdir(), 'flarebase-consumer-'));
@@ -61,16 +61,23 @@ try {
   const packageRoot = realpathSync(join(project, 'node_modules', 'flarebase'));
   assert(packageRoot.startsWith(realpathSync(project) + sep), 'FlareBase resolved outside the isolated installation.');
   const release = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8'));
+  assert.equal(release.engines.node, '>=26.0.0');
   assert.equal(release.peerDependenciesMeta.wrangler.optional, true);
   const internalScope = join(packageRoot, 'payload', 'node_modules', '@flarebase');
   assert(!readdirSync(internalScope).some((name) =>
     name === 'ports' || name === 'platform-cloudflare' || name.startsWith('adapter-')));
+  assert(!existsSync(join(internalScope, 'sdk')), 'The compatibility entry must not ship an aggregate package.');
+  assert(!Object.hasOwn(release.dependencies, '@codemirror/lang-html'), 'Dashboard-only dependencies must not be installed.');
   assert(!Object.hasOwn(release.exports, './platforms/cloudflare'));
   const toolingRoot = join(internalScope, 'cli', 'dist');
   for (const retired of ['commands/docker.js', 'commands/pack.js', 'templates/self-host']) {
     assert(!existsSync(join(toolingRoot, retired)), `Retired runtime file shipped: ${retired}`);
   }
   console.log('External Git install retains the Worker and CLI without the retired platform workspaces or optional peers.');
+
+  if (options.includes('--audit')) {
+    execFileSync('npm', ['audit', '--omit=dev', '--audit-level=high'], opts);
+  }
 
   writeFileSync(consumerManifestPath, JSON.stringify({
     ...consumerManifest,
@@ -82,9 +89,11 @@ try {
   assert(!existsSync(join(project, 'node_modules/.bin/flarebase')));
   execFileSync(process.execPath, ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
+    import { createRequire } from 'node:module';
     import { defineConfig, defineFunction } from 'flarebase';
     import { createClient } from 'flarebase/web';
     import { createAdminClient } from 'flarebase/admin';
+    import * as sdk from 'flarebase/sdk';
     import { createServerClient } from 'flarebase/ssr';
     import { AuthForm } from 'flarebase/auth-ui-react';
     import { run } from 'flarebase/tooling';
@@ -93,6 +102,12 @@ try {
     }
     for (const entry of ['core', 'ssr', 'sdk', 'plugin', 'auth-ui-react/styles.css', 'react-native']) {
       assert(import.meta.resolve('flarebase/' + entry));
+    }
+    assert.equal(sdk.createClient, createClient);
+    assert.equal(sdk.createAdminClient, createAdminClient);
+    const cjs = createRequire(import.meta.url)('flarebase/sdk');
+    for (const name of ['createClient', 'createAdminClient', 'increment']) {
+      assert.equal(typeof cjs[name], 'function');
     }
     process.exitCode = await run(['init', '--no-dev']);
   `], opts);
@@ -195,7 +210,8 @@ id = "8eab60483d504099a487e84d6e671426"
     import { createClient } from 'flarebase/web';
     import { createAdminClient } from 'flarebase/admin';
     import { definePlugin } from 'flarebase/plugin';
-    export const entries = [defineConfig, defineFunction, createClient, createAdminClient, definePlugin];
+    import { createClient as createCompatClient } from 'flarebase/sdk';
+    export const entries = [defineConfig, defineFunction, createClient, createAdminClient, definePlugin, createCompatClient];
   `);
   const tsc = fileURLToPath(new URL('../node_modules/typescript/bin/tsc', import.meta.url));
   execFileSync(process.execPath, [tsc, '--noEmit', '--strict', '--module', 'ESNext',
@@ -331,7 +347,7 @@ id = "8eab60483d504099a487e84d6e671426"
   await startDev(afterMarker);
   probe('after', afterMarker);
   console.log('Git candidate install, npm ci, dry-run, SDK, dashboard and local release-mode persistence passed.');
-  if (option === '--workerd') {
+  if (options.includes('--workerd')) {
     await stopDev();
     await verifyWorkerdRelease({
       project, env, base, setRevision, bootstrap, probe, serviceKey: fixtureSecret,
