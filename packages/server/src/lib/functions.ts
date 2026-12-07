@@ -15,7 +15,15 @@ import type { WorkerBackground } from './cloudflare/runtime-types.js';
 // because TypeScript treats the global ambient type and the module
 // export as distinct types (Request.headers missing getSetCookie, etc.).
 import * as authView from './auth-view.js';
-import type { FlareBaseConfig, RoomHandlerContext, RoomTableProxy } from '@flarebase/shared';
+import type {
+  AdminAuthContext,
+  FlareBaseConfig,
+  FunctionKvProxy,
+  FunctionSqlProxy,
+  RoomHandlerContext,
+  RoomTableProxy,
+  UpsertExternalIdentityInput,
+} from '@flarebase/shared';
 import type {
   FunctionDefinition,
   FunctionTrigger,
@@ -27,6 +35,12 @@ import type {
   PluginInstance,
 } from '@flarebase/shared';
 import { getOptionalAuthRecords, type AuthDb } from './auth-db.js';
+import {
+  getUserByExternalIdentity as lookupUserByExternalIdentity,
+  upsertExternalIdentity as upsertUserExternalIdentity,
+} from './auth-external-identity.js';
+import { createSessionAndTokens } from './auth-session-issuer.js';
+import { parseConfig } from './runtime-config.js';
 import type { Env } from '../types.js';
 import { hasStorageBody, type ObjectStorage, type StorageListOptions, type StoragePutOptions } from './cloudflare/r2-types.js';
 import { type WorkerKv } from './cloudflare/binding-types.js';
@@ -51,29 +65,13 @@ import { parseFlatLiveChannel, publishFlatLiveBroadcast } from './database-live-
 
 // ─── Function Context Types ───
 
+export type { AdminAuthContext, FunctionKvProxy, FunctionSqlProxy, UpsertExternalIdentityInput };
+
 export interface AuthContext {
   id: string;
   email?: string;
   isAnonymous?: boolean;
   custom?: Record<string, unknown>;
-}
-
-export interface AdminAuthContext {
-  getUser(userId: string): Promise<Record<string, unknown>>;
-  listUsers(options?: {
-    limit?: number;
-    cursor?: string;
-  }): Promise<{ users: Record<string, unknown>[]; cursor?: string }>;
-  createUser(data: {
-    email: string;
-    password: string;
-    displayName?: string;
-    role?: string;
-  }): Promise<Record<string, unknown>>;
-  updateUser(userId: string, data: Record<string, unknown>): Promise<Record<string, unknown>>;
-  deleteUser(userId: string): Promise<void>;
-  setCustomClaims(userId: string, claims: Record<string, unknown>): Promise<void>;
-  revokeAllSessions(userId: string): Promise<void>;
 }
 
 export interface FunctionEmailProxy {
@@ -95,6 +93,10 @@ export interface FunctionEmailProxy {
 export interface FunctionAdminContext {
   /** Trusted table access, restricted to the configured business catalog. */
   table<T = Record<string, unknown>>(name: string): InternalSearchRelatedTableRef<T>;
+  /** Raw primary Cloudflare D1 binding for trusted server code. */
+  readonly d1: D1Database;
+  /** Lightweight parameterized SQL helper backed by the primary D1 binding. */
+  readonly sql: FunctionSqlProxy;
   /** Admin user management. */
   auth: AdminAuthContext;
   /** Server-side broadcast to a database-live channel. */
@@ -212,18 +214,6 @@ export interface FunctionStorageProxy {
     parts: Array<{ partNumber: number; etag: string }>,
   ): Promise<{ key: string; size: number; etag: string; contentType: string }>;
   abortMultipartUpload(key: string, uploadId: string): Promise<void>;
-}
-
-/** KV proxy for App Functions — routes through Worker HTTP. */
-export interface FunctionKvProxy {
-  get(key: string): Promise<string | null>;
-  set(key: string, value: string, options?: { ttl?: number }): Promise<void>;
-  delete(key: string): Promise<void>;
-  list(options?: {
-    prefix?: string;
-    limit?: number;
-    cursor?: string;
-  }): Promise<{ keys: string[]; cursor?: string }>;
 }
 
 /** Vectorize proxy for App Functions — routes through Worker HTTP. */
@@ -887,17 +877,88 @@ function buildPrimaryFunctionTable<T>(
   return ref as InternalSearchRelatedTableRef<T>;
 }
 
+function requirePrimaryD1(env: Env | undefined): D1Database {
+  if (!env?.DB) {
+    throw new FlareBaseError(
+      500,
+      'Primary D1 database binding (DB) is not available in this context.',
+      undefined,
+      'internal-error',
+    );
+  }
+  return env.DB;
+}
+
+function prepareD1Statement(d1: D1Database, sql: string, params?: unknown[]): D1PreparedStatement {
+  const statement = d1.prepare(sql);
+  return params && params.length > 0 ? statement.bind(...params) : statement;
+}
+
+function buildFunctionSqlProxy(resolveD1: () => D1Database): FunctionSqlProxy {
+  return {
+    async query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]> {
+      const result = await prepareD1Statement(resolveD1(), sql, params).all<T>();
+      return result.results ?? [];
+    },
+    async first<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T | null> {
+      const result = await prepareD1Statement(resolveD1(), sql, params).first<T>();
+      return result ?? null;
+    },
+    async run(sql: string, params?: unknown[]): Promise<{ changes: number; lastRowId?: number }> {
+      const result = await prepareD1Statement(resolveD1(), sql, params).run();
+      const meta = (result as { meta?: { changes?: number; last_row_id?: number } }).meta;
+      const changes = typeof meta?.changes === 'number' ? meta.changes : 0;
+      return typeof meta?.last_row_id === 'number'
+        ? { changes, lastRowId: meta.last_row_id }
+        : { changes };
+    },
+    async batch<T = Record<string, unknown>>(
+      statements: Array<{ sql: string; params?: unknown[] }>,
+    ): Promise<Array<{ results: T[] }>> {
+      if (statements.length === 0) return [];
+      const d1 = resolveD1();
+      const prepared = statements.map(({ sql, params }) => prepareD1Statement(d1, sql, params));
+      const responses = await d1.batch<T>(prepared);
+      return responses.map((response) => ({ results: response.results ?? [] }));
+    },
+  };
+}
+
 /** Build the same trusted primary-D1 context for Room policy and actor callbacks. */
 export function buildRoomHandlerContext(options: {
   env: Env;
+  config?: FlareBaseConfig;
   executionCtx?: WorkerBackground;
   serviceKey?: string;
 }): RoomHandlerContext {
   const push = buildFunctionPushProxy(undefined, options.serviceKey);
+  const resolvedConfig = () => options.config ?? parseConfig(options.env);
+  const auth = buildAdminAuthContext({
+    resolveAuthRecords: () => getOptionalAuthRecords(options.env),
+    serviceKey: options.serviceKey,
+    internalKv: getInternalKv(options.env),
+    env: options.env,
+    executionCtx: options.executionCtx,
+  });
+  const sql = buildFunctionSqlProxy(() => requirePrimaryD1(options.env));
   return {
     admin: {
       table<T = Record<string, unknown>>(name: string): RoomTableProxy<T> {
         return buildPrimaryFunctionTable<T>(options, name);
+      },
+      get d1() {
+        return requirePrimaryD1(options.env) as unknown as RoomHandlerContext['admin']['d1'];
+      },
+      sql,
+      auth,
+      kv(namespace: string): FunctionKvProxy {
+        return buildFunctionKvProxy(
+          namespace,
+          resolvedConfig(),
+          options.env,
+          undefined,
+          options.serviceKey,
+        );
       },
       push: {
         async send(userId, payload) {
@@ -921,6 +982,10 @@ interface AdminAuthOptions {
   workerUrl?: string;
   /** KV namespace — used for public profile caches. */
   internalKv?: WorkerKv;
+  /** Worker env — enables session issuance via createSession(). */
+  env?: Env;
+  /** Optional Worker background execution context for async cache sync. */
+  executionCtx?: WorkerBackground;
 }
 
 /**
@@ -929,7 +994,7 @@ interface AdminAuthOptions {
  * when a URL and Service Key are explicitly available.
  */
 export function buildAdminAuthContext(options: AdminAuthOptions): AdminAuthContext {
-  const { resolveAuthRecords, serviceKey, workerUrl, internalKv } = options;
+  const { resolveAuthRecords, serviceKey, workerUrl, internalKv, env, executionCtx } = options;
 
   /** Ensure DB is available, or throw a clear error. */
   const requireAuthDb = (op: string): AuthDb => {
@@ -1097,6 +1162,68 @@ export function buildAdminAuthContext(options: AdminAuthOptions): AdminAuthConte
       const db = requireAuthDb('revokeAllSessions');
       await db.deleteAllUserSessions(userId);
     },
+
+    async getUserByExternalIdentity(
+      provider: string,
+      providerUserId: string,
+    ): Promise<Record<string, unknown> | null> {
+      const db = requireAuthDb('getUserByExternalIdentity');
+      return lookupUserByExternalIdentity(db, provider, providerUserId);
+    },
+
+    async upsertExternalIdentity(input: UpsertExternalIdentityInput): Promise<{
+      user: Record<string, unknown>;
+      created: boolean;
+    }> {
+      const db = requireAuthDb('upsertExternalIdentity');
+      return upsertUserExternalIdentity(db, input, { kv: internalKv, executionCtx });
+    },
+
+    async createSession(
+      userId: string,
+      sessionOptions?: {
+        ip?: string;
+        userAgent?: string;
+        customClaims?: Record<string, unknown>;
+      },
+    ): Promise<{
+      user: Record<string, unknown>;
+      accessToken: string;
+      refreshToken: string;
+      sessionId: string;
+    }> {
+      const db = requireAuthDb('createSession');
+      if (!env) {
+        throw new FlareBaseError(
+          500,
+          'admin.auth.createSession() requires the Worker env with DB and JWT_USER_SECRET.',
+          undefined,
+          'internal-error',
+        );
+      }
+      await db.ensureAuthSchema();
+      const user = await db.getUserById(userId);
+      if (!user) {
+        throw new FlareBaseError(404, `User not found: ${userId}`, undefined, 'user-not-found');
+      }
+      if (Number(user.disabled) === 1) {
+        throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
+      }
+      const tokens = await createSessionAndTokens(
+        env,
+        userId,
+        sessionOptions?.ip ?? '',
+        sessionOptions?.userAgent ?? '',
+        { customClaims: sessionOptions?.customClaims },
+      );
+      const freshUser = (await db.getUserById(userId)) ?? user;
+      return {
+        user: authView.sanitizeUser(freshUser, { includeAppMetadata: true }),
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+        sessionId: tokens.sessionId,
+      };
+    },
   };
 }
 
@@ -1150,7 +1277,10 @@ export function buildFunctionContext(options: BuildFunctionContextOptions): Func
     serviceKey: options.serviceKey,
     workerUrl: options.workerUrl, // enables listUsers/createUser HTTP relay
     internalKv: options.internalKv ?? getInternalKv(options.env),
+    env: options.env,
+    executionCtx: options.executionCtx,
   });
+  const sqlProxy = buildFunctionSqlProxy(() => requirePrimaryD1(options.env));
   const emailProvider = getEmailSender(options.config.email, options.env);
   const email: FunctionEmailProxy | undefined = emailProvider
     ? {
@@ -1175,6 +1305,10 @@ export function buildFunctionContext(options: BuildFunctionContextOptions): Func
   // ─── context.admin — AdminFlareBase-shaped internal proxy ───
   const admin: FunctionAdminContext = {
     table: <T = Record<string, unknown>>(name: string) => buildPrimaryFunctionTable<T>(options, name),
+    get d1(): D1Database {
+      return requirePrimaryD1(options.env);
+    },
+    sql: sqlProxy,
     auth: adminAuthContext,
     async broadcast(
       channel: string,

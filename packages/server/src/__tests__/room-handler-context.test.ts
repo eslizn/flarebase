@@ -28,7 +28,7 @@ describe('RoomsDO handler context', () => {
     handlePrimaryD1Table.mockResolvedValueOnce(Response.json(row, { status: 201 }))
       .mockResolvedValueOnce(Response.json({ items: [row] }));
 
-    expect(Object.keys(ctx.admin).sort()).toEqual(['broadcast', 'push', 'table']);
+    expect(Object.keys(ctx.admin).sort()).toEqual(['auth', 'broadcast', 'd1', 'kv', 'push', 'sql', 'table']);
     await expect(ctx.admin.table('signals').insert(row)).resolves.toEqual(row);
     await expect(ctx.admin.table('signals').where('title', '==', row.title).getList())
       .resolves.toMatchObject({ items: [row] });

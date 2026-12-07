@@ -875,6 +875,103 @@ interface RoomTableQuery<T> {
   delete(id: string): Promise<void>;
 }
 
+/** Minimal structural contract compatible with Cloudflare D1PreparedStatement. */
+export interface D1PreparedStatementLike {
+  bind(...values: unknown[]): D1PreparedStatementLike;
+  first<T = Record<string, unknown>>(colName?: string): Promise<T | null>;
+  run(): Promise<{ success?: boolean; meta?: Record<string, unknown>; results?: unknown[] }>;
+  all<T = Record<string, unknown>>(): Promise<{ results?: T[]; success?: boolean; meta?: Record<string, unknown> }>;
+  raw<T = unknown[]>(options?: { columnNames?: boolean }): Promise<T[]>;
+}
+
+/** Minimal structural contract compatible with Cloudflare D1Database. */
+export interface D1DatabaseLike {
+  prepare(query: string): D1PreparedStatementLike;
+  batch<T = Record<string, unknown>>(
+    statements: D1PreparedStatementLike[],
+  ): Promise<Array<{ results?: T[]; success?: boolean; meta?: Record<string, unknown> }>>;
+  exec(query: string): Promise<{ count: number; duration: number }>;
+}
+
+/** Lightweight parameterized SQL helper backed by the primary D1 binding. */
+export interface FunctionSqlProxy {
+  query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]>;
+  first<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T | null>;
+  run(sql: string, params?: unknown[]): Promise<{ changes: number; lastRowId?: number }>;
+  batch<T = Record<string, unknown>>(
+    statements: Array<{ sql: string; params?: unknown[] }>,
+  ): Promise<Array<{ results: T[] }>>;
+}
+
+/** KV proxy available in trusted server contexts (Functions, Rooms, Actors). */
+export interface FunctionKvProxy {
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string, options?: { ttl?: number }): Promise<void>;
+  delete(key: string): Promise<void>;
+  list(options?: {
+    prefix?: string;
+    limit?: number;
+    cursor?: string;
+  }): Promise<{ keys: string[]; cursor?: string }>;
+}
+
+/** Input for upserting a trusted external-provider identity into FlareBase auth. */
+export interface UpsertExternalIdentityInput {
+  /** Non-empty external identity provider identifier (1-64 chars). */
+  provider: string;
+  /** External unique subject identifier within the provider (1-255 chars). */
+  providerUserId: string;
+  /** Optional stable FlareBase user ID applied only when creating a new user. */
+  userId?: string;
+  displayName?: string | null;
+  avatarUrl?: string | null;
+  role?: string;
+  locale?: string;
+  customClaims?: Record<string, unknown>;
+  metadata?: Record<string, unknown>;
+  appMetadata?: Record<string, unknown>;
+}
+
+/** Admin auth surface available in trusted server contexts. */
+export interface AdminAuthContext {
+  getUser(userId: string): Promise<Record<string, unknown>>;
+  listUsers(options?: {
+    limit?: number;
+    cursor?: string;
+  }): Promise<{ users: Record<string, unknown>[]; cursor?: string }>;
+  createUser(data: {
+    email: string;
+    password: string;
+    displayName?: string;
+    role?: string;
+  }): Promise<Record<string, unknown>>;
+  updateUser(userId: string, data: Record<string, unknown>): Promise<Record<string, unknown>>;
+  deleteUser(userId: string): Promise<void>;
+  setCustomClaims(userId: string, claims: Record<string, unknown>): Promise<void>;
+  revokeAllSessions(userId: string): Promise<void>;
+  getUserByExternalIdentity(
+    provider: string,
+    providerUserId: string,
+  ): Promise<Record<string, unknown> | null>;
+  upsertExternalIdentity(input: UpsertExternalIdentityInput): Promise<{
+    user: Record<string, unknown>;
+    created: boolean;
+  }>;
+  createSession(
+    userId: string,
+    options?: {
+      ip?: string;
+      userAgent?: string;
+      customClaims?: Record<string, unknown>;
+    },
+  ): Promise<{
+    user: Record<string, unknown>;
+    accessToken: string;
+    refreshToken: string;
+    sessionId: string;
+  }>;
+}
+
 /** Primary database table available to trusted Room hooks and access callbacks. */
 export interface RoomTableProxy<T = Record<string, unknown>> extends RoomTableQuery<T> {
   searchRelated(input: unknown): Promise<unknown>;
@@ -884,6 +981,10 @@ export interface RoomTableProxy<T = Record<string, unknown>> extends RoomTableQu
 export interface RoomHandlerContext {
   admin: {
     table<T = Record<string, unknown>>(name: string): RoomTableProxy<T>;
+    readonly d1: D1DatabaseLike;
+    readonly sql: FunctionSqlProxy;
+    readonly auth: AdminAuthContext;
+    kv(namespace: string): FunctionKvProxy;
     push: {
       send(userId: string, payload: { title?: string; body: string }): Promise<void>;
       sendMany(userIds: string[], payload: { title?: string; body: string }): Promise<void>;

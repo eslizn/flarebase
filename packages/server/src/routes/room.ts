@@ -87,6 +87,7 @@ function buildRoomRouteAccessContext(
 ): RoomHandlerContext {
   return buildRoomHandlerContext({
     env: c.env,
+    config,
     executionCtx: getRequestBackground(c),
     serviceKey: resolveRootServiceKey(config, c.env),
   });

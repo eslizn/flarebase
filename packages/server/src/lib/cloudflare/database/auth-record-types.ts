@@ -11,13 +11,14 @@ export interface UserPublicData {
 export interface CreateUserInput {
   userId: string;
   email: string | null;
-  passwordHash: string;
+  passwordHash: string | null;
   displayName?: string | null;
   avatarUrl?: string | null;
   emailVisibility?: string;
   role?: string;
   verified?: boolean;
   locale?: string;
+  customClaims?: Record<string, unknown> | null;
   metadata?: Record<string, unknown> | null;
   appMetadata?: Record<string, unknown> | null;
 }
