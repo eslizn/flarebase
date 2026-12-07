@@ -72,4 +72,40 @@ describe('loggerMiddleware', () => {
     await Promise.all(tasks);
     expect(writeMock).toHaveBeenCalledWith(expect.objectContaining({ region: 'SJC' }));
   });
+
+  it('skips request logging completely when analytics.logs is off', async () => {
+    const { loggerMiddleware } = await import('../middleware/logger.js');
+    const tasks: Promise<unknown>[] = [];
+    const next = vi.fn(async () => {});
+    const ctx = {
+      req: { url: 'https://fixture.test/api/health', method: 'GET', header: () => null, raw: {} },
+      res: new Response(null, { status: 200 }),
+      get: () => undefined,
+      env: { FLAREBASE_CONFIG: JSON.stringify({ analytics: { logs: 'off' } }) },
+      executionCtx: { waitUntil: (task: Promise<unknown>) => { tasks.push(task); } },
+    } as any;
+
+    await loggerMiddleware(ctx, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(createLogWriterMock).not.toHaveBeenCalled();
+    expect(writeMock).not.toHaveBeenCalled();
+    expect(tasks).toHaveLength(0);
+  });
+
+  it('forwards explicit analytics.logs mode to createLogWriter', async () => {
+    const { loggerMiddleware } = await import('../middleware/logger.js');
+    const env = { FLAREBASE_CONFIG: JSON.stringify({ analytics: { logs: 'console' } }) };
+    const ctx = {
+      req: { url: 'https://fixture.test/api/health', method: 'GET', header: () => null, raw: {} },
+      res: new Response(null, { status: 200 }),
+      get: () => undefined,
+      env,
+    } as any;
+
+    await loggerMiddleware(ctx, async () => {});
+
+    expect(createLogWriterMock).toHaveBeenCalledWith(env, undefined, { mode: 'console' });
+    expect(writeMock).toHaveBeenCalledTimes(1);
+  });
 });

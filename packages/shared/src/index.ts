@@ -98,9 +98,11 @@ export type {
   StorageHookCtx,
   WriteFileMeta,
   R2FileMeta,
-  // ─── CORS / Rate Limiting ───
+  // ─── CORS / Rate Limiting / Analytics ───
   CorsConfig,
   RateLimitingConfig,
+  AnalyticsConfig,
+  AnalyticsLogsMode,
   // ─── Functions ───
   FunctionsConfig,
   CloudflareConfig,

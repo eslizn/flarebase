@@ -17,9 +17,10 @@ export const initCommand = new Command('init')
   .description('Initialize a new FlareBase project')
   .argument('[dir]', 'Project directory', '.')
   .option('--no-dev', 'Skip automatically starting the dev server after scaffolding')
+  .option('--no-storage', 'Skip generating the default R2 STORAGE binding in wrangler.toml')
   .option('--env-file <path>', 'Explicit runtime variables file for auto-starting dev')
   .option('--open', 'Open the Admin Dashboard when auto-starting the dev server')
-  .action(async (dir: string, options: { dev: boolean; open: boolean; envFile?: string }) => {
+  .action(async (dir: string, options: { dev: boolean; open: boolean; storage: boolean; envFile?: string }) => {
     const projectDir = resolve(dir);
     const dependency = readFrameworkDependency(projectDir)
       ?? readFrameworkDependency(findAppProjectRoot());
@@ -111,7 +112,7 @@ export const initCommand = new Command('init')
 
     const wranglerPath = join(projectDir, 'wrangler.toml');
     if (!existsSync(wranglerPath)) {
-      ensureLocalWranglerToml(projectDir);
+      ensureLocalWranglerToml(projectDir, { includeStorage: options.storage });
       console.log(chalk.green('  ✓'), 'wrangler.toml');
     } else {
       console.log(chalk.yellow('  ⏭'), 'wrangler.toml (already exists)');

@@ -352,4 +352,16 @@ describe('CLI: init command', () => {
     expect(JSON.parse(packageJson).scripts.typegen).toBe(`${workspaceRunner(nestedDir)} typegen`);
     expect(packageJson).not.toContain('"devDependencies"');
   });
+
+  it('should omit the R2 STORAGE binding when --no-storage is passed', async () => {
+    const { initCommand } = await import('../src/commands/init.js');
+
+    await initCommand.parseAsync([testDir, '--no-dev', '--no-storage'], { from: 'user' });
+
+    const wranglerToml = readFileSync(join(testDir, 'wrangler.toml'), 'utf-8');
+    expect(wranglerToml).not.toContain('[[r2_buckets]]');
+    expect(wranglerToml).not.toContain('binding = "STORAGE"');
+    expect(wranglerToml).toContain('[[kv_namespaces]]');
+    expect(wranglerToml).toContain('[[d1_databases]]');
+  });
 });
