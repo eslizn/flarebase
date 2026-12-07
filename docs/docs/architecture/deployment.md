@@ -4,7 +4,7 @@ sidebar_position: 5
 
 # Deployment Architecture
 
-FlareBase deploys to Cloudflare Workers. Wrangler and Miniflare provide local development.
+FlareBase uses Workers APIs directly. The same application can run locally via Wrangler and Miniflare, as a standalone workerd container, or on managed Cloudflare Workers.
 
 ## Deployment and Local Development
 
@@ -12,6 +12,7 @@ FlareBase deploys to Cloudflare Workers. Wrangler and Miniflare provide local de
 |---|---|---|
 | **Cloudflare Edge** | `npm run flarebase -- deploy --env-file .env.worker` | Hosted Cloudflare Worker |
 | **Local development** | `npm run flarebase -- dev --env-file .env.local` | Miniflare with an isolated local state slot |
+| **Self-host (experimental)** | [workerd Docker template](/docs/getting-started/workerd-self-host) | Standalone workerd with state on a named volume |
 
 These targets share the application bundle and table contract, but differ in
 runtime bindings, trust boundaries, and state persistence. File names are
@@ -86,7 +87,7 @@ This means:
 
 ## Cloudflare Edge Deployment
 
-The production deployment mode runs on Cloudflare Workers.
+The FlareBase CLI’s production deployment workflow provisions and publishes to managed Cloudflare Workers. It does not operate the standalone container.
 
 ```bash
 npm run flarebase -- deploy --env-file .env.worker
@@ -167,6 +168,12 @@ Infrastructure services are emulated locally:
 - KV → Local file-based KV
 - R2 → Local file-based storage
 - Rate Limiting Bindings → Miniflare emulation
+
+## Standalone workerd
+
+The business project uses the same Worker and static assets staged for deployment. Wrangler compiles the upload locally; the [Docker template](/docs/getting-started/workerd-self-host) extracts the modules and runs them in the official workerd image. A mounted workerd config supplies local bindings and secrets. The runtime does not require a Cloudflare control-plane connection, a Miniflare dev process, or a framework adapter.
+
+Make binding and resource names stable and keep the named volume across replacements. State from different environments is independent. The container is single-instance, and Cloudflare-managed resource operations, Vectorize, and other managed-only capabilities are not provided.
 
 ## Storage and Actor Boundaries
 

@@ -1,6 +1,6 @@
 # FlareBase 首版技术设计
 
-> 历史设计：多平台适配和自托管范围已由[仅 Cloudflare Workers](../flarebase-cloudflare-only/requirements.md)取代。
+> 历史设计：多平台适配方案已废弃。当前运行方式及支持范围见[部署指南](../../docs/docs/getting-started/deployment.md)。
 
 > 历史归档：适用于 FlareBase 0.5，不作为 1.0 的实施或验收依据。现行标准见 [Lean Core 计划](lean-core-plan.md)。
 

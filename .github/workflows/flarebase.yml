@@ -149,7 +149,7 @@ jobs:
           git -C "$release_dir" add --force .
           git -C "$release_dir" -c user.name=flarebase-ci -c user.email=flarebase-ci@users.noreply.github.com commit --quiet -m "FlareBase $tag"
           git -C "$release_dir" tag "$tag"
-          node scripts/smoke-git-release.mjs "git+file://$release_dir#$tag"
+          node scripts/smoke-git-release.mjs "git+file://$release_dir#$tag" --workerd
           tree=$(git -C "$release_dir" rev-parse --verify "refs/tags/$tag^{tree}")
           printf 'Candidate package tree: %s\n' "$tree"
           git -C "$release_dir" bundle create "$bundle" "refs/tags/$tag"

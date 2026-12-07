@@ -201,11 +201,22 @@ function FeaturesSection() {
 function DeploySection() {
   return (
     <section className="deploy-section">
-      <h2>Develop Locally, Deploy to Cloudflare</h2>
+      <h2>One Worker, Three Ways to Run</h2>
       <p className="section-subtitle">
-        Use the same Worker application for Wrangler development and production on Cloudflare.
+        Develop with Miniflare, deploy to managed Cloudflare Workers, or run the official workerd image yourself.
       </p>
       <div className="deploy-grid">
+        <div className="deploy-card">
+          <div className="deploy-card-header">
+            <span className="deploy-icon">🛠️</span>
+            <h3>Local Development</h3>
+          </div>
+          <code className="deploy-cmd">npm run dev -- --env-file .env.local</code>
+          <ul className="deploy-features">
+            <li>Wrangler with Miniflare</li>
+            <li>Hot reload and isolated local state</li>
+          </ul>
+        </div>
         <div className="deploy-card">
           <div className="deploy-card-header">
             <span className="deploy-icon">☁️</span>
@@ -216,6 +227,17 @@ function DeploySection() {
             <li>Cloudflare Workers runtime</li>
             <li>Managed D1 and runtime bindings</li>
             <li>Version-bound Worker secrets</li>
+          </ul>
+        </div>
+        <div className="deploy-card">
+          <div className="deploy-card-header">
+            <span className="deploy-icon">📦</span>
+            <h3>Self-host with workerd</h3>
+          </div>
+          <Link className="deploy-cmd" to="/docs/getting-started/workerd-self-host">Official workerd Docker template</Link>
+          <ul className="deploy-features">
+            <li>Single-instance deployment</li>
+            <li>Experimental bindings with persistent volumes</li>
           </ul>
         </div>
       </div>
@@ -257,7 +279,7 @@ function CTASection() {
   return (
     <section className="cta-section">
       <h2>Ready to Build?</h2>
-      <p>Start locally, then deploy to Cloudflare.</p>
+      <p>Start locally, then choose managed Cloudflare Workers or standalone workerd.</p>
       <div className="hero-buttons">
         <Link className="hero-btn hero-btn-primary" to="/docs/getting-started/quickstart">
           Get Started →

@@ -1,0 +1,25 @@
+{
+  "name": "flarebase-self-host",
+  "d1_databases": [
+    { "binding": "DB", "database_name": "primary", "database_id": "primary" }
+  ],
+  "kv_namespaces": [{ "binding": "KV", "id": "flarebase-internal" }],
+  "r2_buckets": [{ "binding": "STORAGE", "bucket_name": "flarebase-storage" }],
+  "durable_objects": {
+    "bindings": [
+      { "name": "AUTH", "class_name": "AuthDO" },
+      { "name": "DATABASE_LIVE", "class_name": "DatabaseLiveDO" },
+      { "name": "ROOMS", "class_name": "RoomsDO" },
+      { "name": "LOGS", "class_name": "LogsDO" },
+      { "name": "TABLE_STORAGE", "class_name": "TableStorageDO" }
+    ]
+  },
+  "exports": {
+    "AuthDO": { "type": "durable-object", "storage": "sqlite" },
+    "DatabaseLiveDO": { "type": "durable-object", "storage": "sqlite" },
+    "RoomsDO": { "type": "durable-object", "storage": "sqlite" },
+    "LogsDO": { "type": "durable-object", "storage": "sqlite" },
+    "TableStorageDO": { "type": "durable-object", "storage": "sqlite" }
+  },
+  "triggers": { "crons": ["0 3 * * *"] }
+}

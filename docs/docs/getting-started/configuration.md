@@ -12,7 +12,7 @@ FlareBase is configured through a single `flarebase.config.ts` file at your proj
 
 `flarebase dev` and `flarebase deploy` evaluate this config and generate the temporary Wrangler bindings they need from it.
 
-`wrangler.toml` still exists, but it is the **Cloudflare runtime base template** for worker-level settings such as the Worker name, compatibility flags, assets, and advanced Wrangler-only options.
+`wrangler.toml` is the **Wrangler base template** for Worker-level settings such as name, compatibility flags, and assets. The [standalone workerd template](./workerd-self-host.md) has a separate binding config; preserve the same binding names when adding project-specific resources. Neither file replaces `flarebase.config.ts`.
 :::
 
 ## Runtime Variables and Secrets
@@ -27,7 +27,7 @@ never commit that copy or reuse another deployment's signing and OAuth keys.
 |---|---|
 | `dev` | `--env-file <path>` or supported process variables. With an existing private file selected, the CLI fills missing JWT signing keys there. Without a file, supply both JWT keys through the process. |
 | `deploy` | `--env-file <path>`, explicitly allowed process variables, or Workers Secrets. Cloudflare deploy credentials stay separate from Worker application secrets. |
-| Pack launcher | `--env-file <path>`, `FLAREBASE_ENV_FILE`, or supported process variables. The launcher generates its own private runtime transport file; it does not read a project's default env file. |
+| Standalone workerd container | An explicit, read-only runtime config mounted at `/app/wrangler.json`, rendered from a private env file. Never use that file as a Docker build input. |
 
 For allowlists and precedence, see the [CLI reference](/docs/cli/reference).
 The [Admin Dashboard](/docs/admin-dashboard) edits OAuth credentials only in

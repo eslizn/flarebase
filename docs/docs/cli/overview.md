@@ -13,18 +13,18 @@ This feature is in **beta**. Core behavior is stable and ready to try, but some 
 The `flarebase` CLI is the front door for the full project lifecycle:
 
 - scaffold a project
-- build a self-contained app bundle
 - run local development
 - deploy and destroy Cloudflare resources
-- package an app bundle into a directory artifact
 - generate types and migration snippets
 - load fixture data with seed
 - manage Service Keys, JWT secrets, plugins, and developer tooling
 
-The bundle-centric commands now converge on the same self-contained runtime shape:
+Local development and managed deployment share the same Worker staging code:
 
 - `dev` refreshes `.flarebase/targets/dev-app`
-- `deploy` stages `.flarebase/targets/deploy-app`
+- `deploy` stages `.flarebase/targets/deploy-app` (or `deploy-app-dry-run` for preflight)
+
+For standalone hosting, use the [workerd Docker template](/docs/getting-started/workerd-self-host) in the business project. It is not a CLI command.
 
 If you are trying to understand **which command to use when**, start with [CLI Workflows](/docs/cli/workflows). If you already know what you want and need the exact syntax, jump to [CLI Reference](/docs/cli/reference).
 

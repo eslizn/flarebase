@@ -1,11 +1,13 @@
 #!/usr/bin/env node
-// Verify persistence between two versions of an isolated Miniflare Worker.
+// Verify persistence between two versions of an isolated Worker.
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const validMarker = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const table = '/api/db/tables/persistence_probe';
+const durableTable = '/api/db/tables/durable_probe';
+const kvFunction = '/api/functions/persistence-kv';
 const storage = '/api/storage/persistence-probe';
 const ensure = (condition, description) => {
   if (!condition) throw new Error(description);
@@ -31,7 +33,7 @@ function loopbackOrigin(value) {
   ensure(!url.username && !url.password && !url.search && !url.hash && url.pathname === '/',
     'Use a bare origin with no credentials, query, fragment or path.');
   ensure(url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.port,
-    'Miniflare acceptance requires an explicit loopback HTTP port.');
+    'Persistence acceptance requires an explicit loopback HTTP port.');
   return url.origin;
 }
 
@@ -40,6 +42,7 @@ async function run() {
   ensure((phase === 'before' || phase === 'after') && flags.length === 0,
     'Usage: node smoke-miniflare-persistence.mjs before|after');
   const origin = loopbackOrigin(required('FLAREBASE_ACCEPTANCE_ORIGIN'));
+  const runtime = process.env.FLAREBASE_ACCEPTANCE_RUNTIME === 'workerd' ? 'workerd' : 'Miniflare';
   const stateFile = required('FLAREBASE_ACCEPTANCE_STATE');
   const marker = required('FLAREBASE_ACCEPTANCE_MARKER');
   ensure(validMarker.test(marker), 'Invalid Worker revision marker.');
@@ -50,6 +53,7 @@ async function run() {
       'Use a different Worker revision marker.');
     ensure(/^[a-f0-9]{32}$/.test(previous.nonce) && /^[a-f0-9]{64}$/.test(previous.fileSha256)
       && typeof previous.rowId === 'string' && previous.rowId.length > 0 && previous.rowId.length <= 128
+      && typeof previous.durableRowId === 'string' && previous.durableRowId.length > 0 && previous.durableRowId.length <= 128
       && typeof previous.userId === 'string' && previous.userId.length > 0
       && typeof previous.adminId === 'string' && previous.adminId.length > 0,
     'Invalid before-phase evidence.');
@@ -104,12 +108,16 @@ async function run() {
     const nonce = randomBytes(16).toString('hex');
     const row = await json(table, 201, { token, data: { marker: nonce } });
     ensure(typeof row?.id === 'string' && row.id.length > 0, 'Table write returned no record ID.');
+    const durable = await json(durableTable, 201, { token, data: { marker: nonce } });
+    ensure(typeof durable?.id === 'string' && durable.id.length > 0, 'Durable Object table write returned no record ID.');
+    ensure((await json(kvFunction, 200, { token, data: { marker: nonce } })).marker === nonce,
+      'KV write did not match.');
     const form = new FormData();
     const file = randomBytes(512);
     form.append('key', `${nonce}.bin`);
     form.append('file', new Blob([file]), 'persistence.bin');
     await request(`${storage}/upload`, 201, { token, form });
-    evidence = { version: 1, origin, marker, nonce, rowId: row.id, userId,
+    evidence = { version: 1, origin, marker, nonce, rowId: row.id, durableRowId: durable.id, userId,
       adminId: adminLogin.admin.id, fileSha256: hash(file) };
   }
   ensure(evidence.adminId === adminLogin.admin.id && evidence.userId === userId,
@@ -117,10 +125,14 @@ async function run() {
   const row = await json(`${table}/${encodeURIComponent(evidence.rowId)}`, 200, { token });
   ensure(row?.id === evidence.rowId && row?.marker === evidence.nonce && row?.ownerId === userId,
     'Persisted D1 record did not match.');
+  const durable = await json(`${durableTable}/${encodeURIComponent(evidence.durableRowId)}`, 200, { token });
+  ensure(durable?.id === evidence.durableRowId && durable?.marker === evidence.nonce,
+    'Persisted Durable Object record did not match.');
+  ensure((await json(kvFunction, 200, { token, data: {} })).marker === evidence.nonce, 'Persisted KV value did not match.');
   const response = await request(`${storage}/${evidence.nonce}.bin`, 200, { token });
   ensure(hash(Buffer.from(await response.arrayBuffer())) === evidence.fileSha256, 'Persisted R2 bytes did not match.');
   if (phase === 'before') writeFileSync(stateFile, JSON.stringify(evidence, null, 2) + '\n');
-  console.log(`Miniflare ${phase}: administrator and user logged in, D1 record and R2 bytes matched.`);
+  console.log(`${runtime} ${phase}: administrator and user logged in; D1, DO, KV and R2 data matched.`);
 }
 
 run().catch((error) => {

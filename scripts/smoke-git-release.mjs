@@ -2,16 +2,18 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { verifyWorkerdRelease } from './smoke-workerd-release.mjs';
 
-const gitDependency = process.argv[2];
-if (!gitDependency?.startsWith('git+') || !gitDependency.includes('#')) {
-  throw new Error('Usage: node scripts/smoke-git-release.mjs <Git dependency with a version ref>');
+const [gitDependency, option, ...extraArgs] = process.argv.slice(2);
+if (!gitDependency?.startsWith('git+') || !gitDependency.includes('#')
+  || (option && option !== '--workerd') || extraArgs.length) {
+  throw new Error('Usage: node scripts/smoke-git-release.mjs <Git dependency with a version ref> [--workerd]');
 }
 
 const project = mkdtempSync(join(tmpdir(), 'flarebase-consumer-'));
@@ -98,7 +100,7 @@ try {
   const scripts = JSON.parse(readFileSync(consumerManifestPath, 'utf8')).scripts;
   assert(!Object.hasOwn(scripts, 'docker:build'));
   assert(!Object.hasOwn(scripts, 'docker:run'));
-  for (const retired of ['docker', 'pack']) {
+  for (const retired of ['docker', 'pack', 'build-app']) {
     assert.throws(() => execFileSync(process.execPath, [
       join(project, 'scripts', 'flarebase.mjs'), retired,
     ], { ...opts, stdio: 'pipe' }), (error) => error.status !== 0 && /unknown command/i.test(error.stderr?.toString()));
@@ -125,6 +127,7 @@ try {
       auth: { emailAuth: true },
       serviceKeys: { keys: [{ kid: 'root', tier: 'root', scopes: ['*'],
         secretSource: 'dashboard', secretRef: 'SERVICE_KEY' }] },
+      kv: { probe: { binding: 'PROBE_KV' } },
       database: { tables: {
         posts: {
           schema: { title: { type: 'string', required: true } },
@@ -135,6 +138,11 @@ try {
           access: { insert: (auth) => !!auth, read: (auth, row) => auth?.id === row.ownerId },
           handlers: { hooks: { beforeInsert: (auth) => ({ ownerId: auth?.id }) } },
         },
+        durable_probe: {
+          storage: 'do',
+          schema: { marker: { type: 'string', required: true } },
+          access: { insert: (auth) => !!auth, read: (auth) => !!auth },
+        },
       } },
       storage: { buckets: {
         uploads: { access: { read: true, write: true } },
@@ -144,16 +152,42 @@ try {
       } },
     });
   `);
+  writeFileSync(join(project, 'functions', 'persistence-kv.ts'), `
+    import { defineFunction } from 'flarebase';
+    export default defineFunction({
+      trigger: { type: 'http', method: 'POST' },
+      handler: async (context) => {
+        const kv = context.admin.kv('probe');
+        const { marker } = await context.request.json();
+        if (typeof marker === 'string') await kv.set('persistence', marker);
+        return { marker: await kv.get('persistence') };
+      },
+    });
+  `);
+  // Named application KV bindings are explicit inputs to Wrangler local dev.
+  const wranglerConfig = join(project, 'wrangler.toml');
+  writeFileSync(wranglerConfig, readFileSync(wranglerConfig, 'utf8') + `
+[[kv_namespaces]]
+binding = "PROBE_KV"
+id = "8eab60483d504099a487e84d6e671426"
+`);
   const dryRun = JSON.parse(execFileSync(process.execPath, [
     join(project, 'scripts', 'flarebase.mjs'), '--json', 'deploy', '--dry-run',
   ], { ...opts, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], timeout: 90_000 }));
   assert.equal(dryRun.status, 'dry-run');
-  assert.equal(dryRun.functions, 2);
+  assert.equal(dryRun.functions, 3);
   assert(existsSync(join(dryRun.bundleDir, 'wrangler.toml')));
   assert(existsSync(join(dryRun.bundleDir, '.flarebase/runtime/server/src/_functions-registry.ts')));
   assert(!existsSync(join(dryRun.bundleDir, 'flarebase-app.json')));
   assert(!existsSync(join(project, 'flarebase-schema.lock.json')), 'Dry run wrote a schema lock.');
-  console.log('Installed CLI built a deployment dry-run bundle without writing a schema lock.');
+  const cloudflareUpload = join(project, 'cloudflare-worker.multipart');
+  execFileSync(process.execPath, [
+    join(project, 'node_modules', 'wrangler', 'bin', 'wrangler.js'),
+    'deploy', '--dry-run', '--no-autoconfig', '--config', join(dryRun.bundleDir, 'wrangler.toml'),
+    '--outfile', cloudflareUpload,
+  ], { ...opts, timeout: 90_000 });
+  assert(statSync(cloudflareUpload).size > 0, 'Wrangler did not produce an upload payload.');
+  console.log('FlareBase dry-run and Wrangler upload build passed without publishing or writing a schema lock.');
 
   const entry = join(project, 'sdk-smoke.ts');
   writeFileSync(entry, `
@@ -255,39 +289,54 @@ try {
   const adminEmail = 'persistence-admin@example.test';
   const adminPassword = randomBytes(24).toString('hex') + 'Aa!';
   const userPassword = randomBytes(24).toString('hex') + 'Aa!';
-  const setup = await fetch(`${base}/admin/api/setup/status`, { signal: AbortSignal.timeout(5000) });
-  assert(setup.ok);
-  const setupState = await setup.json();
-  assert.equal(setupState.needsSetup, true);
-  assert.equal(setupState.setupMethod, 'cli', 'Acceptance candidate must enforce release bootstrap');
-  const bootstrapped = JSON.parse(execFileSync(process.execPath, [
-    join(project, 'scripts', 'flarebase.mjs'), '--json', 'admin', 'bootstrap',
-    '--url', base, '--email', adminEmail, '--password-stdin',
-  ], {
-    cwd: project, env: { ...env, FLAREBASE_SERVICE_KEY: fixtureSecret },
-    input: adminPassword + '\n', encoding: 'utf8', timeout: 20_000,
-    stdio: ['pipe', 'pipe', 'inherit'],
-  }));
-  assert.equal(bootstrapped.action, 'created');
+  async function bootstrap() {
+    const setup = await fetch(`${base}/admin/api/setup/status`, { signal: AbortSignal.timeout(5000) });
+    assert(setup.ok);
+    const setupState = await setup.json();
+    assert.equal(setupState.needsSetup, true);
+    assert.equal(setupState.setupMethod, 'cli', 'Acceptance candidate must enforce release bootstrap');
+    const bootstrapped = JSON.parse(execFileSync(process.execPath, [
+      join(project, 'scripts', 'flarebase.mjs'), '--json', 'admin', 'bootstrap',
+      '--url', base, '--email', adminEmail, '--password-stdin',
+    ], {
+      cwd: project, env: { ...env, FLAREBASE_SERVICE_KEY: fixtureSecret },
+      input: adminPassword + '\n', encoding: 'utf8', timeout: 20_000,
+      stdio: ['pipe', 'pipe', 'inherit'],
+    }));
+    assert.equal(bootstrapped.action, 'created');
+  }
+  await bootstrap();
 
   const probeEnv = {
     ...env,
     FLAREBASE_ACCEPTANCE_ORIGIN: base,
-    FLAREBASE_ACCEPTANCE_STATE: join(project, 'persistence-proof.json'),
     FLAREBASE_ACCEPTANCE_ADMIN_EMAIL: adminEmail,
     FLAREBASE_ACCEPTANCE_ADMIN_PASSWORD: adminPassword,
     FLAREBASE_ACCEPTANCE_USER_EMAIL: 'persistence-user@example.test',
     FLAREBASE_ACCEPTANCE_USER_PASSWORD: userPassword,
   };
-  const probe = (phase, marker) => execFileSync(process.execPath, [
+  const probe = (phase, marker, runtime = 'miniflare') => execFileSync(process.execPath, [
     join(sourceRoot, 'scripts', 'smoke-miniflare-persistence.mjs'), phase,
-  ], { ...opts, env: { ...probeEnv, FLAREBASE_ACCEPTANCE_MARKER: marker }, timeout: 120_000 });
+  ], {
+    ...opts,
+    env: {
+      ...probeEnv, FLAREBASE_ACCEPTANCE_MARKER: marker, FLAREBASE_ACCEPTANCE_RUNTIME: runtime,
+      FLAREBASE_ACCEPTANCE_STATE: join(project, `persistence-${runtime}.json`),
+    },
+    timeout: 120_000,
+  });
   probe('before', beforeMarker);
   await stopDev();
   setRevision(afterMarker);
   await startDev(afterMarker);
   probe('after', afterMarker);
   console.log('Git candidate install, npm ci, dry-run, SDK, dashboard and local release-mode persistence passed.');
+  if (option === '--workerd') {
+    await stopDev();
+    await verifyWorkerdRelease({
+      project, env, base, setRevision, bootstrap, probe, serviceKey: fixtureSecret,
+    });
+  }
 } catch (error) {
   if (log) process.stderr.write(log);
   throw error;

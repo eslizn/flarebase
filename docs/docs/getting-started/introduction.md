@@ -7,8 +7,7 @@ slug: /getting-started
 
 **FlareBase** is a TypeScript backend for Cloudflare Workers, with authentication,
 structured table access, realtime, object storage, and server-side functions.
-Develop locally with Miniflare, then run the same built application on
-Cloudflare Workers.
+Develop with Wrangler and Miniflare. Deploy to managed Cloudflare Workers or run a compatible single-instance project on the official workerd container.
 
 ## One Primary Database
 
@@ -19,12 +18,13 @@ per-tenant databases. Use access rules to isolate workspace rows and separate
 deployments when you need independent resources. See
 [Data Isolation](/docs/why-flarebase/data-isolation).
 
-## Run Locally and Deploy to Cloudflare
+## Choose Where to Run
 
 | Mode | Start here | Runtime |
 |---|---|---|
-| **Cloudflare Workers** | `npm run flarebase -- deploy --env-file .env.worker` | Cloudflare Workers |
-| **Local development** | `npm run dev -- --env-file .env.local` | Miniflare for local iteration |
+| **Local development** | `npm run dev -- --env-file .env.local` | Wrangler’s Miniflare, with isolated local state |
+| **Cloudflare Workers** | `npm run flarebase -- deploy --env-file .env.worker` | Cloudflare-managed bindings and infrastructure |
+| **Self-host (experimental)** | [Build an image](./workerd-self-host.md) | Official standalone workerd image and a persistent volume |
 
 The file names above are examples, not defaults. Start from the single
 `.env.example`; select private inputs for each instance explicitly. See

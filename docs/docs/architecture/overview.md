@@ -118,12 +118,13 @@ records in primary D1 and actor state in the actor's storage.
 
 ## Deployment and Development Modes
 
-Production uses Cloudflare Workers; development uses Wrangler and Miniflare.
+FlareBase uses one Workers runtime model. The host determines how bindings, ingress, and persistence are provided.
 
 | Mode | Command |
 | --- | --- |
 | Cloudflare Workers | `npm run flarebase -- deploy --env-file .env.worker` |
 | Local development | `npm run flarebase -- dev --env-file .env.local` |
+| Self-host (experimental) | [Standalone official workerd image](/docs/getting-started/workerd-self-host) |
 
 ## Next Steps
 

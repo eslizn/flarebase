@@ -56,6 +56,7 @@ const sidebars = {
             'getting-started/configuration',
             'getting-started/static-frontend',
             'getting-started/deployment',
+            'getting-started/workerd-self-host',
           ],
         },
         {

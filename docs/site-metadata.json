@@ -42,7 +42,7 @@
       "description": "Jump straight to the REST surface for auth, database, storage, database subscriptions, functions, admin, and system endpoints."
     }
   ],
-  "deployModes": ["Cloudflare Workers"],
+  "deployModes": ["Cloudflare Workers", "workerd (experimental)"],
   "searchContexts": [
     { "label": "Why FlareBase", "path": "/docs/why-flarebase" },
     { "label": "Getting Started", "path": "/docs/getting-started" },

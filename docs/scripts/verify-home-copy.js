@@ -19,7 +19,7 @@ function main() {
   const sdkPlatformCount = metadata.sdkPlatforms.length;
   const oauthProviderCount = metadata.oauthProviderCount;
   const deployModeCount = metadata.deployModes.length;
-  const expectedDeployModes = ['Cloudflare Workers'];
+  const expectedDeployModes = ['Cloudflare Workers', 'workerd (experimental)'];
   const expectedSdkPlatforms = ['Web', 'Node.js', 'React Native'];
 
   assert(
@@ -46,9 +46,10 @@ function main() {
         '<h2>One Primary Database per Deployment</h2>',
         'npm run dev -- --env-file .env.local',
         'npm run flarebase -- deploy --env-file .env.worker',
-        `<h2>Develop Locally, Deploy to Cloudflare</h2>`,
+        `<h2>One Worker, Three Ways to Run</h2>`,
+        `<h3>Local Development</h3>`,
         `<h3>Cloudflare Edge</h3>`,
-        `production on Cloudflare`,
+        `<h3>Self-host with workerd</h3>`,
         '{siteMetadata.sdkHeadline}',
       ],
       forbiddenSnippets: [
@@ -76,6 +77,7 @@ function main() {
         `OAuth (${oauthProviderCount} providers:`,
         `**Cloudflare Workers**`,
         `**Local development**`,
+        `**Self-host (experimental)**`,
         'npm run dev -- --env-file .env.local',
       ],
     },

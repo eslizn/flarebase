@@ -4,9 +4,15 @@ sidebar_position: 3
 
 # Deployment
 
-Deploy the application to Cloudflare Workers. Use Wrangler and Miniflare for local development.
+The same FlareBase application uses the Workers runtime in three ways. Choose the host based on who owns the infrastructure and where state should live.
 
-## Cloud Edge
+| Environment | How to start | State |
+| --- | --- | --- |
+| Local development | `npm run dev -- --env-file .env.local` | Isolated Wrangler/Miniflare state on your machine |
+| Self-host (experimental) | [Official workerd Docker image](./workerd-self-host.md) | Named volume on your Docker host |
+| Cloudflare Workers | `npm run flarebase -- deploy --env-file .env.worker` | Cloudflare-managed bindings |
+
+## Cloudflare Workers
 
 Deploy to Cloudflare Workers. For a file-based setup, copy the template and
 fill in the private values before selecting the file:
@@ -15,6 +21,8 @@ fill in the private values before selecting the file:
 cp .env.example .env.worker
 npm run flarebase -- deploy --env-file .env.worker
 ```
+
+To validate config and stage the Worker without creating resources or publishing, use `npm run deploy -- --dry-run --env-file .env.worker`. It does not verify live bindings or credentials. To deploy, omit `--dry-run`.
 
 On first deploy, FlareBase automatically handles Cloudflare authentication:
 1. Checks if you're logged in via `wrangler whoami`
@@ -29,15 +37,7 @@ If your Worker uses a Cloudflare Custom Domain configured in `wrangler.toml`, pa
 npm run deploy -- --env-file .env.worker --bootstrap-admin-url https://api.example.com
 ```
 
-| Feature | Detail |
-|---------|--------|
-| Cold start | ~0ms |
-| Scaling | Automatic, global |
-| Cost | Free to start (paid plan $5/mo for higher limits) |
-| Storage egress | $0 |
-| Backup | 30-day PITR |
-
-**Requirements:** Cloudflare account. Core FlareBase services can start on the Cloudflare Free plan. For higher resource limits, upgrade to the Workers Paid plan ($5/month, account-level — covers all projects).
+**Requirements:** A Cloudflare account and access to the services used by your app. Costs, quotas, and backup retention depend on the account plan and the resource type. Refer to [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/), [D1 recovery](https://developers.cloudflare.com/d1/reference/time-travel/), and [R2 pricing](https://developers.cloudflare.com/r2/pricing/).
 
 :::info R2 Storage
 <div className="docs-badge-row">
@@ -45,7 +45,7 @@ npm run deploy -- --env-file .env.worker --bootstrap-admin-url https://api.examp
   <span className="docs-badge docs-badge--setup">Billing Setup</span>
 </div>
 
-If your app uses `storage` in `flarebase.config.ts`, you must enable R2 in the Cloudflare Dashboard first: **R2 Object Storage → Get Started**. R2 includes 10 GB of free usage, but Cloudflare still requires a one-time R2 subscription / billing activation before first use.
+If your deployment provisions R2, enable it in the Cloudflare Dashboard first: **R2 Object Storage → Get Started**.
 :::
 
 :::tip CI/CD
@@ -54,7 +54,7 @@ For non-interactive environments, set `CLOUDFLARE_API_TOKEN` as an environment v
 
 ## Local Development
 
-Use Wrangler and Miniflare for local testing and hot reload, not as a production host.
+Use the project-pinned Wrangler and its Miniflare runtime for testing and hot reload, not as a production host. FlareBase prepares the bindings, assets, and private per-slot state before launching Wrangler. The generated project uses `wrangler.toml`, not the newer [`cf dev` workflow](https://developers.cloudflare.com/cf/wrangler/) with `cloudflare.config.ts`.
 
 ```bash
 npm run flarebase -- dev --env-file .env.local
@@ -67,6 +67,10 @@ npm run flarebase -- dev --env-file .env.local
 | Requirements | Node.js 22+ and the pinned Wrangler peer |
 
 If your app defines a prebuilt frontend, see the [Static Frontend Guide](/docs/getting-started/static-frontend).
+
+## Self-host with workerd
+
+Use the [single-node workerd Docker template](./workerd-self-host.md) to run the bundled Worker without a Cloudflare account. Keep a separate state volume and a read-only runtime config; managed Cloudflare resources and Miniflare state are not interchangeable with it.
 
 ## Environment Variables
 

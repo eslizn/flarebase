@@ -30,6 +30,8 @@ export default defineConfig({
 
 This declares two KV namespaces, `cache` and `sessions`, each with an explicit Wrangler binding name.
 
+For local Wrangler/Miniflare, declare the matching `[[kv_namespaces]]` bindings in the project's Wrangler config so Miniflare can create local namespaces. For [standalone workerd](/docs/getting-started/workerd-self-host), add those names to the template's `kv_namespaces`. Hosted deployment provisions or verifies Cloudflare namespaces; neither local store uses the hosted namespace data.
+
 ## HTTP Authorization
 
 The KV HTTP API accepts only configured application namespaces. It requires a
