@@ -18,6 +18,8 @@ import * as authView from './auth-view.js';
 import type {
   AdminAuthContext,
   FlareBaseConfig,
+  FunctionActorProxy,
+  FunctionActorStub,
   FunctionKvProxy,
   FunctionSqlProxy,
   RoomHandlerContext,
@@ -35,6 +37,7 @@ import type {
   PluginInstance,
 } from '@flarebase/shared';
 import { getOptionalAuthRecords, type AuthDb } from './auth-db.js';
+import { createActorProxy } from './actor-transport.js';
 import {
   getUserByExternalIdentity as lookupUserByExternalIdentity,
   upsertExternalIdentity as upsertUserExternalIdentity,
@@ -65,7 +68,14 @@ import { parseFlatLiveChannel, publishFlatLiveBroadcast } from './database-live-
 
 // ─── Function Context Types ───
 
-export type { AdminAuthContext, FunctionKvProxy, FunctionSqlProxy, UpsertExternalIdentityInput };
+export type {
+  AdminAuthContext,
+  FunctionActorProxy,
+  FunctionActorStub,
+  FunctionKvProxy,
+  FunctionSqlProxy,
+  UpsertExternalIdentityInput,
+};
 
 export interface AuthContext {
   id: string;
@@ -109,6 +119,8 @@ export interface FunctionAdminContext {
   kv(namespace: string): FunctionKvProxy;
   /** Access a user-defined Vectorize index. */
   vector(index: string): FunctionVectorizeProxy;
+  /** Address a keyed stateful actor declared under config.actors. */
+  actor(name: string): FunctionActorProxy;
   /** Push notification management. */
   push: FunctionPushProxy;
 }
@@ -960,6 +972,13 @@ export function buildRoomHandlerContext(options: {
           options.serviceKey,
         );
       },
+      actor(name: string): FunctionActorProxy {
+        return createActorProxy({
+          name,
+          env: options.env,
+          config: resolvedConfig(),
+        });
+      },
       push: {
         async send(userId, payload) {
           await push.send(userId, payload);
@@ -1250,6 +1269,8 @@ export interface BuildFunctionContextOptions {
   publicUrl?: string;
   /** Current call depth for inter-function calls. */
   callDepth?: number;
+  /** Active actor call chain for serial re-entrancy deadlock detection. */
+  actorCallChain?: readonly string[];
   dbTriggerDepth?: number;
   /** Plugin name — when set, injects pluginConfig from config.plugins[pluginName]. */
   pluginName?: string;
@@ -1441,6 +1462,15 @@ export function buildFunctionContext(options: BuildFunctionContextOptions): Func
         options.workerUrl,
         options.serviceKey,
       );
+    },
+    actor(name: string): FunctionActorProxy {
+      return createActorProxy({
+        name,
+        env: options.env,
+        config: options.config,
+        callDepth: options.callDepth,
+        callChain: options.actorCallChain,
+      });
     },
 
     // Push notification management

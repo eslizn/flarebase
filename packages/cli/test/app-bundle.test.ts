@@ -752,4 +752,39 @@ export default defineConfig({
       resolveInstalledPackageVersion('hono'),
     );
   });
+
+  it('bundles inline config.actors importing cloudflare:sockets and injects ACTORS DO migration', () => {
+    const projectDir = createTempProject('actors-cloudflare-sockets');
+    writeFileSync(
+      join(projectDir, 'flarebase.config.ts'),
+      [
+        "import { connect } from 'cloudflare:sockets';",
+        "import { defineActor, defineConfig } from '@flarebase/shared';",
+        '',
+        'export default defineConfig({',
+        '  actors: {',
+        "    'socket-proxy': defineActor<{ connected?: boolean }>({",
+        '      async onCall(ctx, method) {',
+        "        if (method === 'connect') return connect({ hostname: 'example.com', port: 443 });",
+        '        return { name: ctx.name, key: ctx.key };',
+        '      },',
+        '    }),',
+        '  },',
+        '});',
+        '',
+      ].join('\n'),
+    );
+
+    const bundle = syncAppBundle(projectDir, 'worker-bundle');
+    const bundledConfig = readFileSync(
+      join(bundle.outputDir, '.flarebase', 'runtime', 'server', 'bundle', 'config', 'flarebase.config.bundle.js'),
+      'utf-8',
+    );
+    const stagedWrangler = readFileSync(join(bundle.outputDir, 'wrangler.toml'), 'utf-8');
+
+    expect(bundledConfig).toContain('cloudflare:sockets');
+    expect(stagedWrangler).toContain('{ name = "ACTORS", class_name = "ActorDO" }');
+    expect(stagedWrangler).toContain('tag = "flarebase-actors-v1"');
+    expect(stagedWrangler).toContain('new_sqlite_classes = ["ActorDO"]');
+  });
 });
