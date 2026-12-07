@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  defineActor,
   defineConfig,
   defineFunction,
   FlareBaseError,
@@ -1223,6 +1224,65 @@ describe('captcha config', () => {
       baseUrl: 'https://api.example.test',
       captcha: { siteKey: 'site' },
     }).captcha).toEqual({ siteKey: 'site' });
+  });
+
+  it('validates inline config.actors and preserves typed defineActor definitions', () => {
+    const config = defineConfig({
+      actors: {
+        proxy: defineActor<{ conn?: string }>({
+          concurrency: 'serial',
+          async onCall(ctx, method) {
+            ctx.memory.conn = method;
+            return ctx.key;
+          },
+          async onAlarm(ctx) {
+            await ctx.alarm.delete();
+          },
+        }),
+        inline: {
+          concurrency: 'concurrent',
+          onCall(ctx) {
+            return ctx.memory;
+          },
+        },
+      },
+    });
+    expect(typeof config.actors?.proxy.onCall).toBe('function');
+    expect(typeof config.actors?.proxy.onAlarm).toBe('function');
+    expect(config.actors?.inline.concurrency).toBe('concurrent');
+
+    // materializeConfig accepts CLI-stripped function markers
+    expect(
+      materializeConfig({
+        actors: {
+          proxy: { onCall: '__FLAREBASE_FUNCTION__' as never, onAlarm: '__FLAREBASE_FUNCTION__' as never },
+        },
+      }).actors,
+    ).toHaveProperty('proxy');
+
+    // defineConfig requires real functions
+    expect(() =>
+      defineConfig({
+        actors: { proxy: { onCall: '__FLAREBASE_FUNCTION__' as never } },
+      }),
+    ).toThrow(/onCall must be a function/);
+
+    expect(() =>
+      defineConfig({
+        actors: { 'bad\0name': defineActor({ onCall: () => null }) },
+      }),
+    ).toThrow(/null bytes/);
+
+    expect(() =>
+      defineConfig({
+        actors: {
+          bad: {
+            concurrency: 'parallel' as never,
+            onCall: () => null,
+          },
+        },
+      }),
+    ).toThrow(/concurrency must be/);
   });
 });
 

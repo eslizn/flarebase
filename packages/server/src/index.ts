@@ -10,6 +10,7 @@ export { AuthDO } from './durable-objects/auth-do.js';
 export { RoomsDO } from './durable-objects/rooms-do.js';
 export { TableStorageDO } from './durable-objects/table-storage-do.js';
 export { LogsDO } from './durable-objects/logs-do.js';
+export { ActorDO } from './durable-objects/actor-do.js';
 
 let appPromise: Promise<Awaited<ReturnType<typeof buildApp>>> | null = null;
 const FRONTEND_ASSET_REDIRECT_STATUSES = new Set([301, 302, 307, 308]);

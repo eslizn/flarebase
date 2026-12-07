@@ -19,6 +19,10 @@ export function resolveTsxCommand(): ResolvedToolCommand {
   }
 }
 
+export function resolveEsbuildEntry(): string {
+  return require.resolve('esbuild');
+}
+
 export function execTsxSync(
   args: string[],
   options: ExecFileSyncOptionsWithStringEncoding,
