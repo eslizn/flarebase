@@ -409,4 +409,40 @@ export default {
     expect(database.tables.serverMessages.schema).toHaveProperty('channelId');
     expect(database.tables.serverMessages.schema).toHaveProperty('content');
   });
+
+  it('evaluates flarebase.config.ts with static cloudflare:* imports inside inline actors', () => {
+    const configFile = join(tmpDir, 'flarebase.config.ts');
+    writeFileSync(
+      configFile,
+      `
+import { connect } from 'cloudflare:sockets';
+import { defineActor, defineConfig } from '@flarebase/shared';
+
+export default defineConfig({
+  actors: {
+    'tcp-proxy': defineActor<{ open?: boolean }>({
+      concurrency: 'serial',
+      async onCall(ctx, method) {
+        if (method === 'dial') {
+          return connect({ hostname: 'example.com', port: 443 });
+        }
+        return { key: ctx.key };
+      },
+      async onAlarm(ctx) {
+        await ctx.storage.delete('idle');
+      },
+    }),
+  },
+});
+`,
+      'utf-8',
+    );
+
+    const result = loadConfigSafe(configFile, tmpDir);
+    const actors = result.actors as Record<string, Record<string, unknown>>;
+    expect(actors).toHaveProperty('tcp-proxy');
+    expect(actors['tcp-proxy'].concurrency).toBe('serial');
+    expect(actors['tcp-proxy'].onCall).toBe('__FLAREBASE_FUNCTION__');
+    expect(actors['tcp-proxy'].onAlarm).toBe('__FLAREBASE_FUNCTION__');
+  });
 });

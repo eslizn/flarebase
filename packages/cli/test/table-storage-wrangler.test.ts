@@ -105,3 +105,51 @@ it('retires only the destroyed Worker’s migration order so a new identity can 
   persistTableStorageMigrationOrder(root, next, file);
   expect(loadTableStorageMigrationOrder(root, target.workerName)?.workerId).toBe(next.workerId);
 });
+
+it('manages ActorDO alone and preserves migration prefix ordering when combining TableStorageDO and ActorDO', async () => {
+  const { ACTORS_MIGRATION_TAG, configureManagedDoWrangler } = await import('../src/lib/deploy-shared.js');
+
+  // 1. Actors-only deployment injects ACTORS without TABLE_STORAGE
+  writeFileSync(file, original);
+  expect(configureManagedDoWrangler(file, { actors: true })).toEqual(['existing', ACTORS_MIGRATION_TAG]);
+  const actorsOnly = readLocalWranglerConfig(file).rawConfig;
+  expect(actorsOnly.durable_objects.bindings).toEqual([
+    { name: 'CUSTOM', class_name: 'CustomDO' },
+    { name: 'ACTORS', class_name: 'ActorDO' },
+  ]);
+  expect(actorsOnly.migrations).toEqual([
+    { tag: 'existing', new_sqlite_classes: ['CustomDO'] },
+    { tag: ACTORS_MIGRATION_TAG, new_sqlite_classes: ['ActorDO'] },
+  ]);
+  persistTableStorageMigrationOrder(root, target, file);
+  const afterActorsTags = loadTableStorageMigrationOrder(root, target.workerName)?.tags;
+  expect(afterActorsTags).toEqual(['existing', ACTORS_MIGRATION_TAG]);
+
+  // 2. Later adding DO tables keeps ACTORS tag prefix intact and appends TABLE_STORAGE tag
+  writeFileSync(file, original);
+  expect(configureManagedDoWrangler(file, { tableStorage: true, actors: true }, afterActorsTags))
+    .toEqual(['existing', ACTORS_MIGRATION_TAG, TABLE_STORAGE_MIGRATION_TAG]);
+  const combined = readLocalWranglerConfig(file).rawConfig;
+  expect(combined.durable_objects.bindings).toEqual([
+    { name: 'CUSTOM', class_name: 'CustomDO' },
+    { name: 'TABLE_STORAGE', class_name: 'TableStorageDO' },
+    { name: 'ACTORS', class_name: 'ActorDO' },
+  ]);
+  expect(combined.migrations.map((m: { tag: string }) => m.tag)).toEqual([
+    'existing',
+    ACTORS_MIGRATION_TAG,
+    TABLE_STORAGE_MIGRATION_TAG,
+  ]);
+  persistTableStorageMigrationOrder(root, target, file);
+  expect(loadTableStorageMigrationOrder(root, target.workerName)?.tags).toEqual([
+    'existing',
+    ACTORS_MIGRATION_TAG,
+    TABLE_STORAGE_MIGRATION_TAG,
+  ]);
+
+  // 3. Conflicting ACTORS binding is rejected without modifying wrangler.toml
+  const badActors = original.replace('name = "CUSTOM"', 'name = "ACTORS"');
+  writeFileSync(file, badActors);
+  expect(() => configureManagedDoWrangler(file, { actors: true })).toThrow(/framework-owned/);
+  expect(readFileSync(file, 'utf8')).toBe(badActors);
+});

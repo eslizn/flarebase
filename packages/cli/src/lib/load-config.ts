@@ -11,8 +11,38 @@ import { execFileSync } from 'node:child_process';
 import { writeFileSync, unlinkSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildBundleWithEsbuild, execTsxSync } from './node-tools.js';
+import { execTsxSync, resolveEsbuildEntry } from './node-tools.js';
 import { ensureProjectSharedPackageLink } from './runtime-scaffold.js';
+
+/**
+ * Runtime stub body returned for `cloudflare:*` virtual modules (e.g. `cloudflare:sockets`,
+ * `cloudflare:workers`) when evaluating `flarebase.config.ts` in Node.js during CLI inspection.
+ * Static imports succeed cleanly; calling a Workers-only API during Node config evaluation throws.
+ */
+const CLOUDFLARE_RUNTIME_STUB_BODY = [
+  `const makeStubFn = (prop) => function cloudflareRuntimeStub() {`,
+  `  throw new Error("Cloudflare runtime API '" + specifier + "' (" + String(prop) + ") cannot be invoked while evaluating flarebase.config.ts in Node.js.");`,
+  `};`,
+  `class CloudflareRuntimeStubClass {}`,
+  `const baseExports = {`,
+  `  connect: makeStubFn('connect'),`,
+  `  DurableObject: CloudflareRuntimeStubClass,`,
+  `  WorkerEntrypoint: CloudflareRuntimeStubClass,`,
+  `  WorkflowEntrypoint: CloudflareRuntimeStubClass,`,
+  `  RpcTarget: CloudflareRuntimeStubClass,`,
+  `  waitUntil: makeStubFn('waitUntil'),`,
+  `  env: {},`,
+  `};`,
+  `module.exports = new Proxy(baseExports, {`,
+  `  get(target, prop) {`,
+  `    if (prop === '__esModule') return true;`,
+  `    if (prop === 'default') return target;`,
+  `    if (prop in target) return target[prop];`,
+  `    if (typeof prop === 'symbol') return undefined;`,
+  `    return makeStubFn(prop);`,
+  `  },`,
+  `});`,
+].join('\n');
 
 /**
  * Extract the config JSON from stdout, ignoring any noise before the sentinel.
@@ -127,19 +157,46 @@ export function loadConfigSafe(
     // tsx not available or config error — fall through
   }
 
-  // Strategy 2: esbuild bundle + node eval
+  // Strategy 2: async esbuild bundle (with cloudflare:* runtime stubs) + node eval
   try {
     const tmpBundle = join(tmpDir, '_config_eval_bundle.mjs');
-    buildBundleWithEsbuild(absPath, tmpBundle, cwd);
-
     const tmpEvalScript = join(tmpDir, '_config_eval2.mjs');
     const sentinel = '__FLAREBASE_CONFIG_JSON__';
     const replacer = stripFns
       ? `(_, v) => typeof v === 'function' ? '__FLAREBASE_FUNCTION__' : v`
       : `undefined`;
+    const esbuildUrl = pathToFileURL(resolveEsbuildEntry()).href;
     const code = [
-      `const p = ${JSON.stringify(pathToFileURL(tmpBundle).href)};`,
-      `const mod = await import(p);`,
+      `import { pathToFileURL } from 'node:url';`,
+      `const esbuildMod = await import(${JSON.stringify(esbuildUrl)});`,
+      `const esbuild = esbuildMod.default ?? esbuildMod;`,
+      `const stubBody = ${JSON.stringify(CLOUDFLARE_RUNTIME_STUB_BODY)};`,
+      `const cloudflareStubPlugin = {`,
+      `  name: 'flarebase-cloudflare-runtime-stub',`,
+      `  setup(build) {`,
+      `    build.onResolve({ filter: /^cloudflare:/ }, (args) => ({`,
+      `      path: args.path,`,
+      `      namespace: 'flarebase-cloudflare-stub',`,
+      `    }));`,
+      `    build.onLoad({ filter: /.*/, namespace: 'flarebase-cloudflare-stub' }, (args) => ({`,
+      `      loader: 'js',`,
+      `      contents: 'const specifier = ' + JSON.stringify(args.path) + ';\\n' + stubBody,`,
+      `    }));`,
+      `  },`,
+      `};`,
+      `await esbuild.build({`,
+      `  absWorkingDir: ${JSON.stringify(cwd)},`,
+      `  entryPoints: [${JSON.stringify(absPath)}],`,
+      `  outfile: ${JSON.stringify(tmpBundle)},`,
+      `  bundle: true,`,
+      `  format: 'esm',`,
+      `  platform: 'node',`,
+      `  target: 'esnext',`,
+      `  external: ['node:*'],`,
+      `  plugins: [cloudflareStubPlugin],`,
+      `  logLevel: 'silent',`,
+      `});`,
+      `const mod = await import(pathToFileURL(${JSON.stringify(tmpBundle)}).href);`,
       `const c = mod.default ?? mod;`,
       `process.stdout.write(${JSON.stringify(sentinel)} + JSON.stringify(c, ${replacer}));`,
     ].join('\n');

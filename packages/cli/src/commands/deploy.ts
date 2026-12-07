@@ -1214,8 +1214,9 @@ export const deployCommand = new Command('deploy')
       if (!verified) throw new Error('Worker ownership could not be verified.');
       return !!previousManifest || verified.deployed;
     };
+    const hasManagedActors = Object.keys((configJson as FlareBaseConfig | null)?.actors ?? {}).length > 0;
     let workerAlreadyDeployed = ownedWorker.deployed;
-    if (workerAlreadyDeployed && (currentSnapshot?.version === 4 || tableStorageMigrationOrder)) {
+    if (workerAlreadyDeployed && (currentSnapshot?.version === 4 || hasManagedActors || tableStorageMigrationOrder)) {
       const publishedTag = await readPublishedWorkerMigrationTag(primaryTarget.accountId, currentWorkerName, workerToken);
       verifyStagedMigrationBase(deployWranglerPath, publishedTag);
     }
@@ -1471,8 +1472,8 @@ export const deployCommand = new Command('deploy')
     try {
       // Wrangler uploads by name, so re-check the reserved ID immediately before spawning it.
       await checkWorker();
-      if (currentSnapshot?.version === 4 || tableStorageMigrationOrder) {
-        if (!tempWranglerPath) throw new Error('Missing staged Wrangler configuration for DO table storage.');
+      if (currentSnapshot?.version === 4 || hasManagedActors || tableStorageMigrationOrder) {
+        if (!tempWranglerPath) throw new Error('Missing staged Wrangler configuration for managed Durable Objects.');
         persistTableStorageMigrationOrder(projectDir, { ...primaryTarget, workerId: ownedWorker.id }, tempWranglerPath);
       }
       ({ code: deployExitCode, output: deployOutput } = await deployment.publish({

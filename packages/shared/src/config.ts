@@ -972,6 +972,138 @@ export interface AdminAuthContext {
   }>;
 }
 
+/** Minimal structural contract compatible with Cloudflare Durable Object SqlStorageCursor. */
+export interface SqlStorageCursorLike<T = Record<string, unknown>> extends Iterable<T> {
+  toArray(): T[];
+  one(): T;
+  raw<U = unknown[]>(): IterableIterator<U>;
+  readonly columnNames: string[];
+  readonly rowsRead: number;
+  readonly rowsWritten: number;
+}
+
+/** Minimal structural contract compatible with Cloudflare Durable Object SqlStorage. */
+export interface SqlStorageLike {
+  exec<T = Record<string, unknown>>(query: string, ...bindings: unknown[]): SqlStorageCursorLike<T>;
+  readonly databaseSize: number;
+}
+
+/** Minimal structural contract compatible with Cloudflare DurableObjectStorage. */
+export interface DurableObjectStorageLike {
+  readonly sql: SqlStorageLike;
+  get<T = unknown>(key: string, options?: Record<string, unknown>): Promise<T | undefined>;
+  get<T = unknown>(keys: string[], options?: Record<string, unknown>): Promise<Map<string, T>>;
+  put<T = unknown>(key: string, value: T, options?: Record<string, unknown>): Promise<void>;
+  put<T = unknown>(entries: Record<string, T>, options?: Record<string, unknown>): Promise<void>;
+  delete(key: string, options?: Record<string, unknown>): Promise<boolean>;
+  delete(keys: string[], options?: Record<string, unknown>): Promise<number>;
+  deleteAll(options?: Record<string, unknown>): Promise<void>;
+  list<T = unknown>(options?: {
+    start?: string;
+    startAfter?: string;
+    end?: string;
+    prefix?: string;
+    reverse?: boolean;
+    limit?: number;
+  }): Promise<Map<string, T>>;
+  getAlarm(options?: Record<string, unknown>): Promise<number | null>;
+  setAlarm(scheduledTime: number | Date, options?: Record<string, unknown>): Promise<void>;
+  deleteAlarm(options?: Record<string, unknown>): Promise<void>;
+  transactionSync<T>(closure: () => T): T;
+  transaction<T>(closure: (txn: unknown) => Promise<T>): Promise<T>;
+  sync(): Promise<void>;
+}
+
+/** Semantic alarm API for stateful actors backed by DurableObjectStorage alarms. */
+export interface ActorAlarmApi {
+  set(scheduledTime: number | Date): Promise<void>;
+  get(): Promise<number | null>;
+  delete(): Promise<void>;
+}
+
+/** Metadata passed by Cloudflare when waking an actor via its scheduled alarm. */
+export interface ActorAlarmInfo {
+  retryCount: number;
+  isRetry: boolean;
+}
+
+/** Handle bound to a single keyed actor instance. */
+export interface FunctionActorStub {
+  call<TResult = unknown>(method: string, payload?: unknown): Promise<TResult>;
+}
+
+/** Proxy for addressing keyed instances of a registered actor. */
+export interface FunctionActorProxy {
+  id(key: string): FunctionActorStub;
+}
+
+/** Trusted server admin context exposed inside actor handlers. */
+export interface ActorAdminContext {
+  table<T = Record<string, unknown>>(name: string): RoomTableProxy<T>;
+  readonly d1: D1DatabaseLike;
+  readonly sql: FunctionSqlProxy;
+  readonly auth: AdminAuthContext;
+  broadcast(channel: string, event: string, payload?: Record<string, unknown>): Promise<void>;
+  functions: {
+    call(name: string, data?: unknown): Promise<unknown>;
+  };
+  kv(namespace: string): FunctionKvProxy;
+  actor(name: string): FunctionActorProxy;
+  push: {
+    send(userId: string, payload: Record<string, unknown>): Promise<{ sent: number; failed: number; removed: number }>;
+    sendMany(userIds: string[], payload: Record<string, unknown>): Promise<{ sent: number; failed: number; removed: number }>;
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+}
+
+/** Runtime context passed to ActorDefinition.onCall and ActorDefinition.onAlarm. */
+export interface ActorContext<
+  TMemory extends Record<string, unknown> = Record<string, unknown>,
+> {
+  /** Registered actor name in config.actors. */
+  readonly name: string;
+  /** Instance routing key. */
+  readonly key: string;
+  /** Mutable in-memory object shared across calls while this DO instance remains warm. */
+  readonly memory: TMemory;
+  /** Native DO SQLite interface (equivalent to ctx.storage.sql). */
+  readonly sql: SqlStorageLike;
+  /** Native DO persistent storage (SQLite, KV, transactions, alarms). */
+  readonly storage: DurableObjectStorageLike;
+  /** Semantic alarm helper delegating to storage.setAlarm / getAlarm / deleteAlarm. */
+  readonly alarm: ActorAlarmApi;
+  /** Full trusted server admin context. */
+  readonly admin: ActorAdminContext;
+  /** Worker environment variables, secrets, and Cloudflare bindings. */
+  readonly env: Record<string, unknown>;
+  /** Delegates to DurableObjectState.waitUntil(). */
+  waitUntil(promise: Promise<unknown>): void;
+}
+
+export type ActorConcurrencyMode = 'serial' | 'concurrent';
+
+/** Definition for an inline keyed stateful actor registered under config.actors. */
+export interface ActorDefinition<
+  TMemory extends Record<string, unknown> = Record<string, unknown>,
+> {
+  /**
+   * Execution concurrency for this actor instance.
+   * - 'serial' (default): onCall and onAlarm run sequentially through a shared instance queue.
+   * - 'concurrent': calls and alarms may interleave across await boundaries.
+   */
+  concurrency?: ActorConcurrencyMode;
+  onCall(
+    ctx: ActorContext<TMemory>,
+    method: string,
+    payload: unknown,
+  ): Promise<unknown> | unknown;
+  onAlarm?(
+    ctx: ActorContext<TMemory>,
+    info: ActorAlarmInfo,
+  ): Promise<void> | void;
+}
+
 /** Primary database table available to trusted Room hooks and access callbacks. */
 export interface RoomTableProxy<T = Record<string, unknown>> extends RoomTableQuery<T> {
   searchRelated(input: unknown): Promise<unknown>;
@@ -985,6 +1117,7 @@ export interface RoomHandlerContext {
     readonly sql: FunctionSqlProxy;
     readonly auth: AdminAuthContext;
     kv(namespace: string): FunctionKvProxy;
+    actor(name: string): FunctionActorProxy;
     push: {
       send(userId: string, payload: { title?: string; body: string }): Promise<void>;
       sendMany(userIds: string[], payload: { title?: string; body: string }): Promise<void>;
@@ -1299,6 +1432,8 @@ export interface FlareBaseConfig {
   push?: PushConfig;
   /** Single room type shared by all room IDs. */
   room?: RoomConfig;
+  /** Inline keyed stateful actors backed by the managed ActorDO Durable Object. */
+  actors?: Record<string, ActorDefinition>;
 }
 
 function normalizeCaptchaHostname(value: string): string | null {
@@ -1639,6 +1774,42 @@ function validateAnalyticsConfig(config: FlareBaseConfig): void {
   }
 }
 
+const STRIPPED_FUNCTION_MARKER = '__FLAREBASE_FUNCTION__';
+
+function validateActorsConfig(
+  config: FlareBaseConfig,
+  options: { allowStrippedFunctions: boolean },
+): void {
+  if (config.actors === undefined) return;
+  if (!config.actors || typeof config.actors !== 'object' || Array.isArray(config.actors)) {
+    throw new Error('actors must be an object mapping actor names to ActorDefinition objects.');
+  }
+  const isHandler = (value: unknown): boolean =>
+    typeof value === 'function' || (options.allowStrippedFunctions && value === STRIPPED_FUNCTION_MARKER);
+
+  for (const [name, definition] of Object.entries(config.actors)) {
+    if (name.trim().length === 0 || name.length > 128 || name.includes('\0')) {
+      throw new Error(`actors['${name}']: actor name must be a non-empty string up to 128 characters without null bytes.`);
+    }
+    if (!definition || typeof definition !== 'object' || Array.isArray(definition)) {
+      throw new Error(`actors['${name}'] must be an ActorDefinition object.`);
+    }
+    if (
+      definition.concurrency !== undefined
+      && definition.concurrency !== 'serial'
+      && definition.concurrency !== 'concurrent'
+    ) {
+      throw new Error(`actors['${name}'].concurrency must be 'serial' or 'concurrent'.`);
+    }
+    if (!isHandler(definition.onCall)) {
+      throw new Error(`actors['${name}'].onCall must be a function.`);
+    }
+    if (definition.onAlarm !== undefined && !isHandler(definition.onAlarm)) {
+      throw new Error(`actors['${name}'].onAlarm must be a function when provided.`);
+    }
+  }
+}
+
 export function materializeConfig(config: FlareBaseConfig): FlareBaseConfig {
   if (!config || typeof config !== 'object') {
     return {};
@@ -1655,6 +1826,7 @@ export function materializeConfig(config: FlareBaseConfig): FlareBaseConfig {
 
   validatePlugins(config);
   validateAnalyticsConfig(config);
+  validateActorsConfig(config, { allowStrippedFunctions: true });
   resolveDatabaseTables(config);
 
   assertNoLegacyConfigAliases(config);
@@ -2449,6 +2621,8 @@ export function defineConfig(config: FlareBaseConfig): FlareBaseConfig {
     }
   }
 
+  validateActorsConfig(config, { allowStrippedFunctions: false });
+
   Object.defineProperty(config, MATERIALIZED_CONFIG, {
     value: true,
     enumerable: false,
@@ -2456,6 +2630,15 @@ export function defineConfig(config: FlareBaseConfig): FlareBaseConfig {
   });
 
   return config;
+}
+
+/**
+ * Define an inline keyed stateful Actor registered under `config.actors`.
+ */
+export function defineActor<
+  TMemory extends Record<string, unknown> = Record<string, unknown>,
+>(definition: ActorDefinition<TMemory>): ActorDefinition<TMemory> {
+  return definition;
 }
 
 /**

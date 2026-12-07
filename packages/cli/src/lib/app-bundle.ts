@@ -38,7 +38,7 @@ import {
 import {
   assertNoProtectedWranglerRuntimeSelectors,
   normalizeLegacyFlareBaseAssetsDirectory,
-  configureTableStorageWrangler,
+  configureManagedDoWrangler,
 } from './deploy-shared.js';
 import {
   buildManagedScheduleManifest,
@@ -213,7 +213,9 @@ function stageProjectWranglerToml(projectDir: string, outputDir: string): void {
 function bundleConfigModule(projectDir: string, outputDir: string, configFile: string): void {
   const outputPath = getBundledConfigModulePath(outputDir);
   mkdirSync(dirname(outputPath), { recursive: true });
-  buildBundleWithEsbuild(join(projectDir, configFile), outputPath, projectDir);
+  buildBundleWithEsbuild(join(projectDir, configFile), outputPath, projectDir, {
+    external: ['node:*', 'cloudflare:*'],
+  });
 }
 
 function bundleConfigModules(
@@ -227,7 +229,9 @@ function bundleConfigModules(
 
   const outputPath = getBundledTestConfigModulePath(outputDir);
   mkdirSync(dirname(outputPath), { recursive: true });
-  buildBundleWithEsbuild(join(projectDir, testConfigFile), outputPath, projectDir);
+  buildBundleWithEsbuild(join(projectDir, testConfigFile), outputPath, projectDir, {
+    external: ['node:*', 'cloudflare:*'],
+  });
 }
 
 function bundleFunctionModules(
@@ -480,9 +484,16 @@ function buildAppBundleGeneration(
   bundleConfigModules(projectDir, outputDir, configFile, testConfigFile);
   const functions = syncAppBundleFunctions(projectDir, outputDir, config.plugins);
   stageProjectWranglerToml(projectDir, outputDir);
-  if (Object.values(resolveDatabaseTables(config as FlareBaseConfig)).some(table => table.storage === 'do')
-    || options.tableStorageMigrationOrder?.length) {
-    configureTableStorageWrangler(join(outputDir, 'wrangler.toml'), options.tableStorageMigrationOrder);
+  const hasDoTables = Object.values(resolveDatabaseTables(config as FlareBaseConfig)).some(
+    (table) => table.storage === 'do',
+  );
+  const hasActors = Object.keys((config as FlareBaseConfig).actors ?? {}).length > 0;
+  if (hasDoTables || hasActors || options.tableStorageMigrationOrder?.length) {
+    configureManagedDoWrangler(
+      join(outputDir, 'wrangler.toml'),
+      { tableStorage: hasDoTables, actors: hasActors },
+      options.tableStorageMigrationOrder,
+    );
   }
 
   return {
