@@ -619,23 +619,8 @@ describe('validateScopedKey', () => {
 // ─── buildConstraintCtx ───
 
 describe('buildConstraintCtx', () => {
-  it('ignores cf-connecting-ip when trustSelfHostedProxy is enabled (it is spoofable off-Cloudflare)', () => {
-    const req = {
-      header: (name: string) => {
-        if (name === 'cf-connecting-ip') return '1.1.1.1';
-        if (name === 'x-forwarded-for') return '10.0.0.1';
-        return undefined;
-      },
-    };
-    // With a self-hosted proxy declared, the proxy's X-Forwarded-For is
-    // authoritative and a client-forged cf-connecting-ip must not win.
-    expect(getTrustedClientIp({
-      FLAREBASE_RUNTIME_MODE: 'self-hosted',
-      FLAREBASE_CONFIG: JSON.stringify({ trustSelfHostedProxy: true }),
-    }, req)).toBe('10.0.0.1');
-  });
 
-  it('prefers cf-connecting-ip on the Cloudflare edge default (no self-hosted proxy)', () => {
+  it('prefers cf-connecting-ip on the Cloudflare edge default', () => {
     const req = {
       header: (name: string) => {
         if (name === 'cf-connecting-ip') return '1.1.1.1';
@@ -657,7 +642,7 @@ describe('buildConstraintCtx', () => {
     expect(ctx.ip).toBe('1.2.3.4');
   });
 
-  it('ignores x-forwarded-for unless trustSelfHostedProxy is enabled', () => {
+  it('ignores x-forwarded-for', () => {
     const req = {
       header: (name: string) => name === 'x-forwarded-for' ? '10.0.0.1, 10.0.0.2' : undefined,
     };
@@ -665,38 +650,8 @@ describe('buildConstraintCtx', () => {
     expect(ctx.ip).toBeUndefined();
   });
 
-  it('uses x-forwarded-for first IP when trustSelfHostedProxy is enabled', () => {
-    const req = {
-      header: (name: string) => name === 'x-forwarded-for' ? '10.0.0.1, 10.0.0.2' : undefined,
-    };
-    const ctx = buildConstraintCtx({
-      FLAREBASE_RUNTIME_MODE: 'self-hosted',
-      FLAREBASE_CONFIG: JSON.stringify({ trustSelfHostedProxy: true }),
-    }, req);
-    expect(ctx.ip).toBe('10.0.0.1');
-  });
 
-  it('trims whitespace from x-forwarded-for IP', () => {
-    const req = {
-      header: (name: string) => name === 'x-forwarded-for' ? '  10.0.0.1 , 10.0.0.2' : undefined,
-    };
-    const ctx = buildConstraintCtx({
-      FLAREBASE_RUNTIME_MODE: 'self-hosted',
-      FLAREBASE_CONFIG: JSON.stringify({ trustSelfHostedProxy: true }),
-    }, req);
-    expect(ctx.ip).toBe('10.0.0.1');
-  });
 
-  it('handles x-forwarded-for with single IP (no comma)', () => {
-    const req = {
-      header: (name: string) => name === 'x-forwarded-for' ? '10.0.0.1' : undefined,
-    };
-    const ctx = buildConstraintCtx({
-      FLAREBASE_RUNTIME_MODE: 'self-hosted',
-      FLAREBASE_CONFIG: JSON.stringify({ trustSelfHostedProxy: true }),
-    }, req);
-    expect(ctx.ip).toBe('10.0.0.1');
-  });
 
   it('no req → ip is undefined', () => {
     const ctx = buildConstraintCtx({});

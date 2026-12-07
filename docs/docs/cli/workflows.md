@@ -62,8 +62,8 @@ inside `.flarebase/targets/dev-app`, replaces that file whenever config or env
 inputs reload, and prevents Wrangler from copying unrelated parent-shell
 variables. The generated dev Wrangler config populates `process.env` from
 those isolated Worker bindings, so config modules and request handlers see the
-same values. This dev-only secret file is not part of `build-app` or `pack`
-artifacts; do not enable `CLOUDFLARE_INCLUDE_PROCESS_ENV` as a workaround.
+same values. This dev-only secret file is not included in the deployment bundle;
+do not enable `CLOUDFLARE_INCLUDE_PROCESS_ENV` as a workaround.
 
 The starter project does not create a default `posts` table anymore. Define your first table under `database.tables` in `flarebase.config.ts`, or use the dev dashboard to create a table or storage bucket and let it write back to config for you.
 
@@ -158,7 +158,7 @@ Stream logs from the deployed Worker:
 ```bash
 npm run flarebase -- logs
 npm run flarebase -- logs --format json
-npm run flarebase -- logs --filter status:500
+npm run flarebase -- logs --filter status:error
 npm run flarebase -- logs --name my-worker
 ```
 
@@ -274,17 +274,7 @@ npm run flarebase -- webhook-test stripe --event checkout.session.completed
 npm run flarebase -- webhook-test stripe --all
 ```
 
-## 8. Self-Hosting, Shells, And DX
-
-Build and run the Docker image:
-
-```bash
-npm run flarebase -- docker build
-cp .env.example .env.container
-npm run flarebase -- docker run --env-file .env.container
-npm run flarebase -- docker run --env-file .env.container --port 3000 --detach
-npm run flarebase -- docker run --env-file .env.container --bootstrap-admin-email admin@example.com
-```
+## 8. Shells and Developer Tools
 
 Set up shell completion:
 

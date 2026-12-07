@@ -15,19 +15,19 @@ const {
   providerSendMock: vi.fn(),
 }));
 
-vi.mock('../lib/auth-db-adapter.js', async () => {
-  const actual = await vi.importActual<typeof import('../lib/auth-db-adapter.js')>('../lib/auth-db-adapter.js');
+vi.mock('../lib/auth-db.js', async () => {
+  const actual = await vi.importActual<typeof import('../lib/auth-db.js')>('../lib/auth-db.js');
   return { ...actual, resolveAuthDb: () => ({
     lookupEmail: lookupEmailMock, ensureAuthSchema: ensureAuthSchemaMock, getUserById: getUserByIdMock,
     replaceEmailToken: replaceEmailTokenMock,
   }) };
 });
 
-vi.mock('../lib/request-ports.js', async () => {
-  const actual = await vi.importActual<typeof import('../lib/request-ports.js')>('../lib/request-ports.js');
+vi.mock('../lib/worker-bindings.js', async () => {
+  const actual = await vi.importActual<typeof import('../lib/worker-bindings.js')>('../lib/worker-bindings.js');
   return {
     ...actual,
-    getEmailPort: () => ({ send: providerSendMock }),
+    getEmailSender: () => ({ send: providerSendMock }),
   };
 });
 

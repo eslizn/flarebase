@@ -1,6 +1,6 @@
 import { planMigrationOrderCleanup } from '../lib/table-storage-migrations.js';
 import { ownedTurnstileIdentity } from '@flarebase/shared';
-import { bindCloudflareDeploy } from '../lib/cloudflare-deploy-port.js';
+import { bindCloudflareDeploy } from '../lib/bind-cloudflare-deploy.js';
 import { Command } from 'commander';
 import { existsSync, lstatSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';

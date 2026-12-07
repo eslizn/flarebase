@@ -21,7 +21,7 @@ FlareBase supports two filtering modes for database subscriptions. The Web and R
 | **How** | Server sends all events; SDK filters locally | Server evaluates filters; only matching events sent |
 | **Bandwidth** | Higher — all events transmitted | Lower — only matching events |
 | **CPU** | Client evaluates | Server evaluates |
-| **Flexibility** | Any filter logic | 8 operators, max 5 conditions per type |
+| **Flexibility** | Any filter logic | 10 operators, max 5 conditions per type |
 | **Best for** | Opt-out compatibility or local debugging | Production, high-traffic tables |
 
 ## Quick Start
@@ -36,7 +36,7 @@ const unsubscribe = client.table('posts')
 
 ## JavaScript Default
 
-On JavaScript/TypeScript, any filtered table subscription created with `.where()` or `.whereOr()` now uses server-side filtering automatically.
+On JavaScript/TypeScript, any filtered table subscription created with `.where()` or `.or()` now uses server-side filtering automatically.
 
 If you intentionally want the old client-side behavior, opt out explicitly:
 
@@ -60,14 +60,13 @@ const unsubscribe = client.table('posts')
 
 ## OR Filters
 
-OR filters require **at least one** condition to match. Use `.whereOr()`:
+OR filters require **at least one** condition to match. Use `.or()`:
 
 ```typescript
 // status is 'published' OR 'featured'
 const unsubscribe = client.table('posts')
   .where('authorId', '==', 'user-123')
-  .whereOr('status', '==', 'published')
-  .whereOr('status', '==', 'featured')
+  .or(q => q.where('status', '==', 'published').where('status', '==', 'featured'))
   .onSnapshot(handler);
 ```
 
@@ -85,6 +84,10 @@ This is equivalent to: `WHERE authorId = 'user-123' AND (status = 'published' OR
 | `>=` | Greater than or equal | `['score', '>=', 90]` |
 | `in` | Contained in array | `['category', 'in', ['tech', 'science']]` |
 | `contains` | Array field contains value | `['tags', 'contains', 'featured']` |
+| `contains-any` | Array contains any supplied value | `['tags', 'contains-any', ['news', 'beta']]` |
+| `not in` / `not-in` | Value is not in the supplied array | `['status', 'not-in', ['archived']]` |
+
+Range operators (`<`, `<=`, `>`, `>=`) in **live subscriptions** match only when both operands are numbers. Neither the server nor the SDK converts strings to numbers or compares strings by range. This restriction does not change SQL list queries.
 
 ## Changing Filters
 

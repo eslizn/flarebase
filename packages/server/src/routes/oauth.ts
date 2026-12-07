@@ -7,7 +7,7 @@
  * POST /api/auth/oauth/link/:provider         → Start authenticated account linking redirect
  * GET  /api/auth/oauth/link/:provider/callback → Handle link OAuth callback
  */
-import { getOAuthStatePort, getRateLimitCeiling, requireRequestBackground } from '../lib/request-ports.js';
+import { getOAuthStateCoordinator, getRateLimitCeiling, requireRequestBackground } from '../lib/worker-bindings.js';
 import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
 import type { Context, MiddlewareHandler } from 'hono';
 import type { Env } from '../types.js';
@@ -37,11 +37,11 @@ import {
   type OIDCProviderConfig,
   type SupportedProvider,
 } from '../lib/oauth-providers.js';
-import type { UserPublicData } from '@flarebase/ports';
+import type { UserPublicData } from '../lib/cloudflare/database/auth-record-types.js';
 import { captchaMiddleware } from '../middleware/captcha-verify.js';
 import * as authView from '../lib/auth-view.js';
 import { generateId } from '../lib/uuid.js';
-import { resolveAuthDb, type AuthDb } from '../lib/auth-db-adapter.js';
+import { resolveAuthDb, type AuthDb } from '../lib/auth-db.js';
 import { getTrustedClientIp } from '../lib/client-ip.js';
 import { counter, getLimit } from '../middleware/rate-limit.js';
 import { resolvePublicRequestOrigin } from '../lib/public-origin.js';
@@ -108,7 +108,7 @@ export function resolveOAuthBaseUrl(env: Env, request: Request): string {
   const configured = typeof config.baseUrl === 'string' && config.baseUrl.trim()
     ? config.baseUrl.trim()
     : null;
-  const raw = configured ?? resolvePublicRequestOrigin(env, request);
+  const raw = configured ?? resolvePublicRequestOrigin(request);
   let url: URL;
   try {
     url = new URL(raw);
@@ -484,7 +484,7 @@ async function claimCompletionWithWait(env: Env, storageKey: string) {
   const claimId = generateState();
   const deadline = Date.now() + 10_000;
   while (true) {
-    const claim = await getOAuthStatePort(env).claim(storageKey, claimId);
+    const claim = await getOAuthStateCoordinator(env).claim(storageKey, claimId);
     if (claim.status !== 'in-progress') return claim;
     if (Date.now() >= deadline) {
       throw new FlareBaseError(
@@ -506,7 +506,7 @@ function startCompletionLeaseHeartbeat(env: Env, storageKey: string, claimId: st
     pending = pending.then(async () => {
       if (stopped || lost) return;
       try {
-        if (!await getOAuthStatePort(env).renew(storageKey, claimId)) lost = true;
+        if (!await getOAuthStateCoordinator(env).renew(storageKey, claimId)) lost = true;
       } catch {
         // A transient coordinator failure is retried on the next heartbeat;
         // exact ownership is checked synchronously again before completion.
@@ -758,7 +758,7 @@ oauthRoute.use('*', async (c, next) => {
   }
   const limiter = getRateLimitCeiling(c.env, 'auth');
   if (limiter) {
-    if (!(await limiter.consume(ip))) {
+    if ((await limiter.limit({ key: ip })).success !== true) {
       c.header('Retry-After', '60');
       throw new FlareBaseError(429, 'Too many requests. Try again later.', undefined, 'rate-limited');
     }
@@ -867,7 +867,7 @@ oauthRoute.openapi(oauthRedirect, async (c) => {
   const browserGeneration = ensureOAuthBrowserGeneration(c);
 
   // Store callback authority in the strongly consistent coordinator.
-  await getOAuthStatePort(c.env).put(
+  await getOAuthStateCoordinator(c.env).put(
     oauthStateKey(providerName, state),
     JSON.stringify({
       provider: providerName,
@@ -995,12 +995,12 @@ oauthRoute.openapi(oauthExchange, async (c) => {
     const newUserId = completion.newUserId ?? generateId();
     if (!completion.newUserId) {
       completion.newUserId = newUserId;
-      await getOAuthStatePort(c.env).checkpoint(storageKey, claim.claimId, JSON.stringify(completion));
+      await getOAuthStateCoordinator(c.env).checkpoint(storageKey, claim.claimId, JSON.stringify(completion));
     }
     const lifecycleHooks = createOAuthLifecycleHooks(
       c,
       completion,
-      () => getOAuthStatePort(c.env).checkpoint(storageKey, claim.claimId, JSON.stringify(completion)),
+      () => getOAuthStateCoordinator(c.env).checkpoint(storageKey, claim.claimId, JSON.stringify(completion)),
     );
     const result = await processOAuthCallback(
       c.env,
@@ -1023,7 +1023,7 @@ oauthRoute.openapi(oauthExchange, async (c) => {
         : {}),
     };
     await heartbeat.assertAndRenew();
-    await getOAuthStatePort(c.env).complete(
+    await getOAuthStateCoordinator(c.env).complete(
     storageKey,
       claim.claimId,
       JSON.stringify(cached),
@@ -1038,7 +1038,7 @@ oauthRoute.openapi(oauthExchange, async (c) => {
     return oauthCompletionResponse(c, cached);
   } catch (error) {
     await heartbeat.stop();
-    await getOAuthStatePort(c.env).release(storageKey, claim.claimId).catch(() => undefined);
+    await getOAuthStateCoordinator(c.env).release(storageKey, claim.claimId).catch(() => undefined);
     throw error;
   } finally {
     await heartbeat.stop();
@@ -1060,7 +1060,7 @@ async function handleOAuthCallback(c: Context<HonoEnv>, input: OAuthCallbackInpu
       if (!verifyOAuthStateCookie(c, state)) {
         throw new FlareBaseError(400, 'OAuth state is not bound to this browser.', undefined, 'invalid-token');
       }
-      const stateData = await getOAuthStatePort(c.env).consume(oauthStateKey(providerName, state));
+      const stateData = await getOAuthStateCoordinator(c.env).consume(oauthStateKey(providerName, state));
       if (stateData) {
         clearOAuthStateCookie(c, state, stateCookieOptions);
         // A provider error is terminal for the exact state regardless of
@@ -1110,7 +1110,7 @@ async function handleOAuthCallback(c: Context<HonoEnv>, input: OAuthCallbackInpu
   }
 
   // Browser proof precedes the strongly consistent one-shot consume.
-  const stateData = await getOAuthStatePort(c.env).consume(oauthStateKey(providerName, state));
+  const stateData = await getOAuthStateCoordinator(c.env).consume(oauthStateKey(providerName, state));
   if (!stateData) {
     throw new FlareBaseError(400, 'Invalid or expired OAuth state.', undefined, 'invalid-token');
   }
@@ -1214,7 +1214,7 @@ async function handleOAuthCallback(c: Context<HonoEnv>, input: OAuthCallbackInpu
       completionTransport,
       null,
     ]);
-    await getOAuthStatePort(c.env).put(storageKey, JSON.stringify({
+    await getOAuthStateCoordinator(c.env).put(storageKey, JSON.stringify({
       kind: 'signin',
       provider: providerName,
       userInfo: ticketUserInfo(userInfo),
@@ -1356,7 +1356,7 @@ oauthRoute.openapi(oauthLinkStart, async (c) => {
     codeVerifier = pkce.codeVerifier;
   }
 
-  await getOAuthStatePort(c.env).put(
+  await getOAuthStateCoordinator(c.env).put(
     oauthLinkStateKey(providerName, state),
     JSON.stringify({
       provider: providerName,
@@ -1376,7 +1376,7 @@ oauthRoute.openapi(oauthLinkStart, async (c) => {
 
   const authUrl = provider.getAuthorizationUrl(state, redirectUri, codeChallenge);
   const continueTicket = generateState();
-  await getOAuthStatePort(c.env).put(
+  await getOAuthStateCoordinator(c.env).put(
     `oauth:link-continue:${continueTicket}`,
     JSON.stringify({ provider: providerName, state, authUrl }),
     60,
@@ -1414,7 +1414,7 @@ oauthRoute.openapi(oauthLinkContinue, async (c) => {
     throw new FlareBaseError(400, 'Invalid OAuth link continuation.', undefined, 'invalid-token');
   }
   const key = `oauth:link-continue:${ticket}`;
-  const raw = await getOAuthStatePort(c.env).consume(key);
+  const raw = await getOAuthStateCoordinator(c.env).consume(key);
   if (!raw) {
     throw new FlareBaseError(400, 'Invalid or expired OAuth link continuation.', undefined, 'invalid-token');
   }
@@ -1603,7 +1603,7 @@ oauthRoute.openapi(oauthLinkComplete, async (c) => {
     }
     if (!sameOwnerAlreadyFinalized && !completion.identityMutationStarted) {
       completion.identityMutationStarted = true;
-      await getOAuthStatePort(c.env).checkpoint(storageKey, claim.claimId, JSON.stringify(completion));
+      await getOAuthStateCoordinator(c.env).checkpoint(storageKey, claim.claimId, JSON.stringify(completion));
     }
     await ensureAuthActionAllowed(c, 'oauthLinkCallback', {
       provider: completion.provider,
@@ -1639,7 +1639,7 @@ oauthRoute.openapi(oauthLinkComplete, async (c) => {
         : {}),
     };
     await heartbeat.assertAndRenew();
-    await getOAuthStatePort(c.env).complete(
+    await getOAuthStateCoordinator(c.env).complete(
     storageKey,
       claim.claimId,
       JSON.stringify(cached),
@@ -1648,7 +1648,7 @@ oauthRoute.openapi(oauthLinkComplete, async (c) => {
     return oauthCompletionResponse(c, cached);
   } catch (error) {
     await heartbeat.stop();
-    await getOAuthStatePort(c.env).release(storageKey, claim.claimId).catch(() => undefined);
+    await getOAuthStateCoordinator(c.env).release(storageKey, claim.claimId).catch(() => undefined);
     throw error;
   } finally {
     await heartbeat.stop();
@@ -1670,7 +1670,7 @@ async function handleOAuthLinkCallback(c: Context<HonoEnv>, input: OAuthCallback
       if (!verifyOAuthStateCookie(c, state)) {
         throw new FlareBaseError(400, 'OAuth state is not bound to this browser.', undefined, 'invalid-token');
       }
-      const stateData = await getOAuthStatePort(c.env).consume(oauthLinkStateKey(providerName, state));
+      const stateData = await getOAuthStateCoordinator(c.env).consume(oauthLinkStateKey(providerName, state));
       if (stateData) {
         clearOAuthStateCookie(c, state, stateCookieOptions);
         // Link-state errors obey the same one-shot rule as sign-in state.
@@ -1700,7 +1700,7 @@ async function handleOAuthLinkCallback(c: Context<HonoEnv>, input: OAuthCallback
     throw new FlareBaseError(400, 'OAuth state is not bound to this browser.', undefined, 'invalid-token');
   }
 
-  const stateData = await getOAuthStatePort(c.env).consume(oauthLinkStateKey(providerName, state));
+  const stateData = await getOAuthStateCoordinator(c.env).consume(oauthLinkStateKey(providerName, state));
   if (!stateData) {
     throw new FlareBaseError(400, 'Invalid or expired OAuth link state.', undefined, 'invalid-token');
   }
@@ -1800,7 +1800,7 @@ async function handleOAuthLinkCallback(c: Context<HonoEnv>, input: OAuthCallback
     linkUserId,
     null,
   ]);
-  await getOAuthStatePort(c.env).put(storageKey, JSON.stringify({
+  await getOAuthStateCoordinator(c.env).put(storageKey, JSON.stringify({
     kind: 'link',
     provider: providerName,
     userInfo: ticketUserInfo(userInfo),

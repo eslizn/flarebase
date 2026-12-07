@@ -9,7 +9,7 @@
  * - Directory middleware (_middleware.ts)
  * - FunctionError structured error responses
  */
-import { requireRequestBackground } from '../lib/request-ports.js';
+import { requireRequestBackground } from '../lib/worker-bindings.js';
 import { OpenAPIHono, type HonoEnv } from '../lib/hono.js';
 import {
   matchRoute,

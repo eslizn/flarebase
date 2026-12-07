@@ -88,12 +88,12 @@ export default defineFunction({
 
 Schedule inventory is build-derived:
 
-- Default and named schedule exports under `functions/`, plugin schedule functions, `cloudflare.extraCrons`, and FlareBase system schedules are collected into `flarebase-app.json` once per build.
-- Hosted deploy, Docker, and directory/portable packs consume that same manifest. Distinct function identities remain visible even when they share a cron expression; provider wake-up expressions are deduplicated.
+- Default and named schedule exports under `functions/`, plugin schedule functions, `cloudflare.extraCrons`, and FlareBase system schedules are collected when staging the Worker for deployment.
+- Cloudflare deploy and Wrangler development use the same build manifest. Distinct function identities remain visible even when they share a cron expression; provider wake-up expressions are deduplicated.
 - `cloudflare.extraCrons` adds Worker `scheduled()` wake-ups, but is not attached to a specific App Function.
 - Schedule metadata in filesystem functions must be statically resolvable. A dynamic cron such as `process.env.CRON`, an ambiguous spread/computed declaration, an unsupported schedule export form, or an invalid expression fails the build instead of disappearing from inventory.
 
-FlareBase accepts the portable numeric subset shared by hosted and self-hosted runtimes: five UTC fields (`minute hour day-of-month month day-of-week`) with `*`, comma lists, ranges, and positive steps. Weekdays use `1` for Sunday through `7` for Saturday. Provider-only aliases and `L`, `W`, or `#` syntax are rejected until every FlareBase runtime can replay them consistently.
+FlareBase accepts a numeric cron subset: five UTC fields (`minute hour day-of-month month day-of-week`) with `*`, comma lists, ranges, and positive steps. Weekdays use `1` for Sunday through `7` for Saturday. Provider-only aliases and `L`, `W`, or `#` syntax are rejected to keep validation and scheduling consistent.
 
 ## HTTP Trigger — File-System Routing
 

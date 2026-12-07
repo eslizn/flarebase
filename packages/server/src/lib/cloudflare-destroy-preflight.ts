@@ -1,4 +1,4 @@
-import type { DeployDestroyPort } from '@flarebase/ports';
+import type { CloudflareDeploymentCleanup } from './cloudflare/deploy-destroy-types.js';
 import { isR2BucketName, isR2CreationDate, isR2Jurisdiction, ownedTurnstileIdentity, parseWorkerOwnership, type R2BucketGeneration, type TurnstileIdentity, type WorkerIdentity, type WorkerOwnership } from '@flarebase/shared';
 
 export interface DeployManifest {
@@ -44,7 +44,7 @@ function vectorizeIdentity(record: DeployManifest['resources'][number]): Managed
 }
 
 export async function verifySelfDestructVectorize(
-  record: DeployManifest['resources'][number], management: DeployDestroyPort,
+  record: DeployManifest['resources'][number], management: CloudflareDeploymentCleanup,
 ): Promise<string> {
   const { id, createdOn, tag } = vectorizeIdentity(record);
   await management.verifyVectorIndex({ name: id, createdOn, reservationTag: tag });
@@ -53,7 +53,7 @@ export async function verifySelfDestructVectorize(
 
 /** The Dashboard path cannot bypass CLI's D1, KV, Vectorize and R2 ownership boundary. */
 export async function verifySelfDestructStorage(
-  manifest: DeployManifest, accountId: string, management: DeployDestroyPort,
+  manifest: DeployManifest, accountId: string, management: CloudflareDeploymentCleanup,
 ): Promise<{ worker: WorkerIdentity; buckets: R2BucketGeneration[]; turnstile: TurnstileIdentity | null }> {
   if (manifest?.version !== 2 || !hexId.test(accountId) || typeof manifest.accountId !== 'string'
     || accountId.toLowerCase() !== manifest.accountId.toLowerCase()
@@ -142,7 +142,7 @@ export async function verifySelfDestructStorage(
 export async function destroyVerifiedDeployment(
   manifest: DeployManifest,
   verified: Awaited<ReturnType<typeof verifySelfDestructStorage>>,
-  management: DeployDestroyPort,
+  management: CloudflareDeploymentCleanup,
 ): Promise<{ success: boolean; deleted: string[]; failed: Array<{ resource: string; error: string }>; message: string }> {
   const deleted: string[] = [];
   const failed: Array<{ resource: string; error: string }> = [];

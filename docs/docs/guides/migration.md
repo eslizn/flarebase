@@ -7,7 +7,7 @@ sidebar_position: 4
 ## From FlareBase 0.5 to Lean Core 1.0
 
 **Start a new deployment, not an in-place upgrade.** FlareBase 1.0 does not
-adopt 0.5 Cloudflare resources or Docker volumes, and there is no framework
+adopt 0.5 Cloudflare resources, and there is no framework
 command to convert them. Keep the old deployment available until you have
 verified the new one and planned the cutover.
 
@@ -24,8 +24,7 @@ verified the new one and planned the cutover.
 ### Cutover Checklist
 
 1. Create the new project with the [Quickstart](/docs/getting-started/quickstart).
-   Let the Cloudflare deployment create its own managed resources, or use a
-   separate empty named volume for Docker. Do not point `deploy` or `destroy`
+   Let the Cloudflare deployment create its own managed resources. Do not point `deploy` or `destroy`
    at the old deployment's resources.
 2. Port schemas, access rules, and functions. If records used to be physically
    separated by workspace, model their ownership and enforce it on **both

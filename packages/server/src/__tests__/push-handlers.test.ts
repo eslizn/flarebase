@@ -11,9 +11,9 @@ const sendMock = vi.fn();
 const subscribeTokenToTopicMock = vi.fn();
 const unsubscribeTokenFromTopicMock = vi.fn();
 
-vi.mock('../lib/request-ports.js', async (importOriginal) => ({
-  ...await importOriginal<typeof import('../lib/request-ports.js')>(),
-  getPushPort: vi.fn(() => ({
+vi.mock('../lib/worker-bindings.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../lib/worker-bindings.js')>(),
+  getPushSender: vi.fn(() => ({
     send: sendMock,
     sendToTopic: sendToTopicMock,
     broadcast: broadcastMock,

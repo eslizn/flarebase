@@ -46,11 +46,3 @@ Room works on the Cloudflare Free plan — no credit card required. Free include
 | DO duration (5 MB avg × 8h/day) | ~44K GB-s | $0 (included) |
 | DO storage (state persistence) | < 1 GB | $0 (included) |
 | **Total** | | **~$1/mo** |
-
-## Self-Hosting
-
-On Docker, Room has no per-message or per-connection cost. All Room DOs run in the same process with in-memory state.
-
-:::info No competing BaaS offers this
-No competing BaaS platform offers ephemeral server-authoritative rooms as a built-in feature. The comparison costs assume equivalent functionality built on their database or messaging primitives.
-:::

@@ -1,4 +1,4 @@
-import type { KvPort } from '@flarebase/ports';
+import type { WorkerKv } from './cloudflare/binding-types.js';
 
 // ─── Push Log ───
 
@@ -23,7 +23,7 @@ export interface PushLogEntry {
  * Store a push send log entry (24h TTL).
  */
 export async function storePushLog(
-  kv: KvPort,
+  kv: WorkerKv,
   userId: string,
   entry: PushLogEntry,
 ): Promise<void> {
@@ -35,7 +35,7 @@ export async function storePushLog(
  * Get push send logs for a user (last 24h).
  */
 export async function getPushLogs(
-  kv: KvPort,
+  kv: WorkerKv,
   userId: string,
   limit: number = 50,
 ): Promise<PushLogEntry[]> {

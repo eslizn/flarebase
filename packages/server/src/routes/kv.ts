@@ -14,7 +14,7 @@
 import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
 import { FlareBaseError } from '@flarebase/shared';
 import { parseConfig } from '../lib/runtime-config.js';
-import { getNamedKvPort } from '../lib/request-ports.js';
+import { getNamedKv } from '../lib/worker-bindings.js';
 import { validateKey, buildConstraintCtx } from '../lib/service-key.js';
 import { zodDefaultHook, kvBodySchema, jsonResponseSchema, errorResponseSchema } from '../lib/schemas.js';
 
@@ -120,7 +120,7 @@ kvRoute.openapi(kvOperation, async (c) => {
     return c.json({ code: 401, message: `Invalid X-FlareBase-Service-Key for KV namespace '${nameParam}'.` }, 401);
   }
 
-  const binding = getNamedKvPort(config, c.env, nameParam);
+  const binding = getNamedKv(config, c.env, nameParam);
   if (!binding) {
     return c.json({
       code: 500,

@@ -12,4 +12,4 @@ The server lives in `packages/server`, the SvelteKit admin dashboard in `package
 
 Run `pnpm --dir docs verify` and `pnpm --dir docs build` when changing user docs. See [SDK end-to-end tests](docs/development/sdk-e2e.md) for running the SDK suites against a local Worker.
 
-Use the [implementation checklist](specs/flarebase/tasks.md) and [release design](specs/flarebase/design.md) when changing deployment, package exports, or Git release generation.
+Use the [1.0 design and release criteria](specs/flarebase/lean-core-plan.md) and [DO table design](specs/flarebase-do-tables/design.md) when changing deployment, package exports, or Git release generation.

@@ -91,7 +91,6 @@ export default defineConfig({
   // ─── Release Mode ──────────────────────────────────────
   release: false,  // Set to true before production deployment
   baseUrl: 'https://api.example.com',
-  trustSelfHostedProxy: true, // Legacy manual runtime: trust proxy-overwritten X-Forwarded-For
 
   // ─── Database  ──────────────────────────────────────────
   database: {
@@ -158,7 +157,7 @@ export default defineConfig({
 
   // ─── Captcha (Bot Protection) ────────────────────────
   // captcha: true,                     // Auto-provision via Cloudflare deploy
-  captcha: {                            // Manual keys (self-hosting / Docker)
+  captcha: {                            // Manual keys (manual configuration)
     siteKey: '0x4AAAAAAA...',           // Turnstile dashboard → siteKey
     hostnames: ['api.example.com'],      // 1-10 exact hostnames; no wildcards
     failMode: 'closed',                 // Required for every deployed runtime; open is local-dev only
@@ -264,8 +263,7 @@ Set `baseUrl` to the public origin where your FlareBase server is reachable.
 
 An HTTP loopback `baseUrl` is accepted with `release: true` only when the CLI
 has marked the process `FLAREBASE_RUNTIME_MODE=local-development`. This supports
-release-policy testing on localhost. A deployed Cloudflare or self-hosted
-release runtime requires an HTTPS OAuth base origin and fails closed otherwise.
+release-policy testing on localhost. A deployed Cloudflare release runtime requires an HTTPS OAuth base origin and fails closed otherwise.
 
 If an OAuth or email action supplies an app `redirectUrl`, release mode also
 requires a non-empty `auth.allowedRedirectUrls` and an HTTPS destination. Each
@@ -274,63 +272,19 @@ or HTTPS path-prefix entry ending in `*`. Custom schemes are development-only;
 mobile release callbacks must be claimed HTTPS Universal Links or Android App
 Links.
 
-## Trusted Proxy Headers
+## Client IP and Request Origin
 
-Generated Docker and pack launchers own the production proxy boundary. Set
-`FLAREBASE_TRUSTED_PROXY_CIDRS` to the trusted reverse-proxy hops in CIDR mode,
-or use `FLAREBASE_PROXY_MODE=fly` with Fly Proxy's HTTP service. The gateway
-normalizes the forwarding headers and injects a fresh internal proof before
-the Worker trusts them.
-[Self-hosted proxy configuration](/docs/getting-started/self-hosting#3-https-reverse-proxy)
-
-`trustSelfHostedProxy: true` is the legacy explicit opt-in for local/manual
-development setups that do not have a generated gateway secret. Use it only
-behind a proxy that overwrites `X-Forwarded-For` with the real client IP.
-
-The CLI also injects an internal `FLAREBASE_RUNTIME_MODE` binding. It is
-`cloudflare` for deploys, `local-development` for `flarebase dev`, and
-`self-hosted` for Docker/pack. In `self-hosted` mode, `CF-Connecting-IP` is
-never trusted. Generated launchers require their exact gateway proof; when a
-gateway secret is configured, a config boolean cannot bypass a missing or
-incorrect proof. Missing or unrecognized runtime modes fail closed.
-
-- Default: `false`
-- Trusted only in CLI-declared Cloudflare/local-development modes: `CF-Connecting-IP`
-- Trusted in generated self-host launchers only with the exact gateway proof: gateway-sanitized `X-Forwarded-For`
-- Trusted in legacy manual development only when `trustSelfHostedProxy: true`: proxy-overwritten `X-Forwarded-For`
-
-This setting affects IP-based features such as:
-- [Rate limiting](/docs/server/rate-limiting)
-- Service Key `ipCidr` constraints
-- Auth/session IP tracking
-- Pending WebSocket connection limits
-
-```typescript
-export default defineConfig({
-  baseUrl: 'https://api.example.com',
-  trustSelfHostedProxy: true,
-});
-```
-
-`rateLimiting` is an **abuse-protection configuration**, not a strict global quota system.
-
-| Field | Meaning |
-|------|---------|
-| `requests` | Soft-limit request count |
-| `window` | Soft-limit window (`60s`, `5m`, `1h`, ...) |
-| `binding` | Optional Cloudflare binding override for built-in groups only |
-
-Notes:
-- Built-in groups are `global`, `db`, `storage`, `functions`, `auth`, `authSignin`, `authSignup`, `events`
-- `binding` is applied by `flarebase dev` / `flarebase deploy` when the CLI generates the temporary `wrangler.toml`
-- Custom groups do not get generated Cloudflare bindings automatically
+The CLI owns the `FLAREBASE_RUNTIME_MODE` binding: `cloudflare` for
+production and `local-development` for Wrangler development. Unrecognized
+or missing modes do not trust client IP headers. The Worker never uses
+`X-Forwarded-For`, `X-Forwarded-Proto`, or `X-Forwarded-Host` as authority.
+Set `baseUrl` for an explicit canonical OAuth origin.
 
 ## Section Reference
 
 | Section | Description |
 |---------|-------------|
 | `baseUrl` | Canonical public server origin used for OAuth callbacks and auth/email redirects |
-| `trustSelfHostedProxy` | Legacy manual-runtime opt-in to trust proxy-overwritten `X-Forwarded-For` |
 | `release` | Release mode — `true` enables deny-by-default, `false` (default) bypasses access checks |
 | `database.tables` | The primary D1 table catalog, including schemas and table access policies |
 | `auth` | OAuth providers, anonymous auth settings |

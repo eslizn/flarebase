@@ -66,9 +66,7 @@ The `context.admin` methods documented here are the same server-side surfaces ex
 ## context.waitUntil(promise)
 
 Schedule background work without delaying the HTTP App Function response. On
-Cloudflare Workers this delegates to `ExecutionContext.waitUntil()`. In the
-self-hosted runtime the promise remains attached to the long-lived server
-process and its rejection is observed.
+Cloudflare Workers this delegates to `ExecutionContext.waitUntil()`.
 
 ```typescript
 export default defineFunction({
@@ -376,7 +374,7 @@ context.analytics.writeDataPoint({
 });
 ```
 
-In self-hosted environments, analytics data falls back to a local SQLite file (`analytics.db`).
+When Analytics Engine is unavailable, FlareBase uses the configured LogsDO binding.
 
 ## context.auth
 

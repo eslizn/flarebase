@@ -162,7 +162,7 @@ describe('room auth-state loss recovery', () => {
     room.config = {};
     room.env = {};
     room.actor = {
-      sockets: vi.fn(() => []),
+      getWebSockets: vi.fn(() => []),
     };
     room.ensureRuntimeReady = vi.fn(async () => {});
     room.recoverFromStorage = vi.fn(async () => {});
@@ -183,8 +183,7 @@ describe('room auth-state loss recovery', () => {
     room._metaCache = new Map();
     room._attachmentExtraCache = new Map();
     room.actor = {
-      readAttachment: vi.fn(),
-      tags: vi.fn(() => [
+      getTags: vi.fn(() => [
         'conn:conn-1',
         'ip:127.0.0.1',
         'room-id:room-1',
@@ -204,7 +203,7 @@ describe('room auth-state loss recovery', () => {
     });
     expect(room.roomId).toBe('room-1');
     room.roomId = null;
-    room.actor.tags.mockReturnValue(['conn:legacy', 'room:game::old']);
+    room.actor.getTags.mockReturnValue(['conn:legacy', 'room:game::old']);
     expect(room.getWSMeta({} as WebSocket)).toBeNull();
     expect(room.roomId).toBeNull();
 

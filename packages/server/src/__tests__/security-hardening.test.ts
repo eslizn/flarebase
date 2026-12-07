@@ -16,7 +16,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { parseQueryParams } from '../lib/query-engine.js';
-import { buildListQuery } from '@flarebase/adapter-sql/query-engine';
+import { buildListQuery } from '../lib/cloudflare/database/query-engine.js';
 import { parseDuration } from '../lib/jwt.js';
 import { parseDuration as parseStorageDuration } from '../routes/storage.js';
 import { timingSafeEqual } from '../lib/service-key.js';

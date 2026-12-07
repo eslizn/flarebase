@@ -35,30 +35,20 @@ describe('captcha remoteip runtime trust boundary', () => {
     {
       label: 'Cloudflare uses CF-Connecting-IP and ignores spoofed XFF',
       mode: 'cloudflare',
-      trust: true,
       expected: '198.51.100.20',
     },
     {
-      label: 'trusted self-hosted proxy uses overwritten XFF',
-      mode: 'self-hosted',
-      trust: true,
-      expected: '10.0.0.8',
-    },
-    {
-      label: 'direct self-hosted ingress omits client-controlled remoteip',
-      mode: 'self-hosted',
-      trust: false,
+      label: 'unknown ingress omits client-controlled remoteip',
+      mode: 'unknown',
       expected: undefined,
     },
     {
       label: 'absent runtime identity omits client-controlled remoteip',
       mode: undefined,
-      trust: true,
       expected: undefined,
     },
-  ])('$label', async ({ mode, trust, expected }) => {
+  ])('$label', async ({ mode, expected }) => {
     setConfig({
-      trustSelfHostedProxy: trust,
       captcha: {
         siteKey: 'synthetic-site-key',
         secretKey: 'synthetic-secret-key',
@@ -110,7 +100,7 @@ describe('captcha remoteip runtime trust boundary', () => {
     }))).toBeNull();
 
     expect(() => _test.resolveCaptchaConfig({
-      FLAREBASE_RUNTIME_MODE: 'self-hosted',
+      FLAREBASE_RUNTIME_MODE: 'cloudflare',
     } as Env, new Request('http://localhost/verify'))).toThrow(/CAPTCHA is enabled/i);
   });
 

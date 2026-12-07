@@ -2,12 +2,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import { defineConfig } from '@flarebase/shared';
 import { buildInternalHandlerContext } from '../lib/internal-request.js';
-import { _resetD1SchemaCache } from '@flarebase/adapter-sql/d1-schema-init';
+import { _resetD1SchemaCache } from '../lib/cloudflare/database/d1-schema-init.js';
 import { setConfig } from '../lib/runtime-config.js';
 import {
   normalizeSQLiteBooleanQueryOptions,
   type SQLiteQueryOptions as QueryOptions,
-} from '@flarebase/adapter-sql/query-engine';
+} from '../lib/cloudflare/database/query-engine.js';
 import type { Env } from '../types.js';
 
 type SqliteD1Statement = D1PreparedStatement & { sql: string; params: unknown[] };

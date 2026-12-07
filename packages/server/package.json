@@ -42,8 +42,6 @@
     },
     "dependencies": {
         "@flarebase/core": "workspace:*",
-        "@flarebase/platform-cloudflare": "workspace:*",
-        "@flarebase/ports": "workspace:*",
         "@flarebase/shared": "workspace:*",
         "@hono/zod-openapi": "^1.2.2",
         "@simplewebauthn/server": "^10",
@@ -53,8 +51,6 @@
         "zod": "^4.3.6"
     },
     "devDependencies": {
-        "@flarebase/adapter-scheduler": "workspace:*",
-        "@flarebase/adapter-sql": "workspace:*",
         "@cloudflare/vitest-pool-workers": "^0.8.71",
         "@cloudflare/workers-types": "4.20260305.1",
         "@stryker-mutator/core": "^8.7.0",

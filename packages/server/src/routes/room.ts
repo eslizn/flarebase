@@ -1,12 +1,11 @@
 /** Room HTTP and WebSocket API; each room ID selects one actor. */
-import { requireInternalKvPort, getRequestRuntime } from '../lib/request-ports.js';
+import { requireInternalKv, getRequestBackground } from '../lib/worker-bindings.js';
 import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
 import type { FlareBaseConfig, RoomHandlerContext, RoomConfig } from '@flarebase/shared';
 import type { Context } from 'hono';
-import type { ActorPort } from '@flarebase/ports';
 import { parseConfig } from '../lib/runtime-config.js';
 import { buildRoomHandlerContext } from '../lib/functions.js';
-import { isRoomId, MAX_ROOM_ID_BYTES, resolveRoomRuntime, roomActorName } from '../lib/room-runtime.js';
+import { isRoomId, MAX_ROOM_ID_BYTES, roomActorName } from '../lib/room-runtime.js';
 import { zodDefaultHook, jsonResponseSchema, errorResponseSchema } from '../lib/schemas.js';
 import { resolveRootServiceKey } from '../lib/service-key.js';
 import {
@@ -88,7 +87,7 @@ function buildRoomRouteAccessContext(
 ): RoomHandlerContext {
   return buildRoomHandlerContext({
     env: c.env,
-    executionCtx: getRequestRuntime(c).background,
+    executionCtx: getRequestBackground(c),
     serviceKey: resolveRootServiceKey(config, c.env),
   });
 }
@@ -139,18 +138,17 @@ roomRoute.openapi(roomConnectCheck, async (c) => {
     }, 403);
   }
 
-  const runtime = resolveRoomRuntime(c.env);
-  if (!runtime.actor?.capabilities.webSocket) {
+  if (!c.env.ROOMS) {
     return c.json({
       ok: false, type: 'room_runtime_unconfigured', category: 'config',
-      message: ROOM_RUNTIME_NOT_CONFIGURED, roomId, runtime: runtime.target,
+      message: ROOM_RUNTIME_NOT_CONFIGURED, roomId, runtime: 'rooms' as const,
     }, 404);
   }
 
   const ip = getTrustedClientIp(c.env, c.req) ?? 'unknown';
   const kvKey = 'ws:room:pending:' + ip;
-  const pendingCount = await getPendingWebSocketCount(requireInternalKvPort(c.env), kvKey).catch(() => 0);
-  const details = { roomId, runtime: runtime.target, pendingCount, maxPending: MAX_PENDING_PER_IP };
+  const pendingCount = await getPendingWebSocketCount(requireInternalKv(c.env), kvKey).catch(() => 0);
+  const details = { roomId, runtime: 'rooms' as const, pendingCount, maxPending: MAX_PENDING_PER_IP };
   if (pendingCount >= MAX_PENDING_PER_IP) {
     return c.json({
       ok: false, type: 'room_connect_rate_limited', category: 'rate_limit',
@@ -165,14 +163,14 @@ roomRoute.openapi(roomConnectCheck, async (c) => {
 });
 
 function fetchRoomActor(
-  actor: ActorPort<Request, Response>,
+  actor: DurableObjectNamespace,
   roomId: string,
   path: '/websocket' | '/metadata' | '/summary',
   headers: Headers,
 ): Promise<Response> {
   const url = new URL(path, 'http://room.internal');
   url.searchParams.set('id', roomId);
-  return actor.fetch(roomActorName(roomId), new Request(url, { headers }));
+  return actor.get(actor.idFromName(roomActorName(roomId))).fetch(new Request(url, { headers }));
 }
 
 roomRoute.openapi(connectRoom, async (c) => {
@@ -185,14 +183,13 @@ roomRoute.openapi(connectRoom, async (c) => {
     return c.json({ code: 403, message: ROOM_NOT_CONFIGURED }, 403);
   }
 
-  const runtime = resolveRoomRuntime(c.env);
-  if (!runtime.actor?.capabilities.webSocket) {
+  if (!c.env.ROOMS) {
     return c.json({ code: 404, message: ROOM_RUNTIME_NOT_CONFIGURED }, 404);
   }
 
   const ip = getTrustedClientIp(c.env, c.req) ?? 'unknown';
   const kvKey = 'ws:room:pending:' + ip;
-  const kv = requireInternalKvPort(c.env);
+  const kv = requireInternalKv(c.env);
   let pendingTracked = false;
 
   try {
@@ -207,7 +204,7 @@ roomRoute.openapi(connectRoom, async (c) => {
   }
 
   try {
-    return await fetchRoomActor(runtime.actor, roomId, '/websocket', c.req.raw.headers);
+    return await fetchRoomActor(c.env.ROOMS, roomId, '/websocket', c.req.raw.headers);
   } finally {
     if (pendingTracked) {
       try {
@@ -318,7 +315,7 @@ async function fetchAuthorizedRoom(
   if (!(await policy.allows(id))) {
     return c.json({ code: 403, message: 'Denied by room metadata access rule' }, 403);
   }
-  const { actor } = resolveRoomRuntime(c.env);
+  const actor = c.env.ROOMS;
   if (!actor) return c.json({ code: 404, message: ROOM_RUNTIME_NOT_CONFIGURED }, 404);
   return fetchRoomActor(actor, id, path, c.req.raw.headers);
 }
@@ -333,7 +330,7 @@ roomRoute.openapi(getRoomSummaries, async (c) => {
   const roomIds = [...new Set((c.req.valid('json') as z.infer<typeof roomSummaryBatchBodySchema>).ids)];
   const policy = createMetadataPolicy(c, 'Room summaries');
   if ('reason' in policy) return c.json({ code: 403, message: policy.reason }, 403);
-  const { actor } = resolveRoomRuntime(c.env);
+  const actor = c.env.ROOMS;
   if (!actor) return c.json({ code: 404, message: ROOM_RUNTIME_NOT_CONFIGURED }, 404);
 
   const allowedIds: string[] = [];

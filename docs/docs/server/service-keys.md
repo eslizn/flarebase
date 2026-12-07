@@ -215,7 +215,7 @@ Restrict to specific IP ranges. Supports IPv4 and IPv6 CIDR notation.
 constraints: {
   ipCidr: [
     '10.0.0.0/8',        // Internal network
-    '172.16.0.0/12',      // Docker default
+    '172.16.0.0/12',      // Private network
     '2001:db8::/32',      // IPv6 range
   ],
 }
@@ -224,12 +224,8 @@ constraints: {
 The client IP is extracted from:
 
 - `CF-Connecting-IP` only in CLI-declared Cloudflare/local-development modes
-- Gateway-normalized `X-Forwarded-For` with the internal proof in generated Docker and pack deployments
-- Proxy-overwritten `X-Forwarded-For` in legacy manual runtimes with `trustSelfHostedProxy: true`
 
-For self-hosted deployments behind a reverse proxy, configure the gateway's
-proxy trust so `ipCidr` matches the real client IP.
-[Self-hosted proxy configuration](/docs/getting-started/self-hosting#3-https-reverse-proxy)
+
 
 ### Legacy `env` and `tenant` Constraints
 

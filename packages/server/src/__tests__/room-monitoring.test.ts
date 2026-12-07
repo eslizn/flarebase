@@ -1,4 +1,4 @@
-import { cloudflareKv } from '@flarebase/platform-cloudflare';
+import { cloudflareKv } from '../lib/cloudflare/kv.js';
 import { describe, expect, it } from 'vitest';
 import {
   fetchRoomMonitoringStatsFromKv,

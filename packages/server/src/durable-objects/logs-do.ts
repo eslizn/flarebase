@@ -1,7 +1,7 @@
 /**
  * LogsDO — Analytics log storage Durable Object.
  *
- * Provides SQLite-based log storage for Docker/self-hosted environments
+ * Provides SQLite-based log storage for local development and deployments using the LogsDO binding
  * where Cloudflare Analytics Engine is not available.
  *
  * Architecture:
@@ -18,7 +18,6 @@
  *   GET  /internal/logs/recent — query recent raw request logs
  */
 import { DurableObject } from 'cloudflare:workers';
-import { cloudflareScheduleAlarm } from '@flarebase/platform-cloudflare';
 
 const SERVER_ERROR_STATUS = 500;
 
@@ -28,7 +27,6 @@ interface LogsDOEnv {
 
 export class LogsDO extends DurableObject<LogsDOEnv> {
   private initialized = false;
-  private readonly alarmPort = cloudflareScheduleAlarm(this.ctx.storage);
 
   // ─── Schema ───
 
@@ -150,7 +148,7 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
     const next = new Date();
     next.setMinutes(0, 0, 0);
     next.setHours(next.getHours() + 1);
-    void this.alarmPort.scheduleAt(next.getTime()).catch((error) => {
+    void this.ctx.storage.setAlarm(next.getTime()).catch((error) => {
       console.error('[LogsDO] Could not schedule the next aggregation alarm:', error);
     });
   }

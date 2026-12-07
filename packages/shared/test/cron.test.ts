@@ -19,7 +19,7 @@ import {
   assertManagedScheduleTargetIdWireBound,
   truncateUtf8,
   utf8ByteLength,
-} from '../src/self-host-schedule.js';
+} from '../src/schedule-limits.js';
 
 describe('portable cron grammar', () => {
   it('normalizes whitespace and supports numeric lists, ranges, and steps', () => {
@@ -113,7 +113,7 @@ describe('portable cron grammar', () => {
   });
 });
 
-describe('self-host schedule wire bounds', () => {
+describe('managed schedule size limits', () => {
   it('enforces exact and over-limit UTF-8 cron and target boundaries', () => {
     const exactUnicode = `${'가'.repeat(85)}a`;
     expect(utf8ByteLength(exactUnicode)).toBe(MAX_MANAGED_CRON_UTF8_BYTES);

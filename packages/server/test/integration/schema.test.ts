@@ -10,7 +10,7 @@
  */
 import { describe, it, expect, afterAll } from 'vitest';
 import { env } from 'cloudflare:test';
-import { _resetD1SchemaCache, ensureD1Schema } from '@flarebase/adapter-sql/d1-schema-init';
+import { _resetD1SchemaCache, ensureD1Schema } from '../../src/lib/cloudflare/database/d1-schema-init.js';
 import {
   buildEffectiveSchema,
   generateCreateTableDDL,
@@ -21,7 +21,7 @@ import {
   computeSchemaHash,
   computeSchemaHashSync,
   generateAddColumnDDL,
-} from '@flarebase/adapter-sql/schema';
+} from '../../src/lib/cloudflare/database/schema.js';
 
 const BASE = 'http://localhost';
 const SK = 'test-service-key-for-admin';

@@ -1,7 +1,4 @@
-import type {
-  SearchRelatedAncestry, SearchRelatedCursor, SearchRelatedGrantSource,
-  SearchRelatedInput, SearchRelatedOrder, SearchRelatedRelation, SearchRelatedWhere,
-} from '@flarebase/ports';
+import type { SearchRelatedAncestry, SearchRelatedCursor, SearchRelatedGrantSource, SearchRelatedInput, SearchRelatedOrder, SearchRelatedRelation, SearchRelatedWhere } from './cloudflare/database/table-operations.js';
 import type { SchemaField, TableConfig } from '@flarebase/shared';
 import { validationError } from './errors.js';
 import { buildEffectiveSchema } from '@flarebase/shared/database-schema';
@@ -17,10 +14,7 @@ export const MAX_RELATED_SEARCH_PRINCIPAL_BRANCHES = 8;
 export const MAX_RELATED_SEARCH_IN_VALUES = 32;
 export const MAX_RELATED_SEARCH_REQUIRED_ANCESTOR_IDS = 1_000;
 
-export type {
-  SearchRelatedAncestry, SearchRelatedCursor, SearchRelatedGrantSource, SearchRelatedGroupMembership,
-  SearchRelatedInput, SearchRelatedOrder, SearchRelatedPrincipalBranch, SearchRelatedRelation, SearchRelatedWhere,
-} from '@flarebase/ports';
+export type { SearchRelatedAncestry, SearchRelatedCursor, SearchRelatedGrantSource, SearchRelatedGroupMembership, SearchRelatedInput, SearchRelatedOrder, SearchRelatedPrincipalBranch, SearchRelatedRelation, SearchRelatedWhere } from './cloudflare/database/table-operations.js';
 
 export function createSearchRelatedCursor(
   row: Record<string, unknown>,

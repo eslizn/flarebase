@@ -1,7 +1,5 @@
 packages:
   - 'packages/*'
-  - 'packages/adapters/*'
-  - 'packages/platforms/*'
   - 'packages/sdk/*'
   - 'packages/sdk/js/packages/*'
   - 'packages/sdk/react-native'

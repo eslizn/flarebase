@@ -170,27 +170,11 @@ This layer is best understood as a **ceiling**, not a perfect quota system:
 - It helps when isolate-local memory counters are reset or split across many edge instances
 - It still should not be treated as billing-grade global accounting
 
-### Self-Hosting
+### Client IP authority
 
-Both layers work when self-hosting with Docker. [Miniflare](https://miniflare.dev/) emulates the Cloudflare Binding locally, and the software counter runs in the same Node.js process.
-
-That means the soft counter is often **more consistent per process** in local/self-hosted setups, but it is still best to think of the whole system as abuse protection rather than strict quota enforcement.
-
-:::danger Reverse Proxy Authority for IP-Based Fallbacks
-On a CLI-declared Cloudflare runtime, the tamper-proof `CF-Connecting-IP`
-header identifies clients. Docker and packaged runtimes ignore that
-client-supplied header. Their generated gateway strips spoofed forwarding and
-internal-proof headers, writes an authoritative set, and injects a fresh proof
-before the Worker accepts it.
-
-This network identity remains authoritative for anonymous and auth traffic,
-custom Bearer protocols, service-key IP constraints, and pending WebSocket
-admission. In CIDR mode, list the trusted proxy hops in
-`FLAREBASE_TRUSTED_PROXY_CIDRS`. With Fly Proxy HTTP ingress use
-`FLAREBASE_PROXY_MODE=fly`. A direct deployment uses CIDR mode with an empty
-trust list and identifies clients by socket peer address.
-[Self-hosted proxy configuration](/docs/getting-started/self-hosting#3-https-reverse-proxy)
-:::
+The Worker uses Cloudflare's `CF-Connecting-IP`; the CLI supplies a trusted
+local connection address during Wrangler development. Client-supplied
+`X-Forwarded-For` is never a source of identity.
 
 :::tip Why not just use Bindings for everything?
 Bindings are useful, but they are deploy-time infrastructure settings. The software layer keeps request throttles in your app config, while the binding layer adds an edge safety net for the built-in groups.

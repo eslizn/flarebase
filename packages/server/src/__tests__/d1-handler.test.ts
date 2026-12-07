@@ -13,8 +13,8 @@
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
-import { ensureD1Schema, _resetD1SchemaCache } from '@flarebase/adapter-sql/d1-schema-init';
-import { computeSchemaHashSync } from '@flarebase/adapter-sql/schema';
+import { ensureD1Schema, _resetD1SchemaCache } from '../lib/cloudflare/database/d1-schema-init.js';
+import { computeSchemaHashSync } from '../lib/cloudflare/database/schema.js';
 import type { TableConfig } from '@flarebase/shared';
 
 // ─── Mock D1 ─────────────────────────────────────────────────────────────────

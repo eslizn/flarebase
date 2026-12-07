@@ -1,4 +1,4 @@
-import { getInternalKvPort, requireRequestBackground } from '../lib/request-ports.js';
+import { getInternalKv, requireRequestBackground } from '../lib/worker-bindings.js';
 import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
 import { FlareBaseError } from '@flarebase/shared';
 import { zodDefaultHook, jsonResponseSchema, errorResponseSchema } from '../lib/schemas.js';
@@ -10,7 +10,7 @@ import { getWorkerUrl } from '../lib/functions.js';
 import { executeAuthHook } from './auth.js';
 import * as authView from '../lib/auth-view.js';
 import { hashPassword } from '../lib/password.js';
-import { resolveAuthDb, type AuthDb } from '../lib/auth-db-adapter.js';
+import { resolveAuthDb, type AuthDb } from '../lib/auth-db.js';
 import {
   createManagedAdminUser,
   deleteManagedAdminUser,
@@ -167,7 +167,7 @@ adminAuthRoute.openapi(createAdminUser, async (c) => {
     },
     {
       executionCtx: requireRequestBackground(c),
-      kv: getInternalKvPort(c.env),
+      kv: getInternalKv(c.env),
     },
   );
 
@@ -196,7 +196,7 @@ adminAuthRoute.openapi(updateAdminUser, async (c) => {
   const normalized = await normalizeAdminUserUpdates(body);
   const user = await updateManagedAdminUser(getAuthDb(c), userId, normalized as Record<string, unknown>, {
     executionCtx: requireRequestBackground(c),
-    kv: getInternalKvPort(c.env),
+    kv: getInternalKv(c.env),
   });
   if (!user) throw new FlareBaseError(404, 'User not found.');
   return c.json({ user: authView.sanitizeUser(user, { includeAppMetadata: true }) });
@@ -243,7 +243,7 @@ adminAuthRoute.openapi(deleteAdminUser, async (c) => {
   const userId = c.req.param('id')!;
   const deleted = await deleteManagedAdminUser(getAuthDb(c), userId, {
     executionCtx: requireRequestBackground(c),
-    kv: getInternalKvPort(c.env),
+    kv: getInternalKv(c.env),
   });
   if (!deleted) {
     return c.json({ code: 404, message: 'User not found.' }, 404);
@@ -418,7 +418,7 @@ adminAuthRoute.openapi(importAdminUsers, async (c) => {
         },
         {
           executionCtx: requireRequestBackground(c),
-          kv: getInternalKvPort(c.env),
+          kv: getInternalKv(c.env),
         },
       );
       results.push({ id: u.id, email: u.email, status: 'created' });

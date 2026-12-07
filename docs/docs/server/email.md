@@ -174,7 +174,7 @@ If your AWS account is still in the SES sandbox, you may need to verify **both**
 ### Cloudflare Email Service
 
 Works with Cloudflare Workers `send_email` bindings in hosted Workers runtimes
-and the Cloudflare REST API in local, Docker, or other non-Workers runtimes.
+and the Cloudflare REST API when the Worker email binding is not available.
 
 Workers binding:
 
@@ -274,16 +274,3 @@ That means:
 
 - one provider is enough to prove the **auth flow**
 - each additional provider should at least pass **mail acceptance + inbox-click smoke**
-
-## Self-Hosting (Docker)
-
-When self-hosting with Docker, the same email configuration works identically. All HTTP REST providers are fully supported in the Docker environment.
-
-```typescript
-// Works the same in Docker
-email: {
-  provider: 'resend',
-  apiKey: process.env.EMAIL_API_KEY,
-  from: 'noreply@my-app.com',
-},
-```

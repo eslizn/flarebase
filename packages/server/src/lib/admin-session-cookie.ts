@@ -6,7 +6,6 @@ import { parseConfig } from './runtime-config.js';
 import { parseDuration } from './jwt.js';
 import { matchOrigin } from '../middleware/cors.js';
 import { resolvePublicRequestOrigin } from './public-origin.js';
-import { getRuntimePort } from './request-ports.js';
 import { getTrustedClientIp } from './client-ip.js';
 
 const AUTH_TRANSPORT_HEADER = 'X-FlareBase-Auth-Transport';
@@ -28,7 +27,7 @@ function rawTransport(c: AdminAuthContext): string | null {
 }
 
 function isSecureRequest(c: AdminAuthContext): boolean {
-  return getRuntimePort(c.env).isSecure(c.req);
+  return new URL(c.req.url).protocol === 'https:';
 }
 
 function isExplicitLocalDevelopmentLoopback(c: AdminAuthContext): boolean {
@@ -41,7 +40,7 @@ function isExplicitLocalDevelopmentLoopback(c: AdminAuthContext): boolean {
 }
 
 function requestOrigin(c: AdminAuthContext): URL {
-  return new URL(resolvePublicRequestOrigin(c.env, c.req));
+  return new URL(resolvePublicRequestOrigin(c.req));
 }
 
 function browserOrigin(c: AdminAuthContext): URL | null {
@@ -78,7 +77,7 @@ function cookieOptions(c: AdminAuthContext, maxAge: number) {
   if (crossSite && !secure) {
     throw new FlareBaseError(
       400,
-      'Cross-site admin cookie auth requires HTTPS or an explicitly trusted TLS proxy.',
+      'Cross-site admin cookie auth requires HTTPS.',
       undefined,
       'insecure-cookie-config',
     );

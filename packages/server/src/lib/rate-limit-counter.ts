@@ -1,5 +1,3 @@
-import type { WindowRateLimitPort } from '@flarebase/ports';
-
 interface Bucket {
   count: number;
   resetAt: number;
@@ -10,11 +8,11 @@ interface Bucket {
  * Provides config-driven rate limiting with automatic expiry cleanup.
  *
  * Accuracy:
- * - Self-hosting (single process): exact
+ * - Wrangler local development (single process): exact
  * - Cloudflare Edge (multiple isolates): approximate (each isolate has own counter)
  * - The binding adds a separate provider ceiling, not a strict global quota
  */
-export class FixedWindowCounter implements WindowRateLimitPort {
+export class FixedWindowCounter {
   private buckets = new Map<string, Bucket>();
   private lastCleanup = Date.now();
   private static readonly CLEANUP_INTERVAL = 120_000; // 2 minutes

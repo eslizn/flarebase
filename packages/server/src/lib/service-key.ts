@@ -125,7 +125,6 @@ export function buildConstraintCtx(
     ENVIRONMENT?: string;
     FLAREBASE_CONFIG?: unknown;
     FLAREBASE_RUNTIME_MODE?: string;
-    trustSelfHostedProxy?: boolean;
   },
   req?: { header: (name: string) => string | undefined },
 ): ConstraintContext {

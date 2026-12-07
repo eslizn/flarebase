@@ -3,7 +3,6 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initCommand } from './commands/init.js';
-import { buildAppCommand } from './commands/build-app.js';
 import { devCommand } from './commands/dev.js';
 import { deployCommand } from './commands/deploy.js';
 import { destroyCommand } from './commands/destroy.js';
@@ -15,8 +14,6 @@ import { migrationCommand } from './commands/migration.js';
 import { upgradeCommand } from './commands/upgrade.js';
 import { seedCommand } from './commands/seed.js';
 import { adminCommand } from './commands/admin.js';
-import { dockerCommand } from './commands/docker.js';
-import { packCommand } from './commands/pack.js';
 import { pluginsCommand } from './commands/plugins.js';
 import { createPluginCommand } from './commands/create-plugin.js';
 import { webhookTestCommand } from './commands/webhook-test.js';
@@ -125,7 +122,6 @@ program.hook('postAction', (_thisCommand, actionCommand) => {
 
 // ─── Core ───
 program.addCommand(initCommand);
-program.addCommand(buildAppCommand);
 program.addCommand(devCommand);
 program.addCommand(deployCommand);
 program.addCommand(destroyCommand);
@@ -145,8 +141,6 @@ program.addCommand(adminCommand);
 // ─── Plugins & Tools ───
 program.addCommand(pluginsCommand);
 program.addCommand(createPluginCommand);
-program.addCommand(dockerCommand);
-program.addCommand(packCommand);
 program.addCommand(webhookTestCommand);
 program.addCommand(describeCommand);
 program.addCommand(telemetryCommand);
@@ -154,10 +148,10 @@ program.addCommand(telemetryCommand);
 // ─── Help Text Grouping ───
 program.addHelpText('after', `
 Commands by category:
-  Core:         init, build-app, dev (dv), deploy (dp), destroy, logs (l), upgrade (up)
+  Core:         init, dev (dv), deploy (dp), destroy, logs (l), upgrade (up)
   Database:     migration (mg), seed, typegen (tg)
   Security:     secret, keys, admin
-  Plugins:      plugins, create-plugin, docker, pack, webhook-test
+  Plugins:      plugins, create-plugin, webhook-test
   Utilities:    describe, telemetry
 
 Environment variables:

@@ -27,7 +27,6 @@ never commit that copy or reuse another deployment's signing and OAuth keys.
 |---|---|
 | `dev` | `--env-file <path>` or supported process variables. With an existing private file selected, the CLI fills missing JWT signing keys there. Without a file, supply both JWT keys through the process. |
 | `deploy` | `--env-file <path>`, explicitly allowed process variables, or Workers Secrets. Cloudflare deploy credentials stay separate from Worker application secrets. |
-| `docker run` (FlareBase CLI) | Requires `--env-file <path>` pointing to an existing private file. The CLI fills missing credentials and generates a Docker deployment ID if absent. Keep that file together with the named volume. |
 | Pack launcher | `--env-file <path>`, `FLAREBASE_ENV_FILE`, or supported process variables. The launcher generates its own private runtime transport file; it does not read a project's default env file. |
 
 For allowlists and precedence, see the [CLI reference](/docs/cli/reference).
@@ -64,10 +63,9 @@ export default {
 ```
 
 Delegating the other routes lets FlareBase handle authentication, functions,
-assets, and the protected self-host startup routes. App bundling compiles the
+and static assets. App bundling compiles the
 business module and its imports into the staged Worker entry, with the
-generated FlareBase runtime beside it. Docker and packed artifacts use that
-staged entry. Restart `flarebase dev` after editing the business Worker or its
+generated FlareBase runtime beside it. Restart `flarebase dev` after editing the business Worker or its
 imports so it rebuilds the staged entry.
 
 ## The Big Picture
@@ -77,7 +75,6 @@ Before diving in, here's how the main pieces of `flarebase.config.ts` fit togeth
 ```
 flarebase.config.ts
 ├── baseUrl            ← Canonical server URL (OAuth callbacks, email links)
-├── trustSelfHostedProxy ← Trust forwarded client IPs only behind your own proxy
 ├── release            ← Access policy for missing table rules: allow (false) or deny (true)
 ├── database.tables    ← Business tables on D1 (default) or per-table SQLite DO
 ├── auth               ← Login methods: email, OAuth, phone, passkeys, MFA
@@ -348,7 +345,7 @@ On HTTPS, the refresh cookie is named `__Host-{name}` and uses `Path=/`. On
 plain-HTTP local development, it uses the configured base name with
 `Path=/api/auth`. Release mode requires HTTPS for cookie transport.
 The only exception is an HTTP `localhost`/`127.0.0.1`/`[::1]` request owned by
-the CLI's explicit `local-development` runtime; deployed and self-hosted
+the CLI's explicit `local-development` runtime; deployed
 release modes still fail closed, and `SameSite=None` always requires HTTPS.
 `legacyNames` may temporarily list up to 16 former cookie base names after a
 rename. They are deletion-only: FlareBase never accepts them for authentication.

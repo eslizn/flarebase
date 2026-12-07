@@ -3556,6 +3556,13 @@ describe('RN Core — TableRef immutable chaining', () => {
 });
 
 describe('RN matchesFilter — client-side filtering', () => {
+  it('matches not-in aliases and compares ranges only for numbers', () => {
+    expect(matchesFilter({ id: 'a' }, { 'id.not-in': ['b'] })).toBe(true);
+    expect(matchesFilter({ id: 'a' }, [['id', 'not-in', ['a']]])).toBe(false);
+    expect(matchesFilter({ n: '2' }, [['n', '>', 1]])).toBe(false);
+    expect(matchesFilter({ s: 'b' }, [['s', '>=', 'a']])).toBe(false);
+  });
+
   it('contains-any match', () => {
     expect(matchesFilter({ tags: ['draft', 'featured'] }, [['tags', 'contains-any', ['archived', 'featured']]])).toBe(true);
   });

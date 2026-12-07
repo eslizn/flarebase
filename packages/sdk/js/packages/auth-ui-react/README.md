@@ -42,7 +42,7 @@ It is a good fit when you want:
 
 This package is for React in browser-oriented apps. It is not the admin SDK, and it is not a React Native package.
 
-FlareBase is the open-source edge-native BaaS that runs on Edge, Docker, and Node.js.
+FlareBase is an open-source backend framework for Cloudflare Workers.
 
 This package is one part of the wider FlareBase platform. For the full platform, CLI, Admin Dashboard, server runtime, docs, and all public SDKs, see the main repository: [flarebase/flarebase](https://github.com/eslizn/flarebase).
 

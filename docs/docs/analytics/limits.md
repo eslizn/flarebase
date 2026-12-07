@@ -59,7 +59,7 @@ Those Service Key-protected analytics queries are available across all Admin SDK
 
 | Runtime | Request metrics | Custom events |
 |---|---|---|
-| Standard Cloudflare, local, or self-hosted runtime | LogsDO (SQLite) | LogsDO (SQLite) |
+| Standard Cloudflare or local development | LogsDO (SQLite) | LogsDO (SQLite) |
 | Cloudflare Worker with an Analytics Engine dataset | Analytics Engine | LogsDO, if bound |
 
 When the Analytics Engine query path is unavailable, the runtime falls back

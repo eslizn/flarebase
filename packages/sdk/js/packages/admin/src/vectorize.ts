@@ -6,7 +6,7 @@
  *   await admin.vector('embeddings').upsert([{ id: 'doc-1', values: [...], metadata: { title: 'Hello' } }]);
  *   const results = await admin.vector('embeddings').search([0.1, 0.2, ...], { topK: 10 });
  *
- * Note: Vectorize is Cloudflare Edge-only. In local/Docker, the server returns stub responses.
+ * Note: Vectorize is Cloudflare Edge-only. In local development, the server returns stub responses.
  */
 import type { HttpClient } from '@flarebase/core';
 import { HttpClientAdapter } from '@flarebase/core';

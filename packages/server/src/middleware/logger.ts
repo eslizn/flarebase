@@ -1,3 +1,4 @@
+import { getCloudflareRegion } from '../lib/cloudflare/runtime.js';
 /**
  * Request logging middleware.
  *
@@ -9,7 +10,7 @@ import type { MiddlewareHandler } from 'hono';
 import type { Env } from '../types.js';
 import { createLogWriter } from '../lib/log-writer.js';
 import { parseRoute } from '../lib/route-parser.js';
-import { getRequestRuntime } from '../lib/request-ports.js';
+import { getRequestBackground } from '../lib/worker-bindings.js';
 
 type HonoEnv = { Bindings: Env };
 type LogFieldOverrides = Partial<{
@@ -43,8 +44,8 @@ function resolveRequestPath(c: {
 }
 
 export const loggerMiddleware: MiddlewareHandler<HonoEnv> = async (c, next) => {
-  const runtime = getRequestRuntime(c);
-  const start = runtime.now();
+  const background = getRequestBackground(c);
+  const start = Date.now();
 
   // Pre-compute route classification before response
   const path = resolveRequestPath(c);
@@ -56,14 +57,14 @@ export const loggerMiddleware: MiddlewareHandler<HonoEnv> = async (c, next) => {
 
   await next();
 
-  const duration = runtime.now() - start;
+  const duration = Date.now() - start;
   const auth = c.get('auth' as never) as { id: string } | null | undefined;
 
   // Capture response size from Content-Length header
   const responseSize = parseInt(c.res.headers.get('content-length') || '0', 10) || 0;
   const overrides = (c.get('logFields' as never) ?? {}) as LogFieldOverrides;
 
-  const logger = createLogWriter(c.env ?? {}, runtime.background);
+  const logger = createLogWriter(c.env ?? {}, background);
 
   const entry = {
     method,
@@ -71,22 +72,22 @@ export const loggerMiddleware: MiddlewareHandler<HonoEnv> = async (c, next) => {
     status: c.res.status,
     duration,
     userId: overrides.userId ?? auth?.id,
-    timestamp: runtime.now(),
+    timestamp: Date.now(),
     // Enriched analytics fields
     category: overrides.category ?? route.category,
     subcategory: overrides.subcategory ?? route.subcategory,
     target1: overrides.target1 ?? route.target1,
     target2: overrides.target2 ?? route.target2,
     operation: overrides.operation ?? route.operation,
-    region: overrides.region ?? runtime.region(c.req) ?? '',
+    region: overrides.region ?? getCloudflareRegion(c.env, c.req) ?? '',
     requestSize: overrides.requestSize ?? requestSize,
     responseSize: overrides.responseSize ?? responseSize,
     resultCount: overrides.resultCount ?? 0,
   };
 
   // Fire-and-forget — don't block response
-  if (runtime.background) {
-    runtime.background.waitUntil(
+  if (background) {
+    background.waitUntil(
       Promise.resolve().then(() => logger.write(entry)),
     );
   } else {

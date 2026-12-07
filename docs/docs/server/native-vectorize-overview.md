@@ -36,7 +36,7 @@ export default defineConfig({
 - **Recommendations**: find similar items based on user behavior or item attributes.
 
 :::warning Local Development
-Cloudflare does not provide a local Vectorize simulation. Wrangler supports remote binding connections for Vectorize during local development, but FlareBase currently falls back to stub responses when a Vectorize binding is unavailable in local or Docker environments.
+Cloudflare does not provide a local Vectorize simulation. Wrangler supports remote binding connections for Vectorize during local development, but FlareBase currently falls back to stub responses when a Vectorize binding is unavailable in local development.
 :::
 
 ## Next Steps

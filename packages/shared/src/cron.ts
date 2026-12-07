@@ -1,11 +1,8 @@
 /**
- * FlareBase's portable cron grammar.
+ * FlareBase's managed cron grammar.
  *
- * The grammar is intentionally the numeric subset shared by Cloudflare Cron
- * Triggers and the self-hosted scheduler: five UTC fields, with `*`, lists,
- * ranges, and positive steps. Provider-only aliases and `L`, `W`, or `#`
- * syntax are rejected so a schedule cannot deploy successfully while failing
- * in another FlareBase runtime.
+ * Managed schedules use five UTC fields with `*`, lists, ranges, and positive
+ * steps. Aliases and `L`, `W`, or `#` syntax are not supported.
  */
 
 export interface CronSchedule {
@@ -242,4 +239,4 @@ export function getNextAlarm(
 import {
   assertManagedCronWireBound,
   assertManagedScheduleTargetIdWireBound,
-} from './self-host-schedule.js';
+} from './schedule-limits.js';

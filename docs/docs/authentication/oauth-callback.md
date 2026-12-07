@@ -125,7 +125,7 @@ The provider must redirect back to the FlareBase server callback first. FlareBas
 The CLI's explicit `local-development` runtime may use an HTTP loopback
 `baseUrl` for the FlareBase **provider callback**, including when testing a
 release config. That exception does not relax app `redirectUrl` validation:
-release app callbacks remain HTTPS-only, and deployed/self-hosted release
+release app callbacks remain HTTPS-only, and deployed release
 provider callbacks fail closed without HTTPS.
 
 ## SPA (Single Page Application)

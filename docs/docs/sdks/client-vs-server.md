@@ -89,7 +89,7 @@ const results = await admin.vector('embeddings').search(
 ```
 
 :::info Local Development
-KV works in local and Docker environments via Miniflare emulation. Cloudflare does not provide a local Vectorize simulation; Wrangler can use remote bindings, while FlareBase falls back to stub responses when a Vectorize binding is unavailable.
+KV works in local development via Miniflare emulation. Cloudflare does not provide a local Vectorize simulation; Wrangler can use remote bindings, while FlareBase falls back to stub responses when a Vectorize binding is unavailable.
 :::
 
 ---

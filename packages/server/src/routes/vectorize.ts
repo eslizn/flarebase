@@ -18,14 +18,14 @@
  * - Service Key required with scoped validation
  *
  * Note: Cloudflare does not provide a local Vectorize simulation. When the binding
- * is unavailable in FlareBase local or Docker environments, the route returns a stub response with a warning.
+ * is unavailable in local development, the route returns a stub response with a warning.
  *
  * Flow: Server SDK → POST /api/vectorize/:index → Worker → Vectorize binding → JSON
  */
 import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
 import { parseConfig } from '../lib/runtime-config.js';
-import { getVectorPort } from '../lib/request-ports.js';
-import type { VectorQueryOptions, VectorRecord } from '@flarebase/ports';
+import { getVectorIndex } from '../lib/worker-bindings.js';
+import type { VectorQueryOptions, VectorRecord } from '../lib/cloudflare/vector-types.js';
 import { validateKey, buildConstraintCtx } from '../lib/service-key.js';
 import { zodDefaultHook, vectorizeBodySchema, jsonResponseSchema, errorResponseSchema } from '../lib/schemas.js';
 
@@ -168,7 +168,7 @@ vectorizeRoute.openapi(vectorizeOperation, async (c) => {
 
   // Without a configured runtime binding the existing local stub stays explicit.
   const bindingName = vectorConfig.binding ?? `VECTORIZE_${nameParam.toUpperCase()}`;
-  const binding = getVectorPort(c.env, nameParam, vectorConfig);
+  const binding = getVectorIndex(c.env, nameParam, vectorConfig);
   if (!binding) {
     const warningKey = `${nameParam}:${bindingName}`;
     if (!vectorizeStubWarnings.has(warningKey)) {

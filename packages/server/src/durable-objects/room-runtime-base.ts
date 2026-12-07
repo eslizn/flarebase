@@ -25,7 +25,7 @@ import {
 import { parseConfig as getGlobalConfig } from '../lib/runtime-config.js';
 import { ensureServerStartup } from '../lib/runtime-startup.js';
 import type { Env } from '../types.js';
-import type { ActorInstancePort, KvPort } from '@flarebase/ports';
+import type { WorkerKv } from '../lib/cloudflare/binding-types.js';
 import { isRoomId, roomActorName } from '../lib/room-runtime.js';
 import { getTrustedClientIp } from '../lib/client-ip.js';
 import {
@@ -37,7 +37,6 @@ import {
 
 export interface RoomRuntimeEnv extends Env {
   FLAREBASE_CONFIG?: unknown;
-  trustSelfHostedProxy?: boolean;
 }
 
 export function resolveRoomClientIp(env: RoomRuntimeEnv, request: Request): string | undefined {
@@ -338,14 +337,14 @@ export class RoomRuntimeBase {
   private _metadata: Record<string, unknown> = {};
 
   constructor(
-    protected readonly actor: ActorInstancePort<WebSocket, Response>,
+    protected readonly actor: DurableObjectState,
     protected readonly env: RoomRuntimeEnv,
-    private readonly monitoringKv?: KvPort,
+    private readonly monitoringKv?: WorkerKv,
   ) {
     this.config = this.parseConfig(env);
 
     // Detect hibernation wake-up
-    if (this.actor.sockets().length > 0) {
+    if (this.actor.getWebSockets().length > 0) {
       this.stateRecoveryNeeded = true;
     }
   }
@@ -389,7 +388,7 @@ export class RoomRuntimeBase {
       return this.roomId;
     }
 
-    for (const ws of this.actor.sockets()) {
+    for (const ws of this.actor.getWebSockets()) {
       this.getWSMeta(ws);
       if (this.roomId) {
         return this.roomId;
@@ -406,7 +405,7 @@ export class RoomRuntimeBase {
     let activeConnections = 0;
     let authenticatedConnections = 0;
 
-    for (const ws of this.actor.sockets()) {
+    for (const ws of this.actor.getWebSockets()) {
       if (excludeWs && ws === excludeWs) continue;
       activeConnections++;
       const meta = this.getWSMeta(ws);
@@ -445,7 +444,7 @@ export class RoomRuntimeBase {
     const id = url.searchParams.get('id');
     if (!isRoomId(id)) return false;
     if (this.roomId !== null) return this.roomId === id;
-    if (!this.actor.owns(roomActorName(id))) return false;
+    if (this.actor.id.toString() !== this.env.ROOMS.idFromName(roomActorName(id)).toString()) return false;
     this.roomId = id;
     return true;
   }
@@ -499,7 +498,8 @@ export class RoomRuntimeBase {
     if (meta.ip) {
       tags.push(`ip:${encodeURIComponent(meta.ip)}`);
     }
-    const { socket, response } = this.actor.upgrade(tags);
+    const [client, socket] = Object.values(new WebSocketPair());
+    this.actor.acceptWebSocket(socket, tags);
     this.setWSMeta(socket, meta);
     this.syncRoomMonitoringSnapshot();
     this.ensureSocketHeartbeatCheckScheduled();
@@ -510,7 +510,7 @@ export class RoomRuntimeBase {
     this.syncEphemeralTimersToStorage();
     this._scheduleNextAlarm();
 
-    return response;
+    return new Response(null, { status: 101, webSocket: client });
   }
 
   // ─── Hibernation API Callbacks ───
@@ -845,7 +845,7 @@ export class RoomRuntimeBase {
     if (this._socketHeartbeatCheckAt !== null && this._socketHeartbeatCheckAt <= now) {
       this._socketHeartbeatCheckAt = null;
       const staleBefore = now - this.getSocketStaleTimeoutMs();
-      for (const ws of this.actor.sockets()) {
+      for (const ws of this.actor.getWebSockets()) {
         const meta = this.getWSMeta(ws);
         if (!meta?.authenticated) {
           continue;
@@ -1696,7 +1696,7 @@ export class RoomRuntimeBase {
     });
 
     // Find WebSocket(s) for this userId
-    for (const ws of this.actor.sockets()) {
+    for (const ws of this.actor.getWebSockets()) {
       const meta = this.getWSMeta(ws);
       if (meta?.authenticated && meta.userId === userId) {
         this.safeSendRaw(ws, msg);
@@ -1708,7 +1708,7 @@ export class RoomRuntimeBase {
 
   protected sendMessageToUser(userId: string, msg: Record<string, unknown>): void {
     const json = JSON.stringify(msg);
-    for (const ws of this.actor.sockets()) {
+    for (const ws of this.actor.getWebSockets()) {
       const meta = this.getWSMeta(ws);
       if (meta?.authenticated && meta.userId === userId) {
         this.safeSendRaw(ws, json);
@@ -1721,7 +1721,7 @@ export class RoomRuntimeBase {
   protected async kickPlayer(userId: string): Promise<void> {
     // Collect all connection IDs for this user before closing
     const connectionsToClose: Array<{ ws: WebSocket; connectionId: string }> = [];
-    for (const ws of this.actor.sockets()) {
+    for (const ws of this.actor.getWebSockets()) {
       const meta = this.getWSMeta(ws);
       if (meta?.userId === userId) {
         connectionsToClose.push({ ws, connectionId: meta.connectionId });
@@ -1948,7 +1948,7 @@ export class RoomRuntimeBase {
   }
 
   private findWebSocketByConnectionId(connectionId: string): WebSocket | null {
-    for (const ws of this.actor.sockets()) {
+    for (const ws of this.actor.getWebSockets()) {
       const meta = this.getWSMeta(ws);
       if (meta?.connectionId === connectionId) {
         return ws;
@@ -2107,7 +2107,7 @@ export class RoomRuntimeBase {
 
   private broadcastToAll(msg: Record<string, unknown>): void {
     const json = JSON.stringify(msg);
-    for (const ws of this.actor.sockets()) {
+    for (const ws of this.actor.getWebSockets()) {
       this.safeSendRaw(ws, json);
     }
   }
@@ -2119,7 +2119,7 @@ export class RoomRuntimeBase {
   ): void {
     const json = JSON.stringify(msg);
     const excludeSet = excludeUserIds?.length ? new Set(excludeUserIds) : null;
-    for (const ws of this.actor.sockets()) {
+    for (const ws of this.actor.getWebSockets()) {
       const meta = this.getWSMeta(ws);
       if (
         meta?.authenticated &&
@@ -2219,7 +2219,7 @@ export class RoomRuntimeBase {
     if (cached) return cached;
 
     try {
-      const tags = this.actor.tags(ws);
+      const tags = this.actor.getTags(ws);
       if (!this.hydrateRoomIdentityFromWebSocketTags(tags)) return null;
       const attachment = this.readWSAttachment(ws);
       if (attachment) {
@@ -2287,7 +2287,7 @@ export class RoomRuntimeBase {
   }
 
   private ensureSocketHeartbeatCheckScheduled(): void {
-    if (this.actor.sockets().length === 0) {
+    if (this.actor.getWebSockets().length === 0) {
       this._socketHeartbeatCheckAt = null;
       return;
     }
@@ -2304,7 +2304,7 @@ export class RoomRuntimeBase {
     this.userToConnections.clear();
 
     let clearedPendingAuth = false;
-    for (const ws of this.actor.sockets()) {
+    for (const ws of this.actor.getWebSockets()) {
       const meta = this.getWSMeta(ws);
       if (!meta?.authenticated || !meta.userId) {
         continue;
@@ -2364,7 +2364,7 @@ export class RoomRuntimeBase {
       return true;
     }
 
-    if (this.actor.sockets().length > 0) {
+    if (this.actor.getWebSockets().length > 0) {
       return false;
     }
 
@@ -2387,7 +2387,7 @@ export class RoomRuntimeBase {
 
   private readWSAttachment(ws: WebSocket): PersistedRoomWSAttachment | null {
     try {
-      const attachment = this.actor.readAttachment(ws);
+      const attachment = ws.deserializeAttachment();
       return isPersistedRoomWSAttachment(attachment) ? attachment : null;
     } catch {
       return null;
@@ -2396,7 +2396,7 @@ export class RoomRuntimeBase {
 
   private writeWSAttachment(ws: WebSocket, attachment: PersistedRoomWSAttachment): void {
     try {
-      this.actor.writeAttachment(ws, attachment);
+      ws.serializeAttachment(attachment);
     } catch (error) {
       console.warn('[Room] Failed to serialize websocket attachment', {
         room: this.roomId ? roomActorName(this.roomId) : null,

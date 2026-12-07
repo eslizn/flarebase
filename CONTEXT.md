@@ -1,6 +1,6 @@
 # FlareBase
 
-FlareBase 是业务项目可从私有 Git 仓库安装的后端框架，包含运行时和管理端。
+FlareBase 是业务项目可从私有 Git 仓库安装的后端框架，包含运行时和管理端。生产运行时仅支持 Cloudflare Workers；本地开发使用 Wrangler。
 
 ## 术语
 

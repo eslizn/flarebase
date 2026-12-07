@@ -316,7 +316,7 @@ describe('init command — env file generation', () => {
       expect(content.match(/^JWT_USER_SECRET=.*$/gm)).toEqual(['JWT_USER_SECRET=']);
       expect(content.match(/^JWT_ADMIN_SECRET=.*$/gm)).toEqual(['JWT_ADMIN_SECRET=']);
       expect(content).toContain('# SERVICE_KEY=');
-      expect(content).toContain('# FLAREBASE_DOCKER_DEPLOYMENT_ID=');
+      expect(content).not.toContain('FLAREBASE_DOCKER_DEPLOYMENT_ID');
       expect(content).toContain('# FLAREBASE_OAUTH_GOOGLE_CLIENT_SECRET=');
       expect(existsSync(join(freshDir, '.env.development.example'))).toBe(false);
       expect(existsSync(join(freshDir, '.env.release.example'))).toBe(false);

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CloudflareLogsQueue } from '@flarebase/platform-cloudflare';
-import type { AnalyticsLogEntry } from '@flarebase/ports';
+import { CloudflareLogsQueue } from '../lib/cloudflare/analytics-log-queue.js';
+import type { AnalyticsLogEntry } from '../lib/cloudflare/analytics-data.js';
 
 function makeEntry(index: number): AnalyticsLogEntry {
   return {

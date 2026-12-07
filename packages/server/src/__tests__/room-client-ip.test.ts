@@ -10,31 +10,21 @@ afterEach(() => setConfig({}));
 describe('room websocket client-IP trust boundary', () => {
   it.each([
     {
-      label: 'Cloudflare ignores spoofed XFF even when proxy trust is configured',
+      label: 'Cloudflare ignores spoofed XFF',
       mode: 'cloudflare',
-      trust: true,
       expected: '198.51.100.20',
     },
     {
-      label: 'trusted self-hosted proxy uses overwritten XFF',
-      mode: 'self-hosted',
-      trust: true,
-      expected: '10.0.0.8',
-    },
-    {
-      label: 'direct self-hosted ingress ignores both forwarded headers',
-      mode: 'self-hosted',
-      trust: false,
+      label: 'unknown ingress ignores both forwarded headers',
+      mode: 'unknown',
       expected: undefined,
     },
     {
-      label: 'absent runtime identity fails closed despite proxy config',
+      label: 'absent runtime identity fails closed',
       mode: undefined,
-      trust: true,
       expected: undefined,
     },
-  ])('$label', async ({ mode, trust, expected }) => {
-    setConfig({ trustSelfHostedProxy: trust });
+  ])('$label', async ({ mode, expected }) => {
     const { resolveRoomClientIp } = await import('../durable-objects/room-runtime-base.js');
     const env = {
       ...(mode ? { FLAREBASE_RUNTIME_MODE: mode } : {}),

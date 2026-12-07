@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { AuthPersistencePort as AuthDb } from '@flarebase/ports';
+import type { D1AuthPersistence as AuthDb } from '../lib/cloudflare/database/auth-persistence.js';
 import {
   createEmailToken,
   deleteEmailToken,
   getEmailToken,
   getEmailTokenByType,
-} from '@flarebase/adapter-sql/auth-records';
+} from '../lib/cloudflare/database/auth-records.js';
 import {
   authSecretLookupKeys,
   hashAuthSecret,

@@ -9,7 +9,7 @@
  */
 import type { Context, Next } from 'hono';
 import type { Env } from '../types.js';
-import { cloudflareCaptcha } from '@flarebase/platform-cloudflare';
+import { cloudflareCaptcha } from '../lib/cloudflare/captcha.js';
 import { parseConfig } from '../lib/runtime-config.js';
 import { resolveServiceKeyCandidate, validateKey, buildConstraintCtx } from '../lib/service-key.js';
 import { getTrustedClientIp } from '../lib/client-ip.js';
@@ -97,7 +97,7 @@ export function resolveCaptchaConfig(env: Env | undefined, request?: Request): C
   }
 
   // `flarebase dev` owns the listener and trusted client-IP header. Permit a
-  // loopback hostname fallback only there; deployed/self-hosted runtimes must
+  // loopback hostname fallback only there; deployed runtimes must
   // declare exact hostnames before accepting any token.
   if (hostnames.size === 0 && request && env?.FLAREBASE_RUNTIME_MODE === 'local-development') {
     const requestUrl = new URL(request.url);

@@ -37,7 +37,7 @@ If you are building an application, you usually want a higher-level package inst
 - [`@flarebase/admin`](https://github.com/eslizn/flarebase/blob/master/README.md) for trusted server-side code
 - [`@flarebase/react-native`](https://github.com/eslizn/flarebase/blob/master/README.md) for React Native apps
 
-FlareBase is the open-source edge-native BaaS that runs on Edge, Docker, and Node.js.
+FlareBase is an open-source backend framework for Cloudflare Workers.
 
 This package is one part of the wider FlareBase platform. For the full platform, CLI, Admin Dashboard, server runtime, docs, and all public SDKs, see the main repository: [flarebase/flarebase](https://github.com/eslizn/flarebase).
 

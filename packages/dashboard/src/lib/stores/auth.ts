@@ -358,7 +358,8 @@ async function setup(email: string, password: string): Promise<void> {
 function refresh(): Promise<boolean> {
 	if (hasPendingLogout()) return Promise.resolve(false);
 	if (refreshInFlight) return refreshInFlight;
-	refreshInFlight = withAdminSessionLock(performRefresh).finally(() => {
+	const generation = authGeneration;
+	refreshInFlight = withAdminSessionLock(() => performRefresh(generation)).finally(() => {
 		refreshInFlight = null;
 	});
 	return refreshInFlight;
@@ -379,9 +380,8 @@ async function settlePendingLogout(): Promise<boolean> {
 	});
 }
 
-async function performRefresh(): Promise<boolean> {
-	if (hasPendingLogout()) return false;
-	const generation = authGeneration;
+async function performRefresh(generation: number): Promise<boolean> {
+	if (hasPendingLogout() || authGeneration !== generation) return false;
 	const migrationToken = pendingLegacyRefreshToken;
 	try {
 		const res = await requestSession(
@@ -456,6 +456,7 @@ export const authStore = {
 	subscribe: store.subscribe,
 	set: store.set,
 	update: store.update,
+	getSessionGeneration: () => authGeneration,
 	initialize,
 	login,
 	setup,

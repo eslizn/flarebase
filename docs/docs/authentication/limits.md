@@ -85,11 +85,6 @@ See [Password Policy](/docs/authentication/password-policy) for full configurati
 | Spotify | No | Not provided |
 | Twitch | Conditional | Uses `email_verified` field |
 
-:::tip Self-hosting
-Cloudflare's hosted D1 quotas apply on Cloudflare. Docker and Pack use
-local runtime storage and are limited by the host's resources; FlareBase
-validation and application limits still apply.
-:::
 
 :::tip Scaling beyond D1
 Authentication uses the primary D1 binding `DB`. There is no secondary authentication provider or migration fallback.

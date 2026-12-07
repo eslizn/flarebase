@@ -123,7 +123,8 @@ test.describe.serial('live admin smoke', () => {
 		waitingForSchemaReload = true;
 		await page.getByRole('button', { name: 'Create Table' }).click();
 		expect((await createRequest).status()).toBe(201);
-		await expect(page).toHaveURL(/\/admin\/database\/tables\/dashboard_notes$/);
+		// The app waits up to 15s each for schema propagation and a successful record read.
+		await expect(page).toHaveURL(/\/admin\/database\/tables\/dashboard_notes$/, { timeout: 35_000 });
 		await expect(page.getByRole('heading', { name: 'dashboard_notes' })).toBeVisible();
 		waitingForSchemaReload = false;
 

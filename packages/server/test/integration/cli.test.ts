@@ -25,7 +25,7 @@ import {
   generateAddColumnDDL,
   computeSchemaHashSync,
   generateTableDDL,
-} from '@flarebase/adapter-sql/schema';
+} from '../../src/lib/cloudflare/database/schema.js';
 import { validateInsert, validateUpdate } from '../../src/lib/validation.js';
 
 // ─── Inline replicas of pure CLI functions (cannot import from packages/cli in Miniflare) ───

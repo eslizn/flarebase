@@ -71,7 +71,7 @@ The safety net. By default, FlareBase synthesizes Cloudflare Rate Limiting Bindi
 - Traffic is spread across many isolates or edge instances
 - Memory pressure causes counter eviction
 
-Miniflare emulates these bindings in Docker and local development environments, so the same architecture works in dev as well.
+Miniflare emulates these bindings in local development, so the same architecture works in dev as well.
 
 ## Configuration
 

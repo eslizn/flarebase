@@ -839,7 +839,7 @@ describe('Cloudflare resource provisioning fail-closed', () => {
     expect(generatedConfig).not.toContain(sentinel);
     expect(generatedConfig).not.toContain('const injectedEnv =');
     expect(bundledConfig).not.toContain(sentinel);
-    expect(JSON.stringify(bundle.manifest)).not.toContain(sentinel);
+    expect(JSON.stringify(bundle)).not.toContain(sentinel);
     expect(existsSync(join(bundle.outputDir, '.env.instance'))).toBe(false);
     expect(findSentinelInSmallRegularFiles(bundle.outputDir, sentinel)).toEqual([]);
   });
@@ -1724,133 +1724,9 @@ describe('generateTempWranglerToml', () => {
     rmSync(result!);
   });
 
-  it('adds every mandatory self-host runtime binding to a minimal custom Wrangler source', () => {
-    const wranglerPath = join(tmpDir, 'wrangler.toml');
-    writeFileSync(wranglerPath, 'name = "my-worker"\n');
 
-    const result = generateTempWranglerToml(wranglerPath, {
-      bindings: [],
-      runtimeMode: 'self-hosted',
-      ensureSelfHostRuntimeBindings: true,
-    });
 
-    expect(result).not.toBeNull();
-    const content = readFileSync(result!, 'utf-8');
-    for (const [binding, className] of [
-      ['AUTH', 'AuthDO'],
-      ['DATABASE_LIVE', 'DatabaseLiveDO'],
-      ['ROOMS', 'RoomsDO'],
-      ['LOGS', 'LogsDO'],
-    ]) {
-      expect.soft(content.match(new RegExp(`name = "${binding}"`, 'g')) ?? []).toHaveLength(1);
-      expect.soft(content).toContain(`class_name = "${className}"`);
-      expect.soft(content).toContain(`"${className}"`);
-    }
-    expect(content).not.toMatch(/DatabaseDO|name = "DATABASE"/);
-    expect.soft(content.match(/binding = "KV"/g) ?? []).toHaveLength(1);
-    expect.soft(content).toContain('id = "local"');
-    expect.soft(content.match(/binding = "STORAGE"/g) ?? []).toHaveLength(1);
-    expect.soft(content).toContain('bucket_name = "');
-    rmSync(result!);
-  });
 
-  it('rejects retired DatabaseDO declarations before emitting a self-host deploy config', () => {
-    const base = 'name = "sample"\nmain = "src/index.ts"\n';
-    const retiredBinding = '[durable_objects]\nbindings = [{ name = "DATABASE", class_name = "DatabaseDO" }]\n';
-    const retiredMigration = '[[migrations]]\ntag = "v1"\nnew_sqlite_classes = ["DatabaseDO"]\n';
-    const wranglerPath = join(tmpDir, 'wrangler.toml');
-    for (const declaration of [retiredBinding, retiredMigration]) {
-      writeFileSync(wranglerPath, base + declaration);
-      expect(() => generateTempWranglerToml(wranglerPath, {
-        bindings: [],
-        runtimeMode: 'self-hosted',
-        ensureSelfHostRuntimeBindings: true,
-      })).toThrow(/DatabaseDO is retired/);
-      expect(readFileSync(wranglerPath, 'utf8')).toBe(base + declaration);
-    }
-  });
-
-  it('preserves compatible explicit self-host runtime resource identities exactly once', () => {
-    const wranglerPath = join(tmpDir, 'wrangler.toml');
-    writeFileSync(wranglerPath, [
-      'name = "my-worker"',
-      '',
-      '[durable_objects]',
-      'bindings = [',
-      '  { name = "AUTH", class_name = "AuthDO" },',
-      '  { name = "DATABASE_LIVE", class_name = "DatabaseLiveDO" },',
-      '  { name = "ROOMS", class_name = "RoomsDO" },',
-      '  { name = "LOGS", class_name = "LogsDO" },',
-      ']',
-      '',
-      '[[migrations]]',
-      'tag = "custom-core-v7"',
-      'new_sqlite_classes = ["AuthDO", "DatabaseLiveDO", "RoomsDO", "LogsDO"]',
-      '',
-      '[[kv_namespaces]]',
-      'binding = "KV"',
-      'id = "custom-kv-id"',
-      '',
-      '[[r2_buckets]]',
-      'binding = "STORAGE"',
-      'bucket_name = "custom-storage-bucket"',
-    ].join('\n'));
-
-    const result = generateTempWranglerToml(wranglerPath, {
-      bindings: [],
-      runtimeMode: 'self-hosted',
-      ensureSelfHostRuntimeBindings: true,
-    });
-    expect(result).not.toBeNull();
-    const content = readFileSync(result!, 'utf-8');
-    expect(content.match(/name = "DATABASE_LIVE"/g) ?? []).toHaveLength(1);
-    expect(content.match(/binding = "KV"/g) ?? []).toHaveLength(1);
-    expect(content.match(/binding = "STORAGE"/g) ?? []).toHaveLength(1);
-    expect(content).toContain('id = "custom-kv-id"');
-    expect(content).toContain('bucket_name = "custom-storage-bucket"');
-    expect(content).toContain('tag = "custom-core-v7"');
-    rmSync(result!);
-  });
-
-  it.each([
-    [
-      'wrong class',
-      [
-        'name = "my-worker"',
-        '[durable_objects]',
-        'bindings = [{ name = "DATABASE_LIVE", class_name = "WrongDO" }]',
-      ].join('\n'),
-    ],
-    [
-      'duplicate declaration',
-      [
-        'name = "my-worker"',
-        '[durable_objects]',
-        'bindings = [',
-        '  { name = "DATABASE_LIVE", class_name = "DatabaseLiveDO" },',
-        '  { name = "DATABASE_LIVE", class_name = "DatabaseLiveDO" },',
-        ']',
-      ].join('\n'),
-    ],
-    [
-      'wrong resource type',
-      [
-        'name = "my-worker"',
-        '[[kv_namespaces]]',
-        'binding = "DATABASE_LIVE"',
-        'id = "wrong-type"',
-      ].join('\n'),
-    ],
-  ])('rejects a reserved self-host binding %s before artifact generation', (_label, source) => {
-    const wranglerPath = join(tmpDir, 'wrangler.toml');
-    writeFileSync(wranglerPath, source);
-
-    expect(() => generateTempWranglerToml(wranglerPath, {
-      bindings: [],
-      runtimeMode: 'self-hosted',
-      ensureSelfHostRuntimeBindings: true,
-    })).toThrow(/reserved self-host binding.*DATABASE_LIVE/i);
-  });
 
   it('injects FlareBase assets when no assets block is present', () => {
     const wranglerPath = join(tmpDir, 'wrangler.toml');
@@ -2379,9 +2255,9 @@ describe('generateTempWranglerToml', () => {
 });
 
 describe('hosted managed schedule authority', () => {
-  it('reads deploy cron triggers from the built app manifest', () => {
+  it('reads deploy cron triggers from the staged Worker schedule inventory', () => {
     const source = readFileSync(new URL('../src/commands/deploy.ts', import.meta.url), 'utf-8');
-    expect(source).toContain('deployBundle.manifest.schedules.crons');
+    expect(source).toContain('deployBundle.schedules.crons');
     expect(source).toContain('const functions = deployBundle.functions');
     expect(source).not.toContain('function collectManagedCronSchedules');
     expect(source).not.toContain('collectManagedCronSchedules(configJson)');

@@ -1,4 +1,4 @@
-import { bindCloudflareDeploy } from '../src/lib/cloudflare-deploy-port.js';
+import { bindCloudflareDeploy } from '../src/lib/bind-cloudflare-deploy.js';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

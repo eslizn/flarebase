@@ -1,11 +1,11 @@
-import type { RuntimeBackground } from '@flarebase/ports';
+import type { WorkerBackground } from './cloudflare/runtime-types.js';
 import type { Context } from 'hono';
 import type { HonoEnv } from './hono.js';
 import type { Env } from '../types.js';
 
 export function isTrustedInternalRequestUrl(_url: string): boolean {
   // Requests are only trusted when the runtime marks them internal via context.
-  // URL hosts (including 'do' / 'internal') can be spoofed in self-hosted or proxy setups.
+  // URL hosts (including 'do' / 'internal') can be spoofed by callers.
   return false;
 }
 
@@ -17,7 +17,7 @@ export function buildInternalHandlerContext(options: {
   env: Env;
   request: Request;
   body?: Record<string, unknown>;
-  executionCtx?: RuntimeBackground;
+  executionCtx?: WorkerBackground;
   dbTriggerDepth?: number;
 }): Context<HonoEnv> {
   const fallbackExecutionCtx = options.executionCtx ??

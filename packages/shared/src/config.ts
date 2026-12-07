@@ -367,12 +367,6 @@ export interface AuthConfig {
     cookie?: {
       /** Enable `X-FlareBase-Auth-Transport: cookie` for browser clients. */
       enabled: boolean;
-      /**
-       * Allow an HttpOnly, non-Secure cookie on plain-HTTP localhost when the
-       * CLI-owned runtime mode is `self-hosted`. This is intended for local
-       * Docker Desktop access; non-loopback hosts remain HTTPS-only.
-       */
-      allowInsecureLocalhost?: boolean;
       /** Base cookie name. Secure requests add the `__Host-` prefix. */
       name?: string;
       /**
@@ -1162,11 +1156,6 @@ export function normalizeFrontendMountPath(mountPath: string | undefined): strin
 export interface FlareBaseConfig {
   /** Optional canonical base URL for auth/OAuth redirects and runtime metadata. */
   baseUrl?: string;
-  /**
-   * Trust reverse-proxy forwarded client IP headers in self-hosted environments.
-   * Default: false — only Cloudflare's CF-Connecting-IP is trusted.
-   */
-  trustSelfHostedProxy?: boolean;
   /** Business tables in the deployment's single database. */
   database?: DatabaseConfig;
   /** Release mode. false = rules bypassed (dev), true = enforce (prod). Default: false. */
@@ -1866,9 +1855,8 @@ export interface FunctionStorageProxy {
 
 export interface FunctionContext {
   /**
-   * Keep background work alive after an HTTP App Function returns. In Worker
-   * runtimes this delegates to ExecutionContext.waitUntil(); self-hosted
-   * runtimes keep the promise attached to the process and observe rejection.
+   * Keep background work alive after an HTTP App Function returns. Delegates to
+   * the Worker's ExecutionContext.waitUntil().
    */
   waitUntil(promise: Promise<unknown>): void;
   /** The incoming HTTP request (for HTTP-triggered functions). */
@@ -2113,10 +2101,6 @@ function validateCloudflareConfig(cloudflare: CloudflareConfig): void {
 export function defineConfig(config: FlareBaseConfig): FlareBaseConfig {
   config = materializeConfig(config);
 
-  if (config.trustSelfHostedProxy !== undefined && typeof config.trustSelfHostedProxy !== 'boolean') {
-    throw new Error('trustSelfHostedProxy must be a boolean.');
-  }
-
   if (config.frontend !== undefined) {
     if (!config.frontend || typeof config.frontend !== 'object' || Array.isArray(config.frontend)) {
       throw new Error('frontend must be an object.');
@@ -2242,12 +2226,6 @@ export function defineConfig(config: FlareBaseConfig): FlareBaseConfig {
     }
     if (typeof authCookie.enabled !== 'boolean') {
       throw new Error('auth.session.cookie.enabled must be a boolean.');
-    }
-    if (
-      authCookie.allowInsecureLocalhost !== undefined
-      && typeof authCookie.allowInsecureLocalhost !== 'boolean'
-    ) {
-      throw new Error('auth.session.cookie.allowInsecureLocalhost must be a boolean.');
     }
     if (authCookie.name !== undefined) {
       if (

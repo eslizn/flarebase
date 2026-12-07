@@ -62,7 +62,7 @@ export function collectReleaseRuntimeIntegrityViolations(
     return true;
   });
 
-  // NODE_ENV is ambient in many self-hosted Node processes; only the value
+  // Of the ambient NODE_ENV values, only the one
   // that actually selects the bundled test config is forbidden here.
   if (!trustedTestBuild && runtimeBindings.NODE_ENV === 'test') reserved.push('NODE_ENV');
 
@@ -73,7 +73,6 @@ export function collectReleaseRuntimeIntegrityViolations(
     runtimeMode !== undefined
     && runtimeMode !== 'cloudflare'
     && runtimeMode !== 'local-development'
-    && runtimeMode !== 'self-hosted'
   ) reserved.push('FLAREBASE_RUNTIME_MODE');
 
   return reserved;

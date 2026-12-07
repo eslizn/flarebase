@@ -8,8 +8,7 @@ sidebar_position: 23
 This feature is in **beta**. Core behavior is stable and ready to try, but some APIs or configuration may still evolve before general availability.
 :::
 
-FlareBase charges **no per-MAU license fee**. Your Cloudflare or self-hosted
-infrastructure usage still applies.
+FlareBase charges **no per-MAU license fee**. Your Cloudflare infrastructure usage still applies.
 
 ## Why $0?
 
@@ -52,13 +51,3 @@ Transactional emails (verification, password reset) use an external email provid
 | SendGrid | 100 / day | Most popular |
 | Mailgun | 1,000 / month (3 months) | EU data sovereignty |
 | AWS SES | $0.10 / 1,000 emails | Lowest at scale |
-
-## Self-Hosting
-
-On Docker, D1 and Durable Object storage are local runtime resources. There is
-no managed-service bill, but compute, storage, and operations are still your
-infrastructure cost.
-
-:::info Pricing source
-Prices reflect each provider's published rates as of February 2026. Verify against official pricing pages before making decisions.
-:::

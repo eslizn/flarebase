@@ -57,109 +57,10 @@ describe('runtime scaffold path utilities', () => {
     expect(existsSync(targetRoot)).toBe(false);
   });
 
-  it('rejects runtime dependency links outside selected package roots', () => {
-    const fixtureRoot = mkdtempSync(join(tmpdir(), 'flarebase-runtime-dependencies-'));
-    tempDirs.push(fixtureRoot);
-    const candidateRoot = join(fixtureRoot, 'node_modules');
-    const packageDir = join(candidateRoot, 'synthetic-package');
-    const targetRoot = join(fixtureRoot, 'bundle', 'node_modules');
-    const outsideFile = join(fixtureRoot, 'outside-secret.txt');
-    mkdirSync(packageDir, { recursive: true });
-    writeFileSync(
-      join(packageDir, 'package.json'),
-      JSON.stringify({ name: 'synthetic-package', version: '1.0.0' }),
-      'utf-8',
-    );
-    writeFileSync(outsideFile, 'must-not-be-bundled\n', 'utf-8');
-    symlinkSync(outsideFile, join(packageDir, 'leak.txt'), 'file');
 
-    expect(() => __runtimeScaffoldTestUtils.materializeNodeModulesTree(
-      candidateRoot,
-      targetRoot,
-      [candidateRoot],
-      [{
-        packageName: 'synthetic-package',
-        packageDir,
-        manifestPath: join(packageDir, 'package.json'),
-      }],
-    )).toThrow(/symbolic link outside approved package roots/);
-    expect(existsSync(join(targetRoot, 'synthetic-package', 'leak.txt'))).toBe(false);
-  });
 
-  it('rejects cyclic links while materializing runtime dependencies', () => {
-    const fixtureRoot = mkdtempSync(join(tmpdir(), 'flarebase-runtime-dependency-cycle-'));
-    tempDirs.push(fixtureRoot);
-    const candidateRoot = join(fixtureRoot, 'node_modules');
-    const packageDir = join(candidateRoot, 'synthetic-package');
-    const targetRoot = join(fixtureRoot, 'bundle', 'node_modules');
-    mkdirSync(packageDir, { recursive: true });
-    writeFileSync(
-      join(packageDir, 'package.json'),
-      JSON.stringify({ name: 'synthetic-package', version: '1.0.0' }),
-      'utf-8',
-    );
-    symlinkSync('.', join(packageDir, 'self'), 'dir');
 
-    expect(() => __runtimeScaffoldTestUtils.materializeNodeModulesTree(
-      candidateRoot,
-      targetRoot,
-      [candidateRoot],
-      [{
-        packageName: 'synthetic-package',
-        packageDir,
-        manifestPath: join(packageDir, 'package.json'),
-      }],
-    )).toThrow(/cyclic runtime dependency symbolic link/);
-  });
 
-  it('fails closed when a copied runtime has no dependency source', () => {
-    const missingCandidates = ['/missing/consumer/node_modules', '/missing/cli/node_modules'];
-
-    expect(() => (
-      __runtimeScaffoldTestUtils.resolveRuntimeNodeModulesSourceForModeFromCandidates(
-        missingCandidates,
-        'copy',
-      )
-    )).toThrow(`Runtime dependency source is missing. Checked: ${missingCandidates.join(', ')}`);
-    expect(
-      __runtimeScaffoldTestUtils.resolveRuntimeNodeModulesSourceForModeFromCandidates(
-        missingCandidates,
-        'symlink',
-      ),
-    ).toBeNull();
-  });
-
-  it('detects Windows-style nested pnpm paths inside a candidate root', () => {
-    const candidateRoot = 'C:\\repo\\packages\\server\\node_modules';
-    const packagePath = 'C:\\repo\\packages\\server\\node_modules\\.pnpm\\wrangler@4.40.2\\node_modules\\wrangler';
-
-    expect(__runtimeScaffoldTestUtils.findContainingRoot(packagePath, [candidateRoot])).toBe(candidateRoot);
-    expect(
-      __runtimeScaffoldTestUtils.getRelativePathSegmentsWithinRoot(candidateRoot, packagePath),
-    ).toEqual(['.pnpm', 'wrangler@4.40.2', 'node_modules', 'wrangler']);
-  });
-
-  it('materializes pnpm package roots correctly for Windows-style paths', () => {
-    const sourceRoot = 'C:\\repo\\packages\\server\\node_modules';
-    const sourcePath = 'C:\\repo\\packages\\server\\node_modules\\.pnpm\\wrangler@4.40.2\\node_modules\\wrangler';
-    const targetRoot = 'D:\\bundle\\node_modules';
-
-    const materialization = __runtimeScaffoldTestUtils.getNodeModulesMaterialization(
-      sourcePath,
-      sourceRoot,
-      targetRoot,
-    );
-
-    expect(normalizePath(materialization.sourceRoot)).toBe(
-      'C:/repo/packages/server/node_modules/.pnpm/wrangler@4.40.2',
-    );
-    expect(normalizePath(materialization.targetRoot)).toBe(
-      'D:/bundle/node_modules/.pnpm/wrangler@4.40.2',
-    );
-    expect(normalizePath(materialization.targetPath)).toBe(
-      'D:/bundle/node_modules/.pnpm/wrangler@4.40.2/node_modules/wrangler',
-    );
-  });
 
   it('uses absolute junction targets for Windows-style materialized links', () => {
     const linkPath = 'D:\\bundle\\node_modules\\.pnpm\\wrangler@4.40.2\\node_modules\\miniflare';

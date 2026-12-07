@@ -1,6 +1,8 @@
-import type { KvPort, RuntimeBackground, UpdateUserInput } from '@flarebase/ports';
+import type { WorkerKv } from './cloudflare/binding-types.js';
+import type { WorkerBackground } from './cloudflare/runtime-types.js';
+import type { UpdateUserInput } from './cloudflare/database/auth-record-types.js';
 import { FlareBaseError } from '@flarebase/shared';
-import type { AuthDb } from './auth-db-adapter.js';
+import type { AuthDb } from './auth-db.js';
 import * as authView from './auth-view.js';
 import { invalidatePublicUserCache, syncPublicUserProjection } from './public-user-profile.js';
 import { hashPassword, isPasswordHash } from './password.js';
@@ -14,8 +16,8 @@ const UPDATABLE_USER_FIELDS = new Set([
   'phoneVerified', 'metadata', 'appMetadata', 'disabled', 'locale',
 ]);
 interface ManagedUserOptions {
-  executionCtx?: RuntimeBackground;
-  kv?: KvPort;
+  executionCtx?: WorkerBackground;
+  kv?: WorkerKv;
 }
 
 export interface CreateManagedUserInput {

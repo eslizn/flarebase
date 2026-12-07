@@ -93,20 +93,17 @@ describe('authoritative access-token session validation', () => {
         bind: vi.fn(() => ({ first })),
       })),
     } as unknown as D1Database;
-    const gatewaySecret = 'b'.repeat(64);
     const env = {
       JWT_USER_SECRET: JWT_SECRET,
       DB: authDb,
-      FLAREBASE_RUNTIME_MODE: 'self-hosted',
-      FLAREBASE_SELF_HOST_GATEWAY_SECRET: gatewaySecret,
+      FLAREBASE_RUNTIME_MODE: 'cloudflare',
     };
     const token = await signAccessToken({ sub: 'user-1', sid: 'session-1' }, JWT_SECRET);
     const request = () => new Request('http://localhost/api/functions/session-probe', {
       method: 'POST',
       headers: {
         authorization: `Bearer ${token}`,
-        'x-flarebase-self-host-gateway': gatewaySecret,
-        'x-forwarded-for': '198.51.100.100',
+        'cf-connecting-ip': '198.51.100.100',
       },
     });
 

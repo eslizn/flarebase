@@ -941,6 +941,34 @@ describe('TableRef.onSnapshot', () => {
     };
   }
 
+  it('cancels batched and late deliveries on unsubscribe', () => {
+    vi.useFakeTimers();
+    const live = createDatabaseLiveHarness();
+    const callback = vi.fn();
+    const sub = new TableRef({} as never, 'posts', live.subscriber as never).onSnapshot(callback);
+    const event = { changeType: 'added' as const, docId: 'a', data: { id: 'a' } };
+    live.emit(event);
+    sub.unsubscribe();
+    live.emit(event);
+    vi.runAllTimers();
+    expect(callback).not.toHaveBeenCalled();
+    sub();
+    expect(live.subscriber.onSnapshot.mock.results[0]!.value.unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses numeric range comparisons and accepts the not-in alias without a custom matcher', () => {
+    vi.useFakeTimers();
+    const live = createDatabaseLiveHarness();
+    const callback = vi.fn();
+    new TableRef({} as never, 'posts', live.subscriber as never)
+      .where('n', '>', 1).where('id', 'not-in', ['excluded']).onSnapshot(callback);
+    for (const [id, n] of [['keep', 2], ['str', '3'], ['excluded', 4]] as const) {
+      live.emit({ changeType: 'added', docId: id, data: { id, n } });
+    }
+    vi.runAllTimers();
+    expect(callback).toHaveBeenCalledWith(expect.objectContaining({ items: [{ id: 'keep', n: 2 }] }));
+  });
+
   it('uses server-side filtering by default for filtered subscriptions', () => {
     const live = createDatabaseLiveHarness();
 

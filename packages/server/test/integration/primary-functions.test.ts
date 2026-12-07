@@ -1,7 +1,7 @@
 import { createExecutionContext, createScheduledController, env, SELF, waitOnExecutionContext } from 'cloudflare:test';
 import { expect, it } from 'vitest';
 import type { FlareBaseConfig, FunctionDefinition } from '@flarebase/shared';
-import { _resetD1SchemaCache } from '@flarebase/adapter-sql/d1-schema-init';
+import { _resetD1SchemaCache } from '../../src/lib/cloudflare/database/d1-schema-init.js';
 import {
   getFunctionsByTrigger, getRegisteredFunctions, rebuildCompiledRoutes, registerFunction, registerPluginFunctions, type FunctionContext,
 } from '../../src/lib/functions.js';

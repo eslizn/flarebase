@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
-import { createDurableSqlDatabasePort } from '@flarebase/platform-cloudflare';
-import { DatabaseWriteConflict, type DatabasePort } from '@flarebase/ports';
+import { createDurableTableStorage } from '../lib/cloudflare/database/do-database.js';
+import { DatabaseWriteConflict, type BusinessTableStorage } from '../lib/cloudflare/database/table-operations.js';
 import { resolveDatabaseTables } from '@flarebase/shared';
 import type { Env } from '../types.js';
 import { normalizeDatabaseError } from '../lib/errors.js';
@@ -9,7 +9,7 @@ import { ensureServerStartup } from '../lib/runtime-startup.js';
 import { executeTableObjectCommand, tableObjectName, type TableObjectCommand } from '../lib/table-do-transport.js';
 
 export class TableStorageDO extends DurableObject<Env> {
-  private port?: DatabasePort;
+  private port?: BusinessTableStorage;
 
   async fetch(request: Request): Promise<Response> {
     if (request.method !== 'POST' || new URL(request.url).pathname !== '/operation') {
@@ -29,7 +29,7 @@ export class TableStorageDO extends DurableObject<Env> {
       }
 
       const { storage } = this.ctx;
-      this.port ??= createDurableSqlDatabasePort({
+      this.port ??= createDurableTableStorage({
         execute: (sql, params = []) => storage.sql.exec(sql, ...params).toArray(),
         transaction: callback => storage.transactionSync(callback),
       }, command.table, tables[command.table]);

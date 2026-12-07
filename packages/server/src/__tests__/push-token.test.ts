@@ -1,4 +1,4 @@
-import type { KvPort } from '@flarebase/ports';
+import type { WorkerKv } from '../lib/cloudflare/binding-types.js';
 /** Unit tests for KV-backed delivery logs; device storage is tested against Worker D1. */
 import { describe, it, expect } from 'vitest';
 import {
@@ -13,10 +13,10 @@ interface MockKVStore {
   data: Record<string, { value: string; options?: { ttlSeconds?: number } }>;
 }
 
-function createMockKV(): KvPort & { _store: MockKVStore } {
+function createMockKV(): WorkerKv & { _store: MockKVStore } {
   const store: MockKVStore = { data: {} };
 
-  const kv: KvPort & { _store: MockKVStore } = {
+  const kv: WorkerKv & { _store: MockKVStore } = {
     get: async (key: string) => store.data[key]?.value ?? null,
     getJson: async key => store.data[key] ? JSON.parse(store.data[key].value) : null,
     put: async (key: string, value: string, options?: { ttlSeconds?: number }) => {

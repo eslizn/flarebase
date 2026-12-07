@@ -23,9 +23,9 @@ import {
   inspectSqliteFtsArtifacts,
   sqliteFtsArtifactsAreHealthy,
   sqliteFtsNeedsSubstringFallback,
-} from '@flarebase/adapter-sql/query-engine';
+} from '../lib/cloudflare/database/query-engine.js';
 import { parseQueryParams, QUERY_PARAM_KEYS } from '../lib/query-engine.js';
-import { generateFTS5DDL, generateFTS5Triggers } from '@flarebase/adapter-sql/schema';
+import { generateFTS5DDL, generateFTS5Triggers } from '../lib/cloudflare/database/schema.js';
 
 // ─── A. buildGetQuery ─────────────────────────────────────────────────────────
 
@@ -548,6 +548,21 @@ describe('parseQueryParams', () => {
 
   it('rejects invalid orFilter JSON', () => {
     expect(() => parseQueryParams({ orFilter: 'bad-json' })).toThrow('Invalid orFilter');
+  });
+
+  it.each(['limit', 'offset', 'page', 'perPage'])('requires a whole decimal integer for %s', (key) => {
+    for (const value of ['', '10abc', '1.9', '1e2', ' 2', '+2', '0x10']) {
+      expect(() => parseQueryParams({ [key]: value })).toThrow(`Invalid ${key}`);
+    }
+    expect(parseQueryParams({ [key]: '002' }).pagination).toMatchObject({ [key]: 2 });
+  });
+
+  it('caps decimal page sizes and rejects unsafe page positions', () => {
+    const huge = '9'.repeat(100);
+    expect(parseQueryParams({ limit: huge, perPage: huge }).pagination).toEqual({ limit: 1000, perPage: 1000 });
+    for (const key of ['offset', 'page']) {
+      expect(() => parseQueryParams({ [key]: huge })).toThrow(`Invalid ${key}`);
+    }
   });
 
   it('non-numeric limit → throws 400', () => {

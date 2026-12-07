@@ -9,7 +9,7 @@ import {
   getCloudflareDeployManifestPath, readCloudflareDeployManifest, R2_OWNERSHIP_FORMAT,
   type CloudflareDeployManifest, type CloudflareResourceRecord,
 } from './cloudflare-deploy-manifest.js';
-import { bindCloudflareDeploy } from './cloudflare-deploy-port.js';
+import { bindCloudflareDeploy } from './bind-cloudflare-deploy.js';
 import { readOwnershipJson, syncDirectory, writeExclusive, writePending } from './cloudflare-ownership-file.js';
 
 type Target = { accountId: string; workerName: string };

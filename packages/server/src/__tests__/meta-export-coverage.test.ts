@@ -13,12 +13,12 @@ import { fileURLToPath } from 'url';
 import { describe, it, expect } from 'vitest';
 
 const LIB_DIR = resolve(fileURLToPath(new URL('../lib', import.meta.url)));
-const SQL_ADAPTER_DIR = fileURLToPath(new URL('../../../adapters/sql/src', import.meta.url));
+const WORKER_DATABASE_DIR = fileURLToPath(new URL('../lib/cloudflare/database', import.meta.url));
 const SHARED_DIR = fileURLToPath(new URL('../../../shared/src', import.meta.url));
 const TEST_DIRS = [
   fileURLToPath(new URL('.', import.meta.url)),
   fileURLToPath(new URL('../../test/integration', import.meta.url)),
-  fileURLToPath(new URL('../../../adapters/sql/test', import.meta.url)),
+  fileURLToPath(new URL('./cloudflare', import.meta.url)),
 ];
 
 // ─── Lib files that do NOT yet have dedicated tests ─────────────────────────
@@ -88,7 +88,7 @@ function extractExports(source: string): string[] {
 function getAllTestSource(): string {
   return TEST_DIRS
     .flatMap((dir) => readdirSync(dir)
-      .filter((file) => file.endsWith('.test.ts'))
+      .filter((file) => /\.test\.[cm]?ts$|\.test\.mjs$/.test(file))
       .map((file) => readFileSync(resolve(dir, file), 'utf-8')))
     .join('\n');
 }
@@ -153,11 +153,11 @@ describe('export coverage scan', () => {
     }
   });
 
-  // Keep the same export gate for the database implementation moved out of server/lib.
+  // Keep the same export gate for the Cloudflare database implementation.
   const scannedFiles = [
     ...testedLibFiles.map(file => ({ dir: LIB_DIR, scope: 'lib', file })),
     ...['d1-schema-init.ts', 'query-engine.ts', 'response-cursor-store.ts', 'schema.ts', 'schema-fts.ts']
-      .map(file => ({ dir: SQL_ADAPTER_DIR, scope: 'sql', file })),
+      .map(file => ({ dir: WORKER_DATABASE_DIR, scope: 'sql', file })),
     { dir: SHARED_DIR, scope: 'shared', file: 'database-schema.ts' },
   ];
   for (const { dir, scope, file } of scannedFiles) {

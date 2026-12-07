@@ -1,7 +1,7 @@
 import {
   sameHostnameSet, type DeployCaptchaWidget, type DeployWorkerSnapshot as WorkerDeploymentSnapshot,
-} from '@flarebase/platform-cloudflare/deploy';
-import { bindCloudflareDeploy } from './cloudflare-deploy-port.js';
+} from './cloudflare/deploy.js';
+import { bindCloudflareDeploy } from './bind-cloudflare-deploy.js';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import chalk from 'chalk';
 import type { TurnstileOwnership } from './cloudflare-turnstile-ownership.js';

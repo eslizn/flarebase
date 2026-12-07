@@ -1,7 +1,4 @@
-import {
-  emptyAnalyticsResponse,
-  type AnalyticsEventQuery, type AnalyticsPort, type AnalyticsQuery, type AnalyticsResponse,
-} from '@flarebase/ports';
+import { emptyAnalyticsResponse, type AnalyticsEventQuery, type Analytics, type AnalyticsQuery, type AnalyticsResponse } from './cloudflare/analytics-data.js';
 
 export type AnalyticsGroupBy = 'minute' | 'tenMinute' | 'hour' | 'day';
 export type OverviewAutoRange = '1h' | '6h' | '24h';
@@ -58,19 +55,19 @@ export function chooseOverviewAutoRange(oldestTimestamp: number | null, now = Da
 }
 
 export async function resolveOverviewAutoRange(
-  analytics?: AnalyticsPort, excludeCategory?: string,
+  analytics?: Analytics, excludeCategory?: string,
 ): Promise<OverviewAutoRange> {
   return chooseOverviewAutoRange(await analytics?.metrics?.oldestTimestamp(excludeCategory) ?? null);
 }
 
 export async function executeAnalyticsQuery(
-  analytics: AnalyticsPort | undefined, params: AnalyticsQuery,
+  analytics: Analytics | undefined, params: AnalyticsQuery,
 ): Promise<AnalyticsResponse> {
   return analytics?.metrics?.query(params) ?? emptyAnalyticsResponse();
 }
 
 export async function queryAnalyticsEvents(
-  analytics: AnalyticsPort | undefined, params: AnalyticsEventQuery,
+  analytics: Analytics | undefined, params: AnalyticsEventQuery,
 ): Promise<Record<string, unknown>> {
   if (analytics?.events) return analytics.events.query(params);
   switch (params.metric) {

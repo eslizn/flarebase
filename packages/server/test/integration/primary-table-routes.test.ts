@@ -1,6 +1,6 @@
 import { env, SELF } from 'cloudflare:test';
 import { beforeEach, expect, it } from 'vitest';
-import { _resetD1SchemaCache } from '@flarebase/adapter-sql/d1-schema-init';
+import { _resetD1SchemaCache } from '../../src/lib/cloudflare/database/d1-schema-init.js';
 import { parseConfig, setConfig } from '../../src/lib/runtime-config.js';
 
 beforeEach(() => _resetD1SchemaCache());
@@ -111,6 +111,15 @@ it('lets a business user write and read a configured table directly through DB',
     });
     const offsetPage = await http(`${tablePath}?filter=${restricted}&fields=text&limit=1&page=2&sort=text:desc`, undefined, accessToken);
     await expect(offsetPage.json()).resolves.toMatchObject({ items: [{ text: 'first' }], hasMore: false });
+    for (const endpoint of [tablePath, `${tablePath}/search`]) {
+      const search = endpoint.endsWith('/search') ? '&search=st' : '';
+      const request = (params: string) => http(`${endpoint}?filter=${restricted}&fields=text&${params}${search}`, undefined, accessToken);
+      expect((await request('limit=1extra')).status).toBe(400);
+      await expect((await request('limit=1&offset=1')).json()).resolves.toMatchObject({ page: 1, perPage: 1, items: [{ text: 'last' }] });
+      await expect((await request('limit=1&after=a-visible&offset=20&page=9')).json()).resolves.toMatchObject({
+        page: 9, perPage: 1, total: null, items: [{ text: 'last' }],
+      });
+    }
     const bounded = await http(`${tablePath}?filter=${restricted}&fields=id,text&limit=1&maxResponseBytes=800`, undefined, accessToken);
     const bytePage = await bounded.json<{ returnedBytes: number; cursor: string; hasMore: boolean }>();
     expect(bytePage).toMatchObject({ returnedBytes: expect.any(Number), hasMore: true });

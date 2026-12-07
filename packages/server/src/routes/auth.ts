@@ -4,8 +4,8 @@
  * All auth operations go directly to D1 via auth-d1-service.
  * No more DO shard routing — single D1 database for all users.
  */
-import type { RuntimeBackground } from '@flarebase/ports';
-import { getInternalKvPort, getEmailPort, getPushPort, getRateLimitCeiling, requireRequestBackground } from '../lib/request-ports.js';
+import type { WorkerBackground } from '../lib/cloudflare/runtime-types.js';
+import { getInternalKv, getEmailSender, getPushSender, getRateLimitCeiling, requireRequestBackground } from '../lib/worker-bindings.js';
 import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
 import type { Env } from '../types.js';
 import { FlareBaseError, getAuthAccess, getAuthHandlers } from '@flarebase/shared';
@@ -39,7 +39,7 @@ import { generateId } from '../lib/uuid.js';
 import { captchaMiddleware } from '../middleware/captcha-verify.js';
 import { hashPassword, isPasswordHash, verifyPassword, needsRehash } from '../lib/password.js';
 import { validatePassword } from '../lib/password-policy.js';
-import type { EmailPort } from '@flarebase/ports';
+import type { EmailSender } from '../lib/cloudflare/email-types.js';
 import { createSmsProvider } from '../lib/sms-provider.js';
 import { getTrustedClientIp } from '../lib/client-ip.js';
 import type { SmsProvider } from '../lib/sms-provider.js';
@@ -56,7 +56,7 @@ import {
 } from '../lib/functions.js';
 import * as authView from '../lib/auth-view.js';
 import { zodDefaultHook, jsonResponseSchema, errorResponseSchema } from '../lib/schemas.js';
-import { resolveAuthDb, type AuthDb } from '../lib/auth-db-adapter.js';
+import { resolveAuthDb, type AuthDb } from '../lib/auth-db.js';
 import { queuePublicUserProjectionSync, syncPublicUserProjection } from '../lib/public-user-profile.js';
 import {
   applyAuthNoStore,
@@ -946,7 +946,7 @@ function isWithinRefreshTokenGrace(session: Record<string, unknown>): boolean {
 
 async function rotateRefreshTokenFlow(
   env: Env,
-  ctx: RuntimeBackground,
+  ctx: WorkerBackground,
   session: Record<string, unknown>,
   userId: string,
   workerUrl?: string,
@@ -1021,7 +1021,7 @@ async function rotateRefreshTokenFlow(
  */
 function syncUserPublic(
   env: Env,
-  ctx: RuntimeBackground,
+  ctx: WorkerBackground,
   userId: string,
   userData: Record<string, unknown>,
   isSync: boolean = false,
@@ -1030,13 +1030,13 @@ function syncUserPublic(
   if (isSync) {
     return syncPublicUserProjection(authDb, userId, userData, {
       executionCtx: ctx,
-      kv: getInternalKvPort(env),
+      kv: getInternalKv(env),
       awaitCacheWrites: true,
     });
   }
   queuePublicUserProjectionSync(authDb, userId, userData, {
     executionCtx: ctx,
-    kv: getInternalKvPort(env),
+    kv: getInternalKv(env),
   });
 }
 
@@ -1045,7 +1045,7 @@ function syncUserPublic(
  */
 export async function executeAuthHook(
   env: Env,
-  ctx: RuntimeBackground,
+  ctx: WorkerBackground,
   event: AuthTrigger['event'],
   userData: Record<string, unknown>,
   options: {
@@ -1148,8 +1148,8 @@ export async function executeAuthHook(
  */
 async function sendMailWithHook(
   env: Env,
-  ctx: RuntimeBackground,
-  provider: EmailPort,
+  ctx: WorkerBackground,
+  provider: EmailSender,
   type: MailType,
   to: string,
   subject: string,
@@ -1195,7 +1195,7 @@ async function sendMailWithHook(
 
 async function sendSmsWithHook(
   env: Env,
-  ctx: RuntimeBackground,
+  ctx: WorkerBackground,
   provider: SmsProvider,
   type: SmsType,
   to: string,
@@ -1230,17 +1230,6 @@ async function sendSmsWithHook(
   await provider.send({ to, body: finalBody });
 }
 
-/**
- * Extract client IP from request headers.
- *
- * Cloudflare/local runtimes use their authoritative CF-Connecting-IP. The
- * CLI-owned self-hosted runtime uses X-Forwarded-For only when
- * trustSelfHostedProxy=true.
- *
- * Security: X-Forwarded-For is client-spoofable when FlareBase is exposed without
- * a reverse proxy. Self-hosted deployments MUST place FlareBase behind Nginx/Caddy
- * that overwrites X-Forwarded-For with $remote_addr. See docs/self-hosting.md.
- */
 function getClientIP(env: Env, request: Request): string {
   return getTrustedClientIp(env, request) ?? '0.0.0.0';
 }
@@ -1308,7 +1297,7 @@ authRoute.use('*', async (c, next) => {
   // Layer 2: Binding ceiling
   const authLimiter = getRateLimitCeiling(c.env, 'auth');
   if (authLimiter) {
-    if (!(await authLimiter.consume(ip))) {
+    if ((await authLimiter.limit({ key: ip })).success !== true) {
       throw new FlareBaseError(429, 'Too many requests. Try again later.', undefined, 'rate-limited');
     }
   }
@@ -1360,7 +1349,7 @@ authRoute.openapi(signup, async (c) => {
   // Layer 2: Binding ceiling
   const signupLimiter = getRateLimitCeiling(c.env, 'authSignup');
   if (signupLimiter) {
-    if (!(await signupLimiter.consume(ip))) {
+    if ((await signupLimiter.limit({ key: ip })).success !== true) {
       throw new FlareBaseError(429, 'Too many signup attempts. Please try again later.', undefined, 'rate-limited');
     }
   }
@@ -1539,7 +1528,7 @@ authRoute.openapi(signin, async (c) => {
   // Layer 2: Binding ceiling
   const signinLimiter = getRateLimitCeiling(c.env, 'authSignin');
   if (signinLimiter) {
-    if (!(await signinLimiter.consume(body.email))) {
+    if ((await signinLimiter.limit({ key: body.email })).success !== true) {
       throw new FlareBaseError(429, 'Too many login attempts. Try again later.', undefined, 'rate-limited');
     }
   }
@@ -1767,7 +1756,7 @@ authRoute.openapi(signinMagicLink, async (c) => {
       expiresAt: expiresAt.toISOString(),
     });
 
-    const provider = getEmailPort(getEmailConfig(c.env), c.env);
+    const provider = getEmailSender(getEmailConfig(c.env), c.env);
     const emailCfg = getEmailConfig(c.env);
     const fallbackMagicLinkUrl = emailCfg?.magicLinkUrl
       ? emailCfg.magicLinkUrl.replace('{token}', token)
@@ -1861,7 +1850,7 @@ authRoute.openapi(signinMagicLink, async (c) => {
         expiresAt: expiresAt.toISOString(),
       });
 
-      const provider = getEmailPort(getEmailConfig(c.env), c.env);
+      const provider = getEmailSender(getEmailConfig(c.env), c.env);
       const emailCfg = getEmailConfig(c.env);
       const fallbackMagicLinkUrl = emailCfg?.magicLinkUrl
         ? emailCfg.magicLinkUrl.replace('{token}', token)
@@ -2747,7 +2736,7 @@ authRoute.openapi(signinEmailOtp, async (c) => {
     });
 
     // Send email
-    const emailProvider = getEmailPort(getEmailConfig(c.env), c.env);
+    const emailProvider = getEmailSender(getEmailConfig(c.env), c.env);
     if (emailProvider) {
       const appName = getAppName(c.env);
       const locale = resolveEmailLocale(c.env, user.locale as string | null, parseAcceptLanguage(c.req.header('accept-language')));
@@ -2815,7 +2804,7 @@ authRoute.openapi(signinEmailOtp, async (c) => {
       });
 
       // Send email
-      const emailProvider = getEmailPort(getEmailConfig(c.env), c.env);
+      const emailProvider = getEmailSender(getEmailConfig(c.env), c.env);
       if (emailProvider) {
         const appName = getAppName(c.env);
         const locale = resolveEmailLocale(c.env, otpReqLocale);
@@ -3608,7 +3597,7 @@ authRoute.openapi(signout, async (c) => {
         const device = (await db.getDevicesForUser(userId))
           .find((candidate) => candidate.deviceId === body.pushDeviceId);
         if (device?.token) {
-          const provider = getPushPort(parseConfig(c.env).push, c.env);
+          const provider = getPushSender(parseConfig(c.env).push, c.env);
           if (provider) await provider.unsubscribeTokenFromTopic(device.token, 'all').catch(() => {});
         }
         // Missing devices are an idempotent success; ownership is implicit in
@@ -3838,7 +3827,7 @@ authRoute.openapi(changeEmail, async (c) => {
   });
 
   // 4. Send verification email to the NEW email address
-  const provider = getEmailPort(getEmailConfig(c.env), c.env);
+  const provider = getEmailSender(getEmailConfig(c.env), c.env);
   if (provider) {
     const appName = getAppName(c.env);
     const emailCfg = getEmailConfig(c.env);
@@ -5097,7 +5086,7 @@ authRoute.openapi(requestEmailVerification, async (c) => {
     state: redirect.state,
   });
 
-  const provider = getEmailPort(getEmailConfig(c.env), c.env);
+  const provider = getEmailSender(getEmailConfig(c.env), c.env);
   if (!provider) {
     if (shouldExposeAuthTestSecrets(c.env) || !isReleaseMode(c.env)) {
       console.warn('[VerifyEmail] Email provider not configured. Verification email not sent. Token:', token);
@@ -5250,7 +5239,7 @@ authRoute.openapi(requestPasswordReset, async (c) => {
       state: redirect.state,
     });
 
-    const provider = getEmailPort(emailConfig, c.env);
+    const provider = getEmailSender(emailConfig, c.env);
     if (!provider) {
       return { token, actionUrl: resetUrl, providerConfigured: false };
     }

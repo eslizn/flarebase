@@ -4,7 +4,7 @@ import {
   SQLITE_RESPONSE_CURSOR_TABLE_DDL,
   createD1ResponseCursorStore,
   createSqliteResponseCursorStore,
-} from '@flarebase/adapter-sql/response-cursor-store';
+} from '../lib/cloudflare/database/response-cursor-store.js';
 
 describe('response cursor provider stores', () => {
   it('initializes the SQLite schema once', async () => {

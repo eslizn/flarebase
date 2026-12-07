@@ -24,19 +24,15 @@
         "llms.txt"
     ],
     "scripts": {
-        "build": "tsc && node ./scripts/copy-assets.mjs",
+        "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc && node ./scripts/copy-assets.mjs",
         "lint": "eslint src/ test/ --max-warnings 0",
-        "test": "vitest run --exclude test/build-app.test.ts --exclude test/pack.test.ts --exclude test/pack-distribution.test.ts && vitest run test/build-app.test.ts && vitest run test/pack.test.ts && vitest run test/pack-distribution.test.ts",
-        "test:compat": "vitest run --exclude test/build-app.test.ts --exclude test/pack.test.ts --exclude test/pack-distribution.test.ts && vitest run test/build-app.test.ts && vitest run test/pack-distribution.test.ts",
-        "test:pack-smoke": "node ./scripts/pack-smoke.mjs",
-        "test:docker-smoke": "node ./scripts/docker-smoke.mjs",
+        "test": "vitest run --exclude test/app-bundle.test.ts && vitest run test/app-bundle.test.ts",
         "dev": "tsc --watch"
     },
     "engines": {
         "node": ">=22.0.0"
     },
     "dependencies": {
-        "@flarebase/platform-cloudflare": "workspace:*",
         "@flarebase/server": "workspace:*",
         "@flarebase/shared": "workspace:*",
         "chalk": "^5.4.0",

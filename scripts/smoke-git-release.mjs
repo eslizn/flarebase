@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
@@ -60,101 +60,15 @@ try {
   assert(packageRoot.startsWith(realpathSync(project) + sep), 'FlareBase resolved outside the isolated installation.');
   const release = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8'));
   assert.equal(release.peerDependenciesMeta.wrangler.optional, true);
-  const workspaceNames = ['@flarebase/ports', '@flarebase/adapter-email', '@flarebase/adapter-push', '@flarebase/adapter-realtime', '@flarebase/adapter-sql',
-    '@flarebase/adapter-scheduler', '@flarebase/adapter-storage', '@flarebase/platform-cloudflare'];
-  for (const name of workspaceNames) {
-    const manifest = JSON.parse(readFileSync(join(packageRoot, 'payload', 'node_modules', name, 'package.json'), 'utf8'));
-    assert.equal(manifest.name, name);
-    assert.equal(manifest.version, release.version);
-    assert.equal(typeof manifest.exports['.'].import, 'string');
-    assert(!Object.keys(readLock()).some((path) => path.endsWith('/node_modules/' + name) || path === 'node_modules/' + name),
-      `${name} was resolved as an npm dependency instead of bundled with the Git package.`);
+  const internalScope = join(packageRoot, 'payload', 'node_modules', '@flarebase');
+  assert(!readdirSync(internalScope).some((name) =>
+    name === 'ports' || name === 'platform-cloudflare' || name.startsWith('adapter-')));
+  assert(!Object.hasOwn(release.exports, './platforms/cloudflare'));
+  const toolingRoot = join(internalScope, 'cli', 'dist');
+  for (const retired of ['commands/docker.js', 'commands/pack.js', 'templates/self-host']) {
+    assert(!existsSync(join(toolingRoot, retired)), `Retired runtime file shipped: ${retired}`);
   }
-  console.log('External Git install and lockfile reinstall retain all internal platform modules without installing optional peers.');
-
-  execFileSync(process.execPath, ['--input-type=module', '-e', `
-    import assert from 'node:assert/strict';
-    import { defineConfig } from 'flarebase';
-    import { createClient } from 'flarebase/web';
-    import {
-      cloudflare, cloudflareActor, cloudflareActorState, cloudflareKv, cloudflareNamedKv, cloudflareRealtime, cloudflareStorage,
-      cloudflareAssets, cloudflareRateLimit, cloudflareCaptcha, cloudflareVector, cloudflareEmail, cloudflarePush, cloudflareRuntime,
-      cloudflareScheduler, cloudflareOAuthState, cloudflareAuth,
-    } from 'flarebase/platforms/cloudflare';
-    for (const exported of [
-      defineConfig, createClient, cloudflare, cloudflareActor, cloudflareActorState, cloudflareKv, cloudflareNamedKv, cloudflareRealtime, cloudflareStorage,
-      cloudflareAssets, cloudflareRateLimit, cloudflareCaptcha, cloudflareVector, cloudflareEmail, cloudflarePush, cloudflareRuntime,
-    ]) {
-      assert.equal(typeof exported, 'function');
-    }
-    const kv = cloudflareKv({ get: async (key, type) => type === 'json' ? { key } : 'value:' + key });
-    assert.equal(await kv.get('fixture'), 'value:fixture');
-    assert.deepEqual(await kv.getJson('fixture'), { key: 'fixture' });
-    const state = cloudflareActorState({
-      async list({ prefix }) { return new Map([[prefix + 'fixture', 1]]); },
-    });
-    assert.deepEqual([...(await state.list({ prefix: 'oauth:' }))], [['oauth:fixture', 1]]);
-    const { database } = cloudflare({ DB: {
-      prepare: (sql) => {
-        assert.match(sql, /SELECT "notes"\\.\\* FROM "notes"/);
-        return { bind: (...args) => {
-          assert.deepEqual(args, [1, 100]);
-          return { all: async () => ({ results: [{ id: 'n1', flag: 1 }] }) };
-        } };
-      },
-      batch: () => { throw new Error('Unexpected write'); },
-    } }, { notes: { schema: { flag: { type: 'boolean' } } } });
-    assert.deepEqual(database.capabilities, { search: true, relations: true });
-    const scan = await database.query('notes');
-    assert.deepEqual(await scan.read({ filters: [['flag', '==', true]] }), [{ id: 'n1', flag: 1 }]);
-    assert.equal(database.prepare, undefined);
-    assert.equal(typeof database.schema.ensureReady, 'function');
-    assert.equal(typeof database.responseCursors.findByToken, 'function');
-    await assert.rejects(database.query('_users'), /Unknown business table/);
-    await assert.rejects(import('flarebase/platforms/cloudflare/query-engine'), {
-      code: 'ERR_PACKAGE_PATH_NOT_EXPORTED',
-    });
-    assert.equal('cloudflareDeploy' in await import('flarebase/platforms/cloudflare'), false);
-    await assert.rejects(import('flarebase/platforms/cloudflare/deploy'), {
-      code: 'ERR_PACKAGE_PATH_NOT_EXPORTED',
-    });
-    await assert.rejects(import('flarebase/platforms/cloudflare/deploy-destroy'), {
-      code: 'ERR_PACKAGE_PATH_NOT_EXPORTED',
-    });
-    const email = cloudflareEmail({ provider: 'cloudflare', from: 'sender@example.test' }, {
-      EMAIL: { send: async ({ to }) => ({ messageId: to }) },
-    });
-    assert.deepEqual(await email.send({ to: 'recipient@example.test', subject: 'Fixture', html: '<p>Fixture</p>' }),
-      { success: true, messageId: 'recipient@example.test' });
-    assert.equal(cloudflarePush(undefined), null);
-    const runtime = cloudflareRuntime();
-    assert.equal(runtime.clientIp(new Request('https://fixture.test', {headers: {'CF-Connecting-IP': '192.0.2.1'}})), undefined);
-    assert.deepEqual(cloudflareScheduler.registration(['0 * * * *', ' 0 * * * * ']), { crons: ['0 * * * *'] });
-    const oauthState = cloudflareOAuthState({
-      idFromName: (name) => name,
-      get: (name) => ({
-        fetch: async (request) => {
-          assert.equal(name, 'flarebase-oauth-state-v1:fixture');
-          assert.equal(request.method, 'DELETE');
-          return Response.json({ value: null });
-        },
-      }),
-    });
-    assert.equal(await oauthState.consume('fixture'), null);
-    const auth = cloudflareAuth({
-      DB: { prepare: (sql) => {
-        assert.match(sql, /SELECT .* FROM _users WHERE id =/);
-        return { bind: (id) => ({ first: async () => ({ id }) }) };
-      } },
-      AUTH: { idFromName: (name) => name, get: () => ({ fetch: async () => Response.json({ value: null }) }) },
-    });
-    assert.deepEqual(await auth.records.getUserById('fixture'), { id: 'fixture' });
-    assert.equal(auth.records.query, undefined);
-    assert.equal(await auth.oauthState.consume('fixture'), null);
-    await assert.rejects(import('flarebase/platforms/cloudflare/auth-storage'), {
-      code: 'ERR_PACKAGE_PATH_NOT_EXPORTED',
-    });
-  `], opts);
+  console.log('External Git install retains the Worker and CLI without the retired platform workspaces or optional peers.');
 
   writeFileSync(consumerManifestPath, JSON.stringify({
     ...consumerManifest,
@@ -180,7 +94,15 @@ try {
     }
     process.exitCode = await run(['init', '--no-dev']);
   `], opts);
-  assert(existsSync(join(project, 'Dockerfile')));
+  for (const retired of ['Dockerfile', '.dockerignore']) assert(!existsSync(join(project, retired)));
+  const scripts = JSON.parse(readFileSync(consumerManifestPath, 'utf8')).scripts;
+  assert(!Object.hasOwn(scripts, 'docker:build'));
+  assert(!Object.hasOwn(scripts, 'docker:run'));
+  for (const retired of ['docker', 'pack']) {
+    assert.throws(() => execFileSync(process.execPath, [
+      join(project, 'scripts', 'flarebase.mjs'), retired,
+    ], { ...opts, stdio: 'pipe' }), (error) => error.status !== 0 && /unknown command/i.test(error.stderr?.toString()));
+  }
   const fixtureSecret = randomBytes(32).toString('hex');
   const runtimeEnv = join(project, '.env.smoke');
   writeFileSync(runtimeEnv, `SERVICE_KEY=${fixtureSecret}\n`, { mode: 0o600 });
@@ -227,7 +149,9 @@ try {
   ], { ...opts, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], timeout: 90_000 }));
   assert.equal(dryRun.status, 'dry-run');
   assert.equal(dryRun.functions, 2);
-  assert(existsSync(join(dryRun.bundleDir, 'flarebase-app.json')));
+  assert(existsSync(join(dryRun.bundleDir, 'wrangler.toml')));
+  assert(existsSync(join(dryRun.bundleDir, '.flarebase/runtime/server/src/_functions-registry.ts')));
+  assert(!existsSync(join(dryRun.bundleDir, 'flarebase-app.json')));
   assert(!existsSync(join(project, 'flarebase-schema.lock.json')), 'Dry run wrote a schema lock.');
   console.log('Installed CLI built a deployment dry-run bundle without writing a schema lock.');
 
@@ -237,8 +161,7 @@ try {
     import { createClient } from 'flarebase/web';
     import { createAdminClient } from 'flarebase/admin';
     import { definePlugin } from 'flarebase/plugin';
-    import { cloudflare } from 'flarebase/platforms/cloudflare';
-    export const entries = [defineConfig, defineFunction, createClient, createAdminClient, definePlugin, cloudflare];
+    export const entries = [defineConfig, defineFunction, createClient, createAdminClient, definePlugin];
   `);
   const tsc = fileURLToPath(new URL('../node_modules/typescript/bin/tsc', import.meta.url));
   execFileSync(process.execPath, [tsc, '--noEmit', '--strict', '--module', 'ESNext',
@@ -259,7 +182,7 @@ try {
         ...extra,
       });
       assert(Object.keys(metafile.inputs).every((path) =>
-        !/@flarebase\\/(cli|server|platform-cloudflare)\\//.test(path) && !path.includes('/wrangler/')));
+        !/@flarebase\\/(cli|server)\\//.test(path) && !path.includes('/wrangler/')));
     }
   `], opts);
 

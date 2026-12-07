@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { bindCloudflareDeploy } from '../src/lib/cloudflare-deploy-port.js';
+import { bindCloudflareDeploy } from '../src/lib/bind-cloudflare-deploy.js';
 
 const accountId = '0123456789abcdef0123456789abcdef';
 const databaseId = '11111111-2222-3333-4444-555555555555';

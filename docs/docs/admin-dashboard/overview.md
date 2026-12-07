@@ -11,7 +11,6 @@ FlareBase ships with a built-in Admin Dashboard at `/admin` for local and produc
 ## Access
 
 - Local: `http://localhost:8787/admin`
-- Self-hosted: `https://your-domain.com/admin`
 - Edge deployment: `https://your-project.flarebase.example/admin`
 
 The dashboard's **Docs** buttons open files in the private FlareBase GitHub repository. Give dashboard operators read access to the repository and have them sign in to that GitHub account before following the links.
@@ -32,7 +31,7 @@ Admin password recovery is handled through the CLI, not by email.
 
 - First admin bootstrap: `npm run flarebase -- admin bootstrap --url https://your-project.flarebase.example --service-key <service-key>`
 - Local dev: `npm run flarebase -- admin reset-password --local`
-- Remote/self-hosted: `npm run flarebase -- admin reset-password --url https://your-project.flarebase.example --service-key <service-key>`
+- Cloudflare: `npm run flarebase -- admin reset-password --url https://your-project.flarebase.example --service-key <service-key>`
 
 Use `--local` when you need to update the admin account stored in your local D1 dev database. Use the remote form when you need to recover a deployed dashboard.
 
@@ -97,8 +96,7 @@ host-only `HttpOnly` cookie. HTTPS uses
 `__Host-flarebase-admin-refresh; Secure; Path=/`; plain-HTTP local development
 uses the unprefixed name with `Path=/admin/api/auth`. Same-origin deployments
 use `SameSite=Strict`, and release mode rejects plain-HTTP cookie auth except on
-an explicit CLI-owned `local-development` loopback request. Cloudflare and
-self-hosted release runtimes never receive that exception.
+an explicit CLI-owned `local-development` loopback request. Cloudflare production deployments never receive that exception.
 
 Secure deployments expire but never read or migrate the predecessor
 `__Secure-` and unprefixed path-scoped cookies. Users with one of those older
@@ -167,7 +165,6 @@ cannot use the ambient admin cookie.
 ## Security Notes
 
 - Do not expose `SERVICE_KEY` in browser code.
-- Restrict admin access behind HTTPS and IP/network controls when self-hosting.
 - Rotate `JWT_ADMIN_SECRET` and `SERVICE_KEY` periodically.
 - Confirm browser storage contains no `flarebase_admin_auth` token payload after upgrading.
 - For reverse proxies, keep WebSocket upgrade headers enabled.
@@ -177,4 +174,4 @@ cannot use the ambient admin cookie.
 - [ ] Admin account creation tested
 - [ ] `/admin/api/*` endpoints accessible with admin auth
 - [ ] Browser access forced to HTTPS in production
-- [ ] Backup schedule in place for self-hosted data
+- [ ] Cloudflare resource recovery plan in place

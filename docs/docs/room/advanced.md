@@ -242,14 +242,6 @@ For use cases like real-time cursor tracking or typing indicators:
 - Consider increasing `rateLimit.actions` if your use case requires more than 10 actions/sec per player.
 - For signaling-heavy collaboration flows, tune `rateLimit.signals` so bursts do not consume the same bucket as gameplay or app actions.
 
-### Docker / Self-Hosted
-
-The default Docker image runs the Room Durable Object in Miniflare 3 using
-local workerd. Mount the `/data` volume to preserve saved room state across
-container restarts. Each self-hosted instance owns its local room data.
-
----
-
 ## Named Timers
 
 Named timers let you schedule delayed actions inside a room — turn timers, countdowns, periodic effects, and more. Timer handlers are defined in `handlers.timers` and triggered via `room.setTimer()`.

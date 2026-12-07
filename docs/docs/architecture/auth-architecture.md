@@ -10,7 +10,7 @@ How FlareBase handles sign-up, sign-in, sessions, and token lifecycle — with z
 
 Traditional BaaS platforms often charge a per-MAU product fee. FlareBase stores
 durable auth data in **D1 (DB)** and does not add a per-MAU license fee;
-normal Cloudflare or self-hosted infrastructure usage still applies.
+normal Cloudflare infrastructure usage still applies.
 
 ## D1-First Auth Architecture With Atomic OAuth Coordination
 

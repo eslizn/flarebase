@@ -1,4 +1,4 @@
-import type { KvPort } from '@flarebase/ports';
+import type { WorkerKv } from './cloudflare/binding-types.js';
 
 function parsePendingCount(value: string | null): number {
   const parsed = Number.parseInt(value ?? '', 10);
@@ -6,14 +6,14 @@ function parsePendingCount(value: string | null): number {
 }
 
 export async function getPendingWebSocketCount(
-  kv: KvPort,
+  kv: WorkerKv,
   key: string,
 ): Promise<number> {
   return parsePendingCount(await kv.get(key));
 }
 
 export async function acquirePendingWebSocketSlot(
-  kv: KvPort,
+  kv: WorkerKv,
   key: string,
   maxPending: number,
   ttlSeconds: number,
@@ -28,7 +28,7 @@ export async function acquirePendingWebSocketSlot(
 }
 
 export async function releasePendingWebSocketSlot(
-  kv: KvPort,
+  kv: WorkerKv,
   key: string,
   ttlSeconds: number,
 ): Promise<void> {

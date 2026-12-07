@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildSearchQuery,
   buildSubstringSearchQuery,
-} from '@flarebase/adapter-sql/query-engine';
+} from '../lib/cloudflare/database/query-engine.js';
 import type {
   SearchRelatedAncestry,
   SearchRelatedGrantSource,

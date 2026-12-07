@@ -45,7 +45,7 @@ function HeroSection() {
       <p className="hero-tagline">
         Open-source edge-native BaaS for Database, Auth, Storage, Functions, Room, and Admin UI.
         <br />
-        Develop locally, then run the same built app on Docker, Pack, or the global edge.
+        Develop locally with Wrangler, then deploy to Cloudflare Workers.
       </p>
       <div className="hero-code">
         <code>npm run dev -- --env-file .env.local</code>
@@ -201,9 +201,9 @@ function FeaturesSection() {
 function DeploySection() {
   return (
     <section className="deploy-section">
-      <h2>One Codebase, {deployModeCount} Production Modes</h2>
+      <h2>Develop Locally, Deploy to Cloudflare</h2>
       <p className="section-subtitle">
-        Edge, Docker, and Pack share one built application contract; local dev remains the iteration surface.
+        Use the same Worker application for Wrangler development and production on Cloudflare.
       </p>
       <div className="deploy-grid">
         <div className="deploy-card">
@@ -216,30 +216,6 @@ function DeploySection() {
             <li>Cloudflare Workers runtime</li>
             <li>Managed D1 and runtime bindings</li>
             <li>Version-bound Worker secrets</li>
-          </ul>
-        </div>
-        <div className="deploy-card">
-          <div className="deploy-card-header">
-            <span className="deploy-icon">🐳</span>
-            <h3>Docker</h3>
-          </div>
-          <code className="deploy-cmd">npm run flarebase -- docker run --env-file .env.container</code>
-          <ul className="deploy-features">
-            <li>Full data ownership</li>
-            <li>Single container</li>
-            <li>Volume persistence</li>
-          </ul>
-        </div>
-        <div className="deploy-card">
-          <div className="deploy-card-header">
-            <span className="deploy-icon">📦</span>
-            <h3>Pack artifact</h3>
-          </div>
-          <code className="deploy-cmd">npm run flarebase -- pack --format portable</code>
-          <ul className="deploy-features">
-            <li>Production launcher</li>
-            <li>No container required</li>
-            <li>Target-platform artifact</li>
           </ul>
         </div>
       </div>
@@ -281,13 +257,13 @@ function CTASection() {
   return (
     <section className="cta-section">
       <h2>Ready to Build?</h2>
-      <p>Start locally, then choose how to deploy.</p>
+      <p>Start locally, then deploy to Cloudflare.</p>
       <div className="hero-buttons">
         <Link className="hero-btn hero-btn-primary" to="/docs/getting-started/quickstart">
           Get Started →
         </Link>
-        <Link className="hero-btn hero-btn-secondary" to="/docs/getting-started/self-hosting">
-          Self-Hosting Guide
+        <Link className="hero-btn hero-btn-secondary" to="/docs/getting-started/deployment">
+          Deployment Guide
         </Link>
       </div>
     </section>

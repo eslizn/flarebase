@@ -318,57 +318,6 @@ describe('refresh cookie session transport', () => {
     expect(await nonLoopbackPeer.json()).toMatchObject({ slug: 'insecure-cookie-config' });
   });
 
-  it('permits self-hosted Docker localhost HTTP only with the explicit cookie opt-in', async () => {
-    setConfig({
-      release: true,
-      auth: {
-        session: {
-          cookie: {
-            enabled: true,
-            name: 'test-refresh',
-            sameSite: 'strict',
-            allowInsecureLocalhost: true,
-          },
-        },
-      },
-    });
-    const headers = {
-      Origin: 'http://localhost:8787',
-      'CF-Connecting-IP': '172.17.0.1',
-      'X-FlareBase-Auth-Transport': 'cookie',
-    };
-    const localhost = await createApp().request('http://localhost:8787/issue', {
-      method: 'POST',
-      headers,
-    }, { FLAREBASE_RUNTIME_MODE: 'self-hosted' });
-
-    expect(localhost.status).toBe(200);
-    expect(localhost.headers.get('Set-Cookie')).toContain('test-refresh=refresh-token');
-    expect(localhost.headers.get('Set-Cookie')).toContain('HttpOnly');
-    expect(localhost.headers.get('Set-Cookie')).not.toContain('Secure');
-
-    const publicHost = await createApp().request('http://desktop.example/issue', {
-      method: 'POST',
-      headers: { ...headers, Origin: 'http://desktop.example' },
-    }, { FLAREBASE_RUNTIME_MODE: 'self-hosted' });
-    expect(publicHost.status).toBe(400);
-    expect(await publicHost.json()).toMatchObject({ slug: 'insecure-cookie-config' });
-
-    setConfig({
-      release: true,
-      auth: {
-        session: {
-          cookie: { enabled: true, name: 'test-refresh', sameSite: 'strict' },
-        },
-      },
-    });
-    const deniedWithoutOptIn = await createApp().request('http://localhost:8787/issue', {
-      method: 'POST',
-      headers,
-    }, { FLAREBASE_RUNTIME_MODE: 'self-hosted' });
-    expect(deniedWithoutOptIn.status).toBe(400);
-    expect(await deniedWithoutOptIn.json()).toMatchObject({ slug: 'insecure-cookie-config' });
-  });
 
   it('reads and expires the negotiated cookie', async () => {
     const headers = {
@@ -607,7 +556,7 @@ describe('refresh cookie session transport', () => {
     });
   });
 
-  it('trusts forwarded HTTPS only when the self-hosted proxy contract is enabled', async () => {
+  it('ignores forwarded HTTPS when deciding whether to issue cookies', async () => {
     setConfig({
       release: true,
       auth: {
@@ -616,39 +565,6 @@ describe('refresh cookie session transport', () => {
         },
       },
     });
-
-    const untrusted = await createApp().request('http://api.example.com/issue', {
-      method: 'POST',
-      headers: {
-        Origin: 'http://api.example.com',
-        'X-Forwarded-Proto': 'https',
-        'X-FlareBase-Auth-Transport': 'cookie',
-      },
-    });
-    expect(untrusted.status).toBe(400);
-    expect(await untrusted.json()).toMatchObject({ slug: 'insecure-cookie-config' });
-    expect(untrusted.headers.get('Set-Cookie')).toBeNull();
-
-    setConfig({
-      release: true,
-      trustSelfHostedProxy: true,
-      auth: {
-        session: {
-          cookie: { enabled: true, name: 'proxy-refresh', sameSite: 'strict' },
-        },
-      },
-    });
-
-    const res = await createApp().request('http://api.example.com/issue', {
-      method: 'POST',
-      headers: {
-        Origin: 'https://api.example.com',
-        'X-Forwarded-Proto': 'https',
-        'X-FlareBase-Auth-Transport': 'cookie',
-      },
-    }, { FLAREBASE_RUNTIME_MODE: 'self-hosted' });
-    expect(res.headers.get('Set-Cookie')).toContain('__Host-proxy-refresh=');
-    expect(res.headers.get('Set-Cookie')).toContain('Secure');
 
     for (const mode of ['cloudflare', 'local-development']) {
       const spoofed = await createApp().request('http://api.example.com/issue', {
@@ -663,81 +579,5 @@ describe('refresh cookie session transport', () => {
       expect(await spoofed.json()).toMatchObject({ slug: 'insecure-cookie-config' });
       expect(spoofed.headers.get('Set-Cookie')).toBeNull();
     }
-  });
-
-  it('accepts forwarded HTTPS only with the exact CLI gateway proof when configured', async () => {
-    const secret = 'a'.repeat(64);
-    setConfig({
-      release: true,
-      trustSelfHostedProxy: true,
-      auth: {
-        session: {
-          cookie: { enabled: true, name: 'gateway-refresh', sameSite: 'strict' },
-        },
-      },
-    });
-    const env = {
-      FLAREBASE_RUNTIME_MODE: 'self-hosted',
-      FLAREBASE_SELF_HOST_GATEWAY_SECRET: secret,
-    };
-    const headers = {
-      Origin: 'https://api.example.com',
-      'X-Forwarded-Proto': 'https',
-      'X-FlareBase-Auth-Transport': 'cookie',
-    };
-
-    for (const supplied of [undefined, 'b'.repeat(64)]) {
-      const response = await createApp().request('http://api.example.com/issue', {
-        method: 'POST',
-        headers: {
-          ...headers,
-          ...(supplied ? { 'X-FlareBase-Self-Host-Gateway': supplied } : {}),
-        },
-      }, env);
-      expect(response.status).toBe(400);
-      expect(await response.json()).toMatchObject({ slug: 'insecure-cookie-config' });
-      expect(response.headers.get('Set-Cookie')).toBeNull();
-    }
-
-    const proven = await createApp().request('http://api.example.com/issue', {
-      method: 'POST',
-      headers: {
-        ...headers,
-        'X-FlareBase-Self-Host-Gateway': secret,
-      },
-    }, env);
-    expect(proven.status).toBe(200);
-    expect(proven.headers.get('Set-Cookie')).toContain('__Host-gateway-refresh=');
-    expect(proven.headers.get('Set-Cookie')).toContain('Secure');
-  });
-
-  it('accepts same-origin cookie auth through a proven self-host gateway that rewrites the upstream host', async () => {
-    const secret = 'c'.repeat(64);
-    setConfig({
-      release: true,
-      trustSelfHostedProxy: true,
-      auth: {
-        session: {
-          cookie: { enabled: true, name: 'gateway-refresh', sameSite: 'strict' },
-        },
-      },
-    });
-    const response = await createApp().request('http://127.0.0.1:8788/issue', {
-      method: 'POST',
-      headers: {
-        Origin: 'https://nas.example.test:25781',
-        'X-Forwarded-Host': 'nas.example.test:25781',
-        'X-Forwarded-Proto': 'https',
-        'X-FlareBase-Auth-Transport': 'cookie',
-        'X-FlareBase-Self-Host-Gateway': secret,
-      },
-    }, {
-      FLAREBASE_RUNTIME_MODE: 'self-hosted',
-      FLAREBASE_SELF_HOST_GATEWAY_SECRET: secret,
-    });
-
-    expect(response.status).toBe(200);
-    expect(response.headers.get('Set-Cookie')).toContain('__Host-gateway-refresh=');
-    expect(response.headers.get('Set-Cookie')).toContain('Secure');
   });
 });

@@ -39,12 +39,6 @@ describe('describe command', () => {
             ]),
           }),
           expect.objectContaining({
-            name: 'build-app',
-          }),
-          expect.objectContaining({
-            name: 'pack',
-          }),
-          expect.objectContaining({
             name: 'describe',
           }),
         ]),
@@ -54,6 +48,10 @@ describe('describe command', () => {
         ]),
       },
     });
+    const commands = payload.cli.commands.map((command: { name: string }) => command.name);
+    expect(commands).not.toContain('build-app');
+    expect(commands).not.toContain('docker');
+    expect(commands).not.toContain('pack');
     expect(result.stderr).toBe('');
   });
 

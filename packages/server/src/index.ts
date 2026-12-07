@@ -1,6 +1,3 @@
-import type { AssetsPort } from '@flarebase/ports';
-import { cloudflareScheduler } from '@flarebase/platform-cloudflare';
-import { getAssetPort } from './lib/request-ports.js';
 import type { HonoEnv } from './lib/hono.js';
 import type { OpenApiSpec } from './lib/openapi.js';
 import type { Env } from './types.js';
@@ -63,7 +60,6 @@ async function buildApp() {
     schemasModule,
     openApiModule,
     runtimeConfigModule,
-    selfHostControlRouteModule,
   ] = await Promise.all([
     import('./lib/hono.js'),
     import('hono/http-exception'),
@@ -98,7 +94,6 @@ async function buildApp() {
     import('./lib/schemas.js'),
     import('./lib/openapi.js'),
     import('./lib/runtime-config.js'),
-    import('./routes/self-host-control.js'),
   ]);
 
   const { OpenAPIHono } = honoModule;
@@ -118,10 +113,6 @@ async function buildApp() {
   const { normalizeOpenApiDocument } = openApiModule;
 
   const app = new OpenAPIHono<HonoEnv>({ defaultHook: zodDefaultHook });
-
-  // This loopback-only authenticated control plane must not inherit public
-  // CORS, rate-limit, auth, or frontend fallthrough paths.
-  app.route('/__flarebase/internal/self-host', selfHostControlRouteModule.selfHostControlRoute);
 
   app.use('*', errorHandlerMiddleware);
   app.use('*', loggerMiddleware);
@@ -153,7 +144,7 @@ async function buildApp() {
   }
 
   async function fetchFrontendAssetResponse(
-    assets: AssetsPort,
+    assets: NonNullable<Env['ASSETS']>,
     assetRequest: Request,
   ): Promise<Response> {
     let currentRequest = assetRequest;
@@ -197,7 +188,7 @@ async function buildApp() {
       return null;
     }
 
-    const assets = getAssetPort(c.env);
+    const assets = c.env.ASSETS;
     if (!assets) {
       return new Response(
         JSON.stringify({ code: 404, message: assetUnavailableMessage('frontend bundle') }),
@@ -225,7 +216,7 @@ async function buildApp() {
     return c.json({
       name: 'FlareBase API',
       docs: '/openapi.json',
-      admin: getAssetPort(env) || env.ADMIN_ORIGIN?.trim() ? '/admin' : null,
+      admin: env.ASSETS || env.ADMIN_ORIGIN?.trim() ? '/admin' : null,
     });
   });
 
@@ -240,7 +231,7 @@ async function buildApp() {
       return c.redirect(externalFaviconUrl, 302);
     }
 
-    const assets = getAssetPort(env);
+    const assets = env.ASSETS;
     if (!assets) {
       return c.json({ code: 404, message: assetUnavailableMessage('admin dashboard') }, 404);
     }
@@ -261,7 +252,7 @@ async function buildApp() {
       return c.redirect(externalFaviconUrl, 302);
     }
 
-    const assets = getAssetPort(env);
+    const assets = env.ASSETS;
     if (assets) {
       return assets.fetch(c.req.raw);
     }
@@ -271,7 +262,7 @@ async function buildApp() {
 
   app.get('/_app/*', async (c) => {
     const env = c.env as Env;
-    const assets = getAssetPort(env);
+    const assets = env.ASSETS;
     if (assets) {
       return assets.fetch(c.req.raw);
     }
@@ -285,7 +276,7 @@ async function buildApp() {
     if (externalAdminUrl) {
       return c.redirect(externalAdminUrl, 302);
     }
-    const assets = getAssetPort(env);
+    const assets = env.ASSETS;
     if (assets) {
       return assets.fetch(createAdminAssetRequest(c.req.raw));
     }
@@ -298,7 +289,7 @@ async function buildApp() {
     if (externalAdminUrl) {
       return c.redirect(externalAdminUrl, 302);
     }
-    const assets = getAssetPort(env);
+    const assets = env.ASSETS;
     if (assets) {
       return assets.fetch(createAdminAssetRequest(c.req.raw));
     }
@@ -311,7 +302,7 @@ async function buildApp() {
 
   app.get('/harness/', async (c) => {
     const env = c.env as Env;
-    const assets = getAssetPort(env);
+    const assets = env.ASSETS;
     if (assets) {
       return assets.fetch(c.req.raw);
     }
@@ -320,7 +311,7 @@ async function buildApp() {
 
   app.get('/harness/assets/*', async (c) => {
     const env = c.env as Env;
-    const assets = getAssetPort(env);
+    const assets = env.ASSETS;
     if (assets) {
       return assets.fetch(c.req.raw);
     }
@@ -414,8 +405,8 @@ export default {
   },
 
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
-    const { executeManagedScheduledEnvelopes } = await import('./lib/managed-scheduled-runtime.js');
-    const report = await cloudflareScheduler.dispatch(event, (wake) => executeManagedScheduledEnvelopes([wake], env, ctx));
+    const { executeManagedScheduledEvent } = await import('./lib/managed-scheduled-runtime.js');
+    const report = await executeManagedScheduledEvent(event, env, ctx);
 
     if (!report.complete) {
       throw new Error(

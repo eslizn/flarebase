@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defineConfig } from '@flarebase/shared';
 
-import { _resetD1SchemaCache } from '@flarebase/adapter-sql/d1-schema-init';
+import { _resetD1SchemaCache } from '../lib/cloudflare/database/d1-schema-init.js';
 import { setConfig } from '../lib/runtime-config.js';
 import { buildFunctionContext } from '../lib/functions.js';
 import type { Env } from '../types.js';

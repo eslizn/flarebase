@@ -1,19 +1,3 @@
-import type { ActorPort } from '@flarebase/ports';
-import { cloudflareActor } from '@flarebase/platform-cloudflare';
-import type { Env } from '../types.js';
-
-export interface ResolvedRoomRuntime {
-  target: 'rooms';
-  actor?: ActorPort<Request, Response>;
-}
-
-export function resolveRoomRuntime(env: Pick<Env, 'ROOMS'>): ResolvedRoomRuntime {
-  return {
-    target: 'rooms',
-    actor: env.ROOMS ? cloudflareActor<DurableObjectId, Request, Response>(env.ROOMS) : undefined,
-  };
-}
-
 export const ROOM_ACTOR_PREFIX = 'room:';
 export const MAX_ROOM_ID_BYTES = 120;
 

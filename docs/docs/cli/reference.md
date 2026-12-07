@@ -66,47 +66,12 @@ Long-running commands still treat `Ctrl+C` as an immediate cancellation. If a us
 | `FLAREBASE_SERVICE_KEY` | Remote admin commands that authenticate with the root Service Key |
 | `CLOUDFLARE_API_TOKEN` | Non-interactive Cloudflare deploy/destroy and operations that touch account-level resources |
 | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare operations that need account scoping |
-| `FLAREBASE_PROXY_MODE` | Docker/pack forwarding mode, `cidr` by default or `fly` for Fly Proxy HTTP ingress |
-| `FLAREBASE_TRUSTED_PROXY_CIDRS` | Comma-separated trusted proxy hop addresses or CIDRs in `cidr` mode |
-| `LOCAL_PROTOCOL`, `HTTPS_CERT_PATH`, `HTTPS_KEY_PATH` | Explicit TLS termination at the generated Docker/pack gateway |
-| `FLAREBASE_GATEWAY_MAX_CONNECTIONS` | Docker/pack public-gateway connection cap; default `512`, range 1–65,535 |
-| `FLAREBASE_GATEWAY_MAX_REQUEST_BODY_BYTES` | Streaming request cap; default and maximum `5368709120` (5 GiB) |
-| `FLAREBASE_GATEWAY_HEADERS_TIMEOUT_MS` | Complete-header deadline; default `15000`, maximum `300000` |
-| `FLAREBASE_GATEWAY_REQUEST_TIMEOUT_MS` | Complete-request deadline; default `900000`, maximum `86400000` |
-| `FLAREBASE_GATEWAY_IDLE_TIMEOUT_MS` | Ordinary inbound socket idle timeout; default `30000`, maximum `3600000` |
-| `FLAREBASE_GATEWAY_KEEP_ALIVE_TIMEOUT_MS` | Idle keep-alive timeout; default `5000`, maximum `300000` |
-| `FLAREBASE_GATEWAY_UPSTREAM_TIMEOUT_MS` | Loopback-upstream idle timeout; default `300000`, maximum `3600000` |
-| `FLAREBASE_GATEWAY_EVENT_COALESCE_WINDOW_MS` | Metadata-only failure-event collection window; default `5000`, maximum `60000` |
-| `FLAREBASE_GATEWAY_MIN_FREE_BYTES` | Persistence reserve; default `536870912` (512 MiB), nonnegative safe integer |
-| `FLAREBASE_GATEWAY_RECOVERY_FREE_BYTES` | Reopen watermark; default is the reserve plus `134217728` (128 MiB) and must be greater than the reserve |
-
-All gateway values are positive integers. Invalid values fail launcher startup
-before external admission. Established WebSockets clear HTTP idle/upstream
-timers. Gateway operational events are coalesced by finite controlled event
-class and omit request URLs, queries, headers, bodies, credentials, and client
-identity.
-
-The Docker/pack gateway shares one cached filesystem sample across HTTP,
-WebSocket, and health admission. Storage pressure returns retryable `507`
-without sending new work upstream; a failed capacity probe returns retryable
-`503`. This physical reserve is not a content or tenant quota.
 
 ## Project Lifecycle
 
 ### `init`
 
 Install FlareBase from Git and initialize the project as shown in the [Quickstart](/docs/getting-started/quickstart). Once the project has npm scripts, use `npm run flarebase -- init [dir] [--no-dev]` to initialize another project with the same dependency.
-
-### `build-app`
-
-```bash
-npm run flarebase -- build-app
-npm run flarebase -- build-app --output ./dist/flarebase-app
-```
-
-Build a self-contained app bundle that no longer imports the source project's `flarebase.config.ts` or `functions/` tree at runtime.
-
-The bundle includes the runtime scaffold, bundled config modules, bundled function entrypoints, admin assets, optional frontend assets, `wrangler.toml`, and `flarebase-app.json`.
 
 ### `dev`
 
@@ -132,11 +97,7 @@ If `flarebase.config.ts` defines `frontend.directory`, `dev` also serves that pr
 
 `dev` now runs from a self-contained bundle staged under `.flarebase/targets/dev-app`, so local execution no longer depends on Wrangler importing your source tree directly at runtime.
 
-`dev` is intentionally local-development only. It does not install the
-production self-host gateway, authenticated control authority, durable schedule
-supervisor, or bounded child-process-group shutdown. Use `docker run` or a
-generated `pack` launcher for production self-hosting. The server package's
-`dev:raw` script has the same development-only status.
+`dev` and the server package's `dev:raw` script are development-only. Use `deploy` for production.
 
 If a generated config shim contains injected development values, the CLI
 writes it with owner-only (`0600`) permissions on supported platforms. Shims
@@ -217,8 +178,7 @@ attempting to infer ownership from `wrangler.toml`.
 
 There is no default env file. To upload values from the CLI process rather than a file, explicitly name the keys in `FLAREBASE_RUNTIME_ENV_ALLOWLIST` (comma-separated). Deploy/control credentials cannot be uploaded this way. Values from `deploy --env-file <path>` are applied through Wrangler's temporary,
 version-bound secrets file. Deploy and deploy dry-run do not copy those
-plaintext values into `generated-config.ts`, the application bundle, or pack
-artifacts.
+plaintext values into `generated-config.ts` or the application bundle.
 
 Hosted runtime authority and local/test switches are not valid Worker secrets.
 Deploy rejects protected names such as `FLAREBASE_CONFIG`, `FLAREBASE_TEST`,
@@ -241,7 +201,7 @@ config evaluator from building a production bundle under test authority.
 
 `FLAREBASE_TEST_BUILD` and `FLAREBASE_LOCAL_DEV_BUILD` are additionally forbidden
 in source Wrangler `vars`/`define` declarations, including environment,
-quoted, dotted, and inline-table forms. Build-app, deploy dry-run, pack, and
+quoted, dotted, and inline-table forms. Build-app, deploy dry-run, and
 live deploy all apply the same check. Only FlareBase's dedicated test config may
 compile the test selector; only `flarebase dev` may inject the local selector.
 The trusted local build permits its loopback sidecar port only when the
@@ -324,7 +284,7 @@ Cloudflare can delete the bucket.
 ```bash
 npm run flarebase -- logs
 npm run flarebase -- logs --format json
-npm run flarebase -- logs --filter status:500
+npm run flarebase -- logs --filter status:error
 npm run flarebase -- logs --name my-worker
 ```
 
@@ -333,7 +293,7 @@ Stream logs from the deployed Worker.
 | Flag | Description |
 | --- | --- |
 | `--format <format>` | Output format (`json` or default pretty-print) |
-| `--filter <filter>` | Filter expression (e.g., `status:500`) |
+| `--filter <filter>` | Invocation status (`ok`, `error`, or `canceled`; not an HTTP code), method, or log text |
 | `--name <name>` | Worker name, auto-detected from wrangler.toml |
 
 ### `upgrade`
@@ -452,108 +412,6 @@ npm run flarebase -- create-plugin my-plugin --with-client all
 
 Scaffold a plugin package with server and optional client SDK boilerplate.
 
-### `docker`
-
-```bash
-npm run flarebase -- docker build
-npm run flarebase -- docker build --context-only
-npm run flarebase -- docker run --env-file .env.container
-npm run flarebase -- docker run --env-file .env.container --port 3000 --detach
-npm run flarebase -- docker run --env-file .env.container --bootstrap-admin-email admin@example.com
-```
-
-Build and run the self-hosted Docker image.
-
-When `frontend.directory` is configured, `docker build` copies that prebuilt bundle into the image and `docker run` serves it on the same origin as the API.
-
-`docker build` first creates a portable app bundle under `.flarebase/targets/docker-app`, then builds the image from that bundle-centric runtime layout.
-
-Use `docker build --context-only` to prepare the portable bundle and the synthetic context under `.flarebase/targets/docker-context` without requiring or invoking a local Docker daemon. This is useful when another tool, host, or CI builder will build the image.
-
-If the project Dockerfile needs additional build-time files, place them under a project-level `docker-context/` directory. FlareBase copies its contents into the synthetic context after generating the portable bundle. `Dockerfile`, `.dockerignore`, and `.flarebase/` remain generator-owned; matching entries under `docker-context/` are ignored so they cannot replace the generated build inputs.
-
-A custom Dockerfile's final stage must preserve the generated protected
-entrypoint. Build validates the final-stage Dockerfile command, the built
-image's effective JSON `Entrypoint`/`Cmd`, and the required files inside an
-isolated read-only container. Shell-form, missing, shadowed, or raw Wrangler
-commands that bypass `.flarebase/self-host/self-host-docker-entrypoint.mjs` fail
-the build instead of producing an unsupported production image.
-
-### `pack`
-
-```bash
-npm run flarebase -- pack
-npm run flarebase -- pack --output ./dist/my-app
-npm run flarebase -- pack --format dir
-npm run flarebase -- pack --format portable
-npm run flarebase -- pack --format archive
-```
-
-Create a runnable artifact from the same self-contained app bundle produced by `build-app`.
-
-Use `--format portable` to wrap that runnable bundle for the current platform:
-
-- macOS: `.app` bundle with an embedded Node runtime
-- Linux and Windows: self-contained portable directory with an embedded Node runtime and platform wrapper script
-
-Use `--format archive` when you want a single distributable file built from that portable wrapper:
-
-- macOS and Windows: `.zip`
-- Linux: `.tar.gz`
-
-If `frontend.directory` is configured, the packed artifact also includes the merged runtime assets for that prebuilt bundle. Backend-only projects still pack correctly without any frontend configured.
-
-`pack` also copies the runtime dependencies needed by the generated bundle, rewrites the artifact `wrangler.toml` for local execution, and emits launcher entrypoints:
-
-- `launcher.mjs` for the cross-platform Node launcher
-- `run.sh` for Unix-like shells
-- `run.cmd` for Windows shells
-
-These launchers bind to `127.0.0.1` by default and persist local state in an
-app-specific data directory unless you override it with `--data-dir` or
-`--persist-to`. Runtime application variables come from
-an explicit `--env-file` (or `FLAREBASE_ENV_FILE`), standard FlareBase runtime
-keys in the launcher's process environment, and custom process keys named by
-`FLAREBASE_RUNTIME_ENV_ALLOWLIST` (a comma-separated list). Other ambient shell,
-package-manager, CI, and tooling variables are not forwarded automatically;
-put a deliberately required value in the explicit env file or allowlist it by
-name instead.
-
-The launcher materializes those bindings in a temporary, owner-only
-`.dev.vars` file inside its runtime data directory. It writes the file
-atomically with mode `0600` on Unix-like systems and removes the file after a
-normal exit or launch failure.
-
-Before binding its public port, the launcher validates one coherent generated
-runtime generation (manifest plus asset byte lengths and SHA-256 digests),
-starts Wrangler on loopback HTTP, and accepts readiness only from the exact
-instance that presents its fresh control secret. It validates durable schedule
-state and runs the manifest-derived supervisor before opening the gateway. The
-gateway is the only external listener; direct HTTP and WebSocket requests to
-internal or scheduled control paths receive `404`. Use `LOCAL_PROTOCOL=https`
-with `HTTPS_CERT_PATH` and `HTTPS_KEY_PATH` for direct TLS. For a
-TLS-terminating proxy, configure the launcher's
-[proxy trust settings](/docs/getting-started/self-hosting#3-https-reverse-proxy).
-The gateway normalizes forwarding metadata and injects its own internal proof
-before each HTTP or WebSocket request reaches the Worker.
-
-`GET /__flarebase/health` is the launcher readiness endpoint. It returns schema
-version 1, `200` with `outcome: "ok"` or `"degraded"` only when external
-admission is open and the scheduler is structurally ready, and `503` with
-`outcome: "blocked"` otherwise. Application health routes are separate checks.
-
-For packed launchers, the default runtime model is now:
-
-- stable high local port derived from the app name instead of always using `8787`
-- single-instance attach behavior by default
-- OS app-data storage by default
-  macOS: `~/Library/Application Support/<app>`
-  Linux: `${XDG_DATA_HOME:-~/.local/share}/<app>`
-  Windows: `%LOCALAPPDATA%\\<app>`
-- explicit overrides via `--port`, `--data-dir`, and `--persist-to`
-
-Archive mode is the current single-file distribution path. Native `.exe` and `AppImage` launcher binaries are still future work.
-
 ## Static Frontend Config
 
 ```ts title="flarebase.config.ts"
@@ -574,7 +432,7 @@ export default defineConfig({
 
 Use `frontend` when you want FlareBase to serve a prebuilt static app.
 
-Build the frontend first. Commands such as `dev`, `deploy`, `docker build`, and `pack` then use this config when serving or bundling it.
+Build the frontend first. Commands such as `dev` and `deploy` then use this config when serving or bundling it.
 
 | Field | Meaning |
 | --- | --- |
@@ -583,7 +441,7 @@ Build the frontend first. Commands such as `dev`, `deploy`, `docker build`, and 
 | `spaFallback` | Optional SPA navigation fallback to `index.html` for HTML requests |
 | `headers` | Optional string response headers for successfully served frontend assets |
 
-FlareBase does not run your frontend build command. Build the bundle first, then run the runtime or packaging command you want.
+FlareBase does not run your frontend build command. Build the bundle first, then run the development or deploy command.
 
 ### `webhook-test`
 

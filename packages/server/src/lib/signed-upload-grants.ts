@@ -1,5 +1,5 @@
 import { FlareBaseError } from '@flarebase/shared';
-import type { StoragePort, StoragePutOptions } from '@flarebase/ports';
+import type { ObjectStorage, StoragePutOptions } from './cloudflare/r2-types.js';
 
 export const INTERNAL_STORAGE_NAMESPACE = '__flarebase_internal__';
 export const SIGNED_UPLOAD_GRANT_PREFIX = `${INTERNAL_STORAGE_NAMESPACE}/signed-upload-grants/`;
@@ -54,7 +54,7 @@ export function isSignedUploadGrantMarker(key: string): boolean {
 }
 
 export async function assertSignedUploadGrantActive(
-  storage: StoragePort,
+  storage: ObjectStorage,
   claims: SignedUploadGrantClaims,
 ): Promise<void> {
   assertUsableGrant(claims);
@@ -69,7 +69,7 @@ export async function assertSignedUploadGrantActive(
  * writes prevent concurrent replay attempts from both creating the marker.
  */
 export async function consumeSignedUploadGrant(
-  storage: StoragePort,
+  storage: ObjectStorage,
   claims: SignedUploadGrantClaims,
 ): Promise<void> {
   assertUsableGrant(claims);
@@ -84,7 +84,7 @@ export async function consumeSignedUploadGrant(
 // Providers such as R2 may derive the ETag from the body alone. A metadata-only
 // transition with an unchanged body leaves stale conditions valid, so each
 // multipart transition writes a fresh nonce to advance the conditional token.
-function writeMultipartMarker(storage: StoragePort, key: string, options: StoragePutOptions) {
+function writeMultipartMarker(storage: ObjectStorage, key: string, options: StoragePutOptions) {
   return storage.put(key, createSignedUploadGrantId(), options);
 }
 
@@ -93,7 +93,7 @@ function writeMultipartMarker(storage: StoragePort, key: string, options: Storag
  * wins this conditional write may incur the cost of creating that session.
  */
 export async function claimSignedMultipartUploadGrant(
-  storage: StoragePort,
+  storage: ObjectStorage,
   claims: SignedUploadGrantClaims,
 ): Promise<SignedMultipartUploadGrantClaim> {
   assertUsableGrant(claims);
@@ -111,7 +111,7 @@ export async function claimSignedMultipartUploadGrant(
 
 /** Atomically transition the winning create claim to its server-issued upload ID. */
 export async function bindSignedMultipartUploadGrant(
-  storage: StoragePort,
+  storage: ObjectStorage,
   claims: SignedUploadGrantClaims,
   claim: SignedMultipartUploadGrantClaim,
   uploadId: string,
@@ -151,7 +151,7 @@ export async function bindSignedMultipartUploadGrant(
  * failed marker because the aggregate reservation would exceed maxBytes.
  */
 export async function reserveSignedMultipartUploadBytes(
-  storage: StoragePort,
+  storage: ObjectStorage,
   claims: SignedUploadGrantClaims,
   uploadId: string,
   bytes: number,
@@ -232,7 +232,7 @@ export async function reserveSignedMultipartUploadBytes(
  * session was created; callers must request a new signed upload URL.
  */
 export async function terminateSignedMultipartUploadGrant(
-  storage: StoragePort,
+  storage: ObjectStorage,
   claims: SignedUploadGrantClaims,
   claim: SignedMultipartUploadGrantClaim,
 ): Promise<boolean> {
@@ -248,7 +248,7 @@ export async function terminateSignedMultipartUploadGrant(
 
 /** Require a signed multipart continuation to use the session bound at create. */
 export async function assertSignedMultipartUploadGrant(
-  storage: StoragePort,
+  storage: ObjectStorage,
   claims: SignedUploadGrantClaims,
   uploadId: string,
 ): Promise<void> {
@@ -264,7 +264,7 @@ export async function assertSignedMultipartUploadGrant(
 
 /** Delete bounded batches of expired internal grant markers on the built-in cron. */
 export async function cleanupExpiredSignedUploadGrants(
-  storage: StoragePort,
+  storage: ObjectStorage,
   now = Date.now(),
   maxDeletes = 10_000,
 ): Promise<number> {

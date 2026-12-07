@@ -24,8 +24,20 @@ function checkWrangler(): boolean {
   }
 }
 
+function parseFilter(filter: string): string[] {
+  if (filter.startsWith('status:')) {
+    const status = filter.slice('status:'.length);
+    if (!['ok', 'error', 'canceled'].includes(status)) {
+      raiseCliError({ code: 'invalid_log_status', message: 'Invocation status must be ok, error, or canceled (not an HTTP status code).' });
+    }
+    return ['--status', status];
+  }
+  const parts = filter.split(':');
+  return parts.length === 2 && parts[0] === 'method' ? ['--method', parts[1]] : ['--search', filter];
+}
+
 /** Exported for testing */
-export const _internals = { detectWorkerName, checkWrangler };
+export const _internals = { detectWorkerName, checkWrangler, parseFilter };
 
 // ─── Command ───
 
@@ -33,11 +45,13 @@ export const logsCommand = new Command('logs')
   .alias('l')
   .description('Stream real-time logs from deployed Worker (wraps wrangler tail)')
   .option('--format <format>', 'Output format: json or pretty', 'pretty')
-  .option('--filter <filter>', 'Filter by status code or method (e.g., "status:500")')
+  .option('--filter <filter>', 'Filter by invocation status (ok/error/canceled), method, or log text')
   .option('--name <name>', 'Worker name (auto-detected from wrangler.toml)')
   .action((options: { format: string; filter?: string; name?: string }) => {
     const cwd = process.cwd();
     const format = isJson() && options.format === 'pretty' ? 'json' : options.format;
+
+    const filterArgs = options.filter ? parseFilter(options.filter) : [];
 
     if (!checkWrangler()) {
       raiseCliError({
@@ -60,22 +74,7 @@ export const logsCommand = new Command('logs')
       args.push('--format', 'pretty');
     }
 
-    if (options.filter) {
-      // Parse filter: "status:500" → --status 500, "method:POST" → --method POST
-      const parts = options.filter.split(':');
-      if (parts.length === 2) {
-        const [key, value] = parts;
-        if (key === 'status') {
-          args.push('--status', value);
-        } else if (key === 'method') {
-          args.push('--method', value);
-        } else {
-          args.push('--search', options.filter);
-        }
-      } else {
-        args.push('--search', options.filter);
-      }
-    }
+    args.push(...filterArgs);
 
     if (!isQuiet()) {
       console.log(`📡 Starting log stream...`);

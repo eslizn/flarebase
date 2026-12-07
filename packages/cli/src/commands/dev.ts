@@ -38,7 +38,7 @@ import {
 } from '../lib/deploy-shared.js';
 import { isCliStructuredError, raiseCliError } from '../lib/agent-contract.js';
 import { isJson, isQuiet } from '../lib/cli-context.js';
-import { createAppBundle, syncAppBundle, syncAppBundleFunctions } from '../lib/app-bundle.js';
+import { syncAppBundle, syncAppBundleFunctions } from '../lib/app-bundle.js';
 
 const DEFAULT_DEV_PORT = 8787;
 const DEFAULT_WRANGLER_INSPECTOR_PORT = 9231;
@@ -754,7 +754,7 @@ function resolveWorkerVarBindings(sidecarPort?: number): string[] {
   const vars: string[] = [
     'FLAREBASE_ALLOW_PUBLIC_ADMIN_SETUP:1',
     // `flarebase dev` owns the local Wrangler listener, which supplies the CF
-    // client-IP compatibility header. Docker/pack use `self-hosted` instead.
+    // client-IP compatibility header.
     'FLAREBASE_RUNTIME_MODE:local-development',
   ];
 
@@ -973,9 +973,7 @@ export const devCommand = new Command('dev')
       const config = evaluateDevConfig(configPath, projectDir, envValues);
       console.log(chalk.dim(`  State: ${persistence.persistTo}`));
       const recordTableStorage = planLocalTableStorage(projectDir, persistence.persistTo, resolveDatabaseTables(config));
-      const initialBundle = createAppBundle(projectDir, {
-        outputDir: devBundleOutput,
-        overwrite: true,
+      const initialBundle = syncAppBundle(projectDir, devBundleOutput, {
         configEvaluationEnv: envValues,
       });
       recordTableStorage();

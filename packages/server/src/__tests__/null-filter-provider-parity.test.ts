@@ -1,7 +1,7 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 
-import { buildListQuery } from '@flarebase/adapter-sql/query-engine';
+import { buildListQuery } from '../lib/cloudflare/database/query-engine.js';
 
 function createFixture(): DatabaseSync {
   const database = new DatabaseSync(':memory:');

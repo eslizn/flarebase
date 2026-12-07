@@ -11,11 +11,11 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { setConfig } from '../../src/lib/runtime-config.js';
-import { createD1AuthPersistence } from '@flarebase/adapter-sql/auth-storage';
+import { createD1AuthPersistence } from '../../src/lib/cloudflare/database/auth-storage.js';
 import {
   getAuthChallenge,
   getPhoneLinkUpgradeCompletion,
-} from '@flarebase/adapter-sql/auth-records';
+} from '../../src/lib/cloudflare/database/auth-records.js';
 import testConfig from '../../flarebase.test.config.ts';
 
 const BASE = 'http://localhost';

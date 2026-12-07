@@ -1,10 +1,7 @@
-import type { RuntimeBackground, SchedulerWake } from '@flarebase/ports';
-import { cloudflareScheduleStore } from '@flarebase/platform-cloudflare';
+import type { WorkerBackground } from './cloudflare/runtime-types.js';
+import { normalizeCronExpression } from '@flarebase/shared';
+import { cloudflareScheduleStore } from './cloudflare/scheduler.js';
 import type { Env } from '../types.js';
-import {
-  MAX_SELF_HOST_SCHEDULE_TARGETS_PER_REQUEST,
-  type SelfHostScheduleRequestTarget,
-} from '@flarebase/shared';
 import { ensureServerStartup } from './runtime-startup.js';
 import {
   buildFunctionContext,
@@ -18,29 +15,21 @@ import {
   type ScheduledDeliveryReport,
 } from './scheduled-delivery.js';
 import { parseDuration } from './jwt.js';
-import { resolveAuthDb } from './auth-db-adapter.js';
+import { resolveAuthDb } from './auth-db.js';
 import { resolveRootServiceKey } from './service-key.js';
 import { parseConfig } from './runtime-config.js';
 import { cleanupExpiredSignedUploadGrants } from './signed-upload-grants.js';
-import { getStoragePort } from './storage-port.js';
+import { getObjectStorage } from './worker-storage.js';
 
-export interface ManagedScheduledRuntimeEnvelope extends SchedulerWake {
-  /** Exact manifest-owned subset. Hosted provider wakes omit this to run all owners. */
-  targets?: SelfHostScheduleRequestTarget[];
-}
-
-/**
- * Execute one bounded, exact set of managed cron identities.
- *
- * Provider wakes and the authenticated self-host control plane share this
- * implementation so routing, durable completion, and reconciliation cannot
- * drift between hosted and appliance runtimes.
- */
-export async function executeManagedScheduledEnvelopes(
-  events: ManagedScheduledRuntimeEnvelope[],
+export async function executeManagedScheduledEvent(
+  event: Pick<ScheduledEvent, 'cron' | 'scheduledTime'>,
   env: Env,
-  executionContext?: RuntimeBackground,
+  executionContext?: WorkerBackground,
 ): Promise<ScheduledDeliveryReport> {
+  if (!Number.isSafeInteger(event.scheduledTime) || event.scheduledTime < 0 || event.scheduledTime > 8.64e15) {
+    throw new Error('Cloudflare scheduledTime must be a valid, non-negative integer epoch in milliseconds.');
+  }
+  const cron = normalizeCronExpression(event.cron);
   await ensureServerStartup();
   const config = parseConfig(env);
   const scheduleFns = getFunctionsByTrigger('schedule');
@@ -54,126 +43,97 @@ export async function executeManagedScheduledEnvelopes(
     }
   }
 
-  const resolved = events.map((event) => {
-    const runtimeTargets = resolveManagedScheduledTargets({
-      cron: event.cron,
-      functions: scheduleFns,
-      pluginFunctions,
-      extraCrons: config.cloudflare?.extraCrons,
-    });
-    if (runtimeTargets.length === 0) {
-      throw new Error(`No managed schedule owns triggering cron '${event.cron}'.`);
-    }
-    const runtimeById = new Map(runtimeTargets.map((target) => [target.id, target]));
-    const targets = event.targets === undefined
-      ? runtimeTargets.map((target) => ({ target, mode: 'execute' as const }))
-      : event.targets.map((requested, index) => {
-        const target = runtimeById.get(requested.id);
-        if (!target) {
-          throw new Error(
-            `Requested schedule target '${requested.id}' is not owned by cron '${event.cron}' at runtime.`,
-          );
-        }
-        if (event.targets?.findIndex(({ id }) => id === requested.id) !== index) {
-          throw new Error(`Requested schedule target '${requested.id}' is duplicated.`);
-        }
-        return { target, mode: requested.mode };
-      });
-    return { event, targets };
+  const targets = resolveManagedScheduledTargets({
+    cron,
+    functions: scheduleFns,
+    pluginFunctions,
+    extraCrons: config.cloudflare?.extraCrons,
   });
-
-  const requestedTargetCount = resolved.reduce((count, { targets }) => count + targets.length, 0);
-  if (requestedTargetCount > MAX_SELF_HOST_SCHEDULE_TARGETS_PER_REQUEST) {
-    throw new Error(
-      `Managed schedule request contains ${requestedTargetCount} targets; maximum is ${MAX_SELF_HOST_SCHEDULE_TARGETS_PER_REQUEST}.`,
-    );
+  if (targets.length === 0) {
+    throw new Error(`No managed schedule owns triggering cron '${cron}'.`);
   }
-
-  const systemEvent = resolved.some(({ targets }) => (
-    targets.some(({ target, mode }) => mode === 'execute' && target.lane === 'system')
-  ));
+  if (targets.length > 64) {
+    throw new Error(`Managed schedule request contains ${targets.length} targets; maximum is 64.`);
+  }
   const timeoutStr = config.functions?.scheduleFunctionTimeout ?? '10s';
   const timeoutMs = parseDuration(timeoutStr) * 1000;
   const store = cloudflareScheduleStore(env.DB);
-  if (systemEvent) await store.prune?.(Date.now());
+  if (targets.some(target => target.lane === 'system')) await store.prune?.(Date.now());
 
-  const envelopes = resolved.map(({ event, targets }) => {
-    const scheduledDate = new Date(event.scheduledTime);
-    const runSystemMaintenance = async (): Promise<void> => {
-      const operations = [
-        (async () => {
-          const authDb = resolveAuthDb(env as unknown as Record<string, unknown>);
-          await authDb.ensureAuthSchema();
-          await authDb.cleanExpiredSessions();
-          if (config.auth?.anonymousAuth) {
-            const retentionDays = config.auth.anonymousRetentionDays ?? 30;
-            const deletedIds = await authDb.cleanStaleAnonymousAccounts(retentionDays);
-            for (const id of deletedIds) await authDb.deleteAnon(id).catch(() => {});
-          }
-        })(),
-        (async () => {
-          if (env.STORAGE) {
-            await cleanupExpiredSignedUploadGrants(getStoragePort(env), event.scheduledTime);
-          }
-        })(),
-      ];
-      const settled = await Promise.allSettled(operations);
-      const failures = settled
-        .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
-        .map((result) => result.reason);
-      if (failures.length > 0) {
-        throw new AggregateError(failures, 'FlareBase scheduled system maintenance failed.');
-      }
-    };
+  const scheduledDate = new Date(event.scheduledTime);
+  const runSystemMaintenance = async (): Promise<void> => {
+    const operations = [
+      (async () => {
+        const authDb = resolveAuthDb(env as unknown as Record<string, unknown>);
+        await authDb.ensureAuthSchema();
+        await authDb.cleanExpiredSessions();
+        if (config.auth?.anonymousAuth) {
+          const retentionDays = config.auth.anonymousRetentionDays ?? 30;
+          const deletedIds = await authDb.cleanStaleAnonymousAccounts(retentionDays);
+          for (const id of deletedIds) await authDb.deleteAnon(id).catch(() => {});
+        }
+      })(),
+      (async () => {
+        if (env.STORAGE) {
+          await cleanupExpiredSignedUploadGrants(getObjectStorage(env), event.scheduledTime);
+        }
+      })(),
+    ];
+    const settled = await Promise.allSettled(operations);
+    const failures = settled
+      .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+      .map((result) => result.reason);
+    if (failures.length > 0) {
+      throw new AggregateError(failures, 'FlareBase scheduled system maintenance failed.');
+    }
+  };
 
-    return {
-      cron: event.cron,
-      scheduledTime: event.scheduledTime,
-      items: targets.map(({ target, mode }) => ({
-        id: target.id,
-        lane: target.lane,
-        mode,
-        run: async (metadata: {
-          cron: string;
-          scheduledTime: number;
-          itemId: string;
-          attempt: number;
-          deliveryId: string;
-        }) => {
-          if (target.lane === 'system') {
-            await runSystemMaintenance();
-            return;
-          }
-          const { definition, name } = target;
-          if (!definition || !name) return;
-          await executeWithTrackedWaitUntil(async (executionContext) => {
-            const fnCtx = buildFunctionContext({
-              request: new Request(`http://internal/schedule/${encodeURIComponent(name)}`),
-              auth: null,
-              env,
-              executionCtx: executionContext,
-              config,
-              pluginName: getFunctionPluginName(config, name, definition),
-              serviceKey: resolveRootServiceKey(config, env),
-              data: {
-                before: undefined,
-                after: {
-                  scheduledTime: scheduledDate.toISOString(),
-                  cron: metadata.cron,
-                  scheduleIdentity: metadata.itemId,
-                  deliveryId: metadata.deliveryId,
-                  attempt: metadata.attempt,
-                },
+  const envelope = {
+    cron,
+    scheduledTime: event.scheduledTime,
+    items: targets.map(target => ({
+      id: target.id,
+      lane: target.lane,
+      run: async (metadata: {
+        cron: string;
+        scheduledTime: number;
+        itemId: string;
+        attempt: number;
+        deliveryId: string;
+      }) => {
+        if (target.lane === 'system') {
+          await runSystemMaintenance();
+          return;
+        }
+        const { definition, name } = target;
+        if (!definition || !name) return;
+        await executeWithTrackedWaitUntil(async (executionContext) => {
+          const fnCtx = buildFunctionContext({
+            request: new Request(`http://internal/schedule/${encodeURIComponent(name)}`),
+            auth: null,
+            env,
+            executionCtx: executionContext,
+            config,
+            pluginName: getFunctionPluginName(config, name, definition),
+            serviceKey: resolveRootServiceKey(config, env),
+            data: {
+              before: undefined,
+              after: {
+                scheduledTime: scheduledDate.toISOString(),
+                cron: metadata.cron,
+                scheduleIdentity: metadata.itemId,
+                deliveryId: metadata.deliveryId,
+                attempt: metadata.attempt,
               },
-            });
-            await definition.handler(fnCtx);
+            },
           });
-        },
-      })),
-    };
-  });
+          await definition.handler(fnCtx);
+        });
+      },
+    })),
+  };
 
-  const report = await executeScheduledDeliveries(envelopes, {
+  const report = await executeScheduledDeliveries([envelope], {
     store,
     timeoutMs,
     ...(executionContext

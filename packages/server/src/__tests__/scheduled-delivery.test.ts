@@ -6,17 +6,8 @@ import {
   SCHEDULED_DELIVERY_PRUNE_LIMIT,
   SCHEDULED_DELIVERY_RETENTION_MS,
   SCHEDULED_DELIVERY_SCHEMA,
-} from '@flarebase/adapter-scheduler';
-import {
-  SCHEDULED_DELIVERY_CHUNK_SIZE,
-  shouldRetryScheduledDelivery,
-  type ScheduledDeliveryClaim,
-  type ScheduledDeliveryClaimRequest,
-  type ScheduledDeliveryInspectionRequest,
-  type ScheduledDeliverySettlement,
-  type ScheduledDeliveryState,
-  type ScheduledDeliveryStore,
-} from '@flarebase/ports';
+} from '../lib/cloudflare/scheduled-delivery-store.js';
+import { SCHEDULED_DELIVERY_CHUNK_SIZE, shouldRetryScheduledDelivery, type ScheduledDeliveryClaim, type ScheduledDeliveryClaimRequest, type ScheduledDeliverySettlement, type ScheduledDeliveryState, type ScheduledDeliveryStore } from '../lib/cloudflare/scheduled-delivery-types.js';
 import {
   MAX_COALESCED_SCHEDULE_IDENTITIES,
   MAX_TRACKED_SCHEDULE_WAIT_UNTIL,
@@ -111,7 +102,7 @@ class MemoryScheduledDeliveryStore implements ScheduledDeliveryStore {
         return { request, state: { ...state }, claimed: false, reason: 'uncertain' };
       }
 
-      if (shouldRetryScheduledDelivery(state.status, request.retry)) {
+      if (shouldRetryScheduledDelivery(state.status)) {
         state = {
           ...state,
           status: 'running',
@@ -154,15 +145,6 @@ class MemoryScheduledDeliveryStore implements ScheduledDeliveryStore {
         lastError: settlement.error,
       });
     }
-  }
-
-  async inspectMany(
-    requests: ScheduledDeliveryInspectionRequest[],
-  ): Promise<Array<ScheduledDeliveryState | null>> {
-    return requests.map((request) => {
-      const state = this.states.get(keyOf(request));
-      return state ? { ...state } : null;
-    });
   }
 }
 
@@ -339,10 +321,8 @@ describe('scheduled delivery execution', () => {
       outcomes: [{ status: 'succeeded', attempt: 2, executed: true }],
     });
     expect(handler).toHaveBeenCalledTimes(2);
-    expect(shouldRetryScheduledDelivery('timed_out', false)).toBe(false);
-    expect(shouldRetryScheduledDelivery('timed_out', true)).toBe(false);
-    expect(shouldRetryScheduledDelivery('uncertain', false)).toBe(false);
-    expect(shouldRetryScheduledDelivery('uncertain', true)).toBe(false);
+    expect(shouldRetryScheduledDelivery('timed_out')).toBe(false);
+    expect(shouldRetryScheduledDelivery('uncertain')).toBe(false);
   });
 
   it('turns a crashed running lease uncertain without admitting overlapping work', async () => {
@@ -355,7 +335,6 @@ describe('scheduled delivery execution', () => {
       lane: item.lane,
       now: 1_000,
       leaseExpiresAt: 1_100,
-      retry: false,
     }]);
 
     const inFlight = await executeScheduledDeliveries([{
@@ -373,12 +352,12 @@ describe('scheduled delivery execution', () => {
     expect(uncertain).toMatchObject({ complete: false, outcomes: [{ status: 'uncertain' }] });
     expect(handler).not.toHaveBeenCalled();
 
-    const reconciled = await executeScheduledDeliveries([{
+    const redelivered = await executeScheduledDeliveries([{
       cron: key.cron,
       scheduledTime: key.scheduledTime,
-      items: [{ ...item, mode: 'reconcile' as const }],
+      items: [item],
     }], { store, timeoutMs: 10, leaseMs: 100, now: () => 1_300 });
-    expect(reconciled).toMatchObject({
+    expect(redelivered).toMatchObject({
       complete: false,
       outcomes: [{ status: 'uncertain', attempt: 1, executed: false }],
     });
@@ -427,7 +406,7 @@ describe('scheduled delivery execution', () => {
     }
   });
 
-  it('keeps timed-out work attached to waitUntil and reconciles without overlap', async () => {
+  it('keeps timed-out work attached to waitUntil and blocks overlapping redelivery', async () => {
     vi.useFakeTimers();
     try {
       const store = new MemoryScheduledDeliveryStore();
@@ -466,16 +445,13 @@ describe('scheduled delivery execution', () => {
         itemId: item.id,
       }))?.status).toBe('running');
 
-      const reconciliation = await executeScheduledDeliveries([{
-        ...envelope,
-        items: [{ ...item, mode: 'reconcile' as const }],
-      }], {
+      const redelivery = await executeScheduledDeliveries([envelope], {
         store,
         timeoutMs: 50,
         leaseMs: 100,
         now: () => 2_050,
       });
-      expect(reconciliation).toMatchObject({
+      expect(redelivery).toMatchObject({
         complete: false,
         outcomes: [{ status: 'in_flight', executed: false, attempt: 1 }],
       });
@@ -483,10 +459,7 @@ describe('scheduled delivery execution', () => {
 
       release();
       await Promise.all(attached);
-      const settled = await executeScheduledDeliveries([{
-        ...envelope,
-        items: [{ ...item, mode: 'reconcile' as const }],
-      }], {
+      const settled = await executeScheduledDeliveries([envelope], {
         store,
         timeoutMs: 50,
         leaseMs: 100,
@@ -545,20 +518,25 @@ describe('scheduled delivery execution', () => {
 
       rejectLate(new Error('late synthetic failure'));
       await Promise.all(attached);
-      const reconciled = await executeScheduledDeliveries([{
-        ...envelope,
-        items: [{ ...item, mode: 'reconcile' as const }],
-      }], {
+      expect(store.states.get(keyOf({
+        cron: envelope.cron,
+        scheduledTime: envelope.scheduledTime,
+        itemId: item.id,
+      }))).toMatchObject({ status: 'failed', attempt: 1, lastError: 'late synthetic failure' });
+      expect(item.run).toHaveBeenCalledTimes(1);
+
+      item.run.mockResolvedValueOnce(undefined);
+      const retried = await executeScheduledDeliveries([envelope], {
         store,
         timeoutMs: 50,
         leaseMs: 100,
         now: () => 3_102,
       });
-      expect(reconciled).toMatchObject({
-        complete: false,
-        outcomes: [{ status: 'failed', executed: false, error: 'late synthetic failure' }],
+      expect(retried).toMatchObject({
+        complete: true,
+        outcomes: [{ status: 'succeeded', attempt: 2, executed: true }],
       });
-      expect(item.run).toHaveBeenCalledTimes(1);
+      expect(item.run).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }
@@ -651,7 +629,6 @@ describe('D1 scheduled delivery cursor adapter', () => {
       lane: 'app-function',
       now: 100,
       leaseExpiresAt: 200,
-      retry: false,
     };
 
     const claims = await store.claimMany([request]);
@@ -683,7 +660,6 @@ describe('D1 scheduled delivery cursor adapter', () => {
         lane: 'app-function',
         now: 100,
         leaseExpiresAt: 200,
-        retry: false,
       };
       const [claimed] = await firstStore.claimMany([completedRequest]);
       expect(claimed).toMatchObject({ claimed: true, reason: 'new', state: { attempt: 1 } });
@@ -721,7 +697,6 @@ describe('D1 scheduled delivery cursor adapter', () => {
         ...crashedRequest,
         now: 300,
         leaseExpiresAt: 400,
-        retry: false,
       }]);
       expect(uncertain).toMatchObject({
         claimed: false,
@@ -733,7 +708,6 @@ describe('D1 scheduled delivery cursor adapter', () => {
         ...crashedRequest,
         now: 310,
         leaseExpiresAt: 410,
-        retry: true,
       }]);
       expect(notRetried).toMatchObject({
         claimed: false,
@@ -763,7 +737,6 @@ describe('D1 scheduled delivery cursor adapter', () => {
         ...crashedRequest,
         now: 360,
         leaseExpiresAt: 460,
-        retry: false,
       }]);
       expect(knownFailureRetry).toMatchObject({
         claimed: true,

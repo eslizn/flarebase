@@ -4325,6 +4325,13 @@ describe('RoomClient — options defaults', () => {
 // ─── L. matchesFilter ────────────────────────────────────────────────────────
 
 describe('matchesFilter — client-side filtering', () => {
+  it('matches not-in aliases and compares ranges only for numbers', () => {
+    expect(matchesFilter({ id: 'a' }, { 'id.not-in': ['b'] })).toBe(true);
+    expect(matchesFilter({ id: 'a' }, [['id', 'not-in', ['a']]])).toBe(false);
+    expect(matchesFilter({ n: '2' }, [['n', '>', 1]])).toBe(false);
+    expect(matchesFilter({ s: 'b' }, [['s', '>=', 'a']])).toBe(false);
+  });
+
   it('== match', () => {
     expect(matchesFilter({ status: 'active' }, [['status', '==', 'active']])).toBe(true);
   });

@@ -7,8 +7,7 @@ sidebar_label: FAQ
 
 ## What drives the cost of a FlareBase deployment?
 
-FlareBase does not add a per-user license fee. Cloudflare or your self-hosting
-provider still charges for infrastructure. Model D1 operations and storage,
+FlareBase does not add a per-user license fee. Cloudflare still charges for infrastructure. Model D1 operations and storage,
 Worker requests, realtime traffic, and file storage separately. See the
 [cost analysis](/docs/why-flarebase/cost-analysis) for worked scenarios rather
 than treating them as a quote for your app.
@@ -22,27 +21,12 @@ deployment; local workerd measurements do not predict hosted latency.
 
 ## Am I locked into Cloudflare?
 
-A Cloudflare account is required for hosted Workers, not for local or
-self-hosted execution. The generated Docker and Pack launchers run a
-[workerd](https://github.com/cloudflare/workerd) application on your host.
-Use `flarebase dev` with Miniflare for local development, not as a production
-host. Moving between targets does not transfer data automatically. See
-[Deployment](/docs/getting-started/deployment) and
-[Deployment Data Recovery](/docs/guides/backup-restore).
-
-## How much does it cost to self-host with Docker?
-
-Budget for the host, persistent storage, backups, and network usage. CPU
-and memory needs depend on requests, database work, and simultaneous
-realtime connections. Use the
-[Self-Hosting Guide](/docs/getting-started/self-hosting) to launch a dedicated
-instance and size it with your workload.
+A Cloudflare account is required for production Workers, but not for local development with Wrangler and Miniflare. See [Deployment](/docs/getting-started/deployment) and [Deployment Data Recovery](/docs/guides/backup-restore).
 
 ## When should I use FlareBase instead of Firebase / Supabase / PocketBase?
 
 FlareBase fits applications that want a D1-backed table API, TypeScript access
-rules, realtime Rooms, and a common application bundle for Cloudflare and
-self-hosting. Choose a different stack if you require PostgreSQL extensions,
+rules, realtime Rooms, and a native Workers backend. Choose a different stack if you require PostgreSQL extensions,
 arbitrary SQL from application clients, or cross-table transactions exposed
 through a public API.
 
@@ -59,7 +43,7 @@ Yes, as a new deployment. The [Migration Guide](/docs/guides/migration) describe
 
 ## Is FlareBase open source?
 
-Yes. FlareBase is MIT licensed. The server, the JavaScript and TypeScript SDKs, the CLI, and the admin dashboard are all open source. You can self-host with no restrictions.
+Yes. FlareBase is MIT licensed. The server, the JavaScript and TypeScript SDKs, the CLI, and the admin dashboard are all open source.
 
 ## Is it production-ready?
 
@@ -82,7 +66,7 @@ See [Data Isolation & Multi-tenancy](/docs/why-flarebase/data-isolation).
 ## How does auth work? Is it really free?
 
 There is no FlareBase per-MAU license fee. Infrastructure usage is still billed
-by Cloudflare or borne by your self-hosted deployment:
+by Cloudflare:
 
 1. The primary D1 binding (`DB`) stores durable auth records such as users,
    sessions, OAuth accounts, and email tokens.
@@ -92,8 +76,7 @@ by Cloudflare or borne by your self-hosted deployment:
    against D1 where required. Ordinary password login does not use the OAuth
    coordinator.
 
-FlareBase does not charge a per-MAU license fee, but Cloudflare or self-hosted
-infrastructure usage still applies. Auth methods include email/password, Magic
+FlareBase does not charge a per-MAU license fee, but Cloudflare infrastructure usage still applies. Auth methods include email/password, Magic
 Link, Email OTP, Passkeys (WebAuthn), 14 OAuth providers, Phone/SMS, Anonymous,
 and MFA/TOTP. See [Authentication](/docs/authentication).
 
@@ -176,12 +159,10 @@ Most FlareBase features work on the Free plan. In practice, the paid plan is mai
 
 For higher limits, the Workers Paid plan ($5/mo) is **account-level** — one subscription covers all your Workers, D1, DO, R2, and KV across unlimited projects.
 
-On **Docker / Node.js**: Just the cost of your VPS (~$4–6/mo). No Cloudflare account needed.
 
 ## Where is my data stored?
 
 - **Edge mode**: Cloudflare's global network. Durable Objects are automatically placed close to where they're most frequently accessed. R2 storage is globally distributed.
-- **Docker / Node.js mode**: All data lives in a single `/data` directory on your server. Full data sovereignty — nothing leaves your machine.
 
 ## Does FlareBase support GDPR compliance?
 
@@ -190,4 +171,3 @@ The architecture makes GDPR significantly easier:
 - **Data isolation**: Each user/tenant is a separate Durable Object. No single shared tenant database with scattered user data.
 - **Right to deletion**: Delete the user's DO — all their data is gone. No need to hunt through every table with `DELETE WHERE user_id = ?`.
 - **Data portability**: Applications must implement any required user-specific portability workflow.
-- **Self-hosting**: Run on Docker in your preferred region for full data sovereignty.

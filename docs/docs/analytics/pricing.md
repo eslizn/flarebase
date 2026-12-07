@@ -37,11 +37,3 @@ FlareBase Analytics runs entirely on Durable Objects (LogsDO) and optionally Ana
 | DO storage | ~5 GB | $0.80 |
 | Workers requests | ~60M / month | $15.00 |
 | **Total** | | **~$25/mo** |
-
-## Self-Hosting
-
-On Docker, LogsDO runs as an in-process SQLite database. There are no external service charges — analytics storage is part of your server's local disk.
-
-:::info Pricing source
-Durable Objects, Workers, and Analytics Engine pricing reflects Cloudflare's published rates as of February 2026. Analytics Engine includes both a Free tier and higher Workers Paid limits.
-:::

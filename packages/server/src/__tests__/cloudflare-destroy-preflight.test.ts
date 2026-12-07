@@ -1,5 +1,5 @@
-import { cloudflareDeployDestroy } from '@flarebase/platform-cloudflare/deploy-destroy';
-import type { DeployDestroyPort } from '@flarebase/ports';
+import { cloudflareDeployDestroy } from '../lib/cloudflare/deploy-destroy.js';
+import type { CloudflareDeploymentCleanup } from '../lib/cloudflare/deploy-destroy-types.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   destroyVerifiedDeployment, verifySelfDestructStorage, verifySelfDestructVectorize, type DeployManifest,
@@ -51,7 +51,7 @@ describe('Dashboard verified destruction', () => {
       deleteVerifiedDatabase: remove('delete-database'),
       deleteVerifiedKv: remove('delete-kv'),
       deleteVerifiedVectorIndex: remove('delete-vector'),
-    } satisfies DeployDestroyPort;
+    } satisfies CloudflareDeploymentCleanup;
     const value = manifest();
     value.resources.push(vectorize(), {
       type: 'r2_bucket', name: 'fixture-bucket', id: 'fixture-bucket', binding: 'STORAGE',

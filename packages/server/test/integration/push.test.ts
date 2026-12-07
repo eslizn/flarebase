@@ -8,15 +8,15 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { env, fetchMock } from 'cloudflare:test';
-import { createD1AuthPersistence } from '@flarebase/adapter-sql/auth-storage';
-import { ensureAuthSchema } from '@flarebase/adapter-sql/auth-indexes';
+import { createD1AuthPersistence } from '../../src/lib/cloudflare/database/auth-storage.js';
+import { ensureAuthSchema } from '../../src/lib/cloudflare/database/auth-indexes.js';
 import {
   getDevicesForUser,
   registerToken,
   removeInvalidToken,
   unregisterToken,
   updateDeviceMetadata,
-} from '@flarebase/adapter-sql/auth-push-devices';
+} from '../../src/lib/cloudflare/database/auth-push-devices.js';
 
 const BASE = 'http://localhost';
 const SK = 'test-service-key-for-admin';

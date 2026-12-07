@@ -1,5 +1,5 @@
-import { requireRequestBackground } from './request-ports.js';
-import type { RuntimeBackground } from '@flarebase/ports';
+import { requireRequestBackground } from './worker-bindings.js';
+import type { WorkerBackground } from './cloudflare/runtime-types.js';
 /** Business-table operations shared by the D1 and Durable Object stores. */
 import { evaluatePrimaryTableRule, mayEvaluatePrimaryTableRule } from './primary-table-rules.js';
 import type { Context } from 'hono';
@@ -13,10 +13,7 @@ import type {
 } from '@flarebase/shared';
 import { FlareBaseError, getTableAccess, getTableHooks, resolveDatabaseTables } from '@flarebase/shared';
 import { resolveBusinessTableStorage } from './business-table-storage.js';
-import {
-  DatabaseWriteConflict,
-  type DatabaseMutation, type DatabasePatch, type DatabasePort, type DatabaseQuery, type DatabaseRecord,
-} from '@flarebase/ports';
+import { DatabaseWriteConflict, type DatabaseMutation, type DatabasePatch, type BusinessTableStorage, type DatabaseQuery, type DatabaseRecord } from './cloudflare/database/table-operations.js';
 import {
   PRIMARY_BATCH_MAX_DATA_BYTES, PRIMARY_BATCH_MAX_RECORDS,
   type PrimaryBatchInput, type PrimaryFilterBatchInput,
@@ -47,7 +44,7 @@ import {
 
 interface ResolvedTableStorage {
   tables: Record<string, TableConfig>;
-  store: DatabasePort;
+  store: BusinessTableStorage;
 }
 
 // ─── Main Handler ───
@@ -214,11 +211,11 @@ async function withTableStorageErrors<T>(execute: () => Promise<T>): Promise<T> 
 
 function buildHookCtx(
   env: Env,
-  executionCtx: RuntimeBackground | undefined,
+  executionCtx: WorkerBackground | undefined,
   allowedTables: Record<string, TableConfig>,
 ): HookCtx {
   const runtimeServices = buildTableHookRuntimeServices(parseConfig(env), env);
-  const getStore = async (table: string): Promise<DatabasePort> => {
+  const getStore = async (table: string): Promise<BusinessTableStorage> => {
     const store = resolveBusinessTableStorage(env, allowedTables, table);
     await store.schema.ensureReady();
     return store;
@@ -252,7 +249,7 @@ function buildHookCtx(
 }
 
 function scheduleDbLive(
-  executionCtx: RuntimeBackground,
+  executionCtx: WorkerBackground,
   promise: Promise<void>,
   context: string,
 ): void {
@@ -404,7 +401,7 @@ async function* authorizedPrimaryRows(
 }
 
 async function countPrimaryRows(
-  store: DatabasePort,
+  store: BusinessTableStorage,
   tableName: string,
   table: TableConfig,
   rule: PrimaryReadRule | undefined,
@@ -482,7 +479,7 @@ function expansionKey(value: unknown): string | number | undefined {
 
 /** Authorize each distinct related row before placing it in a response. Never follow nested references. */
 async function materializePrimaryExpansion(
-  store: DatabasePort,
+  store: BusinessTableStorage,
   rows: readonly DatabaseRecord[],
   plans: readonly PrimaryExpansion[],
   projection: string[] | undefined,
@@ -1071,7 +1068,7 @@ type PreparedPrimaryMutation = { op: DatabaseMutation; before?: DatabaseRecord }
 type PrimaryWriteAuthority = { auth: AuthContext | null; privileged: boolean; release: boolean };
 
 async function* filterBatchCandidates(
-  store: DatabasePort,
+  store: BusinessTableStorage,
   tableName: string,
   input: PrimaryFilterBatchInput,
 ): AsyncGenerator<DatabaseRecord> {

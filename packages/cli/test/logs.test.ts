@@ -77,34 +77,13 @@ name = "real-app"
 // ======================================================================
 
 describe('Filter parsing', () => {
-  /**
-   * Replicates the filter parsing logic from logs.ts action handler
-   * to test it in isolation.
-   */
-  function parseFilter(filter: string): string[] {
-    const args: string[] = [];
-    const parts = filter.split(':');
-    if (parts.length === 2) {
-      const [key, value] = parts;
-      if (key === 'status') {
-        args.push('--status', value);
-      } else if (key === 'method') {
-        args.push('--method', value);
-      } else {
-        args.push('--search', filter);
-      }
-    } else {
-      args.push('--search', filter);
-    }
-    return args;
-  }
-
-  it('parses status filter "status:500"', () => {
-    expect(parseFilter('status:500')).toEqual(['--status', '500']);
+  const { parseFilter } = _internals;
+  it.each(['ok', 'error', 'canceled'])('passes through invocation status %s', status => {
+    expect(parseFilter(`status:${status}`)).toEqual(['--status', status]);
   });
 
-  it('parses status filter "status:200"', () => {
-    expect(parseFilter('status:200')).toEqual(['--status', '200']);
+  it.each(['500', '200', '', 'other'])('rejects unsupported invocation status %s', status => {
+    expect(() => parseFilter(`status:${status}`)).toThrow(/ok, error, or canceled/);
   });
 
   it('parses method filter "method:POST"', () => {

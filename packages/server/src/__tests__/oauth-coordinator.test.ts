@@ -1,13 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { ActorStatePort } from '@flarebase/ports';
 import { OAuthCoordinator } from '../durable-objects/oauth-coordinator.js';
 
 function fixture() {
   const records = new Map<string, unknown>();
-  const state: ActorStatePort = {
+  const state = {
     async get<T>(key: string) { return records.get(key) as T | undefined; },
-    async put(key, value) { records.set(key, value); },
-    async delete(key) { records.delete(key); },
+    async put(key: string, value: unknown) { records.set(key, value); },
+    async delete(key: string) { return records.delete(key); },
     async list<T>({ prefix }: { prefix: string }) {
       return new Map([...records].filter(([key]) => key.startsWith(prefix))) as Map<string, T>;
     },
@@ -15,7 +14,7 @@ function fixture() {
   let now = 1_000;
   let scheduled: number | null = null;
   const scheduleAt = vi.fn(async (epoch: number) => { scheduled = epoch; });
-  const actor = new OAuthCoordinator(state, { next: async () => scheduled, scheduleAt }, { now: () => now });
+  const actor = new OAuthCoordinator({ ...state, getAlarm: async () => scheduled, setAlarm: scheduleAt }, { now: () => now });
   const request = (path: string, body: Record<string, unknown>, method = 'POST') =>
     actor.fetch(new Request('https://internal' + path, { method, body: JSON.stringify(body) }));
   return {
@@ -24,7 +23,7 @@ function fixture() {
   };
 }
 
-describe('OAuth coordinator actor state port', () => {
+describe('OAuth coordinator durable storage', () => {
   it('consumes a live state once and never reads an expired state', async () => {
     const { request, wakeAt, scheduleAt, records } = fixture();
     const path = '/internal/oauth-state';

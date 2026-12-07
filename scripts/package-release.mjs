@@ -6,14 +6,6 @@ import { fileURLToPath } from 'node:url';
 const repository = fileURLToPath(new URL('../', import.meta.url));
 const { version, engines } = readJson(join(repository, 'package.json'));
 const workspaces = [
-  { path: 'packages/ports', files: ['dist'] },
-  { path: 'packages/adapters/email', files: ['dist'] },
-  { path: 'packages/adapters/push', files: ['dist'] },
-  { path: 'packages/adapters/realtime', files: ['dist'] },
-  { path: 'packages/adapters/scheduler', files: ['dist'] },
-  { path: 'packages/adapters/sql', files: ['dist'] },
-  { path: 'packages/adapters/storage', files: ['dist'] },
-  { path: 'packages/platforms/cloudflare', entry: './platforms/cloudflare', files: ['dist'] },
   { path: 'packages/shared', entry: '.', files: ['dist', 'src'] },
   { path: 'packages/server', files: ['openapi.json'] },
   { path: 'packages/cli', entry: './tooling', files: ['dist'] },

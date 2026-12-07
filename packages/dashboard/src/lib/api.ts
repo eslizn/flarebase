@@ -6,7 +6,7 @@
  *
  * Features:
  * - JWT auto-attach from auth store
- * - Auto-refresh on 401 (try refresh, logout on failure)
+ * - Auto-refresh on 401 within the original admin session
  * - Development mode discovery via GET {apiOrigin}/admin/api/data/dev-info
  * - Structured error parsing: server returns { code, message }
  */
@@ -62,6 +62,7 @@ async function parseErrorBody(res: Response): Promise<{ code: string; message: s
 
 async function rawFetch<T>(url: string, opts: RequestOpts = {}): Promise<T> {
 	const auth = get(authStore);
+	const sessionGeneration = authStore.getSessionGeneration();
 
 	const headers: Record<string, string> = {
 		'Content-Type': 'application/json',
@@ -80,12 +81,21 @@ async function rawFetch<T>(url: string, opts: RequestOpts = {}): Promise<T> {
 
 	// ── 401 auto-refresh ────────────────────────────────
 	if (res.status === 401 && !opts._skipRefresh) {
-		const refreshed = await authStore.refresh();
-		if (refreshed) {
-			return rawFetch<T>(url, { ...opts, _skipRefresh: true });
+		const sameSession = () => authStore.getSessionGeneration() === sessionGeneration
+			&& get(authStore).admin?.id === auth.admin?.id;
+		if (auth.admin && sameSession()) {
+			const token = get(authStore).accessToken;
+			const refreshed = (!!token && token !== auth.accessToken)
+				|| await authStore.refresh();
+			if (refreshed && sameSession()) {
+				return rawFetch<T>(url, { ...opts, _skipRefresh: true });
+			}
+			if (!refreshed && sameSession() && get(authStore).accessToken) {
+				throw new ApiError(503, 'REFRESH_UNAVAILABLE', 'Could not refresh the admin session. Please retry.');
+			}
 		}
-		void authStore.logout();
-		throw new ApiError(401, 'UNAUTHORIZED', 'Session expired. Sign in again to continue.');
+		// Refresh clears invalid credentials. A failed request is never an explicit logout.
+		throw new ApiError(401, 'UNAUTHORIZED', 'Admin session changed or expired. Sign in again if needed.');
 	}
 
 	if (!res.ok) {

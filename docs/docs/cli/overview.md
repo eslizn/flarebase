@@ -19,14 +19,12 @@ The `flarebase` CLI is the front door for the full project lifecycle:
 - package an app bundle into a directory artifact
 - generate types and migration snippets
 - load fixture data with seed
-- manage Service Keys, JWT secrets, plugins, Docker, and developer tooling
+- manage Service Keys, JWT secrets, plugins, and developer tooling
 
 The bundle-centric commands now converge on the same self-contained runtime shape:
 
 - `dev` refreshes `.flarebase/targets/dev-app`
 - `deploy` stages `.flarebase/targets/deploy-app`
-- `docker build` stages `.flarebase/targets/docker-app`
-- `pack` packages that same app-bundle layout into a runnable directory artifact, a current-platform portable wrapper, or a single-file archive
 
 If you are trying to understand **which command to use when**, start with [CLI Workflows](/docs/cli/workflows). If you already know what you want and need the exact syntax, jump to [CLI Reference](/docs/cli/reference).
 
@@ -38,10 +36,10 @@ Install the pinned private Git dependency and initialize the project scripts usi
 
 | Area | Commands | What it covers |
 | --- | --- | --- |
-| Project lifecycle | `init`, `build-app`, `dev`, `deploy`, `destroy`, `logs`, `upgrade`, `pack` | Bootstrap, self-contained app bundles, local runtime, Cloudflare deploy/cleanup, runtime logs, package upgrades, and directory packaging artifacts |
+| Project lifecycle | `init`, `dev`, `deploy`, `destroy`, `logs`, `upgrade` | Bootstrap, local runtime, Cloudflare deploy/cleanup, runtime logs, and package upgrades |
 | Data workflow | `migration`, `seed`, `typegen` | Schema changes, fixture data, generated TS types |
 | Security and admin | `secret`, `keys`, `admin` | Workers Secrets, Service Key and JWT rotation, admin password recovery |
-| Plugins and tooling | `plugins`, `create-plugin`, `docker`, `webhook-test`, `describe`, `telemetry` | Plugin inspection, plugin scaffolding, self-hosting commands, webhook simulation, machine-readable CLI introspection, and telemetry preferences |
+| Plugins and tooling | `plugins`, `create-plugin`, `webhook-test`, `describe`, `telemetry` | Plugin inspection, plugin scaffolding, webhook simulation, machine-readable CLI introspection, and telemetry preferences |
 
 ## Fast Start
 

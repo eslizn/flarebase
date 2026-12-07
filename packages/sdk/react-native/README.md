@@ -43,7 +43,7 @@ It keeps the familiar browser SDK shape while adding the pieces mobile apps need
 
 If you are building a browser-only app, use [`@flarebase/web`](https://github.com/eslizn/flarebase/blob/master/README.md) instead.
 
-FlareBase is the open-source edge-native BaaS that runs on Edge, Docker, and Node.js.
+FlareBase is an open-source backend framework for Cloudflare Workers.
 
 This package is one part of the wider FlareBase platform. For the full platform, CLI, Admin Dashboard, server runtime, docs, and all public SDKs, see the main repository: [flarebase/flarebase](https://github.com/eslizn/flarebase).
 

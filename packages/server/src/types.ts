@@ -32,7 +32,7 @@ export interface Env {
   // ─── Analytics Engine ───
   ANALYTICS?: AnalyticsEngineDataset;
 
-  // ─── LogsDO (Analytics log storage for Docker/self-hosted,) ───
+  // ─── LogsDO (Analytics log storage) ───
   LOGS?: DurableObjectNamespace;
 
   // ─── Cloudflare API (Analytics Engine SQL API proxy,) ───
@@ -70,24 +70,15 @@ export interface Env {
   /**
    * CLI-managed trust boundary for forwarded client-IP headers.
    * Cloudflare deploys use `cloudflare`, local CLI dev uses
-   * `local-development`, and Docker/portable runtimes use `self-hosted`.
+   * `local-development` only.
    */
-  FLAREBASE_RUNTIME_MODE?: 'cloudflare' | 'local-development' | 'self-hosted';
-  /** Ephemeral launcher-owned authentication for loopback self-host control. */
-  FLAREBASE_SELF_HOST_CONTROL_SECRET?: string;
-  /** Exact immutable app generation admitted by the protected launcher. */
-  FLAREBASE_SELF_HOST_APP_GENERATION?: string;
-  /** Exact managed-schedule authority digest admitted by the protected launcher. */
-  FLAREBASE_SELF_HOST_SCHEDULE_DIGEST?: string;
-  /** Ephemeral proof that forwarding headers came from the verified gateway hop. */
-  FLAREBASE_SELF_HOST_GATEWAY_SECRET?: string;
-
+  FLAREBASE_RUNTIME_MODE?: 'cloudflare' | 'local-development';
   // ─── Push Secrets ───
   /** FCM Service Account JSON string */
   PUSH_FCM_SERVICE_ACCOUNT?: string;
-  /** Optional override base URL for mock FCM endpoints in local/Docker test runs. */
+  /** Optional override base URL for mock FCM endpoints in local test runs. */
   MOCK_FCM_BASE_URL?: string;
-  /** Optional internal base URL used for Worker self-calls behind Docker/proxy port mapping. */
+  /** Optional internal base URL used for Worker self-calls in development. */
   FLAREBASE_INTERNAL_WORKER_URL?: string;
   /** Optional override for email delivery in deployed/local mock environments. */
   FLAREBASE_EMAIL_API_URL?: string;

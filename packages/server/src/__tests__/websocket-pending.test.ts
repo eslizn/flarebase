@@ -1,4 +1,4 @@
-import { cloudflareKv } from '@flarebase/platform-cloudflare';
+import { cloudflareKv } from '../lib/cloudflare/kv.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { defineConfig } from '@flarebase/shared';
 import { OpenAPIHono, type HonoEnv } from '../lib/hono.js';

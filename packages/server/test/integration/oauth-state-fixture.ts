@@ -1,8 +1,8 @@
 import { env, runInDurableObject } from 'cloudflare:test';
-import { getOAuthStatePort } from '../../src/lib/request-ports.js';
+import { getOAuthStateCoordinator } from '../../src/lib/worker-bindings.js';
 import type { Env } from '../../src/types.js';
 
-export const oauthStateFixture = () => getOAuthStatePort(env as Env);
+export const oauthStateFixture = () => getOAuthStateCoordinator(env as Env);
 
 /** Read-only test inspection; using consume here would change the assertion's subject. */
 export function readOAuthStateFixture(key: string): Promise<string | null> {

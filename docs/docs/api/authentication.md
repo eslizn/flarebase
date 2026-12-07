@@ -42,7 +42,7 @@ Plain-HTTP local development uses the configured base name and `/api/auth`
 path. Release mode rejects cookie auth unless the public request is HTTPS (or
 arrives through an explicitly trusted TLS-terminating proxy), except for an
 HTTP loopback request owned by the CLI's explicit `local-development` runtime.
-That exception never applies to deployed Cloudflare or self-hosted release
+That exception never applies to deployed Cloudflare release
 traffic, and `SameSite=None` still requires HTTPS.
 
 Cookie transport requires same-origin requests or an exact `cors.origin` entry

@@ -54,7 +54,7 @@ adapter. They do not query the primary application tables.
 
 The standard runtime uses its `LOGS` Durable Object for request log
 aggregation and custom events. This also works in `flarebase dev` and
-self-hosted launchers. Generate some API traffic before expecting the
+Cloudflare Workers. Generate some API traffic before expecting the
 metrics charts to populate. A custom Worker without analytics bindings may
 return an empty dashboard.
 
@@ -101,7 +101,3 @@ Each request logs the following fields:
 | Overage | — | — | $0.25/1M writes, $1/1M reads |
 
 Most small projects fit inside the Free tier. Workers Paid mainly increases the included monthly write/read budget.
-
-### Self-Hosted
-
-No additional cost — uses SQLite within the existing Durable Object.

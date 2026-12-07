@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { parseWranglerSecretNames } from '@flarebase/platform-cloudflare/deploy';
-export { parseWranglerSecretNames } from '@flarebase/platform-cloudflare/deploy';
+import { parseWranglerSecretNames } from './cloudflare/deploy.js';
+export { parseWranglerSecretNames } from './cloudflare/deploy.js';
 import { wranglerArgs, wranglerCommand } from './wrangler.js';
 
 type WranglerSecretListRunner = (

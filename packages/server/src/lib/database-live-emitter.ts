@@ -5,8 +5,7 @@
  * event delivery to DatabaseLiveDO after successful CUD operations.
  */
 import type { Env } from '../types.js';
-import { cloudflareRealtime } from '@flarebase/platform-cloudflare';
-import { getRuntimePort } from './request-ports.js';
+import { createDurablePubSub as cloudflareRealtime } from './cloudflare/durable-pub-sub.js';
 
 export const DATABASE_LIVE_HUB_DO_NAME = 'database-live:hub';
 
@@ -38,7 +37,7 @@ export function parseFlatLiveChannel(channel: unknown): FlatLiveChannel | null {
 async function publishFlatLive(env: Pick<Env, 'DATABASE_LIVE'>, topic: string, message: unknown): Promise<void> {
   if (!env.DATABASE_LIVE) return;
   const pubSub = cloudflareRealtime(env.DATABASE_LIVE, DATABASE_LIVE_HUB_DO_NAME, '/internal/primary-publish');
-  await pubSub.publish({ topic, deliveryId: getRuntimePort(env).uuid(), message });
+  await pubSub.publish({ topic, deliveryId: crypto.randomUUID(), message });
 }
 
 export async function emitFlatLiveChanges(
@@ -48,7 +47,7 @@ export async function emitFlatLiveChanges(
   batch = false,
 ): Promise<void> {
   if (changes.length === 0) return;
-  const timestamp = new Date(getRuntimePort(env).now()).toISOString();
+  const timestamp = new Date().toISOString();
   await publishFlatLive(env, `dblive:${table}`, {
     type: 'changes',
     batch,

@@ -48,8 +48,10 @@ Retrieve a list of records from a table. Supports filtering, sorting, and two pa
 
 `filter` and `orFilter` accept JSON arrays of `[field, operator, value]` tuples. Malformed JSON, invalid tuples, and more than five `orFilter` conditions return HTTP 400.
 
-:::warning
-`page`/`offset` and `after`/`before` are mutually exclusive. Using both in the same request will result in an error.
+`limit`, `perPage`, `offset`, and `page` must be decimal integers (digits only); invalid input returns HTTP 400. Page numbering starts at 1. The other three parameters allow zero. The effective page size is capped at 1,000.
+
+:::note Ordinary list and search requests
+When the REST API receives a valid cursor together with a page or offset, the cursor determines which rows are read. The response still reports the supplied `page` (default 1) and effective `perPage`; they do not describe the position of the cursor. SDK query builders reject mixing these modes.
 :::
 
 :::warning Bounded responses
@@ -57,7 +59,7 @@ Retrieve a list of records from a table. Supports filtering, sorting, and two pa
 :::
 
 :::tip Offset-based pagination
-When using `offset`, the response includes `page` (computed page number) and `perPage` (records per page). Exact totals are opt-in: add `includeTotal=true` to receive a numeric `total`; otherwise `total` is `null`. For example, `?offset=20&limit=10&includeTotal=true` returns `page: 3`, `perPage: 10`, and the total count.
+An explicit `offset` determines the number of records to skip. The server does not compute a page number from it. Exact totals are opt-in: add `includeTotal=true` to receive a numeric `total`; otherwise `total` is `null`. For example, `?offset=20&limit=10&includeTotal=true` returns `page: 1`, `perPage: 10`, and the total count.
 :::
 
 ```bash
@@ -85,7 +87,7 @@ curl --get "https://your-project.flarebase.example/api/db/tables/posts" \
   "total": 42,
   "page": 1,
   "perPage": 20,
-  "hasMore": null,
+  "hasMore": true,
   "cursor": null
 }
 ```
@@ -104,8 +106,8 @@ curl --get "https://your-project.flarebase.example/api/db/tables/posts" \
     }
   ],
   "total": null,
-  "page": null,
-  "perPage": null,
+  "page": 1,
+  "perPage": 20,
   "hasMore": true,
   "cursor": "01J..."
 }

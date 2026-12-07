@@ -1,5 +1,5 @@
 import { Command } from 'commander';
-import { copyFileSync, writeFileSync, mkdirSync, existsSync, readFileSync } from 'node:fs';
+import { writeFileSync, mkdirSync, existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -108,12 +108,6 @@ export const initCommand = new Command('init')
       if (!existsSync(npmrcPath)) writeFileSync(npmrcPath, 'allow-git=root\n');
     }
 
-    for (const file of ['Dockerfile', '.dockerignore']) {
-      const source = fileURLToPath(new URL(`../templates/${file}`, import.meta.url));
-      const destination = join(projectDir, file);
-      if (!existsSync(destination) && existsSync(source)) copyFileSync(source, destination);
-    }
-
     const wranglerPath = join(projectDir, 'wrangler.toml');
     if (!existsSync(wranglerPath)) {
       ensureLocalWranglerToml(projectDir);
@@ -150,7 +144,7 @@ export const initCommand = new Command('init')
     if (!options.dev || !installed || (!options.envFile && !hasProcessSecrets)) {
       if (!installed) console.log('Run npm install to install the pinned FlareBase package.');
       console.log('Copy .env.example to a private file (e.g. .env.local), then run npm run dev -- --env-file .env.local.');
-      console.log('Use npm run deploy for Cloudflare or npm run docker:build for Docker.');
+      console.log('Use npm run deploy to deploy to Cloudflare.');
       return;
     }
 
@@ -363,8 +357,6 @@ function buildPackageJsonObject(name: string, dependency?: string, localEntry?: 
       dev: run + ' dev',
       deploy: run + ' deploy',
       typegen: run + ' typegen',
-      'docker:build': run + ' docker build',
-      'docker:run': run + ' docker run',
     },
     engines: { node: '>=22.0.0' },
     ...(dependency ? { dependencies: { flarebase: dependency } } : {}),

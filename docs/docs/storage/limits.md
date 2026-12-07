@@ -62,13 +62,3 @@ That storage bypass applies across all Admin SDKs.
 | `delete` | Delete, batch delete | |
 | Default (`release: true`) | **Deny** | Must explicitly define rules |
 | Default (`release: false`) | **Allow** | Development convenience |
-
-:::tip Self-hosting
-When running on Docker, R2 is emulated as local file storage. The 100 MB single-upload limit and multipart limits still apply (Miniflare emulation), but there is no egress cost.
-
-The generated Docker and pack gateway accepts at most 5 GiB in one HTTP request,
-matching the maximum multipart-part size. The standard JavaScript SDK uploads
-multipart data in 5 MiB parts, so normal SDK traffic stays well below that
-gateway ceiling. Operators may lower the gateway cap with
-`FLAREBASE_GATEWAY_MAX_REQUEST_BODY_BYTES`, but cannot raise it above 5 GiB.
-:::

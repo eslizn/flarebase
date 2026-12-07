@@ -58,3 +58,5 @@ export { HttpClientAdapter, PublicHttpClientAdapter } from './transport-adapter.
 export { FlareBaseError, parseErrorResponse, networkError } from './errors.js';
 
 export { LiveFilterConnections } from './live-filter-connections.js';
+
+export { matchesFilter, type FilterEntry, type FilterOperator } from './match-filter.js';

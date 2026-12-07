@@ -409,20 +409,20 @@ describe('rateLimitMiddleware — valid Service Key bypass', () => {
     expect(denied.status).toBe(429);
   });
 
-  it('rejects a self-hosted CF header forged to satisfy a service-key IP constraint', async () => {
+  it('rejects an unidentified ingress CF header forged to satisfy a service-key IP constraint', async () => {
     counter.reset();
     const app = createApp(config);
-    const selfHostedEnv = {
+    const unknownIngressEnv = {
       ...env,
       ENVIRONMENT: 'prod',
-      FLAREBASE_RUNTIME_MODE: 'self-hosted',
+      FLAREBASE_RUNTIME_MODE: 'unknown',
     };
 
     const first = await app.fetch(
       new Request('http://localhost/api/db/shared/tables/posts', {
         headers: { 'cf-connecting-ip': '10.1.2.3' },
       }),
-      selfHostedEnv as never,
+      unknownIngressEnv as never,
       {} as ExecutionContext,
     );
     const forgedBypass = await app.fetch(
@@ -432,7 +432,7 @@ describe('rateLimitMiddleware — valid Service Key bypass', () => {
           'X-FlareBase-Service-Key': 'jb_constrained-db_payload',
         },
       }),
-      selfHostedEnv as never,
+      unknownIngressEnv as never,
       {} as ExecutionContext,
     );
 
@@ -455,10 +455,10 @@ describe('rateLimitMiddleware — runtime client-IP boundary', () => {
     return app;
   }
 
-  it('collapses rotating forged CF headers into the fail-closed self-hosted bucket', async () => {
+  it('collapses rotating forged CF headers into the fail-closed unidentified ingress bucket', async () => {
     counter.reset();
     const app = createApp();
-    const env = { FLAREBASE_RUNTIME_MODE: 'self-hosted' };
+    const env = {};
 
     const first = await app.fetch(new Request('http://localhost/api/health', {
       headers: { 'cf-connecting-ip': '198.51.100.10' },
@@ -490,10 +490,8 @@ describe('rateLimitMiddleware — runtime client-IP boundary', () => {
 
 describe('rateLimitMiddleware — authenticated identity boundary', () => {
   const jwtSecret = 'rate-limit-user-identity-test-secret';
-  const gatewaySecret = 'a'.repeat(64);
   const env = {
-    FLAREBASE_RUNTIME_MODE: 'self-hosted',
-    FLAREBASE_SELF_HOST_GATEWAY_SECRET: gatewaySecret,
+    FLAREBASE_RUNTIME_MODE: 'cloudflare',
     JWT_USER_SECRET: jwtSecret,
   };
 
@@ -531,13 +529,12 @@ describe('rateLimitMiddleware — authenticated identity boundary', () => {
       method: 'POST',
       headers: {
         authorization: `Bearer ${token}`,
-        'x-flarebase-self-host-gateway': gatewaySecret,
-        'x-forwarded-for': options.clientIp,
+        'cf-connecting-ip': options.clientIp,
       },
     });
   }
 
-  it('keeps two verified users behind one self-hosted proxy in independent buckets', async () => {
+  it('keeps two verified users sharing one Cloudflare client IP in independent buckets', async () => {
     counter.reset();
     const app = createApp();
     const sharedIp = '198.51.100.42';
@@ -602,8 +599,7 @@ describe('rateLimitMiddleware — authenticated identity boundary', () => {
     const app = createApp();
     const headers = {
       authorization: 'Bearer not-a-valid-access-token',
-      'x-flarebase-self-host-gateway': gatewaySecret,
-      'x-forwarded-for': '198.51.100.70',
+      'cf-connecting-ip': '198.51.100.70',
     };
 
     const first = await app.fetch(new Request('http://localhost/api/functions/probe', {

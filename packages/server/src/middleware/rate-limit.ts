@@ -1,4 +1,4 @@
-import { getRateLimitCeiling } from '../lib/request-ports.js';
+import { getRateLimitCeiling } from '../lib/worker-bindings.js';
 import type { MiddlewareHandler } from 'hono';
 import type { Env } from '../types.js';
 import type { FlareBaseConfig } from '@flarebase/shared';
@@ -31,7 +31,7 @@ type HonoEnv = { Bindings: Env };
  * Layer 2: Cloudflare Rate Limiting Binding (ceiling safety net)
  *   - All Bindings set to 10,000,000/60s in wrangler.toml
  *   - Catches cases where isolate restarts reset software counters
- *   - Miniflare emulates in all environments (Edge, dev, self-hosting)
+ *   - Wrangler emulates the binding in development
  *
  * Groups handled here:
  *   - `global`      — API/control routes (last-resort safety net)
@@ -232,8 +232,7 @@ export const rateLimitMiddleware: MiddlewareHandler<HonoEnv> = async (c, next) =
 
   // ── Determine trusted network authority ──
   // Security: the CLI-managed runtime mode decides whether CF-Connecting-IP is
-  // authoritative. Self-hosted runtimes ignore it and X-Forwarded-For unless
-  // trustSelfHostedProxy is explicitly enabled for a proxy that overwrites XFF.
+  // authoritative; X-Forwarded-For is never trusted.
   // Unknown/missing runtime modes collapse to one `unknown` bucket rather than
   // accepting a client-selected rate-limit key.
   const ip = getTrustedClientIp(c.env, c.req) ?? 'unknown';
@@ -298,7 +297,7 @@ export const rateLimitMiddleware: MiddlewareHandler<HonoEnv> = async (c, next) =
   // ── Layer 2: Binding ceiling ──
   const limiter = getRateLimitCeiling(c.env, group);
   if (limiter) {
-    if (!(await limiter.consume(identifier))) {
+    if ((await limiter.limit({ key: identifier })).success !== true) {
       c.header('Retry-After', '60');
       return c.json(
         { code: 429, message: 'Too many requests. Please try again later.', group },
@@ -323,7 +322,7 @@ export const rateLimitMiddleware: MiddlewareHandler<HonoEnv> = async (c, next) =
     // Binding ceiling for global
     const globalLimiter = getRateLimitCeiling(c.env, 'global');
     if (globalLimiter) {
-      if (!(await globalLimiter.consume(identifier))) {
+      if ((await globalLimiter.limit({ key: identifier })).success !== true) {
         c.header('Retry-After', '60');
         return c.json(
           { code: 429, message: 'Too many requests. Please try again later.', group: 'global' },

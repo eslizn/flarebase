@@ -356,7 +356,7 @@ function buildDigest(payload: Omit<ManagedScheduleManifest, 'digest'>): `sha256:
   return `sha256:${createHash('sha256').update(JSON.stringify(payload)).digest('hex')}`;
 }
 
-/** Build the single immutable schedule authority shared by hosted and self-hosted artifacts. */
+/** Build the schedule inventory for the generated Worker. */
 export function buildManagedScheduleManifest(
   functions: ScheduleScannedFunction[],
   config: Record<string, unknown>,

@@ -1,7 +1,7 @@
 import { env, SELF } from 'cloudflare:test';
 import { expect, it } from 'vitest';
 import { parseConfig, setConfig } from '../../src/lib/runtime-config.js';
-import { _resetD1SchemaCache } from '@flarebase/adapter-sql/d1-schema-init';
+import { _resetD1SchemaCache } from '../../src/lib/cloudflare/database/d1-schema-init.js';
 
 function nextFrame(ws: WebSocket, type: string) {
   return new Promise<Record<string, unknown>>((resolve, reject) => {

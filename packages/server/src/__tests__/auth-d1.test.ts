@@ -60,8 +60,8 @@ import {
   deletePasskey,
   deletePasskeysByUser,
   upsertUserPublic,
-} from '@flarebase/adapter-sql/auth-indexes';
-import type { AuthPersistencePort as AuthDb } from '@flarebase/ports';
+} from '../lib/cloudflare/database/auth-indexes.js';
+import type { D1AuthPersistence as AuthDb } from '../lib/cloudflare/database/auth-persistence.js';
 
 // ─── Mock AuthDb ─────────────────────────────────────────────────────────────
 

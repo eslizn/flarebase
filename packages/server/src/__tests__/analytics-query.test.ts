@@ -1,11 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import {
-  buildBreakdownSQL,
-  buildOverviewSQL,
-  buildTimeSeriesSQL,
-  buildTopEndpointsSQL,
-} from '@flarebase/platform-cloudflare';
-import { parseTimeRange } from '@flarebase/ports';
+import { buildBreakdownSQL, buildOverviewSQL, buildTimeSeriesSQL, buildTopEndpointsSQL } from '../lib/cloudflare/analytics-sql.js';
+import { parseTimeRange } from '../lib/cloudflare/analytics-data.js';
 import { chooseOverviewAutoRange, resolveAnalyticsGroupBy } from '../lib/analytics-query.js';
 
 describe('parseTimeRange', () => {

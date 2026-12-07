@@ -9,7 +9,7 @@
  *   - `data`     — trigger event data (DB triggers: before/after)
  *   - `request`  — raw HTTP request (HTTP triggers)
  */
-import type { RuntimeBackground } from '@flarebase/ports';
+import type { WorkerBackground } from './cloudflare/runtime-types.js';
 // @cloudflare/workers-types registered in tsconfig.json "types".
 // Importing them from the module directly causes type incompatibility
 // because TypeScript treats the global ambient type and the module
@@ -26,12 +26,13 @@ import type {
   HttpTrigger,
   PluginInstance,
 } from '@flarebase/shared';
-import { getOptionalAuthRecords, type AuthDb } from './auth-db-adapter.js';
+import { getOptionalAuthRecords, type AuthDb } from './auth-db.js';
 import type { Env } from '../types.js';
-import { hasStorageBody, type KvPort, type StoragePort, type StorageListOptions, type StoragePutOptions } from '@flarebase/ports';
-import { getStoragePort } from './storage-port.js';
-import { getEmailPort, getInternalKvPort, getNamedKvPort, getRuntimePort, getVectorPort } from './request-ports.js';
-import type { VectorQueryOptions, VectorRecord } from '@flarebase/ports';
+import { hasStorageBody, type ObjectStorage, type StorageListOptions, type StoragePutOptions } from './cloudflare/r2-types.js';
+import { type WorkerKv } from './cloudflare/binding-types.js';
+import { getObjectStorage } from './worker-storage.js';
+import { getEmailSender, getInternalKv, getNamedKv, getVectorIndex } from './worker-bindings.js';
+import type { VectorQueryOptions, VectorRecord } from './cloudflare/vector-types.js';
 import { createSignedToken, createSignedUploadToken } from '../routes/storage.js';
 import {
   createManagedAdminUser,
@@ -162,7 +163,7 @@ export interface FunctionPushProxy {
   broadcast(payload: Record<string, unknown>): Promise<{ success: boolean; error?: string }>;
 }
 
-/** Storage proxy for App Functions — wraps StoragePort with convenience methods. */
+/** Storage proxy for App Functions — wraps ObjectStorage with convenience methods. */
 export interface FunctionStorageProxy {
   /** Return a proxy scoped to a named storage bucket. */
   bucket(bucket: string): FunctionStorageProxy;
@@ -821,7 +822,7 @@ type InternalSearchRelatedTableRef<T = Record<string, unknown>> = TableRef<T> & 
 function buildPrimaryFunctionTable<T>(
   options: {
     env?: Env;
-    executionCtx?: RuntimeBackground;
+    executionCtx?: WorkerBackground;
     dbTriggerDepth?: number;
   },
   table: string,
@@ -890,7 +891,7 @@ function buildPrimaryFunctionTable<T>(
 /** Build the same trusted primary-D1 context for Room policy and actor callbacks. */
 export function buildRoomHandlerContext(options: {
   env: Env;
-  executionCtx?: RuntimeBackground;
+  executionCtx?: WorkerBackground;
   serviceKey?: string;
 }): RoomHandlerContext {
   const push = buildFunctionPushProxy(undefined, options.serviceKey);
@@ -920,7 +921,7 @@ interface AdminAuthOptions {
   /** Worker origin URL — enables createUser via HTTP relay. */
   workerUrl?: string;
   /** KV namespace — used for public profile caches. */
-  internalKv?: KvPort;
+  internalKv?: WorkerKv;
 }
 
 /**
@@ -1112,9 +1113,9 @@ export interface BuildFunctionContextOptions {
   analytics?: unknown;
   data?: { before?: Record<string, unknown>; after?: Record<string, unknown> };
   /** KV namespace — used for public profile caches. */
-  internalKv?: KvPort;
+  internalKv?: WorkerKv;
   env?: Env;
-  executionCtx?: RuntimeBackground;
+  executionCtx?: WorkerBackground;
   /**
    * Worker origin URL for context.admin internal HTTP transport.
    */
@@ -1139,7 +1140,7 @@ export function buildFunctionContext(options: BuildFunctionContextOptions): Func
   let publicUrl = options.publicUrl;
   if (!publicUrl && options.env) {
     try {
-      const requestOrigin = resolvePublicRequestOrigin(options.env, options.request);
+      const requestOrigin = resolvePublicRequestOrigin(options.request);
       if (new URL(requestOrigin).hostname !== 'internal') publicUrl = requestOrigin;
     } catch {
       // Internal trigger requests do not always have a browser-facing origin.
@@ -1149,9 +1150,9 @@ export function buildFunctionContext(options: BuildFunctionContextOptions): Func
     resolveAuthRecords: () => options.authRecords ?? getOptionalAuthRecords(options.env),
     serviceKey: options.serviceKey,
     workerUrl: options.workerUrl, // enables listUsers/createUser HTTP relay
-    internalKv: options.internalKv ?? getInternalKvPort(options.env),
+    internalKv: options.internalKv ?? getInternalKv(options.env),
   });
-  const emailProvider = getEmailPort(options.config.email, options.env);
+  const emailProvider = getEmailSender(options.config.email, options.env);
   const email: FunctionEmailProxy | undefined = emailProvider
     ? {
         supportsIdempotency: emailProvider.supportsIdempotency,
@@ -1313,14 +1314,14 @@ export function buildFunctionContext(options: BuildFunctionContextOptions): Func
     push: buildFunctionPushProxy(options.workerUrl, options.serviceKey),
   };
 
-  const background = getRuntimePort(options.env, options.executionCtx).background;
+  const background = options.executionCtx;
   const ctx: FunctionContext = {
     waitUntil(promise) {
       if (background) {
         background.waitUntil(promise);
         return;
       }
-      // Docker/self-hosted functions execute in a long-lived Node process.
+      // A manually built context may not have a Workers execution context.
       // Observing the promise prevents an unhandled rejection while allowing
       // the handler to return without awaiting the background work.
       void promise.catch(() => {});
@@ -1340,7 +1341,7 @@ export function buildFunctionContext(options: BuildFunctionContextOptions): Func
     ctx.storage = options.storage as FunctionStorageProxy;
   } else if (options.env?.STORAGE) {
     ctx.storage = buildFunctionStorageProxy(
-      getStoragePort(options.env),
+      getObjectStorage(options.env),
       'default',
       options.env,
       publicUrl ?? options.workerUrl,
@@ -1512,7 +1513,7 @@ export function buildFunctionKvProxy(
   workerUrl?: string,
   serviceKey?: string,
 ): FunctionKvProxy {
-  const directBinding = getNamedKvPort(config, env, namespace);
+  const directBinding = getNamedKv(config, env, namespace);
 
   return {
     async get(key: string): Promise<string | null> {
@@ -1583,7 +1584,7 @@ export function buildFunctionVectorizeProxy(
   serviceKey?: string,
 ): FunctionVectorizeProxy {
   const indexConfig = config?.vectorize?.[index];
-  const port = env && indexConfig ? getVectorPort(env, index, indexConfig) : undefined;
+  const port = env && indexConfig ? getVectorIndex(env, index, indexConfig) : undefined;
   type Request =
     | { action: 'upsert' | 'insert'; vectors: VectorRecord[] }
     | ({ action: 'search'; vector: number[] } & VectorQueryOptions)
@@ -1709,7 +1710,7 @@ export function buildFunctionVectorizeProxy(
 // ─── Storage Proxy Builder ───
 
 export function buildFunctionStorageProxy(
-  storage: StoragePort,
+  storage: ObjectStorage,
   bucket: string,
   env: Env,
   workerUrl?: string,

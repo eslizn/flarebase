@@ -8,7 +8,7 @@ slug: /getting-started
 **FlareBase** is a TypeScript backend for Cloudflare Workers, with authentication,
 structured table access, realtime, object storage, and server-side functions.
 Develop locally with Miniflare, then run the same built application on
-Cloudflare, Docker, or a Pack artifact.
+Cloudflare Workers.
 
 ## One Primary Database
 
@@ -19,13 +19,11 @@ per-tenant databases. Use access rules to isolate workspace rows and separate
 deployments when you need independent resources. See
 [Data Isolation](/docs/why-flarebase/data-isolation).
 
-## Run the Same Application on Each Target
+## Run Locally and Deploy to Cloudflare
 
 | Mode | Start here | Runtime |
 |---|---|---|
-| **Cloud Edge** | `npm run flarebase -- deploy --env-file .env.worker` | Cloudflare Workers |
-| **Docker** | `npm run flarebase -- docker run --env-file .env.container` | workerd in a container with a named data volume |
-| **Pack artifact** | `npm run flarebase -- pack --format portable` | Target-platform launcher and workerd, without Docker |
+| **Cloudflare Workers** | `npm run flarebase -- deploy --env-file .env.worker` | Cloudflare Workers |
 | **Local development** | `npm run dev -- --env-file .env.local` | Miniflare for local iteration |
 
 The file names above are examples, not defaults. Start from the single
@@ -60,7 +58,7 @@ Client SDK ──→ Worker (Hono) ──→ D1 (primary business and auth datab
                                ──→ KV (ephemeral state and caches)
 ```
 
-The same built application contract runs on cloud edge, the generated Docker container, and the generated Pack launcher. The local development entry point is `npm run dev -- --env-file .env.local`; the generated self-host launchers provide the deployed runtime lifecycle. KV and R2 are emulated by the self-host runtime.
+Use `npm run dev -- --env-file .env.local` for local development. Wrangler emulates bindings such as D1, KV, and R2 locally.
 
 ## SDK Support
 

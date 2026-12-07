@@ -1,4 +1,4 @@
-import { bindCloudflareDeploy } from '../src/lib/cloudflare-deploy-port.js';
+import { bindCloudflareDeploy } from '../src/lib/bind-cloudflare-deploy.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   normalizeCloudflareDeployManifest,

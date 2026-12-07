@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AuthRecordsPort, KvPort } from '@flarebase/ports';
-import { bindAuthRecords } from '@flarebase/adapter-sql/auth-port';
+import type { AuthRecords } from '../lib/cloudflare/database/auth-record-types.js';
+import type { WorkerKv } from '../lib/cloudflare/binding-types.js';
+import { bindAuthRecords } from '../lib/cloudflare/database/d1-auth-records.js';
 import {
   deletePublicUserProjection,
   getPublicProfileWithCache,
@@ -14,7 +15,7 @@ type PublicProfile = Record<string, unknown>;
 
 function createMockAuthDb(
   initialProfiles: Array<[string, PublicProfile]> = [],
-): AuthRecordsPort & {
+): AuthRecords & {
   _profiles: Map<string, PublicProfile>;
   _firstCalls: number;
 } {
@@ -78,14 +79,14 @@ function createMockAuthDb(
   return Object.defineProperties(bindAuthRecords(db), {
     _profiles: { value: profiles },
     _firstCalls: { get: () => firstCalls },
-  }) as AuthRecordsPort & { _profiles: Map<string, PublicProfile>; _firstCalls: number };
+  }) as AuthRecords & { _profiles: Map<string, PublicProfile>; _firstCalls: number };
 }
 
 function createMockKv(options: {
   putError?: Error;
   deleteError?: Error;
   initial?: Record<string, string>;
-} = {}): KvPort & { _store: Record<string, string> } {
+} = {}): WorkerKv & { _store: Record<string, string> } {
   const store = { ...(options.initial ?? {}) };
   return {
     get: async key => store[key] ?? null,

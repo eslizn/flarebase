@@ -1,4 +1,4 @@
-import type { KvPort } from '@flarebase/ports';
+import type { WorkerKv } from './cloudflare/binding-types.js';
 import { isRoomId, roomActorName } from './room-runtime.js';
 
 export interface RoomMonitoringSnapshot {
@@ -42,7 +42,7 @@ function isRoomMonitoringSnapshot(value: unknown): value is RoomMonitoringSnapsh
 }
 
 export async function persistRoomMonitoringSnapshot(
-  kv: KvPort | undefined,
+  kv: WorkerKv | undefined,
   snapshot: RoomMonitoringSnapshot | null,
 ): Promise<void> {
   if (!kv || !snapshot || !isRoomId(snapshot.roomId)) return;
@@ -59,7 +59,7 @@ export async function persistRoomMonitoringSnapshot(
 }
 
 export async function fetchRoomMonitoringStatsFromKv(
-  kv: KvPort | undefined,
+  kv: WorkerKv | undefined,
 ): Promise<RoomMonitoringStats> {
   if (!kv) return emptyRoomMonitoringStats();
 

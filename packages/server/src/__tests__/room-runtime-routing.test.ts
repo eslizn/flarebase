@@ -3,7 +3,7 @@ import { defineConfig } from '@flarebase/shared';
 import { OpenAPIHono, type HonoEnv } from '../lib/hono.js';
 import { setConfig } from '../lib/runtime-config.js';
 import {
-  isRoomId, MAX_ROOM_ID_BYTES, resolveRoomRuntime, ROOM_ACTOR_PREFIX, roomActorName,
+  isRoomId, MAX_ROOM_ID_BYTES, ROOM_ACTOR_PREFIX, roomActorName,
 } from '../lib/room-runtime.js';
 import { roomRoute } from '../routes/room.js';
 import type { Env } from '../types.js';
@@ -19,8 +19,8 @@ function createRoomRuntimeEnv(): Env {
     } as unknown as KVNamespace,
     ROOMS: {
       idFromName: (name: string) => name as unknown as DurableObjectId,
-      get: () => ({
-        fetch: async () => new Response(JSON.stringify({ runtime: 'rooms' }), {
+      get: (id: DurableObjectId) => ({
+        fetch: async (request: Request) => new Response(JSON.stringify({ runtime: 'rooms', id, path: new URL(request.url).pathname }), {
           headers: { 'Content-Type': 'application/json' },
           status: 201,
         }),
@@ -52,19 +52,6 @@ describe('room runtime selection', () => {
     for (const id of ['', '  ', ' x', 'x ', 'x'+String.fromCharCode(0), String.fromCharCode(0xd800)]) expect(isRoomId(id)).toBe(false);
   });
 
-  it('always resolves to the rooms runtime', () => {
-    const env = createRoomRuntimeEnv();
-    const resolved = resolveRoomRuntime(env);
-
-    expect(resolved.target).toBe('rooms');
-    expect(resolved.actor?.capabilities).toEqual({ webSocket: true, hibernation: true, alarm: true });
-  });
-
-  it('does not advertise an actor without the ROOMS binding', () => {
-    const env = createRoomRuntimeEnv();
-    delete (env as unknown as Record<string, unknown>).ROOMS;
-    expect(resolveRoomRuntime(env)).toEqual({ target: 'rooms', actor: undefined });
-  });
 });
 
 describe('room route runtime routing', () => {
@@ -90,7 +77,7 @@ describe('room route runtime routing', () => {
     }, createRoomRuntimeEnv());
 
     expect(response.status).toBe(201);
-    await expect(response.json()).resolves.toEqual({ runtime: 'rooms' });
+    await expect(response.json()).resolves.toEqual({ runtime: 'rooms', id: 'room:room-1', path: '/metadata' });
   });
 
   it('routes summary requests to the rooms runtime', async () => {
@@ -111,7 +98,7 @@ describe('room route runtime routing', () => {
     }, createRoomRuntimeEnv());
 
     expect(response.status).toBe(201);
-    await expect(response.json()).resolves.toEqual({ runtime: 'rooms' });
+    await expect(response.json()).resolves.toEqual({ runtime: 'rooms', id: 'room:room-1', path: '/summary' });
   });
 
   it('routes websocket upgrades to the rooms runtime', async () => {
@@ -132,7 +119,7 @@ describe('room route runtime routing', () => {
     }, createRoomRuntimeEnv());
 
     expect(response.status).toBe(201);
-    await expect(response.json()).resolves.toEqual({ runtime: 'rooms' });
+    await expect(response.json()).resolves.toEqual({ runtime: 'rooms', id: 'room:room-1', path: '/websocket' });
   });
 
   it('returns an error when ROOMS binding is missing', async () => {

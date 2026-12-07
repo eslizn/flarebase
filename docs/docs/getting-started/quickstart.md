@@ -35,7 +35,7 @@ The initializer writes `flarebase.config.ts`, a sample function, a single creden
 
 ## 2. Choose an SDK entry point
 
-The same Git dependency provides `flarebase/web` for browsers, `flarebase/admin` for trusted services, `flarebase/ssr` for session-aware servers, `flarebase/auth-ui-react` for React, and `flarebase/react-native` for mobile clients. React and React Native projects supply their platform dependencies. Custom Worker entry points can import the Cloudflare preset from `flarebase/platforms/cloudflare`; generated projects already use the preset internally.
+The same Git dependency provides `flarebase/web` for browsers, `flarebase/admin` for trusted services, `flarebase/ssr` for session-aware servers, `flarebase/auth-ui-react` for React, and `flarebase/react-native` for mobile clients. React and React Native projects supply their platform dependencies.
 
 ## 3. Define Your First Table
 
@@ -163,32 +163,18 @@ which rows a user can read or change. A query filter is not an access rule.
 See [Isolation & Multi-tenancy](/docs/why-flarebase/data-isolation) for details.
 :::
 
-## 5. Deploy Or Package
+## 5. Deploy to Cloudflare
 
 ```bash
-# Cloudflare Edge (global serverless)
-npm run flarebase -- deploy
-
-# Docker self-hosting
-npm run flarebase -- docker build
-npm run flarebase -- docker run --env-file .env.container
-
-# Direct run (any Node.js server)
-npm run flarebase -- dev --env-file .env.local
-
-# Portable local handoff
-npm run flarebase -- pack --format portable
-
-# Single-file archive handoff
-npm run flarebase -- pack --format archive
+cp .env.example .env.worker
+npm run deploy -- --env-file .env.worker
 ```
 
-`deploy`, `docker`, and `dev` are the three runtime environments. `pack` builds a distributable local artifact from that same app bundle when you want a portable launcher or archive instead of a cloud/container rollout.
+Use `npm run deploy -- --dry-run` to check your Worker bundle without publishing.
 
 ## Next Steps
 
 - [**Configuration →**](./configuration) — Customize your `flarebase.config.ts`
 - [**Static Frontend →**](./static-frontend) — Configure prebuilt frontend asset serving
-- [**Packaging →**](./packaging) — Create portable or archive local handoff builds
 - [**Database →**](../database/client-sdk) — Learn CRUD operations
 - [**Authentication →**](../authentication/email-password) — Set up user auth

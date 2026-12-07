@@ -1,9 +1,9 @@
 import { TableRef } from '@flarebase/core';
-import type { AuthRecordsPort } from '@flarebase/ports';
+import type { AuthRecords } from '../lib/cloudflare/database/auth-record-types.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildFunctionContext, buildFunctionStorageProxy, getWorkerUrl } from '../lib/functions.js';
 import type { Env } from '../types.js';
-import { getStoragePort } from '../lib/storage-port.js';
+import { getObjectStorage } from '../lib/worker-storage.js';
 
 describe('buildFunctionStorageProxy object identity', () => {
   it('exposes the R2 etag from both get and head', async () => {
@@ -20,7 +20,7 @@ describe('buildFunctionStorageProxy object identity', () => {
       get: vi.fn().mockResolvedValue(object),
       head: vi.fn().mockResolvedValue(object),
     } as unknown as R2Bucket;
-    const storage = buildFunctionStorageProxy(getStoragePort({ STORAGE: r2 }), 'uploads', {} as Env);
+    const storage = buildFunctionStorageProxy(getObjectStorage({ STORAGE: r2 }), 'uploads', {} as Env);
 
     await expect(storage.get('report.pdf')).resolves.toMatchObject({
       body,
@@ -53,7 +53,7 @@ describe('buildFunctionStorageProxy object identity', () => {
       createMultipartUpload: vi.fn().mockResolvedValue({ uploadId: 'r2-upload-1' }),
       resumeMultipartUpload: vi.fn(() => ({ uploadPart, complete, abort })),
     } as unknown as R2Bucket;
-    const storage = buildFunctionStorageProxy(getStoragePort({ STORAGE: r2 }), 'files', {} as Env);
+    const storage = buildFunctionStorageProxy(getObjectStorage({ STORAGE: r2 }), 'files', {} as Env);
 
     await expect(storage.createMultipartUpload('workspaces/ws1/upload.bin', {
       contentType: 'application/octet-stream',
@@ -85,7 +85,7 @@ describe('buildFunctionStorageProxy object identity', () => {
     const r2 = {
       head: vi.fn().mockResolvedValue(null),
     } as unknown as R2Bucket;
-    const storage = buildFunctionStorageProxy(getStoragePort({ STORAGE: r2 }), 'uploads', {
+    const storage = buildFunctionStorageProxy(getObjectStorage({ STORAGE: r2 }), 'uploads', {
       JWT_USER_SECRET: 'signed-url-secret',
     } as Env);
 
@@ -94,7 +94,7 @@ describe('buildFunctionStorageProxy object identity', () => {
     );
   });
 
-  it('uses the trusted browser-facing proxy origin and encodes the whole storage key', async () => {
+  it('uses the Cloudflare request origin and encodes the whole storage key', async () => {
     const object = {
       key: 'default/folder/report ?#1.pdf',
       size: 42,
@@ -103,20 +103,19 @@ describe('buildFunctionStorageProxy object identity', () => {
       httpMetadata: { contentType: 'application/pdf' },
     } as unknown as R2Object;
     const env = {
-      FLAREBASE_RUNTIME_MODE: 'self-hosted',
-      FLAREBASE_CONFIG: JSON.stringify({ trustSelfHostedProxy: true }),
+      FLAREBASE_RUNTIME_MODE: 'cloudflare',
       JWT_USER_SECRET: 'signed-url-secret',
       STORAGE: { head: vi.fn().mockResolvedValue(object) } as unknown as R2Bucket,
     } as unknown as Env;
     const ctx = buildFunctionContext({
-      request: new Request('http://127.0.0.1:8787/api/functions/share', {
+      request: new Request('https://files.example.com/api/functions/share', {
         headers: {
           'X-Forwarded-Proto': 'https',
-          'X-Forwarded-Host': 'files.example.com',
+          'X-Forwarded-Host': 'ignored.example.com',
         },
       }),
       auth: null,
-      config: { trustSelfHostedProxy: true },
+      config: {},
       env,
     });
 
@@ -291,7 +290,7 @@ describe('buildFunctionContext', () => {
       request: new Request('http://localhost/api/functions/list-users'),
       auth: null,
       config: {},
-      authRecords: { ensureAuthSchema, listUsers } as unknown as AuthRecordsPort,
+      authRecords: { ensureAuthSchema, listUsers } as unknown as AuthRecords,
     });
     await expect(ctx.admin.auth.listUsers({ limit: 1 })).resolves.toMatchObject({
       users: [{ id: 'fixture-user' }], cursor: '1',

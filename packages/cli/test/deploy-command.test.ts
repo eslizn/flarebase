@@ -7,20 +7,12 @@ import { setContext } from '../src/lib/cli-context.js';
 const ensureCloudflareAuth = vi.fn();
 const ensureWranglerToml = vi.fn();
 const ensureRuntimeScaffold = vi.fn();
-const createAppBundle = vi.fn((projectDir: string, _options?: Record<string, unknown>) => ({
-  format: 'app-bundle',
-  projectDir,
-  outputDir: join(projectDir, '.flarebase', 'targets', 'deploy-app-dry-run'),
-  manifestPath: join(projectDir, '.flarebase', 'targets', 'deploy-app-dry-run', 'flarebase-app.json'),
-  manifest: {
-    frontend: {
-      enabled: true,
-      mountPath: '/',
-      spaFallback: true,
-    },
-    functions: {
-      count: 1,
-    },
+const syncAppBundle = vi.fn((projectDir: string, outputDir: string, _options?: Record<string, unknown>) => ({
+  outputDir: join(projectDir, outputDir),
+  frontend: {
+    enabled: true,
+    mountPath: '/',
+    spaFallback: true,
   },
   functions: [{ name: 'health' }],
 }));
@@ -47,7 +39,7 @@ vi.mock('../src/lib/runtime-scaffold.js', () => ({
 }));
 
 vi.mock('../src/lib/app-bundle.js', () => ({
-  createAppBundle,
+  syncAppBundle,
 }));
 
 vi.mock('../src/lib/load-config.js', () => ({
@@ -105,11 +97,12 @@ describe('deploy command dry-run', () => {
     await deployCommand.parseAsync(['--dry-run'], { from: 'user' });
 
     expect(loadConfigSafe).toHaveBeenCalled();
-    expect(createAppBundle).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
-      outputDir: join('.flarebase', 'targets', 'deploy-app-dry-run'),
-      overwrite: true,
-    }));
-    expect(createAppBundle.mock.calls[0]?.[1]).not.toHaveProperty('injectedEnv');
+    expect(syncAppBundle).toHaveBeenCalledWith(
+      expect.any(String),
+      join('.flarebase', 'targets', 'deploy-app-dry-run'),
+      expect.any(Object),
+    );
+    expect(syncAppBundle.mock.calls[0]?.[2]).not.toHaveProperty('injectedEnv');
     expect(ensureCloudflareAuth).not.toHaveBeenCalled();
     expect(ensureWranglerToml).not.toHaveBeenCalled();
     expect(ensureRuntimeScaffold).not.toHaveBeenCalled();

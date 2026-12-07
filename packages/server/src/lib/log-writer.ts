@@ -1,5 +1,6 @@
-import type { AnalyticsLogEntry, RuntimeBackground } from '@flarebase/ports';
-import { getAnalyticsPort } from './request-ports.js';
+import type { AnalyticsLogEntry } from './cloudflare/analytics-data.js';
+import type { WorkerBackground } from './cloudflare/runtime-types.js';
+import { getAnalytics } from './worker-bindings.js';
 import type { Env } from '../types.js';
 
 function writeConsoleLog(entry: AnalyticsLogEntry): void {
@@ -17,7 +18,7 @@ function writeConsoleLog(entry: AnalyticsLogEntry): void {
 
 export function createLogWriter(
   env: Pick<Env, 'ANALYTICS' | 'LOGS' | 'CF_ACCOUNT_ID' | 'CF_API_TOKEN'>,
-  execution?: RuntimeBackground,
+  execution?: WorkerBackground,
 ): { write(entry: AnalyticsLogEntry): void } {
-  return { write: getAnalyticsPort(env, execution)?.recordLog ?? writeConsoleLog };
+  return { write: getAnalytics(env, execution)?.recordLog ?? writeConsoleLog };
 }

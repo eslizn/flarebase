@@ -1,4 +1,12 @@
-import type { ActorStatePort, RuntimePort, SchedulerAlarmPort } from '@flarebase/ports';
+
+interface CoordinatorStorage {
+  get<T>(key: string): Promise<T | undefined>;
+  put<T>(key: string, value: T): Promise<void>;
+  list<T>(options: { prefix: string }): Promise<Map<string, T>>;
+  delete(key: string): Promise<boolean>;
+  getAlarm(): Promise<number | null>;
+  setAlarm(epochMs: number): Promise<void>;
+}
 
 interface OAuthCoordinatorRecord {
   value: string | null;
@@ -10,9 +18,8 @@ interface OAuthCoordinatorRecord {
 
 export class OAuthCoordinator {
   constructor(
-    private readonly storage: ActorStatePort,
-    private readonly alarms: SchedulerAlarmPort,
-    private readonly clock: Pick<RuntimePort, 'now'>,
+    private readonly storage: CoordinatorStorage,
+    private readonly clock: { now(): number },
   ) {}
   /** Auth data is D1-backed; this DO remains the strong one-shot OAuth coordinator. */
   async fetch(request: Request): Promise<Response> {
@@ -29,9 +36,9 @@ export class OAuthCoordinator {
         value: body.value,
         expiresAt: body.expiresAt,
       });
-      const currentAlarm = await this.alarms.next();
+      const currentAlarm = await this.storage.getAlarm();
       if (currentAlarm === null || currentAlarm > body.expiresAt) {
-        await this.alarms.scheduleAt(body.expiresAt);
+        await this.storage.setAlarm(body.expiresAt);
       }
       return Response.json({ ok: true });
     }
@@ -80,8 +87,8 @@ export class OAuthCoordinator {
         leaseUntil,
         expiresAt,
       });
-      const currentAlarm = await this.alarms.next();
-      if (currentAlarm === null || currentAlarm > expiresAt) await this.alarms.scheduleAt(expiresAt);
+      const currentAlarm = await this.storage.getAlarm();
+      if (currentAlarm === null || currentAlarm > expiresAt) await this.storage.setAlarm(expiresAt);
       return Response.json({ status: 'claimed', value: record.value });
     }
 
@@ -104,8 +111,8 @@ export class OAuthCoordinator {
       const leaseUntil = this.clock.now() + body.leaseMs;
       const expiresAt = Math.max(record.expiresAt, leaseUntil + 5_000);
       await this.storage.put(storageKey, { ...record, leaseUntil, expiresAt });
-      const currentAlarm = await this.alarms.next();
-      if (currentAlarm === null || currentAlarm > expiresAt) await this.alarms.scheduleAt(expiresAt);
+      const currentAlarm = await this.storage.getAlarm();
+      if (currentAlarm === null || currentAlarm > expiresAt) await this.storage.setAlarm(expiresAt);
       return Response.json({ renewed: true });
     }
 
@@ -152,9 +159,9 @@ export class OAuthCoordinator {
         completedValue: body.value,
         expiresAt: body.expiresAt,
       } satisfies OAuthCoordinatorRecord);
-      const currentAlarm = await this.alarms.next();
+      const currentAlarm = await this.storage.getAlarm();
       if (currentAlarm === null || currentAlarm > body.expiresAt) {
-        await this.alarms.scheduleAt(body.expiresAt);
+        await this.storage.setAlarm(body.expiresAt);
       }
       return Response.json({ stored: true });
     }
@@ -193,6 +200,6 @@ export class OAuthCoordinator {
         nextExpiry = effectiveExpiry;
       }
     }
-    if (nextExpiry !== null) await this.alarms.scheduleAt(nextExpiry);
+    if (nextExpiry !== null) await this.storage.setAlarm(nextExpiry);
   }
 }

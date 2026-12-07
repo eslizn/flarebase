@@ -4,8 +4,8 @@ import { setConfig } from '../../src/lib/runtime-config.js';
 import testConfig from '../../flarebase.test.config.ts';
 import { getRedirectFragmentParams } from './redirect-fragment.js';
 import { createSessionAndTokens } from '../../src/routes/auth.js';
-import { createD1AuthPersistence } from '@flarebase/adapter-sql/auth-storage';
-import { getEmailLinkUpgradeCompletion } from '@flarebase/adapter-sql/auth-records';
+import { createD1AuthPersistence } from '../../src/lib/cloudflare/database/auth-storage.js';
+import { getEmailLinkUpgradeCompletion } from '../../src/lib/cloudflare/database/auth-records.js';
 
 const BASE = 'https://localhost';
 const APP_CALLBACK = 'https://app.example.com/auth/callback';

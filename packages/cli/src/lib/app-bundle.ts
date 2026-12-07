@@ -6,7 +6,6 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
-  readlinkSync,
   readdirSync,
   realpathSync,
   renameSync,
@@ -14,9 +13,8 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { buildSync } from 'esbuild';
 import { materializeConfig, resolveDatabaseTables, type FlareBaseConfig, type PluginInstance } from '@flarebase/shared';
 import { buildBundleWithEsbuild } from './node-tools.js';
@@ -29,7 +27,6 @@ import {
   ensureRuntimeScaffold,
   getRuntimeRoot,
   getRuntimeServerSrcDir,
-  type RuntimeDependencyProfile,
   writeRuntimeConfigShim,
 } from './runtime-scaffold.js';
 import {
@@ -50,102 +47,32 @@ import {
 
 const FLAREBASE_CONFIG_FILES = ['flarebase.config.ts', 'flarebase.config.js'];
 const FLAREBASE_TEST_CONFIG_FILES = ['flarebase.test.config.ts', 'flarebase.test.config.js'];
-const SELF_HOST_ASSET_ROOT = '.flarebase/self-host';
-const SELF_HOST_GATEWAY_ASSET = `${SELF_HOST_ASSET_ROOT}/self-host-gateway.mjs` as const;
-const SELF_HOST_SCHEDULE_SUPERVISOR_ASSET = `${SELF_HOST_ASSET_ROOT}/self-host-schedule-supervisor.mjs` as const;
-const SELF_HOST_DOCKER_ENTRYPOINT_ASSET = `${SELF_HOST_ASSET_ROOT}/self-host-docker-entrypoint.mjs` as const;
-const SELF_HOST_WRANGLER_RUNTIME_ASSET = `${SELF_HOST_ASSET_ROOT}/self-host-wrangler-runtime.mjs` as const;
-const SELF_HOST_PROXY_WORKER_ASSET = `${SELF_HOST_ASSET_ROOT}/self-host-proxy-worker.js` as const;
 const DEFAULT_WORKER_ENTRY = '.flarebase/runtime/server/src/index.ts';
 const BUNDLED_WORKER_ENTRY = '.flarebase/runtime/server/bundle/worker/index.js';
-type AppWorkerEntry = typeof DEFAULT_WORKER_ENTRY | typeof BUNDLED_WORKER_ENTRY;
 
-export interface FlareBaseSelfHostAssetManifest<Path extends string = string> {
-  path: Path;
-  digest: `sha256:${string}`;
-  bytes: number;
-}
-
-export interface FlareBaseSelfHostManifest {
-  schemaVersion: 1;
-  generation: `sha256:${string}`;
-  gateway: FlareBaseSelfHostAssetManifest<typeof SELF_HOST_GATEWAY_ASSET>;
-  scheduleSupervisor: FlareBaseSelfHostAssetManifest<typeof SELF_HOST_SCHEDULE_SUPERVISOR_ASSET>;
-  dockerEntrypoint: FlareBaseSelfHostAssetManifest<typeof SELF_HOST_DOCKER_ENTRYPOINT_ASSET>;
-  wranglerRuntime: FlareBaseSelfHostAssetManifest<typeof SELF_HOST_WRANGLER_RUNTIME_ASSET>;
-  proxyWorker: FlareBaseSelfHostAssetManifest<typeof SELF_HOST_PROXY_WORKER_ASSET>;
-}
-
-export interface FlareBaseAppManifest {
-  schemaVersion: 1;
-  format: 'app-bundle';
-  /** Digest of the complete immutable bundle generation. */
-  generation: `sha256:${string}`;
-  createdAt: string;
-  projectName: string;
-  configFile: string;
-  outputDir: string;
-  frontend: {
-    enabled: boolean;
-    directory?: string;
-    mountPath?: string;
-    spaFallback?: boolean;
-    headers?: Record<string, string>;
-  };
-  runtime: {
-    root: '.flarebase/runtime/server';
-    serverEntry: AppWorkerEntry;
-    assetsDir: '.flarebase/runtime/server/app-assets';
-    bundleDir: '.flarebase/runtime/server/bundle';
-    registry: '.flarebase/runtime/server/src/_functions-registry.ts';
-  };
-  config: {
-    module: '.flarebase/runtime/server/bundle/config/flarebase.config.bundle.js';
-    testModule?: '.flarebase/runtime/server/bundle/config/flarebase.test.config.bundle.js';
-  };
-  functions: {
-    count: number;
-    root: '.flarebase/runtime/server/bundle/functions';
-  };
-  schedules: ManagedScheduleManifest;
-  selfHost: FlareBaseSelfHostManifest;
-}
-
-export interface CreateAppBundleOptions {
-  outputDir?: string;
-  overwrite?: boolean;
+interface AppBundleOptions {
   injectedEnv?: Record<string, string>;
   /** Exact environment used only while evaluating config metadata. */
   configEvaluationEnv?: NodeJS.ProcessEnv;
-  /** @internal The verified published Wrangler migration prefix for this deployment. */
+  /** The verified published Wrangler migration prefix for this deployment. */
   tableStorageMigrationOrder?: readonly string[];
-  portableDependencies?: boolean;
-  dependencyProfile?: RuntimeDependencyProfile;
   /** Test-only fault hook for coherent publication boundary coverage. */
   publicationFaultInjector?: (point: AppBundlePublicationPoint) => void;
-  /** @internal Add pack/Docker-owned files before the immutable generation is published. */
-  stagedGenerationFinalizer?: (
-    stagingDir: string,
-    preliminaryManifest: FlareBaseAppManifest,
-  ) => void;
 }
 
-export type AppBundlePublicationPoint =
+type AppBundlePublicationPoint =
   | 'after-runtime-scaffold'
-  | 'after-self-host-assets'
-  | 'after-manifest-write'
+  | 'after-bundle-build'
   | 'after-generation-fsync'
   | 'before-current-pointer-rename'
   | 'after-previous-rename'
   | 'after-generation-rename';
 
-export interface CreateAppBundleResult {
-  format: 'app-bundle';
-  projectDir: string;
+export interface AppBundle {
   outputDir: string;
-  manifestPath: string;
-  manifest: FlareBaseAppManifest;
-  /** The exact filesystem registry scan used for bundling and manifest generation. */
+  frontend: { enabled: boolean } & Partial<FrontendConfigLike>;
+  schedules: ManagedScheduleManifest;
+  /** The exact filesystem registry scan used for bundling and schedule discovery. */
   functions: ScannedFunction[];
 }
 
@@ -212,162 +139,6 @@ function resolveTestConfigFile(projectDir: string): string | null {
   return FLAREBASE_TEST_CONFIG_FILES.find((name) => existsSync(join(projectDir, name))) ?? null;
 }
 
-function resolveAppBundleOutputDir(projectDir: string, explicitOutputDir?: string): string {
-  if (explicitOutputDir) {
-    return resolve(projectDir, explicitOutputDir);
-  }
-
-  return join(projectDir, 'dist', 'flarebase-app');
-}
-
-function ensureExistingOutputDir(outputDir: string): void {
-  mkdirSync(outputDir, { recursive: true });
-}
-
-function writeFileAtomic(path: string, content: string): void {
-  const stagingPath = `${path}.sync-${process.pid}-${randomBytes(6).toString('hex')}`;
-  const previousPath = `${path}.previous-${process.pid}-${randomBytes(6).toString('hex')}`;
-  try {
-    writeFileSync(stagingPath, content, 'utf-8');
-    try {
-      renameSync(stagingPath, path);
-    } catch (error) {
-      if (process.platform !== 'win32' || !existsSync(path)) throw error;
-      renameSync(path, previousPath);
-      try {
-        renameSync(stagingPath, path);
-      } catch (replacementError) {
-        renameSync(previousPath, path);
-        throw replacementError;
-      }
-      rmSync(previousPath, { force: true });
-    }
-  } finally {
-    rmSync(stagingPath, { force: true });
-    rmSync(previousPath, { force: true });
-  }
-}
-
-function resolveSelfHostGatewaySource(): string {
-  return fileURLToPath(new URL('../templates/self-host/self-host-gateway.mjs', import.meta.url));
-}
-
-function resolveSelfHostScheduleSupervisorSource(): string {
-  const compiledPath = fileURLToPath(new URL('./self-host-schedule-supervisor.js', import.meta.url));
-  if (existsSync(compiledPath)) return compiledPath;
-
-  const sourcePath = fileURLToPath(new URL('./self-host-schedule-supervisor.ts', import.meta.url));
-  if (existsSync(sourcePath)) return sourcePath;
-
-  throw new Error('Could not resolve the self-host schedule supervisor source.');
-}
-
-function resolveSelfHostDockerEntrypointSource(): string {
-  return fileURLToPath(new URL('../templates/self-host/self-host-docker-entrypoint.mjs', import.meta.url));
-}
-
-function resolveSelfHostWranglerRuntimeSource(): string {
-  return fileURLToPath(new URL('../templates/self-host/self-host-wrangler-runtime.mjs', import.meta.url));
-}
-
-function resolveSelfHostProxyWorkerSource(): string {
-  return fileURLToPath(new URL('../templates/flarebase-dev-proxy-worker.js', import.meta.url));
-}
-
-function selfHostAssetManifest<Path extends string>(
-  path: Path,
-  content: Buffer,
-): FlareBaseSelfHostAssetManifest<Path> {
-  return {
-    path,
-    digest: `sha256:${createHash('sha256').update(content).digest('hex')}`,
-    bytes: content.byteLength,
-  };
-}
-
-function replaceSelfHostRuntimeAssets(outputDir: string): FlareBaseSelfHostManifest {
-  const flarebaseDir = join(outputDir, '.flarebase');
-  const liveDir = join(outputDir, SELF_HOST_ASSET_ROOT);
-  const nonce = `${process.pid}-${randomBytes(6).toString('hex')}`;
-  const stagingDir = join(flarebaseDir, `.self-host.sync-${nonce}`);
-  const previousDir = join(flarebaseDir, `.self-host.previous-${nonce}`);
-  let previousMoved = false;
-  let replacementInstalled = false;
-
-  mkdirSync(stagingDir, { recursive: true });
-  try {
-    writeFileSync(
-      join(stagingDir, 'self-host-gateway.mjs'),
-      readFileSync(resolveSelfHostGatewaySource()),
-    );
-    buildBundleWithEsbuild(
-      resolveSelfHostScheduleSupervisorSource(),
-      join(stagingDir, 'self-host-schedule-supervisor.mjs'),
-      dirname(resolveSelfHostScheduleSupervisorSource()),
-    );
-    writeFileSync(
-      join(stagingDir, 'self-host-docker-entrypoint.mjs'),
-      readFileSync(resolveSelfHostDockerEntrypointSource()),
-    );
-    writeFileSync(
-      join(stagingDir, 'self-host-wrangler-runtime.mjs'),
-      readFileSync(resolveSelfHostWranglerRuntimeSource()),
-    );
-    writeFileSync(
-      join(stagingDir, 'self-host-proxy-worker.js'),
-      readFileSync(resolveSelfHostProxyWorkerSource()),
-    );
-
-    const gatewayContent = readFileSync(join(stagingDir, 'self-host-gateway.mjs'));
-    const supervisorContent = readFileSync(join(stagingDir, 'self-host-schedule-supervisor.mjs'));
-    const dockerEntrypointContent = readFileSync(join(stagingDir, 'self-host-docker-entrypoint.mjs'));
-    const wranglerRuntimeContent = readFileSync(join(stagingDir, 'self-host-wrangler-runtime.mjs'));
-    const proxyWorkerContent = readFileSync(join(stagingDir, 'self-host-proxy-worker.js'));
-    const assets = {
-      gateway: selfHostAssetManifest(SELF_HOST_GATEWAY_ASSET, gatewayContent),
-      scheduleSupervisor: selfHostAssetManifest(
-        SELF_HOST_SCHEDULE_SUPERVISOR_ASSET,
-        supervisorContent,
-      ),
-      dockerEntrypoint: selfHostAssetManifest(
-        SELF_HOST_DOCKER_ENTRYPOINT_ASSET,
-        dockerEntrypointContent,
-      ),
-      wranglerRuntime: selfHostAssetManifest(
-        SELF_HOST_WRANGLER_RUNTIME_ASSET,
-        wranglerRuntimeContent,
-      ),
-      proxyWorker: selfHostAssetManifest(
-        SELF_HOST_PROXY_WORKER_ASSET,
-        proxyWorkerContent,
-      ),
-    };
-    const generation = `sha256:${createHash('sha256').update(JSON.stringify({
-      schemaVersion: 1,
-      assets,
-    })).digest('hex')}` as const;
-
-    if (existsSync(liveDir)) {
-      renameSync(liveDir, previousDir);
-      previousMoved = true;
-    }
-
-    try {
-      renameSync(stagingDir, liveDir);
-      replacementInstalled = true;
-    } catch (error) {
-      if (previousMoved) renameSync(previousDir, liveDir);
-      throw error;
-    }
-
-    if (previousMoved) rmSync(previousDir, { recursive: true, force: true });
-    return { schemaVersion: 1, generation, ...assets };
-  } finally {
-    rmSync(stagingDir, { recursive: true, force: true });
-    if (replacementInstalled) rmSync(previousDir, { recursive: true, force: true });
-  }
-}
-
 function getRuntimeBundleDir(projectDir: string): string {
   return join(getRuntimeRoot(projectDir), 'bundle');
 }
@@ -418,11 +189,11 @@ function bundleProjectWorker(projectDir: string, outputDir: string, main: string
   writeFileSync(output, bundle.outputFiles[0].contents);
 }
 
-function stageProjectWranglerToml(projectDir: string, outputDir: string): AppWorkerEntry {
+function stageProjectWranglerToml(projectDir: string, outputDir: string): void {
   const sourceWranglerPath = join(projectDir, 'wrangler.toml');
   if (!existsSync(sourceWranglerPath)) {
     ensureOutputWranglerToml(outputDir, deriveProjectSlug(projectDir));
-    return DEFAULT_WORKER_ENTRY;
+    return;
   }
 
   const sourceWranglerToml = readFileSync(sourceWranglerPath, 'utf-8');
@@ -432,12 +203,11 @@ function stageProjectWranglerToml(projectDir: string, outputDir: string): AppWor
   const outputWranglerPath = join(outputDir, 'wrangler.toml');
   if (!main || resolve(projectDir, main) === resolve(projectDir, DEFAULT_WORKER_ENTRY)) {
     writeFileSync(outputWranglerPath, normalized, 'utf-8');
-    return DEFAULT_WORKER_ENTRY;
+    return;
   }
 
   bundleProjectWorker(projectDir, outputDir, main);
   writeFileSync(outputWranglerPath, setWranglerMain(normalized, BUNDLED_WORKER_ENTRY), 'utf-8');
-  return BUNDLED_WORKER_ENTRY;
 }
 
 function bundleConfigModule(projectDir: string, outputDir: string, configFile: string): void {
@@ -446,26 +216,18 @@ function bundleConfigModule(projectDir: string, outputDir: string, configFile: s
   buildBundleWithEsbuild(join(projectDir, configFile), outputPath, projectDir);
 }
 
-function bundleTestConfigModule(projectDir: string, outputDir: string, testConfigFile: string | null): boolean {
-  if (!testConfigFile) {
-    return false;
-  }
-
-  const outputPath = getBundledTestConfigModulePath(outputDir);
-  mkdirSync(dirname(outputPath), { recursive: true });
-  buildBundleWithEsbuild(join(projectDir, testConfigFile), outputPath, projectDir);
-  return true;
-}
-
-function replaceBundledConfigModules(
+function bundleConfigModules(
   projectDir: string,
   outputDir: string,
   configFile: string,
   testConfigFile: string | null,
-): boolean {
-  rmSync(join(getRuntimeBundleDir(outputDir), 'config'), { recursive: true, force: true });
+): void {
   bundleConfigModule(projectDir, outputDir, configFile);
-  return bundleTestConfigModule(projectDir, outputDir, testConfigFile);
+  if (!testConfigFile) return;
+
+  const outputPath = getBundledTestConfigModulePath(outputDir);
+  mkdirSync(dirname(outputPath), { recursive: true });
+  buildBundleWithEsbuild(join(projectDir, testConfigFile), outputPath, projectDir);
 }
 
 function bundleFunctionModules(
@@ -576,88 +338,22 @@ export function syncAppBundleFunctions(
   outputDir: string,
   plugins?: readonly PluginInstance[],
 ): ScannedFunction[] {
-  ensureExistingOutputDir(outputDir);
+  mkdirSync(outputDir, { recursive: true });
   const functions = replaceBundledFunctionModules(projectDir, outputDir, plugins);
   writeBundledFunctionRegistry(outputDir, functions);
   pruneBundledFunctionModules(outputDir, functions);
   return functions;
 }
 
-function buildAppManifest(
-  projectDir: string,
-  outputDir: string,
-  configFile: string,
-  config: Record<string, unknown> & { frontend?: FrontendConfigLike },
-  functions: ScannedFunction[],
-  hasTestConfigModule: boolean,
-  schedules: ManagedScheduleManifest,
-  selfHost: FlareBaseSelfHostManifest,
-  serverEntry: AppWorkerEntry,
-  generation: `sha256:${string}`,
-): FlareBaseAppManifest {
+function describeFrontend(frontend?: FrontendConfigLike): AppBundle['frontend'] {
+  if (!frontend) return { enabled: false };
   return {
-    schemaVersion: 1,
-    format: 'app-bundle',
-    generation,
-    createdAt: new Date().toISOString(),
-    projectName: deriveProjectSlug(projectDir),
-    configFile,
-    outputDir,
-    frontend: config.frontend
-      ? {
-        enabled: true,
-        directory: config.frontend.directory,
-        ...(config.frontend.mountPath ? { mountPath: config.frontend.mountPath } : {}),
-        ...(typeof config.frontend.spaFallback === 'boolean' ? { spaFallback: config.frontend.spaFallback } : {}),
-        ...(config.frontend.headers ? { headers: config.frontend.headers } : {}),
-      }
-      : { enabled: false },
-    runtime: {
-      root: '.flarebase/runtime/server',
-      serverEntry,
-      assetsDir: '.flarebase/runtime/server/app-assets',
-      bundleDir: '.flarebase/runtime/server/bundle',
-      registry: '.flarebase/runtime/server/src/_functions-registry.ts',
-    },
-    config: {
-      module: '.flarebase/runtime/server/bundle/config/flarebase.config.bundle.js',
-      ...(hasTestConfigModule
-        ? { testModule: '.flarebase/runtime/server/bundle/config/flarebase.test.config.bundle.js' as const }
-        : {}),
-    },
-    functions: {
-      count: functions.length,
-      root: '.flarebase/runtime/server/bundle/functions',
-    },
-    schedules,
-    selfHost,
+    enabled: true,
+    directory: frontend.directory,
+    ...(frontend.mountPath ? { mountPath: frontend.mountPath } : {}),
+    ...(typeof frontend.spaFallback === 'boolean' ? { spaFallback: frontend.spaFallback } : {}),
+    ...(frontend.headers ? { headers: frontend.headers } : {}),
   };
-}
-
-function hashAppBundleTree(root: string): `sha256:${string}` {
-  const hash = createHash('sha256');
-  const visit = (directory: string): void => {
-    for (const name of readdirSync(directory).sort()) {
-      const path = join(directory, name);
-      const relativePath = relative(root, path).replace(/\\/g, '/');
-      if (relativePath === 'flarebase-app.json') continue;
-      const info = lstatSync(path);
-      if (info.isSymbolicLink()) {
-        hash.update(`L\0${relativePath}\0${readlinkSync(path)}\0`);
-      } else if (info.isDirectory()) {
-        hash.update(`D\0${relativePath}\0`);
-        visit(path);
-      } else if (info.isFile()) {
-        hash.update(`F\0${relativePath}\0${info.size}\0`);
-        hash.update(readFileSync(path));
-        hash.update('\0');
-      } else {
-        throw new Error(`App bundle contains an unsupported filesystem entry: ${path}`);
-      }
-    }
-  };
-  visit(root);
-  return `sha256:${hash.digest('hex')}`;
 }
 
 function syncFileOrDirectory(path: string): void {
@@ -681,6 +377,9 @@ function syncGenerationTree(root: string): void {
       const info = lstatSync(path);
       if (info.isDirectory()) visit(path);
       else if (info.isFile()) syncFileOrDirectory(path);
+      else if (!info.isSymbolicLink()) {
+        throw new Error(`App bundle contains an unsupported filesystem entry: ${path}`);
+      }
     }
   };
   visit(root);
@@ -716,7 +415,7 @@ function prepareAppBundlePublication(outputDir: string): void {
   const legacy = readdirSync(generationsDir, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && entry.name.startsWith('legacy-'))
     .map((entry) => join(generationsDir, entry.name))
-    .filter((path) => existsSync(join(path, 'flarebase-app.json')))
+    .filter((path) => existsSync(join(path, 'wrangler.toml')))
     .sort((left, right) => lstatSync(right).mtimeMs - lstatSync(left).mtimeMs)[0];
   if (!legacy) return;
 
@@ -729,32 +428,15 @@ function prepareAppBundlePublication(outputDir: string): void {
   syncFileOrDirectory(parent);
 }
 
-function computeAppBundleGeneration(
-  outputDir: string,
-  scheduleDigest: `sha256:${string}`,
-  selfHostGeneration: `sha256:${string}`,
-): `sha256:${string}` {
-  const tree = hashAppBundleTree(outputDir);
-  return `sha256:${createHash('sha256').update(JSON.stringify({
-    schemaVersion: 1,
-    tree,
-    scheduleDigest,
-    selfHostGeneration,
-  })).digest('hex')}`;
-}
-
 function buildAppBundleGeneration(
   projectDir: string,
   outputDir: string,
-  publishedOutputDir: string,
-  options: Omit<CreateAppBundleOptions, 'outputDir' | 'overwrite'> = {},
-): CreateAppBundleResult {
+  options: AppBundleOptions,
+): Omit<AppBundle, 'outputDir'> {
   const configFile = resolveConfigFile(projectDir);
   if (!configFile) {
     throw new Error(`No FlareBase config file found in ${projectDir}. Expected one of: ${FLAREBASE_CONFIG_FILES.join(', ')}.`);
   }
-
-  ensureExistingOutputDir(outputDir);
 
   const config = materializeConfig(loadConfigSafe(configFile, projectDir, {
     ...(options.configEvaluationEnv ? { env: options.configEvaluationEnv } : {}),
@@ -787,10 +469,6 @@ function buildAppBundleGeneration(
     testConfigImportPath: hasTestConfigModule
       ? './bundle/config/flarebase.test.config.bundle.js'
       : './src/generated-config.ts',
-    dependencyMode: options.portableDependencies ? 'copy' : 'symlink',
-    dependencyProfile: options.portableDependencies
-      ? (options.dependencyProfile ?? 'portable')
-      : undefined,
   });
   options.publicationFaultInjector?.('after-runtime-scaffold');
   if (options.injectedEnv && Object.keys(options.injectedEnv).length > 0) {
@@ -799,70 +477,17 @@ function buildAppBundleGeneration(
     });
   }
 
-  const hasBundledTestConfigModule = replaceBundledConfigModules(
-    projectDir,
-    outputDir,
-    configFile,
-    testConfigFile,
-  );
+  bundleConfigModules(projectDir, outputDir, configFile, testConfigFile);
   const functions = syncAppBundleFunctions(projectDir, outputDir, config.plugins);
-  const serverEntry = stageProjectWranglerToml(projectDir, outputDir);
+  stageProjectWranglerToml(projectDir, outputDir);
   if (Object.values(resolveDatabaseTables(config as FlareBaseConfig)).some(table => table.storage === 'do')
     || options.tableStorageMigrationOrder?.length) {
     configureTableStorageWrangler(join(outputDir, 'wrangler.toml'), options.tableStorageMigrationOrder);
   }
 
-  const selfHost = replaceSelfHostRuntimeAssets(outputDir);
-  options.publicationFaultInjector?.('after-self-host-assets');
-  const schedules = buildManagedScheduleManifest(functions, config);
-  const preliminaryGeneration = computeAppBundleGeneration(
-    outputDir,
-    schedules.digest,
-    selfHost.generation,
-  );
-  let manifest = buildAppManifest(
-    projectDir,
-    publishedOutputDir,
-    configFile,
-    config,
-    functions,
-    hasBundledTestConfigModule,
-    schedules,
-    selfHost,
-    serverEntry,
-    preliminaryGeneration,
-  );
-  const manifestPath = join(outputDir, 'flarebase-app.json');
-  writeFileAtomic(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-  options.stagedGenerationFinalizer?.(outputDir, manifest);
-  const generation = computeAppBundleGeneration(
-    outputDir,
-    schedules.digest,
-    selfHost.generation,
-  );
-  if (generation !== preliminaryGeneration) {
-    manifest = buildAppManifest(
-      projectDir,
-      publishedOutputDir,
-      configFile,
-      config,
-      functions,
-      hasBundledTestConfigModule,
-      schedules,
-      selfHost,
-      serverEntry,
-      generation,
-    );
-    writeFileAtomic(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-  }
-  options.publicationFaultInjector?.('after-manifest-write');
-
   return {
-    format: 'app-bundle',
-    projectDir,
-    outputDir: publishedOutputDir,
-    manifestPath: join(publishedOutputDir, 'flarebase-app.json'),
-    manifest,
+    frontend: describeFrontend(config.frontend),
+    schedules: buildManagedScheduleManifest(functions, config),
     functions,
   };
 }
@@ -875,16 +500,7 @@ function publishAppBundleGeneration(
   const parent = dirname(outputDir);
   const outputName = basename(outputDir);
   const generationsDir = join(parent, `.${outputName}.generations`);
-  const manifest = JSON.parse(readFileSync(join(stagingDir, 'flarebase-app.json'), 'utf8')) as {
-    generation?: unknown;
-  };
-  if (typeof manifest.generation !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(manifest.generation)) {
-    throw new Error('Staged app bundle is missing its immutable generation digest.');
-  }
-  const generationDir = join(
-    generationsDir,
-    `${manifest.generation.slice('sha256:'.length)}-${process.pid}-${randomBytes(4).toString('hex')}`,
-  );
+  const generationDir = join(generationsDir, `${process.pid}-${randomBytes(8).toString('hex')}`);
   const pointerPath = join(
     parent,
     `.${outputName}.current-${process.pid}-${randomBytes(6).toString('hex')}`,
@@ -951,11 +567,12 @@ function publishAppBundleGeneration(
   }
 }
 
-function stageAndPublishAppBundle(
+export function syncAppBundle(
   projectDir: string,
-  outputDir: string,
-  options: Omit<CreateAppBundleOptions, 'outputDir' | 'overwrite'>,
-): CreateAppBundleResult {
+  outputPath: string,
+  options: AppBundleOptions = {},
+): AppBundle {
+  const outputDir = resolve(projectDir, outputPath);
   const parent = dirname(outputDir);
   mkdirSync(parent, { recursive: true });
   prepareAppBundlePublication(outputDir);
@@ -965,31 +582,11 @@ function stageAndPublishAppBundle(
   );
   mkdirSync(stagingDir, { recursive: true });
   try {
-    const result = buildAppBundleGeneration(projectDir, stagingDir, outputDir, options);
+    const result = buildAppBundleGeneration(projectDir, stagingDir, options);
+    options.publicationFaultInjector?.('after-bundle-build');
     publishAppBundleGeneration(outputDir, stagingDir, options.publicationFaultInjector);
-    return result;
+    return { outputDir, ...result };
   } finally {
     rmSync(stagingDir, { recursive: true, force: true });
   }
-}
-
-export function createAppBundle(
-  projectDir: string,
-  options: CreateAppBundleOptions = {},
-): CreateAppBundleResult {
-  const outputDir = resolveAppBundleOutputDir(projectDir, options.outputDir);
-  if (existsSync(outputDir) && !options.overwrite && readdirSync(outputDir).length > 0) {
-    throw new Error(
-      `Output directory already exists and is not empty: ${outputDir}. Choose a different --output path or empty it first.`,
-    );
-  }
-  return stageAndPublishAppBundle(projectDir, outputDir, options);
-}
-
-export function syncAppBundle(
-  projectDir: string,
-  outputDir: string,
-  options: Omit<CreateAppBundleOptions, 'outputDir' | 'overwrite'> = {},
-): CreateAppBundleResult {
-  return stageAndPublishAppBundle(projectDir, outputDir, options);
 }

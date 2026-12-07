@@ -41,11 +41,3 @@ FlareBase Functions have near-zero cold start because they run inside the same W
 ## Database Triggers & Authentication Triggers
 
 Database triggers and authentication triggers are regular App Functions. They share the same Workers compute budget with no additional cost. Since they execute via `ctx.waitUntil()`, they don't add latency to the triggering API response.
-
-## Self-Hosting
-
-On Docker, all App Functions run in the same Node.js process. No per-invocation or CPU charges apply.
-
-:::info Pricing source
-Prices reflect Cloudflare's published Workers rates as of February 2026.
-:::

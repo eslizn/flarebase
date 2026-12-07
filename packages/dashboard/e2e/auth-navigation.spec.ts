@@ -9,7 +9,8 @@ test('signs in through the login page and logs out through the header', async ({
 
 	await expect(page.getByRole('link', { name: 'Users' }).first()).toBeVisible();
 	await expect(page.getByText('admin@example.com')).toBeVisible();
-	await expect(page.getByText('Development')).toBeVisible();
+	const editing = page.locator('.overview-info__row').filter({ hasText: 'Local configuration editing' });
+	await expect(editing.getByText('Available', { exact: true })).toBeVisible();
 
 	await page.getByRole('button', { name: 'Logout' }).click();
 

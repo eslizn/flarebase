@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { KvPort } from '@flarebase/ports';
-import type { AuthDb } from '../lib/auth-db-adapter.js';
-import { bindAuthRecords } from '@flarebase/adapter-sql/auth-port';
+import type { WorkerKv } from '../lib/cloudflare/binding-types.js';
+import type { AuthDb } from '../lib/auth-db.js';
+import { bindAuthRecords } from '../lib/cloudflare/database/d1-auth-records.js';
 
 const {
   confirmEmailMock,
@@ -121,7 +121,7 @@ function createMockAuthDb(): AuthDb & {
   });
 }
 
-function createMockKv(options: { deleteError?: Error } = {}): KvPort {
+function createMockKv(options: { deleteError?: Error } = {}): WorkerKv {
   return {
     get: async () => null,
     getJson: async () => null,

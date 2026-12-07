@@ -1,4 +1,4 @@
-import { readPublishedWorkerMigrationTag } from '@flarebase/platform-cloudflare/deploy';
+import { readPublishedWorkerMigrationTag } from '../lib/cloudflare/deploy.js';
 import { loadTableStorageMigrationOrder, persistTableStorageMigrationOrder, verifyStagedMigrationBase } from '../lib/table-storage-migrations.js';
 import { Command } from 'commander';
 import { resolveDatabaseTables, type FlareBaseConfig } from '@flarebase/shared';
@@ -21,8 +21,8 @@ import { execFileSync } from 'node:child_process';
 import {
   parseD1DatabaseListOutput, parseKvNamespaceListOutput, parseWranglerJsonOutput,
   registerDeploySubprocessTimeout, type DeployLease, type WranglerResourceRunner,
-} from '@flarebase/platform-cloudflare/deploy';
-import { bindCloudflareDeploy } from '../lib/cloudflare-deploy-port.js';
+} from '../lib/cloudflare/deploy.js';
+import { bindCloudflareDeploy } from '../lib/bind-cloudflare-deploy.js';
 import { wranglerHint } from '../lib/wrangler.js';
 import {
   existsSync,
@@ -103,7 +103,7 @@ import {
   resolveProjectWorkerName,
   resolveProjectWranglerPath,
 } from '../lib/project-runtime.js';
-import { createAppBundle } from '../lib/app-bundle.js';
+import { syncAppBundle } from '../lib/app-bundle.js';
 import {
   ensureBootstrapAdmin,
   normalizeAdminEmail,
@@ -279,12 +279,10 @@ function createDeployAppBundle(
   tableStorageMigrationOrder?: readonly string[],
 ) {
   // Release values are runtime secrets, not build-time source. In particular,
-  // never pass the runtime variables through CreateAppBundleOptions.injectedEnv because
+  // never pass the runtime variables through injectedEnv because
   // that option intentionally writes literal values into generated-config.ts
   // for local development bundles.
-  return createAppBundle(projectDir, {
-    outputDir,
-    overwrite: true,
+  return syncAppBundle(projectDir, outputDir, {
     configEvaluationEnv,
     tableStorageMigrationOrder,
   });
@@ -1126,7 +1124,7 @@ export const deployCommand = new Command('deploy')
           warnings: warnings.length,
           errors: 0,
           bundleDir: dryRunBundle.outputDir,
-          frontend: dryRunBundle.manifest.frontend,
+          frontend: dryRunBundle.frontend,
         };
         if (hasSchemaSnapshot || currentSnapshot) result.schemaSnapshot = true;
         console.log(JSON.stringify(result));
@@ -1143,8 +1141,8 @@ export const deployCommand = new Command('deploy')
       console.log(chalk.green('✓'), `Deploy bundle: ${dryRunBundle.outputDir}`);
       console.log(
         chalk.green('✓'),
-        dryRunBundle.manifest.frontend.enabled
-          ? `Frontend bundle: enabled at ${dryRunBundle.manifest.frontend.mountPath ?? '/'}`
+        dryRunBundle.frontend.enabled
+          ? `Frontend bundle: enabled at ${dryRunBundle.frontend.mountPath ?? '/'}`
           : 'Frontend bundle: disabled',
       );
       if (warnings.length > 0) {
@@ -1251,9 +1249,8 @@ export const deployCommand = new Command('deploy')
     }
 
     // ─── Cron Schedule Extraction ───
-    // The app bundle is the sole managed-schedule authority. Hosted deploy
-    // consumes the same immutable manifest embedded in Docker and pack output.
-    const cronSchedules = [...deployBundle.manifest.schedules.crons];
+    // Use the cron inventory from the same config and functions staged for this Worker.
+    const cronSchedules = [...deployBundle.schedules.crons];
 
     // ─── Cloudflare Resource Provisioning ───
     const provisionedBindings: ProvisionedBinding[] = [];
@@ -1951,7 +1948,7 @@ function resolveReleaseSecretVars(
   shellEnv: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> {
   const vars = readExplicitEnvFile(envFile);
-  // Deploy never sends Docker identities or undeclared process values.
+  // Never upload retired launcher metadata or undeclared process values.
   for (const key of parseCsvEnv(shellEnv.FLAREBASE_RUNTIME_ENV_ALLOWLIST)) {
     if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) && shellEnv[key]) vars[key] = shellEnv[key];
   }

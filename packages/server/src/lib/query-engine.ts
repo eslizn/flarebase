@@ -1,8 +1,8 @@
 /** Parse the public REST query grammar; SQL compilation belongs to the adapter. */
 import type { SortDirection } from '@flarebase/shared';
 import { FlareBaseError } from '@flarebase/shared';
-import type { DatabaseQueryOptions, FilterTuple } from '@flarebase/ports';
-import { DATABASE_MAX_OR_FILTERS as MAX_OR_FILTERS } from '@flarebase/ports';
+import type { DatabaseQueryOptions, FilterTuple } from './cloudflare/database/table-operations.js';
+import { DATABASE_MAX_OR_FILTERS as MAX_OR_FILTERS } from './cloudflare/database/table-operations.js';
 
 export interface QueryOptions extends DatabaseQueryOptions {
   fields?: string[];
@@ -78,30 +78,16 @@ export function parseQueryParams(params: Record<string, string>): QueryOptions {
     });
   }
 
-  // Parse pagination — validate numeric types to prevent SQLITE_MISMATCH
   options.pagination = {};
-  if (params.limit) {
-    const n = parseInt(params.limit, 10);
-    if (isNaN(n)) throw new FlareBaseError(400, 'Invalid limit parameter: must be a number');
-    if (n < 0) throw new FlareBaseError(400, 'Invalid limit parameter: must be non-negative');
-    options.pagination.limit = Math.min(n, 1000);
-  }
-  if (params.offset) {
-    const n = parseInt(params.offset, 10);
-    if (isNaN(n)) throw new FlareBaseError(400, 'Invalid offset parameter: must be a number');
-    if (n < 0) throw new FlareBaseError(400, 'Invalid offset parameter: must be non-negative');
-    options.pagination.offset = n;
-  }
-  if (params.page) {
-    const n = parseInt(params.page, 10);
-    if (isNaN(n) || n < 1) throw new FlareBaseError(400, 'Invalid page parameter: must be a positive number');
-    options.pagination.page = n;
-  }
-  if (params.perPage) {
-    const n = parseInt(params.perPage, 10);
-    if (isNaN(n)) throw new FlareBaseError(400, 'Invalid perPage parameter: must be a number');
-    if (n < 0) throw new FlareBaseError(400, 'Invalid perPage parameter: must be non-negative');
-    options.pagination.perPage = n;
+  for (const key of ['limit', 'offset', 'page', 'perPage'] as const) {
+    const raw = params[key];
+    if (raw === undefined) continue;
+    const capped = key === 'limit' || key === 'perPage';
+    const value = capped ? Math.min(Number(raw), 1000) : Number(raw);
+    if (!/^[0-9]+$/.test(raw) || !Number.isSafeInteger(value) || (key === 'page' && value < 1)) {
+      throw new FlareBaseError(400, `Invalid ${key} parameter: expected a ${key === 'page' ? 'positive' : 'non-negative'} decimal safe integer`);
+    }
+    options.pagination[key] = value;
   }
   if (params.after) options.pagination.after = params.after;
   if (params.before) options.pagination.before = params.before;

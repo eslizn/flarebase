@@ -306,7 +306,7 @@ describe('FlareBase-owned Wrangler development proxy', () => {
     ));
     const streamedFirstBody = streamedFirst.text();
     const queuedSecondPromise = proxy.fetch(new Request(
-      'http://127.0.0.1:8787/__flarebase/internal/self-host/schedules',
+      'http://127.0.0.1:8787/api/functions/queued-second',
       {
         method: 'POST',
         body: '{}',

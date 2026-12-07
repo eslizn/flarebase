@@ -6,7 +6,7 @@ import {
   type WorkerIdentity, type WorkerOwnership,
 } from '@flarebase/shared';
 import { getCloudflareDeployManifestPath, readCloudflareDeployManifest, type CloudflareDeployManifest } from './cloudflare-deploy-manifest.js';
-import { bindCloudflareDeploy } from './cloudflare-deploy-port.js';
+import { bindCloudflareDeploy } from './bind-cloudflare-deploy.js';
 import { readOwnershipJson, syncDirectory, writeExclusive, writePending } from './cloudflare-ownership-file.js';
 
 type Target = { accountId: string; workerName: string };

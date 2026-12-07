@@ -1,6 +1,6 @@
 import { env, SELF } from 'cloudflare:test';
 import { expect, it } from 'vitest';
-import { _resetD1SchemaCache } from '@flarebase/adapter-sql/d1-schema-init';
+import { _resetD1SchemaCache } from '../../src/lib/cloudflare/database/d1-schema-init.js';
 import { parseConfig, setConfig } from '../../src/lib/runtime-config.js';
 
 const table = 'primary_upsert_notes';

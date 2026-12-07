@@ -14,7 +14,7 @@ import {
   buildCountQuery,
   buildGetQuery,
   buildSearchQuery,
-} from '@flarebase/adapter-sql/query-engine';
+} from '../../src/lib/cloudflare/database/query-engine.js';
 import { parseQueryParams } from '../../src/lib/query-engine.js';
 
 // ─── 1. buildListQuery — 기본 ─────────────────────────────────────────────────

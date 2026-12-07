@@ -68,10 +68,9 @@ set at ten hostnames or fewer. During a change, `old∪new` must also fit within
 Turnstile's ten-hostname limit. If it does not, the CLI aborts before mutation;
 deploy an intermediate set of at most ten, then finish the transition.
 
-## Manual and self-hosted configuration
+## Manual configuration
 
-For Docker or another self-hosted runtime, keep the public key and exact
-hostnames in config, but inject the secret at runtime:
+For a manually managed widget, keep the public key and exact hostnames in config and inject the secret at runtime:
 
 ```typescript
 export default defineConfig({
@@ -114,7 +113,7 @@ When `release: true` and CAPTCHA is enabled, FlareBase requires:
 An incomplete deployed runtime returns an explicit configuration error. It does
 not silently disable CAPTCHA. `failMode: 'open'` is accepted only when the
 runtime is explicitly the CLI-owned `local-development` runtime; Cloudflare and
-self-hosted deployments reject it even when `release` is false.
+Cloudflare deployments reject it even when `release` is false.
 
 ## Request flow and validation
 

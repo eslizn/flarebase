@@ -1,4 +1,4 @@
-import type { AuthDb } from './auth-db-adapter.js';
+import type { AuthDb } from './auth-db.js';
 import { verifyAdminTokenWithFallback } from './jwt.js';
 
 export interface AdminJwtAuthorityOptions {

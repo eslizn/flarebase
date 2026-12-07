@@ -56,8 +56,6 @@ const sidebars = {
             'getting-started/configuration',
             'getting-started/static-frontend',
             'getting-started/deployment',
-            'getting-started/packaging',
-            'getting-started/self-hosting',
           ],
         },
         {

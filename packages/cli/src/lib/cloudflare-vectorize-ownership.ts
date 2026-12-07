@@ -9,7 +9,7 @@ import {
   type CloudflareDeployManifest, type CloudflareResourceRecord,
 } from './cloudflare-deploy-manifest.js';
 import { readOwnershipJson, syncDirectory, writeExclusive, writePending } from './cloudflare-ownership-file.js';
-import { bindCloudflareDeploy } from './cloudflare-deploy-port.js';
+import { bindCloudflareDeploy } from './bind-cloudflare-deploy.js';
 import { buildManagedWorkerResourceName } from './managed-resource-names.js';
 
 const accountPattern = /^[a-f0-9]{32}$/i;

@@ -15,13 +15,13 @@ const {
   providerSendMock: vi.fn(),
 }));
 
-vi.mock('../lib/auth-db-adapter.js', () => ({
+vi.mock('../lib/auth-db.js', () => ({
   resolveAuthDb: resolveAuthDbMock,
 }));
 
-vi.mock('../lib/request-ports.js', async (importOriginal) => ({
-  ...await importOriginal<typeof import('../lib/request-ports.js')>(),
-  getPushPort: getPushPortMock,
+vi.mock('../lib/worker-bindings.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../lib/worker-bindings.js')>(),
+  getPushSender: getPushPortMock,
 }));
 
 describe('buildTableHookRuntimeServices', () => {

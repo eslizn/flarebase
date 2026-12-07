@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { cloudflareActorInstance, cloudflareKv } from '@flarebase/platform-cloudflare';
+import { cloudflareKv } from '../lib/cloudflare/kv.js';
 import {
   type AuthContext as SharedAuthContext,
   type RoomMemberInfo,
@@ -145,7 +145,7 @@ export class RoomRuntime extends RoomRuntimeBase {
     this.blockedMembers.clear();
     this.memberRoles.clear();
 
-    for (const ws of this.actor.sockets()) {
+    for (const ws of this.actor.getWebSockets()) {
       const meta = this.getWSMeta(ws);
       if (!meta?.authenticated || !meta.userId) {
         continue;
@@ -1029,7 +1029,7 @@ export class RoomRuntime extends RoomRuntimeBase {
     }
 
     const json = JSON.stringify(frame);
-    for (const ws of this.actor.sockets()) {
+    for (const ws of this.actor.getWebSockets()) {
       const meta = this.getWSMeta(ws);
       if (meta?.authenticated && member.connectionIds.has(meta.connectionId)) {
         this.safeSendRaw(ws, json);
@@ -1056,7 +1056,7 @@ export class RoomRuntime extends RoomRuntimeBase {
 
     const json = JSON.stringify(msg);
     const excludeSet = excludeUserIds?.length ? new Set(excludeUserIds) : null;
-    for (const ws of this.actor.sockets()) {
+    for (const ws of this.actor.getWebSockets()) {
       const meta = this.getWSMeta(ws);
       if (!meta?.authenticated || !this.joinedConnectionIds.has(meta.connectionId)) {
         continue;
@@ -1212,7 +1212,7 @@ export class RoomRuntime extends RoomRuntimeBase {
   }
 
   private findConnectionMeta(connectionId: string): RoomWSMeta | null {
-    for (const ws of this.actor.sockets()) {
+    for (const ws of this.actor.getWebSockets()) {
       const meta = this.getWSMeta(ws);
       if (meta?.connectionId === connectionId) {
         return meta;
@@ -1270,7 +1270,7 @@ export class RoomRuntime extends RoomRuntimeBase {
   private syncMemberRole(memberId: string, role: string): void {
     this.memberRoles.set(memberId, role);
 
-    for (const ws of this.actor.sockets()) {
+    for (const ws of this.actor.getWebSockets()) {
       const meta = this.getWSMeta(ws);
       if (!meta || meta.userId !== memberId) {
         continue;
@@ -1285,7 +1285,7 @@ export class RoomRuntime extends RoomRuntimeBase {
   }
 
   private refreshMemberSocketAttachments(memberId: string): void {
-    for (const ws of this.actor.sockets()) {
+    for (const ws of this.actor.getWebSockets()) {
       const meta = this.getWSMeta(ws);
       if (!meta || meta.userId !== memberId) {
         continue;
@@ -1301,11 +1301,7 @@ export class RoomsDO extends DurableObject<RoomRuntimeEnv> {
 
   constructor(ctx: DurableObjectState, env: RoomRuntimeEnv) {
     super(ctx, env);
-    const actor = cloudflareActorInstance(ctx, env.ROOMS, () => {
-      const [client, socket] = Object.values(new WebSocketPair());
-      return { socket, respond: () => new Response(null, { status: 101, webSocket: client }) };
-    });
-    this.room = new RoomRuntime(actor, env, env.KV ? cloudflareKv(env.KV) : undefined);
+    this.room = new RoomRuntime(ctx, env, env.KV ? cloudflareKv(env.KV) : undefined);
   }
 
   override fetch(request: Request): Promise<Response> {

@@ -1,3 +1,4 @@
+import { getCloudflareRegion } from '../lib/cloudflare/runtime.js';
 /**
  * Analytics API route — /api/analytics
  *
@@ -10,9 +11,9 @@
  * The admin dashboard uses /admin/api/data/analytics instead (separate auth).
  */
 import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
-import type { AnalyticsEvent } from '@flarebase/ports';
+import type { AnalyticsEvent } from '../lib/cloudflare/analytics-data.js';
 import type { Env } from '../types.js';
-import { getAnalyticsPort, getRequestRuntime } from '../lib/request-ports.js';
+import { getAnalytics, getRequestBackground } from '../lib/worker-bindings.js';
 import { parseConfig } from '../lib/runtime-config.js';
 import { validateKey, buildConstraintCtx, resolveServiceKeyCandidate } from '../lib/service-key.js';
 import { FlareBaseError } from '@flarebase/shared';
@@ -82,7 +83,7 @@ analyticsApi.openapi(queryAnalytics, async (c) => {
   const excludeCategory = c.req.query('excludeCategory') || undefined;
   const groupBy = resolveAnalyticsGroupBy(range, start, end, c.req.query('groupBy') || undefined);
 
-  const result = await executeAnalyticsQuery(getAnalyticsPort(c.env), { range, category, metric, groupBy, start, end, excludeCategory });
+  const result = await executeAnalyticsQuery(getAnalytics(c.env), { range, category, metric, groupBy, start, end, excludeCategory });
   return c.json(result);
 });
 
@@ -134,8 +135,8 @@ analyticsApi.openapi(trackEvents, async (c) => {
     }
   } catch { /* not a service key call */ }
 
-  const runtime = getRequestRuntime(c);
-  const region = runtime.region(c.req) ?? '';
+  const background = getRequestBackground(c);
+  const region = getCloudflareRegion(c.env, c.req) ?? '';
 
   // Validate and normalize events
   const validatedEvents: AnalyticsEvent[] = [];
@@ -172,7 +173,7 @@ analyticsApi.openapi(trackEvents, async (c) => {
     }
 
     validatedEvents.push({
-      timestamp: typeof e.timestamp === 'number' ? e.timestamp : runtime.now(),
+      timestamp: typeof e.timestamp === 'number' ? e.timestamp : Date.now(),
       userId,
       eventName: name.trim(),
       properties,
@@ -180,7 +181,7 @@ analyticsApi.openapi(trackEvents, async (c) => {
     });
   }
 
-  const store = getAnalyticsPort(c.env)?.events;
+  const store = getAnalytics(c.env)?.events;
   if (!store) {
     console.warn('[Analytics] Custom event storage unavailable; events dropped.');
     return c.json({ ok: true, count: 0 });
@@ -190,7 +191,7 @@ analyticsApi.openapi(trackEvents, async (c) => {
   });
 
   try {
-    if (runtime.background) runtime.background.waitUntil(writePromise);
+    if (background) background.waitUntil(writePromise);
     else await writePromise;
   } catch {
     // A host that refuses lifetime extension must still finish recording the events.
@@ -237,7 +238,7 @@ analyticsApi.openapi(queryCustomEvents, async (c) => {
   const limit = c.req.query('limit') || '50';
   const cursor = c.req.query('cursor') || '';
 
-  const result = await queryAnalyticsEvents(getAnalyticsPort(c.env), {
+  const result = await queryAnalyticsEvents(getAnalytics(c.env), {
     range, event, userId, metric, groupBy, limit, cursor,
   });
   return c.json(result);

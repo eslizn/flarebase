@@ -18,18 +18,16 @@ Client SDK ──HTTP/WS──▶ Worker (Hono)
                             └─▶ KV: ephemeral state and caches
 ```
 
-A single Worker routes requests to the right service. Application tables are
-served from the primary D1 binding, not from separate Durable Objects. The
+A single Worker routes requests to the right service. Application tables default to the primary D1 binding and can opt into SQLite Durable Object storage. The
 Worker exposes only the business tables declared by the application and its
 plugins; internal storage is owned by the corresponding services.
 
-## Runtime Ports and Adapters
+## Cloudflare Runtime
 
-The runtime uses capability contracts in `packages/ports`. Implementations
-live in `packages/adapters`, and the shipped `flarebase/platforms/cloudflare`
-preset wires those services to Cloudflare bindings. Docker and Pack use the
-built Worker with a self-host launcher. They are not separate Node or
-PostgreSQL database adapters.
+The Worker uses its Cloudflare bindings directly. D1 and SQLite Durable
+Objects share the table API; tables opt into Durable Object storage with
+`storage: "do"`. The CLI builds the Worker and manages Cloudflare resources
+through Wrangler.
 
 ## Request Lifecycle
 
@@ -120,19 +118,12 @@ records in primary D1 and actor state in the actor's storage.
 
 ## Deployment and Development Modes
 
-The same application bundle has one hosted and two self-hosted deployment
-options, plus a local development runtime:
+Production uses Cloudflare Workers; development uses Wrangler and Miniflare.
 
-| Mode                  | Command                               | Runtime               | Best For                        |
-| --------------------- | ------------------------------------- | --------------------- | ------------------------------- |
-| **Edge**              | `npm run flarebase -- deploy --env-file .env.worker` | Cloudflare Workers | Hosted Worker                   |
-| **Docker**            | `npm run flarebase -- docker run --env-file .env.container` | workerd in container | Self-hosted, named volume   |
-| **Pack artifact**     | `npm run flarebase -- pack --format portable` | workerd + launcher    | Self-hosted without a container |
-| **Local development** | `npm run flarebase -- dev --env-file .env.local` | workerd via Miniflare | Hot reload and local iteration |
-
-Runtime input files are selected explicitly, not by deployment stage.
-Self-hosting uses the generated Docker or Pack launcher; `dev` is not a
-deployed process manager.
+| Mode | Command |
+| --- | --- |
+| Cloudflare Workers | `npm run flarebase -- deploy --env-file .env.worker` |
+| Local development | `npm run flarebase -- dev --env-file .env.local` |
 
 ## Next Steps
 
@@ -142,5 +133,5 @@ deployed process manager.
 - [**Authentication Architecture**](./auth-architecture.md) — D1-first auth architecture and token lifecycle
 - [**Database Internals**](./database-internals.md) — Lazy Schema Init, migrations, transactions, and UUID v7
 - [**Database Subscriptions & Room Internals**](./database-live-internals.md) — WebSocket Hibernation, RESYNC, and server-authoritative rooms
-- [**Deployment Architecture**](./deployment.md) — 3 deployment modes and config injection
+- [**Deployment Architecture**](./deployment.md) — Workers deployment and config injection
 - [**Rate Limiting**](./rate-limiting.md) — 2-layer defense, auth-specific protection, and WebSocket DDoS gate

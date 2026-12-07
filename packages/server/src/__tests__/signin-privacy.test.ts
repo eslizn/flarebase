@@ -13,8 +13,8 @@ const {
   verifyPasswordMock: vi.fn(),
 }));
 
-vi.mock('../lib/auth-db-adapter.js', async () => {
-  const actual = await vi.importActual<typeof import('../lib/auth-db-adapter.js')>('../lib/auth-db-adapter.js');
+vi.mock('../lib/auth-db.js', async () => {
+  const actual = await vi.importActual<typeof import('../lib/auth-db.js')>('../lib/auth-db.js');
   return { ...actual, resolveAuthDb: () => ({
     lookupEmail: lookupEmailMock, ensureAuthSchema: ensureAuthSchemaMock, getUserById: getUserByIdMock,
   }) };

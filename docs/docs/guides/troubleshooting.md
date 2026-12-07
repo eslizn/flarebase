@@ -352,8 +352,7 @@ user ID, so different users behind a corporate VPN, carrier NAT, or reverse
 proxy have independent budgets. Check that the request carries the normal
 FlareBase access token and is not an anonymous, auth, admin/control, or
 custom-Bearer protocol request; those deliberately retain the authoritative IP
-bucket. For self-hosting, also verify the generated gateway and exact trusted
-proxy CIDRs. Increase an IP-keyed limit or adjust its window only when that
+bucket. Increase an IP-keyed limit or adjust its window only when that
 shared anonymous/auth policy is intentional.
 
 ---

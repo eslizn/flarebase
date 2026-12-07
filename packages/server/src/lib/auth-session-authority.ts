@@ -1,4 +1,4 @@
-import { resolveAuthDb } from './auth-db-adapter.js';
+import { resolveAuthDb } from './auth-db.js';
 
 const SESSION_AUTHORITY_TIMEOUT_MS = 2_000;
 const sessionAuthorityInFlightByBinding = new WeakMap<

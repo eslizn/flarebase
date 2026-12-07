@@ -1,5 +1,7 @@
 # FlareBase 首版技术设计
 
+> 历史设计：多平台适配和自托管范围已由[仅 Cloudflare Workers](../flarebase-cloudflare-only/requirements.md)取代。
+
 > 历史归档：适用于 FlareBase 0.5，不作为 1.0 的实施或验收依据。现行标准见 [Lean Core 计划](lean-core-plan.md)。
 
 本设计落实[首版需求](./requirements.md)，通过同一私有 Git 仓库的预构建发布标签交付 FlareBase。
@@ -60,7 +62,7 @@ process.exitCode = await run(process.argv.slice(2));
 
 | 分组 | 要保留的操作 |
 | --- | --- |
-| 工作流 | `init`、`build-app`、`dev`、`deploy`、`docker`、`logs`、`destroy` |
+| 工作流 | `init`、`dev`、`deploy`、`logs`、`destroy` |
 | 数据和帐号 | `typegen`、`migration`、`migrate`、`seed`、`backup`、`export`、`neon`、`secret`、`keys`、`admin` |
 | 扩展和诊断 | `plugins`、`create-plugin`、`webhook-test`、`describe`、`telemetry` |
 | 应用交付 | `pack --format dir`、`portable`、`archive`，保留上游平台边界和应用启动器 |

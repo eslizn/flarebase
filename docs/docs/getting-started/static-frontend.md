@@ -65,10 +65,9 @@ Or:
 
 ```bash
 pnpm --filter web build
-npm run flarebase -- pack --format portable
 ```
 
-The same built output can be used with `dev`, `deploy`, `docker build`, and `pack`.
+The same built output can be used with `dev` and `deploy`.
 
 ## Request Routing
 
@@ -102,14 +101,10 @@ How these commands use the built bundle:
 
 - `dev` starts a local runtime
 - `deploy` publishes a cloud runtime
-- `docker build` / `docker run` build and run a containerized runtime
-- `pack` creates a portable local artifact
 
 If `frontend` is configured, each of those commands can use the same prebuilt static bundle.
 
 ## Related Docs
 
 - [Deployment](/docs/getting-started/deployment)
-- [Packaging Guide](/docs/getting-started/packaging)
-- [Self-Hosting Guide](/docs/getting-started/self-hosting)
 - [CLI Reference](/docs/cli/reference#static-frontend-config)

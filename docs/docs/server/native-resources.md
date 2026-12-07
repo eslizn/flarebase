@@ -67,11 +67,11 @@ See [context.admin.kv()](/docs/functions/context-api#contextadminkvnamespace) an
 
 ## Environment Compatibility
 
-| Resource | Edge | Docker | Node.js (`flarebase dev`) |
-|----------|------|--------|--------------------------|
-| **KV** | Native | Miniflare emulation | Miniflare emulation |
-| **Vectorize** | Native | FlareBase stub fallback | FlareBase stub fallback |
+| Resource | Cloudflare Workers | Wrangler development |
+| --- | --- | --- |
+| **KV** | Native | Miniflare emulation |
+| **Vectorize** | Native | Remote binding or stub fallback |
 
 :::info Local Development
-Cloudflare does not provide a local Vectorize simulation. Wrangler can connect Vectorize to remote resources during local development, while FlareBase currently falls back to stub responses when the Vectorize binding is unavailable in local or Docker environments.
+Cloudflare does not provide a local Vectorize simulation. Wrangler can connect Vectorize to remote resources during local development, while FlareBase currently falls back to stub responses when the Vectorize binding is unavailable in local development.
 :::

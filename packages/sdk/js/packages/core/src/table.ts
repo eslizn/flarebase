@@ -1,6 +1,8 @@
 /** Query builder and record references for the primary database. */
 import type { GeneratedDbApi } from './generated/api-core.js';
 import { serializeFieldOps } from './field-ops.js';
+import { createSubscription } from './types.js';
+import { matchesFilter } from './match-filter.js';
 import { FlareBaseError } from './errors.js';
 import type { IDatabaseLiveSubscriber, IDbChange, FilterMatchFn, Subscription } from './types.js';
 
@@ -9,11 +11,9 @@ export type FilterTuple = [string, string, unknown];
 
 /**
  * Query result — unified type for both offset and cursor pagination.
- *: SDK ListResult unification + cursor pagination support.
- *
- * Offset mode (default):  total/page/perPage are populated, hasMore/cursor are null.
- * Cursor mode (.after/.before): hasMore/cursor are populated, total/page/perPage are null.
- * Rules-filtered mode:    total is null, hasMore/cursor are populated.
+ * Ordinary list/search responses report the requested page (default 1) and
+ * effective page size in both modes. Exact totals are opt-in without a cursor;
+ * use hasMore and cursor for continuation. Byte-bounded pages report page: null.
  */
 export interface ListResult<T> {
   items: T[];
@@ -69,81 +69,14 @@ export type CommittedRow<T> = T;
 
 const warnedClientSideSnapshotFilters = new Set<string>();
 
-function evaluateFilterCondition(
-  fieldValue: unknown,
-  operator: string,
-  expected: unknown,
-): boolean {
-  switch (operator) {
-    case '==':
-      return fieldValue === expected;
-    case '!=':
-      return fieldValue !== expected;
-    case '<':
-      return (fieldValue as number) < (expected as number);
-    case '>':
-      return (fieldValue as number) > (expected as number);
-    case '<=':
-      return (fieldValue as number) <= (expected as number);
-    case '>=':
-      return (fieldValue as number) >= (expected as number);
-    case 'contains':
-      if (typeof fieldValue === 'string') return fieldValue.includes(expected as string);
-      if (Array.isArray(fieldValue)) return fieldValue.includes(expected);
-      return false;
-    case 'contains-any':
-      if (!Array.isArray(fieldValue) || !Array.isArray(expected)) return false;
-      return expected.some((value) => fieldValue.includes(value));
-    case 'in':
-      return Array.isArray(expected) ? expected.includes(fieldValue) : false;
-    case 'not in':
-      return Array.isArray(expected) ? !expected.includes(fieldValue) : true;
-    default:
-      return false;
-  }
-}
-
-function matchesAllFilters(
-  data: Record<string, unknown>,
-  filters: FilterTuple[],
-  filterMatchFn?: FilterMatchFn,
-): boolean {
-  if (filters.length === 0) return true;
-  if (filterMatchFn) {
-    return filterMatchFn(data, filters);
-  }
-  return filters.every(([field, operator, value]) =>
-    evaluateFilterCondition(data[field], operator, value),
-  );
-}
-
-function matchesAnyFilter(
-  data: Record<string, unknown>,
-  filters: FilterTuple[],
-  filterMatchFn?: FilterMatchFn,
-): boolean {
-  if (filters.length === 0) return true;
-  if (filterMatchFn) {
-    return filters.some((filter) => filterMatchFn(data, [filter]));
-  }
-  return filters.some(([field, operator, value]) =>
-    evaluateFilterCondition(data[field], operator, value),
-  );
-}
-
 function matchesSnapshotFilters(
   data: Record<string, unknown>,
   filters: FilterTuple[],
   orFilters: FilterTuple[],
-  filterMatchFn?: FilterMatchFn,
+  match: FilterMatchFn = matchesFilter,
 ): boolean {
-  if (!matchesAllFilters(data, filters, filterMatchFn)) {
-    return false;
-  }
-  if (orFilters.length === 0) {
-    return true;
-  }
-  return matchesAnyFilter(data, orFilters, filterMatchFn);
+  return (!filters.length || match(data, filters))
+    && (!orFilters.length || orFilters.some(filter => match(data, [filter])));
 }
 
 function shouldWarnForClientSideSnapshotFilters(): boolean {
@@ -702,21 +635,15 @@ export class TableRef<T = Record<string, unknown>> {
     };
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
+    let active = true;
     const flush = () => {
-      if (
-        pendingChanges.added.length ||
-        pendingChanges.modified.length ||
-        pendingChanges.removed.length
-      ) {
-        callback({
-          items: Array.from(items.values()),
-          changes: { ...pendingChanges },
-        });
-        pendingChanges.added = [];
-        pendingChanges.modified = [];
-        pendingChanges.removed = [];
-      }
       flushTimer = null;
+      if (!active) return;
+      const changes = { ...pendingChanges };
+      pendingChanges.added = [];
+      pendingChanges.modified = [];
+      pendingChanges.removed = [];
+      callback({ items: Array.from(items.values()), changes });
     };
 
     const scheduleFlush = () => {
@@ -725,9 +652,10 @@ export class TableRef<T = Record<string, unknown>> {
       }
     };
 
-    return this.databaseLiveClient.onSnapshot<T>(
+    const subscription = this.databaseLiveClient.onSnapshot<T>(
       channel,
       (change) => {
+        if (!active) return;
         const data = change.data as Record<string, unknown> | null;
         const docId = change.docId;
         const hadItem = items.has(docId);
@@ -773,6 +701,13 @@ export class TableRef<T = Record<string, unknown>> {
       useServerFilter ? currentFilters : undefined, // server-side filters
       useServerFilter ? currentOrFilters : undefined, // server-side OR filters
     );
+    return createSubscription(() => {
+      if (!active) return;
+      active = false;
+      if (flushTimer !== null) clearTimeout(flushTimer);
+      items.clear();
+      subscription.unsubscribe();
+    });
   }
 
 }

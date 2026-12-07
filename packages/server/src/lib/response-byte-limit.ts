@@ -1,6 +1,6 @@
 import { FlareBaseError } from '@flarebase/shared';
-import type { ResponseCursorStore } from '@flarebase/ports';
-export type { ResponseCursorRecord, ResponseCursorStore } from '@flarebase/ports';
+import type { ResponseCursorStore } from './cloudflare/database/table-operations.js';
+export type { ResponseCursorRecord, ResponseCursorStore } from './cloudflare/database/table-operations.js';
 
 export const MIN_MAX_RESPONSE_BYTES = 512;
 export const RESPONSE_CURSOR_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -384,20 +384,30 @@ export async function buildBoundedPageResponse<T extends Record<string, unknown>
   const placeholderExpiry = new Date(
     (options.now ?? Date.now()) + RESPONSE_CURSOR_TTL_MS,
   ).toISOString();
+  // Measure the fixed JSON envelope without any digits for returnedBytes.
+  const envelopeBytes = (hasMore: boolean) => textEncoder.encode(JSON.stringify({
+    ...pagePayload([], total, perPage, hasMore, placeholderCursor, placeholderExpiry),
+    returnedBytes: 0,
+  })).byteLength - 1;
+  const moreBytes = envelopeBytes(true);
+  const lastBytes = sourceHasMore ? moreBytes : envelopeBytes(false);
   let selectedCount = 0;
-  let selectedSerialized: SerializedJsonResponse | null = null;
-  for (let count = 1; count <= items.length; count += 1) {
-    const serialized = serializeJsonWithReturnedBytes(pagePayload(
-      items.slice(0, count),
-      total,
-      perPage,
-      count < items.length || sourceHasMore,
-      placeholderCursor,
-      placeholderExpiry,
-    ));
-    if (serialized.returnedBytes > maxResponseBytes) break;
-    selectedCount = count;
-    selectedSerialized = serialized;
+  let selectedBytes = 0;
+  let arrayContentBytes = 0;
+  for (const [index, item] of items.entries()) {
+    // Serialize under the real array index so even a hook's toJSON(key)
+    // sees the same key as in the final body. JSON omits undefined object
+    // values but emits null for the corresponding array element.
+    const key = String(index);
+    const wrapper = JSON.stringify({ [key]: item });
+    const itemBytes = wrapper === '{}' ? 4 : textEncoder.encode(wrapper).byteLength - (key.length + 5);
+    arrayContentBytes += itemBytes + (index === 0 ? 0 : 1); // separator comma
+    const base = arrayContentBytes + (index + 1 === items.length ? lastBytes : moreBytes);
+    let size = base + 1;
+    while (size !== base + String(size).length) size = base + String(size).length;
+    if (size > maxResponseBytes) break;
+    selectedBytes = size;
+    selectedCount++;
   }
 
   const cursorIndex = selectedCount > 0 ? selectedCount - 1 : 0;
@@ -426,7 +436,7 @@ export async function buildBoundedPageResponse<T extends Record<string, unknown>
   if (finalSerialized.returnedBytes > maxResponseBytes) {
     return responseTooSmall(maxResponseBytes, finalSerialized.returnedBytes);
   }
-  if (selectedSerialized && finalSerialized.returnedBytes !== selectedSerialized.returnedBytes) {
+  if (selectedCount !== 0 && finalSerialized.returnedBytes !== selectedBytes) {
     throw new FlareBaseError(
       500,
       'Persisted response cursor changed the bounded response length.',

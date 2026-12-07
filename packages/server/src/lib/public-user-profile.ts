@@ -1,5 +1,7 @@
-import type { KvPort, RuntimeBackground, UserPublicData } from '@flarebase/ports';
-import type { AuthDb } from './auth-db-adapter.js';
+import type { WorkerKv } from './cloudflare/binding-types.js';
+import type { WorkerBackground } from './cloudflare/runtime-types.js';
+import type { UserPublicData } from './cloudflare/database/auth-record-types.js';
+import type { AuthDb } from './auth-db.js';
 
 const L1_TTL_MS = 60_000;
 const L1_MAX = 500;
@@ -13,8 +15,8 @@ interface CacheEntry {
 }
 
 interface PublicProfileOptions {
-  executionCtx?: RuntimeBackground;
-  kv?: KvPort;
+  executionCtx?: WorkerBackground;
+  kv?: WorkerKv;
 }
 
 interface SyncPublicProfileOptions extends PublicProfileOptions {

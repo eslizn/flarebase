@@ -148,6 +148,31 @@ describe('bounded JSON response serialization', () => {
     await expect(under.json()).resolves.toMatchObject({ items: [], oversizedItem: true });
   });
 
+  it('measures each row a bounded number of times, preserving array keys and exact UTF-8 boundaries', async () => {
+    let visits = 0;
+    const items = Array.from({ length: 100 }, (_, i) => ({
+      toJSON(key: string) {
+        visits++;
+        expect(key).toBe(String(i));
+        return { id: key, text: '雪🌱'.repeat(2) };
+      },
+    }));
+    const options = {
+      items, cursorRecordIds: items.map((_, i) => String(i)), tableName: 'texts',
+      total: null, perPage: 100, sourceHasMore: false, now: 1, randomBytes: deterministicRandom(1),
+    };
+    const page = async (cap: number) => (await buildBoundedPageResponse({
+      ...options, cursorStore: new MemoryCursorStore(), maxResponseBytes: cap,
+    })).json() as Promise<{ items: unknown[]; returnedBytes: number; hasMore: boolean }>;
+    const full = await page(100_000);
+    expect(full.items).toHaveLength(items.length);
+    expect(visits).toBeLessThan(items.length * 10);
+    expect(await page(full.returnedBytes)).toEqual(full);
+    const truncated = await page(full.returnedBytes - 1);
+    expect(truncated.items).toEqual(full.items.slice(0, -1));
+    expect(truncated.hasMore).toBe(true);
+  });
+
   it('returns an exact bounded empty page', async () => {
     const response = await buildBoundedPageResponse({
       maxResponseBytes: MIN_MAX_RESPONSE_BYTES,

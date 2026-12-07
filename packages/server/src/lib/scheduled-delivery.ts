@@ -1,13 +1,5 @@
-import {
-  SCHEDULED_DELIVERY_CHUNK_SIZE,
-  scheduledDeliveryKey,
-  type ManagedScheduleLane,
-  type RuntimeBackground,
-  type ScheduledDeliveryClaim,
-  type ScheduledDeliveryKey,
-  type ScheduledDeliverySettlement,
-  type ScheduledDeliveryStore,
-} from '@flarebase/ports';
+import { SCHEDULED_DELIVERY_CHUNK_SIZE, scheduledDeliveryKey, type ManagedScheduleLane, type ScheduledDeliveryClaim, type ScheduledDeliveryKey, type ScheduledDeliverySettlement, type ScheduledDeliveryStore } from './cloudflare/scheduled-delivery-types.js';
+import { type WorkerBackground } from './cloudflare/runtime-types.js';
 import {
   SYSTEM_MAINTENANCE_CRON,
   SYSTEM_MAINTENANCE_SCHEDULE_ID,
@@ -15,7 +7,6 @@ import {
   extraCronScheduleIdentity,
   normalizeCronExpression,
   pluginFunctionScheduleIdentity,
-  MAX_SELF_HOST_SCHEDULE_ERROR_UTF8_BYTES,
   truncateUtf8,
   type FunctionDefinition,
 } from '@flarebase/shared';
@@ -115,7 +106,6 @@ export interface ScheduledExecutionMetadata extends ScheduledDeliveryKey {
 export interface ScheduledDeliveryItem {
   id: string;
   lane: ManagedScheduleLane;
-  mode?: 'execute' | 'reconcile';
   run(metadata: ScheduledExecutionMetadata): Promise<unknown>;
 }
 
@@ -164,7 +154,7 @@ interface PendingDeliveryItem {
 
 function describeError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
-  return truncateUtf8(message, MAX_SELF_HOST_SCHEDULE_ERROR_UTF8_BYTES);
+  return truncateUtf8(message, 256);
 }
 
 function deliveryId(key: ScheduledDeliveryKey): string {
@@ -341,61 +331,20 @@ export async function executeScheduledDeliveries(
   const outcomes: Array<{ ordinal: number; outcome: ScheduledDeliveryOutcome }> = [];
   for (let offset = 0; offset < pending.length; offset += SCHEDULED_DELIVERY_CHUNK_SIZE) {
     const chunk = pending.slice(offset, offset + SCHEDULED_DELIVERY_CHUNK_SIZE);
-    const reconciliation = chunk.filter(({ item }) => item.mode === 'reconcile');
-    if (reconciliation.length > 0) {
-      if (!options.store.inspectMany) {
-        throw new Error('Scheduled delivery store does not support non-mutating reconciliation.');
-      }
-      const inspected = await options.store.inspectMany(reconciliation.map(({ key }) => ({
-        ...key,
-        now: now(),
-      })));
-      if (inspected.length !== reconciliation.length) {
-        throw new Error('Scheduled delivery store returned a partial reconciliation result.');
-      }
-      inspected.forEach((state, index) => {
-        const item = reconciliation[index];
-        if (!item) return;
-        if (!state) {
-          throw new Error(`Scheduled delivery reconciliation has no durable claim for ${scheduledDeliveryKey(item.key)}.`);
-        }
-        const status: ScheduledDeliveryOutcomeStatus = state.status === 'succeeded'
-          ? 'duplicate'
-          : state.status === 'running'
-            ? 'in_flight'
-            : state.status;
-        outcomes.push({
-          ordinal: item.ordinal,
-          outcome: {
-            ...item.key,
-            lane: item.item.lane,
-            status,
-            attempt: state.attempt,
-            executed: false,
-            retryable: status === 'failed' || status === 'timed_out' || status === 'uncertain',
-            ...(state.lastError ? { error: state.lastError } : {}),
-          },
-        });
-      });
-    }
-
-    const executable = chunk.filter(({ item }) => item.mode !== 'reconcile');
-    if (executable.length === 0) continue;
     const claimNow = now();
-    const claims = await options.store.claimMany(executable.map(({ key, item }) => ({
+    const claims = await options.store.claimMany(chunk.map(({ key, item }) => ({
       ...key,
       lane: item.lane,
       now: claimNow,
       leaseExpiresAt: claimNow + leaseMs,
-      retry: false,
     })));
-    if (claims.length !== executable.length) {
+    if (claims.length !== chunk.length) {
       throw new Error('Scheduled delivery store returned a partial claim result.');
     }
 
     const claimed: Array<{ pending: PendingDeliveryItem; claim: ScheduledDeliveryClaim }> = [];
     claims.forEach((claim, index) => {
-      const item = executable[index];
+      const item = chunk[index];
       if (!item) return;
       if (claim.claimed) {
         claimed.push({ pending: item, claim });
@@ -458,10 +407,10 @@ type TrackedWaitUntilResult =
 
 /** Await a function handler and every waitUntil promise it registered. */
 export async function executeWithTrackedWaitUntil(
-  handler: (executionContext: RuntimeBackground) => Promise<unknown>,
+  handler: (executionContext: WorkerBackground) => Promise<unknown>,
 ): Promise<void> {
   const tracked: Array<Promise<TrackedWaitUntilResult>> = [];
-  const executionContext: RuntimeBackground = {
+  const executionContext: WorkerBackground = {
     waitUntil(promise: Promise<unknown>) {
       if (tracked.length >= MAX_TRACKED_SCHEDULE_WAIT_UNTIL) {
         throw new Error(

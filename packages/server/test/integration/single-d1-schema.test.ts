@@ -1,10 +1,10 @@
 import { env, runDurableObjectAlarm, runInDurableObject, SELF } from 'cloudflare:test';
 import { expect, it } from 'vitest';
-import { createD1AuthPersistence } from '@flarebase/adapter-sql/auth-storage';
-import { deleteOAuthIdentity } from '@flarebase/adapter-sql/auth-records';
-import { ensureAuthSchema, resetSchemaInit } from '@flarebase/adapter-sql/auth-indexes';
-import { _resetD1SchemaCache, ensureD1Schema } from '@flarebase/adapter-sql/d1-schema-init';
-import { cloudflareScheduleStore } from '@flarebase/platform-cloudflare';
+import { createD1AuthPersistence } from '../../src/lib/cloudflare/database/auth-storage.js';
+import { deleteOAuthIdentity } from '../../src/lib/cloudflare/database/auth-records.js';
+import { ensureAuthSchema, resetSchemaInit } from '../../src/lib/cloudflare/database/auth-indexes.js';
+import { _resetD1SchemaCache, ensureD1Schema } from '../../src/lib/cloudflare/database/d1-schema-init.js';
+import { cloudflareScheduleStore } from '../../src/lib/cloudflare/scheduler.js';
 
 it('initializes auth and business metadata separately in the same D1 database', async () => {
   const db = env.SCHEMA_ORDER_DB as D1Database;

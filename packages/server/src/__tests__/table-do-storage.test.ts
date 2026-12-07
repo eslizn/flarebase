@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { DatabaseWriteConflict, type DatabasePort } from '@flarebase/ports';
+import { DatabaseWriteConflict, type BusinessTableStorage } from '../lib/cloudflare/database/table-operations.js';
 import type { Env } from '../types.js';
 import { resolveBusinessTableStorage } from '../lib/business-table-storage.js';
-import { createTableObjectPort, executeTableObjectCommand, tableObjectName } from '../lib/table-do-transport.js';
+import { createTableStorageStub, executeTableObjectCommand, tableObjectName } from '../lib/table-do-transport.js';
 
 function fixture() {
   const fetch = vi.fn().mockResolvedValue(Response.json({ value: { id: 'one' } }));
@@ -29,7 +29,7 @@ describe('private table object protocol', () => {
 
   it('preserves the distinction between a stale-snapshot conflict and an ordinary error', async () => {
     const { binding, fetch } = fixture();
-    const database = createTableObjectPort(binding, 'jobs');
+    const database = createTableStorageStub(binding, 'jobs');
     fetch.mockResolvedValueOnce(Response.json({ conflict: true }, { status: 409 }))
       .mockResolvedValueOnce(Response.json({ message: 'Record already exists.' }, { status: 409 }));
     await expect(database.commitBatch('jobs', [])).rejects.toBeInstanceOf(DatabaseWriteConflict);
@@ -38,7 +38,7 @@ describe('private table object protocol', () => {
 
   it('binds private cursor requests to the same table as the storage object', async () => {
     const findByRecord = vi.fn().mockResolvedValue(null);
-    const port = { responseCursors: { findByRecord } } as unknown as DatabasePort;
+    const port = { responseCursors: { findByRecord } } as unknown as BusinessTableStorage;
     await expect(executeTableObjectCommand(port, { table: 'jobs', method: 'cursor:findByRecord', args: ['posts', 'one'] }))
       .rejects.toMatchObject({ status: 400 });
     expect(findByRecord).not.toHaveBeenCalled();

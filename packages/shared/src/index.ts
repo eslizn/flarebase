@@ -170,29 +170,14 @@ export type { ErrorResponse, FieldError, FunctionErrorCodeType } from './errors.
 export type { FilterOperator, SortDirection } from './types.js';
 
 export {
-  SELF_HOST_SCHEDULE_PROTOCOL_VERSION,
   MAX_MANAGED_CRON_UTF8_BYTES,
   MAX_MANAGED_SCHEDULE_TARGET_ID_UTF8_BYTES,
   MAX_MANAGED_SCHEDULE_ENTRIES,
-  MAX_SELF_HOST_SCHEDULE_ENVELOPES_PER_REQUEST,
-  MAX_SELF_HOST_SCHEDULE_TARGETS_PER_REQUEST,
-  MAX_SELF_HOST_SCHEDULE_REQUEST_BYTES,
-  MAX_SELF_HOST_SCHEDULE_RESPONSE_BYTES,
-  MAX_SELF_HOST_SCHEDULE_ERROR_UTF8_BYTES,
   utf8ByteLength,
   truncateUtf8,
   assertManagedCronWireBound,
   assertManagedScheduleTargetIdWireBound,
-} from './self-host-schedule.js';
-export type {
-  SelfHostScheduleRequestMode,
-  SelfHostScheduleRequestTarget,
-  SelfHostScheduleRequestEnvelope,
-  SelfHostScheduleControlRequest,
-  SelfHostScheduleWireOutcomeStatus,
-  SelfHostScheduleWireOutcome,
-  SelfHostScheduleControlResponse,
-} from './self-host-schedule.js';
+} from './schedule-limits.js';
 
 export {
   isR2BucketName, isR2CreationDate, isR2Jurisdiction, r2Management,
@@ -208,3 +193,5 @@ export {
   callTurnstileApi, deleteOwnedTurnstile, matchesTurnstileIdentity, ownedTurnstileIdentity,
   parseTurnstileIdentity, verifyTurnstileWidget, TURNSTILE_OWNERSHIP_FORMAT, type TurnstileIdentity,
 } from './turnstile-management.js';
+
+export { isLiveFilterOperator, matchesLiveCondition } from './live-filter.js';

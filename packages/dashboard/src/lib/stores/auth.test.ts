@@ -72,6 +72,76 @@ describe('authStore HttpOnly-cookie sessions', () => {
 		stop();
 	});
 
+	it.each([503, 401])('does not revoke the cookie when automatic refresh returns %s', async (status) => {
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce(sessionResponse('access-1'))
+			.mockResolvedValueOnce(new Response(null, { status: 401 }))
+			.mockResolvedValueOnce(new Response(null, { status }));
+		vi.stubGlobal('fetch', fetchMock);
+		const { authStore, ADMIN_LOGOUT_PENDING_KEY } = await import('./auth');
+		const { api } = await import('../api');
+		const { get } = await import('svelte/store');
+		await authStore.login('admin@example.com', 'test-password');
+		await expect(api.fetch('data/schema')).rejects.toMatchObject({ status });
+		expect(get(authStore).accessToken).toBe(status === 401 ? null : 'access-1');
+		expect(localStorage.getItem(ADMIN_LOGOUT_PENDING_KEY)).toBeNull();
+		expect(fetchMock).toHaveBeenCalledTimes(3);
+	});
+
+	it('does not retry a request under a different admin after cookie refresh', async () => {
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce(sessionResponse('access-1'))
+			.mockResolvedValueOnce(new Response(null, { status: 401 }))
+			.mockResolvedValueOnce(Response.json({ accessToken: 'access-2', admin: { id: 'admin_2', email: 'other@example.com' } }))
+			.mockResolvedValueOnce(Response.json({}));
+		vi.stubGlobal('fetch', fetchMock);
+		const { authStore } = await import('./auth');
+		const { api } = await import('../api');
+		await authStore.login('admin@example.com', 'test-password');
+		await expect(api.fetch('data/schema')).rejects.toMatchObject({ status: 401 });
+		expect(fetchMock).toHaveBeenCalledTimes(3);
+	});
+
+	it.each(['sign-in', 'refresh'])('handles an in-flight write after same-admin %s', async (transition) => {
+		let respond!: (response: Response) => void;
+		const pending = new Promise<Response>((resolve) => { respond = resolve; });
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce(sessionResponse('access-1'))
+			.mockReturnValueOnce(pending);
+		vi.stubGlobal('fetch', fetchMock);
+		const { authStore } = await import('./auth');
+		const { api } = await import('../api');
+		await authStore.login('admin@example.com', 'test-password');
+
+		const writeUrl = 'http://admin.test/admin/api/data/example';
+		const request = api.fetch('data/example', { method: 'POST', body: { value: 1 } });
+		if (transition === 'sign-in') {
+			fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }))
+				.mockResolvedValueOnce(sessionResponse('access-2'));
+			await authStore.logout();
+			await authStore.login('admin@example.com', 'test-password');
+		} else {
+			fetchMock.mockResolvedValueOnce(sessionResponse('access-2'));
+			await expect(authStore.refresh()).resolves.toBe(true);
+		}
+		fetchMock.mockResolvedValueOnce(Response.json({ ok: true }));
+		respond(new Response(null, { status: 401 }));
+
+		if (transition === 'sign-in') {
+			await expect(request).rejects.toMatchObject({ status: 401 });
+			expect(fetchMock.mock.calls.filter(([url]) => url === writeUrl)).toHaveLength(1);
+		} else {
+			await expect(request).resolves.toEqual({ ok: true });
+			const writes = fetchMock.mock.calls.filter(([url]) => url === writeUrl);
+			expect(writes).toHaveLength(2);
+			expect(writes[1]?.[1]).toMatchObject({
+				method: 'POST',
+				headers: { Authorization: 'Bearer access-2' },
+			});
+			expect(fetchMock).toHaveBeenCalledTimes(4);
+		}
+	});
+
 	it('logs in, refreshes, and logs out with memory-only access state', async () => {
 		const fetchMock = vi.fn()
 			.mockResolvedValueOnce(sessionResponse('access-1'))

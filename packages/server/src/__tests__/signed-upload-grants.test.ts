@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { StorageMetadata, StoragePort, StoragePutOptions } from '@flarebase/ports';
+import type { StorageMetadata, ObjectStorage, StoragePutOptions } from '../lib/cloudflare/r2-types.js';
 import {
   assertSignedMultipartUploadGrant,
   assertSignedUploadGrantActive,
@@ -50,7 +50,7 @@ describe('signed upload grant state', () => {
       marker = object(key);
       return marker;
     });
-    const storage = { put } as unknown as StoragePort;
+    const storage = { put } as unknown as ObjectStorage;
 
     await consumeSignedUploadGrant(storage, claims);
     await expect(consumeSignedUploadGrant(storage, claims)).rejects.toMatchObject({
@@ -74,7 +74,7 @@ describe('signed upload grant state', () => {
       marker = object(key, 'claim-etag', options.customMetadata);
       return marker;
     });
-    const storage = { put } as unknown as StoragePort;
+    const storage = { put } as unknown as ObjectStorage;
 
     const results = await Promise.allSettled([
       claimSignedMultipartUploadGrant(storage, claims),
@@ -107,7 +107,7 @@ describe('signed upload grant state', () => {
     const storage = {
       put,
       head: vi.fn(async () => marker),
-    } as unknown as StoragePort;
+    } as unknown as ObjectStorage;
 
     await bindSignedMultipartUploadGrant(storage, claims, { etag: 'claim-etag' }, 'upload-1');
     expect(put).toHaveBeenCalledWith(markerKey, expect.stringMatching(/^[a-f0-9]{32}$/), {
@@ -152,7 +152,7 @@ describe('signed upload grant state', () => {
         marker = object(key, `etag-${revision}`, options.customMetadata);
         return marker;
       }),
-    } as unknown as StoragePort;
+    } as unknown as ObjectStorage;
 
     const results = await Promise.allSettled(Array.from(
       { length: 8 },
@@ -181,7 +181,7 @@ describe('signed upload grant state', () => {
       grantId: '4'.repeat(32),
       maxBytes: 10,
     };
-    const storage = { head: vi.fn(), put: vi.fn() } as unknown as StoragePort;
+    const storage = { head: vi.fn(), put: vi.fn() } as unknown as ObjectStorage;
 
     await expect(reserveSignedMultipartUploadBytes(
       storage,
@@ -208,7 +208,7 @@ describe('signed upload grant state', () => {
     const storage = {
       put,
       head: vi.fn(async () => marker),
-    } as unknown as StoragePort;
+    } as unknown as ObjectStorage;
 
     await expect(terminateSignedMultipartUploadGrant(
       storage,
@@ -229,7 +229,7 @@ describe('signed upload grant state', () => {
     const marker = object(signedUploadGrantMarkerKey(claims), 'bound', {
       [SIGNED_MULTIPART_UPLOAD_ID_METADATA_KEY]: 'upload-1',
     });
-    const storage = { head: vi.fn().mockResolvedValue(marker) } as unknown as StoragePort;
+    const storage = { head: vi.fn().mockResolvedValue(marker) } as unknown as ObjectStorage;
 
     await expect(assertSignedMultipartUploadGrant(storage, claims, 'upload-1')).rejects.toMatchObject({
       code: 403,
@@ -239,7 +239,7 @@ describe('signed upload grant state', () => {
 
   it('rejects multipart claiming at the expiry boundary before writing a marker', async () => {
     const claims = { expiresAt: Date.now(), grantId: 'f'.repeat(32) };
-    const storage = { put: vi.fn() } as unknown as StoragePort;
+    const storage = { put: vi.fn() } as unknown as ObjectStorage;
 
     await expect(claimSignedMultipartUploadGrant(storage, claims)).rejects.toMatchObject({
       code: 403,
@@ -250,7 +250,7 @@ describe('signed upload grant state', () => {
 
   it('rejects a new single-upload attempt at the expiry boundary before consuming it', async () => {
     const claims = { expiresAt: Date.now(), grantId: '0'.repeat(32) };
-    const storage = { put: vi.fn() } as unknown as StoragePort;
+    const storage = { put: vi.fn() } as unknown as ObjectStorage;
 
     await expect(consumeSignedUploadGrant(storage, claims)).rejects.toMatchObject({
       code: 403,
@@ -260,7 +260,7 @@ describe('signed upload grant state', () => {
   });
 
   it('fails closed for legacy upload tokens without a single-use grant', async () => {
-    const storage = { head: vi.fn() } as unknown as StoragePort;
+    const storage = { head: vi.fn() } as unknown as ObjectStorage;
     await expect(assertSignedUploadGrantActive(storage, {
       expiresAt: Date.now() + 60_000,
       grantId: null,
@@ -279,7 +279,7 @@ describe('signed upload grant state', () => {
         truncated: false,
       }),
       delete: remove,
-    } as unknown as StoragePort;
+    } as unknown as ObjectStorage;
 
     await expect(cleanupExpiredSignedUploadGrants(storage, now)).resolves.toBe(1);
     expect(remove).toHaveBeenCalledWith([expired]);

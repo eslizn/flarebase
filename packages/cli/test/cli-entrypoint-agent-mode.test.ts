@@ -8,7 +8,7 @@ const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const tsx = resolveTsxCommand();
 
 describe('CLI entrypoint agent mode', () => {
-  it.each([['export'], ['backup', 'restore'], ['migrate'], ['neon']])('does not register the retired %s command', (...args) => {
+  it.each([['export'], ['backup', 'restore'], ['migrate'], ['neon'], ['build-app']])('does not register the retired %s command', (...args) => {
     const result = spawnSync(tsx.command, [
       ...tsx.argsPrefix, 'src/index.ts', '--json', '--non-interactive', ...args,
     ], {

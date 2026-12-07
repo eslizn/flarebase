@@ -1,4 +1,4 @@
-import type { KvPort } from '@flarebase/ports';
+import type { WorkerKv } from '../lib/cloudflare/binding-types.js';
 /**
  * Push notification route — /api/push
  *
@@ -18,7 +18,7 @@ import type { KvPort } from '@flarebase/ports';
  *
  * All push delivery goes through FCM only. iOS/Android/Web all use FCM Registration Tokens.
  */
-import type { RuntimeBackground } from '@flarebase/ports';
+import type { WorkerBackground } from '../lib/cloudflare/runtime-types.js';
 import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
 import { getPushAccess, getPushHandlers } from '@flarebase/shared';
 import type { AuthContext, PushHookCtx, PushSendInput, PushSendOutput } from '@flarebase/shared';
@@ -26,10 +26,10 @@ import type { Env } from '../types.js';
 import { parseConfig } from '../lib/runtime-config.js';
 import { validateKey, buildConstraintCtx } from '../lib/service-key.js';
 import { zodDefaultHook, jsonResponseSchema, errorResponseSchema } from '../lib/schemas.js';
-import { resolveAuthDb, type AuthDb } from '../lib/auth-db-adapter.js';
+import { resolveAuthDb, type AuthDb } from '../lib/auth-db.js';
 import { storePushLog, getPushLogs, type PushLogEntry } from '../lib/push-token.js';
-import { requireInternalKvPort, getPushPort, getRequestRuntime } from '../lib/request-ports.js';
-import type { PushPayload, PushPort } from '@flarebase/ports';
+import { requireInternalKv, getPushSender, getRequestBackground } from '../lib/worker-bindings.js';
+import type { PushPayload, PushSender } from '../lib/cloudflare/push-types.js';
 
 
 export const pushRoute = new OpenAPIHono<HonoEnv>({ defaultHook: zodDefaultHook });
@@ -81,10 +81,10 @@ function extractPushTraceValue(
 }
 
 function waitUntilSafe(
-  c: { env?: unknown; executionCtx?: RuntimeBackground },
+  c: { env?: unknown; executionCtx?: WorkerBackground },
   promise: Promise<unknown>,
 ): void {
-  const background = getRequestRuntime(c).background;
+  const background = getRequestBackground(c);
   if (background) {
     try {
       background.waitUntil(promise);
@@ -136,7 +136,7 @@ function pushRuleRejectedMessage(context: string): string {
 }
 
 async function runBeforeSendHook(
-  c: { env: Env; executionCtx: RuntimeBackground; req: { raw: Request } },
+  c: { env: Env; executionCtx: WorkerBackground; req: { raw: Request } },
   auth: AuthContext | null,
   input: PushSendInput,
 ): Promise<PushSendInput> {
@@ -153,7 +153,7 @@ async function runBeforeSendHook(
 }
 
 function runAfterSendHook(
-  c: { env: Env; executionCtx: RuntimeBackground; req: { raw: Request } },
+  c: { env: Env; executionCtx: WorkerBackground; req: { raw: Request } },
   auth: AuthContext | null,
   input: PushSendInput,
   output: PushSendOutput,
@@ -240,7 +240,7 @@ pushRoute.openapi(pushRegister, async (c) => {
 
   // Auto-subscribe token to 'all' topic for broadcast() support (FCM 일원화)
   const config = parseConfig(c.env);
-  const provider = getPushPort(config.push, c.env);
+  const provider = getPushSender(config.push, c.env);
   if (provider) {
     // Best-effort — don't fail registration if topic subscription fails
     await provider.subscribeTokenToTopic(token, 'all').catch(() => {});
@@ -292,7 +292,7 @@ pushRoute.openapi(pushUnregister, async (c) => {
   const device = devices.find(d => d.deviceId === body.deviceId);
   if (device?.token) {
     const config = parseConfig(c.env);
-    const provider = getPushPort(config.push, c.env);
+    const provider = getPushSender(config.push, c.env);
     if (provider) {
       // Best-effort — don't fail unregister if topic unsubscription fails
       await provider.unsubscribeTokenFromTopic(device.token, 'all').catch(() => {});
@@ -345,7 +345,7 @@ pushRoute.openapi(pushSend, async (c) => {
     return c.json({ code: 401, message: pushInvalidServiceKeyMessage('push notification send') }, 401);
   }
 
-  const provider = getPushPort(config.push, c.env);
+  const provider = getPushSender(config.push, c.env);
   if (!provider) {
     return c.json({ code: 503, message: pushNotConfiguredMessage('send a push notification') }, 503);
   }
@@ -393,7 +393,7 @@ pushRoute.openapi(pushSend, async (c) => {
     }
   }
 
-  const result = await sendToUser(await getPushDb(c), provider, userId, payload, requireInternalKvPort(c.env));
+  const result = await sendToUser(await getPushDb(c), provider, userId, payload, requireInternalKv(c.env));
   runAfterSendHook(c, auth, { kind: 'user', userId, payload: payload as Record<string, unknown> }, { ...result, raw: result });
   return c.json(result);
 });
@@ -440,7 +440,7 @@ pushRoute.openapi(pushSendMany, async (c) => {
     return c.json({ code: 401, message: pushInvalidServiceKeyMessage('multi-user push send') }, 401);
   }
 
-  const provider = getPushPort(config.push, c.env);
+  const provider = getPushSender(config.push, c.env);
   if (!provider) {
     return c.json({ code: 503, message: pushNotConfiguredMessage('send push notifications to multiple users') }, 503);
   }
@@ -553,7 +553,7 @@ pushRoute.openapi(pushSendMany, async (c) => {
         body: payload.body,
         target: deviceId,
       };
-      await storePushLog(requireInternalKvPort(c.env), userId, logEntry);
+      await storePushLog(requireInternalKv(c.env), userId, logEntry);
     }
   }
 
@@ -609,7 +609,7 @@ pushRoute.openapi(pushSendToToken, async (c) => {
     return c.json({ code: 401, message: pushInvalidServiceKeyMessage('direct token push send') }, 401);
   }
 
-  const provider = getPushPort(config.push, c.env);
+  const provider = getPushSender(config.push, c.env);
   if (!provider) {
     return c.json({ code: 503, message: pushNotConfiguredMessage('send a push notification to a token') }, 503);
   }
@@ -665,7 +665,7 @@ pushRoute.openapi(pushSendToToken, async (c) => {
     body: payload.body,
     target: token,
   };
-  await storePushLog(requireInternalKvPort(c.env), '__direct-token__', directLogEntry);
+  await storePushLog(requireInternalKv(c.env), '__direct-token__', directLogEntry);
 
   runAfterSendHook(
     c,
@@ -733,7 +733,7 @@ pushRoute.openapi(pushSendToTopic, async (c) => {
     return c.json({ code: 401, message: pushInvalidServiceKeyMessage('topic push send') }, 401);
   }
 
-  const provider = getPushPort(config.push, c.env);
+  const provider = getPushSender(config.push, c.env);
   if (!provider) {
     return c.json({ code: 503, message: pushNotConfiguredMessage('send a push notification to a topic') }, 503);
   }
@@ -777,7 +777,7 @@ pushRoute.openapi(pushSendToTopic, async (c) => {
     body: payload.body,
     topic,
   };
-  await storePushLog(requireInternalKvPort(c.env), `topic:${topic}`, topicLogEntry);
+  await storePushLog(requireInternalKv(c.env), `topic:${topic}`, topicLogEntry);
   runAfterSendHook(c, auth, topicInput, { raw: result });
   return c.json(result);
 });
@@ -823,7 +823,7 @@ pushRoute.openapi(pushBroadcast, async (c) => {
     return c.json({ code: 401, message: pushInvalidServiceKeyMessage('push broadcast') }, 401);
   }
 
-  const provider = getPushPort(config.push, c.env);
+  const provider = getPushSender(config.push, c.env);
   if (!provider) {
     return c.json({ code: 503, message: pushNotConfiguredMessage('broadcast a push notification') }, 503);
   }
@@ -862,7 +862,7 @@ pushRoute.openapi(pushBroadcast, async (c) => {
     body: payload.body,
     topic: 'all',
   };
-  await storePushLog(requireInternalKvPort(c.env), 'broadcast:all', broadcastLogEntry);
+  await storePushLog(requireInternalKv(c.env), 'broadcast:all', broadcastLogEntry);
   runAfterSendHook(c, auth, broadcastInput, { raw: result });
   return c.json(result);
 });
@@ -895,7 +895,7 @@ pushRoute.openapi(pushTopicSubscribe, async (c) => {
   }
 
   const config = parseConfig(c.env);
-  const provider = getPushPort(config.push, c.env);
+  const provider = getPushSender(config.push, c.env);
   if (!provider) {
     return c.json({ code: 503, message: pushNotConfiguredMessage('subscribe push tokens to a topic') }, 503);
   }
@@ -957,7 +957,7 @@ pushRoute.openapi(pushTopicUnsubscribe, async (c) => {
   }
 
   const config = parseConfig(c.env);
-  const provider = getPushPort(config.push, c.env);
+  const provider = getPushSender(config.push, c.env);
   if (!provider) {
     return c.json({ code: 503, message: pushNotConfiguredMessage('unsubscribe push tokens from a topic') }, 503);
   }
@@ -1037,7 +1037,7 @@ pushRoute.openapi(pushLogsRoute, async (c) => {
   const limitStr = c.req.query('limit');
   const limit = limitStr ? Math.min(parseInt(limitStr, 10) || 50, 100) : 50;
 
-  const logs = await getPushLogs(requireInternalKvPort(c.env), userId, limit);
+  const logs = await getPushLogs(requireInternalKv(c.env), userId, limit);
   return c.json({ items: logs });
 });
 
@@ -1168,7 +1168,7 @@ pushRoute.openapi(putPushTokens, async (c) => {
     body.metadata,
   );
 
-  const provider = getPushPort(config.push, c.env);
+  const provider = getPushSender(config.push, c.env);
   if (provider) {
     await provider.subscribeTokenToTopic(body.token, 'all').catch(() => {});
   }
@@ -1246,10 +1246,10 @@ pushRoute.openapi(patchPushTokens, async (c) => {
 
 async function sendToUser(
   db: AuthDb,
-  provider: PushPort,
+  provider: PushSender,
   userId: string,
   payload: PushPayload,
-  kv: KvPort,
+  kv: WorkerKv,
 ): Promise<{ sent: number; failed: number; removed: number }> {
   const devices = await db.getDevicesForUser(userId);
 

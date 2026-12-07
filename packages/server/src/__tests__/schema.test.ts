@@ -39,8 +39,8 @@ import {
   sqliteForeignKeysMatch,
   sqliteUniqueDuplicateError,
   META_TABLE_DDL,
-} from '@flarebase/adapter-sql/schema';
-import { AUTH_D1_SCHEMA } from '@flarebase/adapter-sql/auth-indexes';
+} from '../lib/cloudflare/database/schema.js';
+import { AUTH_D1_SCHEMA } from '../lib/cloudflare/database/auth-indexes.js';
 import { zodDefaultHook } from '../lib/schemas.js';
 import type { TableConfig } from '@flarebase/shared';
 

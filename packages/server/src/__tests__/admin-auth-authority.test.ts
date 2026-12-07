@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { resolveAdminJwtAuthority } from '../lib/admin-auth-authority.js';
 import { signAdminAccessToken } from '../lib/jwt.js';
-import type { AuthDb } from '../lib/auth-db-adapter.js';
-import { bindAuthRecords } from '@flarebase/adapter-sql/auth-port';
+import type { AuthDb } from '../lib/auth-db.js';
+import { bindAuthRecords } from '../lib/cloudflare/database/d1-auth-records.js';
 
 function authDb(
   firstResult: (sql: string, params?: unknown[]) => Promise<unknown>,

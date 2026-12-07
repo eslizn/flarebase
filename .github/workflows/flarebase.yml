@@ -28,9 +28,11 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-workspace
       - run: pnpm build
-      - name: Run workspace tests, including CLI distribution
-        env:
-          FLAREBASE_RUN_PORTABLE_DISTRIBUTION_SMOKE: '1'
+      - name: Lint the workspace
+        run: pnpm lint
+      - name: Test the security audit parser offline
+        run: node --test scripts/security-audit.test.mjs
+      - name: Run workspace tests
         run: pnpm test:unit
 
   integration:
@@ -135,8 +137,6 @@ jobs:
           FLAREBASE_DASHBOARD_BUILD_VERSION: ${{ github.sha }}
       - name: Verify primary D1 under mixed login and table load
         run: node scripts/smoke-primary-dev.mjs --load
-      - name: Verify Docker ownership and same-volume recreation
-        run: pnpm --dir packages/cli run test:docker-smoke
       - name: Build and install a candidate Git package
         id: release
         run: |

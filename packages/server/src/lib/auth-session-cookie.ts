@@ -6,7 +6,6 @@ import { parseConfig } from './runtime-config.js';
 import { parseDuration } from './jwt.js';
 import { matchOrigin } from '../middleware/cors.js';
 import { resolvePublicRequestOrigin } from './public-origin.js';
-import { getRuntimePort } from './request-ports.js';
 import { getTrustedClientIp } from './client-ip.js';
 
 const AUTH_TRANSPORT_HEADER = 'X-FlareBase-Auth-Transport';
@@ -19,7 +18,6 @@ type SameSite = 'strict' | 'lax' | 'none';
 
 interface SessionCookieConfig {
   enabled: boolean;
-  allowInsecureLocalhost: boolean;
   name: string;
   legacyNames: string[];
   sameSite: SameSite;
@@ -35,7 +33,6 @@ function cookieConfig(c: AuthContext): SessionCookieConfig {
   const configured = parseConfig(c.env)?.auth?.session?.cookie;
   return {
     enabled: configured?.enabled === true,
-    allowInsecureLocalhost: configured?.allowInsecureLocalhost === true,
     name: configured?.name ?? 'flarebase-refresh',
     legacyNames: configured?.legacyNames ?? [],
     sameSite: configured?.sameSite ?? 'strict',
@@ -43,7 +40,7 @@ function cookieConfig(c: AuthContext): SessionCookieConfig {
 }
 
 function isSecureRequest(c: AuthContext): boolean {
-  return getRuntimePort(c.env).isSecure(c.req);
+  return new URL(c.req.url).protocol === 'https:';
 }
 
 function requestUsesSecureCookies(c: AuthContext): boolean {
@@ -56,14 +53,6 @@ function isExplicitLocalDevelopmentLoopback(c: AuthContext): boolean {
   const ip = getTrustedClientIp(c.env, c.req.raw);
   const loopbackPeer = ip === '::1' || ip === '[::1]' || ip?.startsWith('127.') === true;
   return loopbackPeer && url.protocol === 'http:'
-    && (url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]');
-}
-
-function isExplicitSelfHostedLocalhost(c: AuthContext): boolean {
-  if (c.env?.FLAREBASE_RUNTIME_MODE !== 'self-hosted') return false;
-  if (!cookieConfig(c).allowInsecureLocalhost) return false;
-  const url = new URL(c.req.raw.url);
-  return url.protocol === 'http:'
     && (url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]');
 }
 
@@ -105,7 +94,6 @@ export function assertCookieAuthEnabled(c: AuthContext): void {
     parseConfig(c.env)?.release === true
     && !isSecureRequest(c)
     && !isExplicitLocalDevelopmentLoopback(c)
-    && !isExplicitSelfHostedLocalhost(c)
   ) {
     throw new FlareBaseError(
       400,
@@ -117,7 +105,7 @@ export function assertCookieAuthEnabled(c: AuthContext): void {
   if (config.sameSite === 'none' && !isSecureRequest(c)) {
     throw new FlareBaseError(
       400,
-      'auth.session.cookie.sameSite="none" requires HTTPS or an explicitly trusted TLS proxy.',
+      'auth.session.cookie.sameSite="none" requires HTTPS.',
       undefined,
       'insecure-cookie-config',
     );
@@ -155,12 +143,7 @@ export function assertAuthTransportAllowed(c: AuthContext): void {
     if (browserOrigin.protocol !== 'http:' && browserOrigin.protocol !== 'https:') {
       throw new Error('unsupported origin scheme');
     }
-    // A verified CLI gateway (or the legacy explicit operator trust contract)
-    // has already authenticated and normalized the complete forwarded tuple.
-    // Use that same authority for the browser-facing same-origin comparison;
-    // direct, Cloudflare, and unproven self-host requests still resolve only
-    // from their runtime Request URL.
-    requestUrl = new URL(resolvePublicRequestOrigin(c.env, c.req));
+    requestUrl = new URL(resolvePublicRequestOrigin(c.req));
   } catch {
     throw new FlareBaseError(
       403,

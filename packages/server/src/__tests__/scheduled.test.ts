@@ -24,17 +24,17 @@ vi.mock('cloudflare:workers', () => ({
   DurableObject: class DurableObject {},
 }));
 
-vi.mock('../lib/auth-db-adapter.js', async () => {
-  const actual = await vi.importActual<typeof import('../lib/auth-db-adapter.js')>('../lib/auth-db-adapter.js');
+vi.mock('../lib/auth-db.js', async () => {
+  const actual = await vi.importActual<typeof import('../lib/auth-db.js')>('../lib/auth-db.js');
   return {
     ...actual,
     resolveAuthDb: resolveAuthDbMock,
   };
 });
 
-vi.mock('@flarebase/platform-cloudflare', async () => {
-  const actual = await vi.importActual<typeof import('@flarebase/platform-cloudflare')>(
-    '@flarebase/platform-cloudflare',
+vi.mock('../lib/cloudflare/scheduler.js', async () => {
+  const actual = await vi.importActual<typeof import('../lib/cloudflare/scheduler.js')>(
+    '../lib/cloudflare/scheduler.js',
   );
   return {
     ...actual,
@@ -47,6 +47,13 @@ vi.mock('@flarebase/platform-cloudflare', async () => {
 });
 
 describe('scheduled handler', () => {
+  it('rejects invalid Worker event times before claiming a delivery', async () => {
+    const { executeManagedScheduledEvent } = await import('../lib/managed-scheduled-runtime.js');
+    await expect(executeManagedScheduledEvent({ cron: '0 * * * *', scheduledTime: 8.65e15 } as ScheduledEvent, {} as never, {} as never))
+      .rejects.toThrow(/valid.*epoch/);
+    expect(scheduledClaimManyMock).not.toHaveBeenCalled();
+  });
+
   beforeEach(() => {
     vi.resetModules();
     delete (globalThis as Record<string, unknown>).__FLAREBASE_RUNTIME_CONFIG__;

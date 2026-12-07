@@ -3,7 +3,7 @@ import { localCiTimeout } from './vitest-local-ci-timeout';
 
 export default defineConfig({
   test: {
-    include: ['src/__tests__/**/*.test.ts'],
+    include: ['src/__tests__/**/*.test.{ts,mjs}'],
     environment: 'node',
     testTimeout: localCiTimeout(5_000),
     hookTimeout: localCiTimeout(10_000),

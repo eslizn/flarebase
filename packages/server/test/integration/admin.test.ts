@@ -28,7 +28,7 @@ import { env } from 'cloudflare:test';
 import { SignJWT } from 'jose';
 import worker from '../../src/index.js';
 import { parseConfig, setConfig } from '../../src/lib/runtime-config.js';
-import { _resetD1SchemaCache, renamePrimaryD1Table } from '@flarebase/adapter-sql/d1-schema-init';
+import { _resetD1SchemaCache, renamePrimaryD1Table } from '../../src/lib/cloudflare/database/d1-schema-init.js';
 import type { FlareBaseConfig } from '@flarebase/shared';
 
 const BASE = 'http://localhost';

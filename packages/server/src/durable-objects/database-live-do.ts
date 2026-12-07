@@ -1,6 +1,9 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
   getTableAccess,
+  isLiveFilterOperator,
+  matchesLiveCondition,
+  type FilterOperator,
   getAuthEnrichHandler,
   resolveDatabaseTables,
   type AuthContext,
@@ -23,13 +26,8 @@ interface DOEnv {
   FLAREBASE_CONFIG?: unknown;
 }
 
-export type DatabaseLiveFilterCondition = [
-  string,
-  '==' | '!=' | '<' | '<=' | '>' | '>=' | 'in' | 'contains' | 'contains-any' | 'not in',
-  unknown,
-];
+export type DatabaseLiveFilterCondition = [string, FilterOperator, unknown];
 type FilterCondition = DatabaseLiveFilterCondition;
-type FilterOperator = FilterCondition[1];
 
 interface WSMeta {
   authenticated: boolean;
@@ -103,19 +101,6 @@ const MAX_FILTER_CONDITIONS = 5;
 const MAX_CONCURRENT_LIVE_FANOUT = 16;
 const RECENT_DELIVERY_TTL_MS = 60_000;
 const MAX_RECENT_DELIVERIES = 2048;
-const VALID_FILTER_OPERATORS = new Set<FilterOperator>([
-  '==',
-  '!=',
-  '<',
-  '<=',
-  '>',
-  '>=',
-  'in',
-  'contains',
-  'contains-any',
-  'not in',
-]);
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -124,20 +109,20 @@ function normalizeFilterCondition(input: unknown): FilterCondition | null {
   if (Array.isArray(input)) {
     if (input.length !== 3) return null;
     const [field, op, value] = input;
-    if (typeof field !== 'string' || typeof op !== 'string' || !VALID_FILTER_OPERATORS.has(op as FilterOperator)) {
+    if (typeof field !== 'string' || !isLiveFilterOperator(op)) {
       return null;
     }
-    return [field, op as FilterOperator, value];
+    return [field, op, value];
   }
 
   if (!isRecord(input)) return null;
 
   const field = input.field;
   const op = input.op;
-  if (typeof field !== 'string' || typeof op !== 'string' || !VALID_FILTER_OPERATORS.has(op as FilterOperator)) {
+  if (typeof field !== 'string' || !isLiveFilterOperator(op)) {
     return null;
   }
-  return [field, op as FilterOperator, input.value];
+  return [field, op, input.value];
 }
 
 export function normalizeDatabaseLiveFilterPayload(
@@ -1056,36 +1041,8 @@ export function evaluateDatabaseLiveFilters(
     .filter((condition): condition is FilterCondition => condition !== null);
   if (normalizedFilters.length !== filters.length) return false;
 
-  const andPass = normalizedFilters.every(([field, op, value]) => {
-    const fieldValue = data[field];
-    switch (op) {
-      case '==':
-        return fieldValue === value;
-      case '!=':
-        return fieldValue !== value;
-      case '<':
-        return typeof fieldValue === 'number' && typeof value === 'number' && fieldValue < value;
-      case '<=':
-        return typeof fieldValue === 'number' && typeof value === 'number' && fieldValue <= value;
-      case '>':
-        return typeof fieldValue === 'number' && typeof value === 'number' && fieldValue > value;
-      case '>=':
-        return typeof fieldValue === 'number' && typeof value === 'number' && fieldValue >= value;
-      case 'in':
-        return Array.isArray(value) && value.includes(fieldValue);
-      case 'contains':
-        if (typeof fieldValue === 'string') return fieldValue.includes(String(value));
-        return Array.isArray(fieldValue) && fieldValue.includes(value);
-      case 'contains-any':
-        return Array.isArray(fieldValue) && Array.isArray(value)
-          ? value.some((entry) => fieldValue.includes(entry))
-          : false;
-      case 'not in':
-        return Array.isArray(value) ? !value.includes(fieldValue) : true;
-      default:
-        return false;
-    }
-  });
+  const matches = ([field, op, value]: FilterCondition) => matchesLiveCondition(data[field], op, value);
+  const andPass = normalizedFilters.every(matches);
 
   if (!andPass) return false;
   if (!orFilters || orFilters.length === 0) return true;
@@ -1095,34 +1052,5 @@ export function evaluateDatabaseLiveFilters(
     .filter((condition): condition is FilterCondition => condition !== null);
   if (normalizedOrFilters.length !== orFilters.length) return false;
 
-  return normalizedOrFilters.some(([field, op, value]) => {
-    const fieldValue = data[field];
-    switch (op) {
-      case '==':
-        return fieldValue === value;
-      case '!=':
-        return fieldValue !== value;
-      case '<':
-        return typeof fieldValue === 'number' && typeof value === 'number' && fieldValue < value;
-      case '<=':
-        return typeof fieldValue === 'number' && typeof value === 'number' && fieldValue <= value;
-      case '>':
-        return typeof fieldValue === 'number' && typeof value === 'number' && fieldValue > value;
-      case '>=':
-        return typeof fieldValue === 'number' && typeof value === 'number' && fieldValue >= value;
-      case 'in':
-        return Array.isArray(value) && value.includes(fieldValue);
-      case 'contains':
-        if (typeof fieldValue === 'string') return fieldValue.includes(String(value));
-        return Array.isArray(fieldValue) && fieldValue.includes(value);
-      case 'contains-any':
-        return Array.isArray(fieldValue) && Array.isArray(value)
-          ? value.some((entry) => fieldValue.includes(entry))
-          : false;
-      case 'not in':
-        return Array.isArray(value) ? !value.includes(fieldValue) : true;
-      default:
-        return false;
-    }
-  });
+  return normalizedOrFilters.some(matches);
 }

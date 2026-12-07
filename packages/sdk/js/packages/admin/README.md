@@ -42,7 +42,7 @@ Use it when you need:
 
 If code runs in a browser, use [`@flarebase/web`](https://github.com/eslizn/flarebase/blob/master/README.md) instead. If code runs on the server but should act as the current signed-in user through cookies, use [`@flarebase/ssr`](https://github.com/eslizn/flarebase/blob/master/README.md).
 
-FlareBase is the open-source edge-native BaaS that runs on Edge, Docker, and Node.js.
+FlareBase is an open-source backend framework for Cloudflare Workers.
 
 This package is one part of the wider FlareBase platform. For the full platform, CLI, Admin Dashboard, server runtime, docs, and all public SDKs, see the main repository: [flarebase/flarebase](https://github.com/eslizn/flarebase).
 

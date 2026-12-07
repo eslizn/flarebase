@@ -49,11 +49,3 @@ R2 is available on the Cloudflare Free plan. It includes 10 GB free storage, but
 ## Why $0 Egress?
 
 Cloudflare R2 charges $0 for egress bandwidth. This is a structural property of R2's architecture, not a promotional offer. A social media app serving 1 TB of images per month pays $0 in bandwidth.
-
-## Self-Hosting
-
-On Docker, Storage is emulated as local file storage. No R2 charges apply — cost is limited to VPS disk space.
-
-:::info Pricing source
-Prices reflect Cloudflare's published R2 rates as of February 2026. Verify against the [R2 pricing page](https://developers.cloudflare.com/r2/pricing/) before making decisions.
-:::

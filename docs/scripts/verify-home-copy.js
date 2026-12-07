@@ -19,7 +19,7 @@ function main() {
   const sdkPlatformCount = metadata.sdkPlatforms.length;
   const oauthProviderCount = metadata.oauthProviderCount;
   const deployModeCount = metadata.deployModes.length;
-  const expectedDeployModes = ['Edge', 'Docker', 'Pack'];
+  const expectedDeployModes = ['Cloudflare Workers'];
   const expectedSdkPlatforms = ['Web', 'Node.js', 'React Native'];
 
   assert(
@@ -45,11 +45,10 @@ function main() {
         '{docsEntryPoints.map((entry) => (',
         '<h2>One Primary Database per Deployment</h2>',
         'npm run dev -- --env-file .env.local',
-        'npm run flarebase -- docker run --env-file .env.container',
-        `<h2>One Codebase, {deployModeCount} Production Modes</h2>`,
-        `<h3>Pack artifact</h3>`,
-        `npm run flarebase -- pack --format portable`,
-        `local dev remains the iteration surface`,
+        'npm run flarebase -- deploy --env-file .env.worker',
+        `<h2>Develop Locally, Deploy to Cloudflare</h2>`,
+        `<h3>Cloudflare Edge</h3>`,
+        `production on Cloudflare`,
         '{siteMetadata.sdkHeadline}',
       ],
       forbiddenSnippets: [
@@ -75,7 +74,7 @@ function main() {
       snippets: [
         metadata.sdkHeadline,
         `OAuth (${oauthProviderCount} providers:`,
-        `**Pack artifact**`,
+        `**Cloudflare Workers**`,
         `**Local development**`,
         'npm run dev -- --env-file .env.local',
       ],

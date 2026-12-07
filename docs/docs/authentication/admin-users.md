@@ -31,7 +31,7 @@ Never use the Service Key in client-side code. It has full admin access to your 
 
 ## Operational Notes
 
-- Initial admin bootstrap is a one-time operation. Outside the local `npm run flarebase -- dev` workflow, use `npm run flarebase -- admin bootstrap` or the guided `deploy` / `docker run` flow instead of relying on a browser setup page.
+- Initial admin bootstrap is a one-time operation. Outside the local `npm run flarebase -- dev` workflow, use `npm run flarebase -- admin bootstrap` or the guided `deploy` flow instead of relying on a browser setup page.
 - To change an admin password later, use the dashboard settings page or `npm run flarebase -- admin reset-password`.
 - To move an admin account to a new email, add a new admin with the new email first, confirm that it can sign in, then remove the old admin. This avoids locking yourself out during the transition.
 

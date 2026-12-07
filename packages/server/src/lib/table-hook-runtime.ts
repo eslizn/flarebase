@@ -1,7 +1,7 @@
 import type { FlareBaseConfig, HookCtx } from '@flarebase/shared';
-import { resolveAuthDb } from './auth-db-adapter.js';
+import { resolveAuthDb } from './auth-db.js';
 import { publishFlatLiveBroadcast } from './database-live-emitter.js';
-import { getPushPort } from './request-ports.js';
+import { getPushSender } from './worker-bindings.js';
 import type { Env } from '../types.js';
 
 export function buildTableHookRuntimeServices(
@@ -17,7 +17,7 @@ export function buildTableHookRuntimeServices(
     push: {
       async send(userId: string, payload: { title?: string; body: string }): Promise<void> {
         try {
-          const provider = getPushPort(config.push, env);
+          const provider = getPushSender(config.push, env);
           if (!provider) return;
 
           const db = resolveAuthDb(env as unknown as Record<string, unknown>);

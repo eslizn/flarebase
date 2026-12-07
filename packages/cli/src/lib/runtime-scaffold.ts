@@ -1,6 +1,5 @@
 import {
   chmodSync,
-  copyFileSync,
   cpSync,
   existsSync,
   lstatSync,
@@ -38,7 +37,6 @@ const MONOREPO_SHARED_SOURCE = resolve(__dirname, '../../../shared');
 const FLAREBASE_ASSETS_DIRNAME = 'app-assets';
 export { deriveProjectSlug, INTERNAL_D1_BINDINGS } from './project-runtime.js';
 
-export type RuntimeDependencyProfile = 'portable' | 'docker';
 
 interface RuntimePackageSelection {
   packageName: string;
@@ -52,8 +50,6 @@ interface RuntimeScaffoldOptions {
   dependencyProjectDir?: string;
   configImportPath?: string;
   testConfigImportPath?: string;
-  dependencyMode?: 'symlink' | 'copy';
-  dependencyProfile?: RuntimeDependencyProfile;
 }
 
 export function getRuntimeRoot(projectDir: string): string {
@@ -93,12 +89,9 @@ export function ensureRuntimeScaffold(projectDir: string, options: RuntimeScaffo
     dependencyProjectDir,
     runtimeRoot,
     serverPackage,
-    options.dependencyMode ?? 'symlink',
-    options.dependencyProfile ?? 'portable',
   );
   ensureProjectSharedPackageLink(
     projectDir,
-    options.dependencyMode ?? 'symlink',
     dependencyProjectDir,
   );
   writeRuntimeConfigShim(projectDir, undefined, { importPath: options.configImportPath });
@@ -273,24 +266,11 @@ function ensureRuntimeNodeModules(
   projectDir: string,
   runtimeRoot: string,
   serverPackage: RuntimePackageSelection,
-  mode: 'symlink' | 'copy',
-  profile: RuntimeDependencyProfile,
 ): void {
-  const candidates = getRuntimeNodeModulesCandidates(projectDir, mode);
-  const source = resolveRuntimeNodeModulesSourceForModeFromCandidates(candidates, mode);
+  const candidates = getRuntimeNodeModulesCandidates(projectDir);
+  const source = resolveRuntimeNodeModulesSourceFromCandidates(candidates);
   const target = join(runtimeRoot, 'node_modules');
-  if (mode === 'copy') {
-    if (!source) return;
-    materializeNodeModulesTree(
-      source,
-      target,
-      candidates,
-      resolveRuntimeDependencySelection(projectDir, serverPackage, profile),
-    );
-    return;
-  }
-
-  const selectedPackages = resolveRuntimeDependencySelection(projectDir, serverPackage, 'docker');
+  const selectedPackages = resolveRuntimeDependencySelection(projectDir, serverPackage);
   if (selectedPackages.length > 0) {
     linkRuntimePackageSelections(target, selectedPackages);
     return;
@@ -326,26 +306,14 @@ function linkRuntimePackageSelections(
 
 export function ensureProjectSharedPackageLink(
   projectDir: string,
-  mode: 'symlink' | 'copy' = 'symlink',
   sourceProjectDir = projectDir,
 ): void {
   const source = resolveSharedPackageSource(sourceProjectDir);
   if (!source) return;
 
   for (const root of resolveSharedPackageLinkRoots(projectDir)) {
-    ensureSharedPackageLinkAtRoot(root, source, mode);
+    ensureSharedPackageLinkAtRoot(root, source);
   }
-}
-
-function resolveRuntimeNodeModulesSourceForModeFromCandidates(
-  candidates: string[],
-  mode: 'symlink' | 'copy',
-): string | null {
-  const source = resolveRuntimeNodeModulesSourceFromCandidates(candidates);
-  if (!source && mode === 'copy') {
-    throw new Error(`Runtime dependency source is missing. Checked: ${candidates.join(', ')}`);
-  }
-  return source;
 }
 
 export function resolveRuntimeNodeModulesSourceFromCandidates(candidates: string[]): string | null {
@@ -372,70 +340,13 @@ export function resolveSharedPackageSourceFromCandidates(candidates: string[]): 
   return null;
 }
 
-function getRuntimeNodeModulesCandidates(projectDir: string, mode: 'symlink' | 'copy' = 'symlink'): string[] {
-  if (mode === 'copy') {
-    return dedupeCandidates([
-      join(projectDir, 'node_modules'),
-      SERVER_NODE_MODULES_SOURCE,
-      CLI_NODE_MODULES_SOURCE,
-      WORKSPACE_NODE_MODULES_SOURCE,
-    ]);
-  }
-
+function getRuntimeNodeModulesCandidates(projectDir: string): string[] {
   return dedupeCandidates([
     SERVER_NODE_MODULES_SOURCE,
     CLI_NODE_MODULES_SOURCE,
     WORKSPACE_NODE_MODULES_SOURCE,
     join(projectDir, 'node_modules'),
   ]);
-}
-
-function materializeNodeModulesTree(
-  sourceRoot: string,
-  targetRoot: string,
-  candidateRoots: string[],
-  selectedPackages?: RuntimePackageSelection[] | null,
-): void {
-  rmSync(targetRoot, { recursive: true, force: true });
-  mkdirSync(targetRoot, { recursive: true });
-
-  const normalizedRoots = dedupeCandidates(candidateRoots)
-    .filter((candidate) => existsSync(candidate))
-    .map((candidate) => realpathSync(candidate))
-    .sort((left, right) => right.length - left.length);
-  const approvedExternalRoots = selectedPackages
-    ? dedupeCandidates(selectedPackages.map((selection) => realpathSync(selection.packageDir)))
-      .sort((left, right) => right.length - left.length)
-    : [];
-  const copiedTargets = new Set<string>();
-  const activeSourceDirectories = new Set<string>();
-
-  if (selectedPackages && selectedPackages.length > 0) {
-    for (const selection of selectedPackages) {
-      materializeNodeModulesEntry(
-        selection.packageDir,
-        join(targetRoot, ...selection.packageName.split('/')),
-        targetRoot,
-        normalizedRoots,
-        approvedExternalRoots,
-        copiedTargets,
-        activeSourceDirectories,
-      );
-    }
-    return;
-  }
-
-  for (const entry of readdirSync(sourceRoot)) {
-    materializeNodeModulesEntry(
-      join(sourceRoot, entry),
-      join(targetRoot, entry),
-      targetRoot,
-      normalizedRoots,
-      approvedExternalRoots,
-      copiedTargets,
-      activeSourceDirectories,
-    );
-  }
 }
 
 function resolvePackageDirectoryPath(packageName: string, candidateRoots: string[]): string | null {
@@ -472,182 +383,6 @@ function resolveTopLevelPackageEntry(packageName: string, candidateRoots: string
   return null;
 }
 
-function materializeNodeModulesEntry(
-  sourceEntry: string,
-  targetEntry: string,
-  targetRoot: string,
-  candidateRoots: string[],
-  approvedExternalRoots: string[],
-  copiedTargets: Set<string>,
-  activeSourceDirectories: Set<string>,
-  skipNestedNodeModules = false,
-): void {
-  const stat = lstatSync(sourceEntry);
-
-  if (stat.isSymbolicLink()) {
-    const sourceLinkTarget = readlinkSync(sourceEntry);
-    const resolvedSourceTarget = resolve(dirname(sourceEntry), sourceLinkTarget);
-    if (!existsSync(resolvedSourceTarget)) {
-      throw new Error(
-        `Refusing to bundle broken runtime dependency symbolic link: ${sourceEntry} -> ${sourceLinkTarget}`,
-      );
-    }
-    const canonicalSourceTarget = realpathSync(resolvedSourceTarget);
-    const sourceContainerRoot = findContainingRoot(canonicalSourceTarget, candidateRoots);
-    const approvedExternalRoot = findContainingRoot(canonicalSourceTarget, approvedExternalRoots);
-
-    if (!sourceContainerRoot) {
-      if (!approvedExternalRoot) {
-        throw new Error(
-          `Refusing to bundle runtime dependency symbolic link outside approved package roots: ${sourceEntry} -> ${sourceLinkTarget}`,
-        );
-      }
-      const targetKey = `${canonicalSourceTarget}=>${targetEntry}`;
-      if (copiedTargets.has(targetKey)) {
-        return;
-      }
-      copiedTargets.add(targetKey);
-      materializeNodeModulesEntry(
-        canonicalSourceTarget,
-        targetEntry,
-        targetRoot,
-        candidateRoots,
-        approvedExternalRoots,
-        copiedTargets,
-        activeSourceDirectories,
-        true,
-      );
-      return;
-    }
-
-    const materialization = getNodeModulesMaterialization(canonicalSourceTarget, sourceContainerRoot, targetRoot);
-    const targetKey = `${materialization.sourceRoot}=>${materialization.targetRoot}`;
-    if (!copiedTargets.has(targetKey)) {
-      copiedTargets.add(targetKey);
-      materializeNodeModulesEntry(
-        materialization.sourceRoot,
-        materialization.targetRoot,
-        targetRoot,
-        candidateRoots,
-        approvedExternalRoots,
-        copiedTargets,
-        activeSourceDirectories,
-        skipNestedNodeModules,
-      );
-    }
-
-    // A generated project shim can point back into one of the candidate
-    // node_modules roots at the exact path where it is being materialized.
-    // The package contents have already been copied above; replacing that
-    // directory with a link to itself would create `src -> src` and make the
-    // portable/Docker tree impossible to traverse.
-    if (resolve(targetEntry) === resolve(materialization.targetPath)) {
-      return;
-    }
-
-    rmSync(targetEntry, { recursive: true, force: true });
-    mkdirSync(dirname(targetEntry), { recursive: true });
-    symlinkSync(
-      buildDirectoryLinkTarget(targetEntry, materialization.targetPath),
-      targetEntry,
-      process.platform === 'win32' ? 'junction' : 'dir',
-    );
-    return;
-  }
-
-  if (stat.isDirectory()) {
-    const canonicalSourceDirectory = realpathSync(sourceEntry);
-    if (activeSourceDirectories.has(canonicalSourceDirectory)) {
-      throw new Error(`Refusing to bundle cyclic runtime dependency symbolic link at: ${sourceEntry}`);
-    }
-    activeSourceDirectories.add(canonicalSourceDirectory);
-    try {
-      mkdirSync(targetEntry, { recursive: true });
-      for (const entry of readdirSync(sourceEntry)) {
-        if (skipNestedNodeModules && entry === 'node_modules') {
-          continue;
-        }
-        materializeNodeModulesEntry(
-          join(sourceEntry, entry),
-          join(targetEntry, entry),
-          targetRoot,
-          candidateRoots,
-          approvedExternalRoots,
-          copiedTargets,
-          activeSourceDirectories,
-          skipNestedNodeModules,
-        );
-      }
-    } finally {
-      activeSourceDirectories.delete(canonicalSourceDirectory);
-    }
-    return;
-  }
-
-  mkdirSync(dirname(targetEntry), { recursive: true });
-  copyFileSync(sourceEntry, targetEntry);
-}
-
-function findContainingRoot(targetPath: string, candidateRoots: string[]): string | null {
-  for (const candidateRoot of candidateRoots) {
-    if (getRelativePathSegmentsWithinRoot(candidateRoot, targetPath) !== null) {
-      return candidateRoot;
-    }
-  }
-
-  return null;
-}
-
-function getNodeModulesMaterialization(
-  sourcePath: string,
-  sourceContainerRoot: string,
-  targetRoot: string,
-): { sourceRoot: string; targetRoot: string; targetPath: string } {
-  const relativeSegments = getRelativePathSegmentsWithinRoot(sourceContainerRoot, sourcePath);
-  if (!relativeSegments) {
-    throw new Error(`Could not resolve '${sourcePath}' inside runtime dependency root '${sourceContainerRoot}'.`);
-  }
-
-  const targetPath = join(targetRoot, ...relativeSegments);
-
-  if (relativeSegments[0] === '.pnpm' && relativeSegments.length >= 2) {
-    const packageRoot = join(sourceContainerRoot, '.pnpm', relativeSegments[1]);
-    return {
-      sourceRoot: packageRoot,
-      targetRoot: join(targetRoot, '.pnpm', relativeSegments[1]),
-      targetPath,
-    };
-  }
-
-  return {
-    sourceRoot: sourcePath,
-    targetRoot: targetPath,
-    targetPath,
-  };
-}
-
-function getRelativePathSegmentsWithinRoot(rootPath: string, targetPath: string): string[] | null {
-  const rootSegments = splitCrossPlatformPathSegments(rootPath);
-  const targetSegments = splitCrossPlatformPathSegments(targetPath);
-
-  if (rootSegments.length > targetSegments.length) {
-    return null;
-  }
-
-  for (let index = 0; index < rootSegments.length; index += 1) {
-    if (rootSegments[index] !== targetSegments[index]) {
-      return null;
-    }
-  }
-
-  return targetSegments.slice(rootSegments.length);
-}
-
-function splitCrossPlatformPathSegments(pathValue: string): string[] {
-  const normalized = normalizeCrossPlatformPath(pathValue);
-  return normalized.split('/').filter(Boolean);
-}
-
 function normalizeCrossPlatformPath(pathValue: string): string {
   let normalized = pathValue.replace(/\\/g, '/').replace(/\/+/g, '/');
   if (normalized.length > 1 && normalized.endsWith('/')) {
@@ -677,15 +412,10 @@ export const __runtimeScaffoldTestUtils = {
   assertCopyTreeHasNoSymbolicLinks,
   buildDirectoryLinkTarget,
   copyRuntimeDir,
-  findContainingRoot,
-  getNodeModulesMaterialization,
-  getRelativePathSegmentsWithinRoot,
-  materializeNodeModulesTree,
   resolvePackageSelectionFromManifestCandidates,
   resolvePackageDirectoryPath,
   resolveRuntimePackageSelections,
   resolveRuntimePackageSelectionsFromInitialSelections,
-  resolveRuntimeNodeModulesSourceForModeFromCandidates,
 };
 
 function getSharedPackageSourceCandidates(projectDir: string): string[] {
@@ -701,9 +431,8 @@ function getSharedPackageSourceCandidates(projectDir: string): string[] {
 function resolveRuntimeDependencySelection(
   projectDir: string,
   serverSelection: RuntimePackageSelection,
-  profile: RuntimeDependencyProfile,
 ): RuntimePackageSelection[] {
-  const candidateRoots = getRuntimeNodeModulesCandidates(projectDir, 'copy');
+  const candidateRoots = getRuntimeNodeModulesCandidates(projectDir);
   const serverDependencies = readPackageDependencyGroups(serverSelection.manifestPath);
   const serverRequire = createRequire(serverSelection.manifestPath);
 
@@ -732,33 +461,13 @@ function resolveRuntimeDependencySelection(
     }
   }
 
-  if (profile === 'portable') {
-    const wranglerSelection =
-      resolvePackageSelectionFromManifestCandidates(
-        'wrangler',
-        getPortableWranglerManifestCandidates(projectDir),
-      ) ?? resolveRuntimePackageSelection('wrangler', candidateRoots);
-    if (wranglerSelection) {
-      initialSelections.push(wranglerSelection);
-    }
-  }
-
   return resolveRuntimePackageSelectionsFromInitialSelections(initialSelections, candidateRoots);
-}
-
-function getPortableWranglerManifestCandidates(projectDir: string): string[] {
-  return dedupeCandidates([
-    join(projectDir, 'node_modules', 'wrangler', 'package.json'),
-    resolve(CLI_NODE_MODULES_SOURCE, 'wrangler', 'package.json'),
-    resolve(WORKSPACE_NODE_MODULES_SOURCE, 'wrangler', 'package.json'),
-    resolve(SERVER_NODE_MODULES_SOURCE, 'wrangler', 'package.json'),
-  ]);
 }
 
 function resolveServerRuntimePackage(projectDir: string): RuntimePackageSelection {
   const server = resolveRuntimePackageSelection(
     '@flarebase/server',
-    getRuntimeNodeModulesCandidates(projectDir, 'copy'),
+    getRuntimeNodeModulesCandidates(projectDir),
     CLI_PACKAGE_REQUIRE,
   ) ?? resolvePackageSelectionFromManifestCandidates(
     '@flarebase/server',
@@ -975,7 +684,6 @@ export function resolveSharedPackageLinkRoots(projectDir: string): string[] {
 function ensureSharedPackageLinkAtRoot(
   rootDir: string,
   source: string,
-  mode: 'symlink' | 'copy',
 ): void {
   const target = join(rootDir, 'node_modules', '@flarebase', 'shared');
   const markerPath = join(target, '.flarebase-shim');
@@ -1001,11 +709,7 @@ function ensureSharedPackageLinkAtRoot(
   mkdirSync(target, { recursive: true });
   writeFileSync(join(target, 'package.json'), buildSharedShimPackageJson(), 'utf-8');
   writeFileSync(markerPath, 'flarebase-shared-shim\n', 'utf-8');
-  if (mode === 'copy') {
-    replaceDirectoryContents(join(source, 'src'), join(target, 'src'));
-  } else {
-    ensureDirectorySymlink(join(source, 'src'), join(target, 'src'));
-  }
+  ensureDirectorySymlink(join(source, 'src'), join(target, 'src'));
 }
 
 function findWorkspaceRoot(startDir: string): string | null {
@@ -1053,48 +757,6 @@ function ensureDirectorySymlink(source: string, target: string): void {
     }
     symlinkSync(normalizedSource, target, process.platform === 'win32' ? 'junction' : 'dir');
   }
-}
-
-function replaceDirectoryContents(
-  source: string,
-  target: string,
-  options: { dereference?: boolean; verbatimSymlinks?: boolean } = {},
-): void {
-  rmSync(target, { recursive: true, force: true });
-  mkdirSync(dirname(target), { recursive: true });
-  if ((options.dereference ?? true) === false && (options.verbatimSymlinks ?? false) === true) {
-    copyDirectoryTreePreservingSymlinks(source, target);
-    return;
-  }
-  cpSync(source, target, {
-    recursive: true,
-    force: true,
-    dereference: options.dereference ?? true,
-    verbatimSymlinks: options.verbatimSymlinks ?? false,
-  });
-}
-
-function copyDirectoryTreePreservingSymlinks(source: string, target: string): void {
-  const stat = lstatSync(source);
-
-  if (stat.isSymbolicLink()) {
-    rmSync(target, { recursive: true, force: true });
-    mkdirSync(dirname(target), { recursive: true });
-    const linkTarget = readlinkSync(source);
-    symlinkSync(linkTarget, target, process.platform === 'win32' ? 'junction' : 'dir');
-    return;
-  }
-
-  if (stat.isDirectory()) {
-    mkdirSync(target, { recursive: true });
-    for (const entry of readdirSync(source)) {
-      copyDirectoryTreePreservingSymlinks(join(source, entry), join(target, entry));
-    }
-    return;
-  }
-
-  mkdirSync(dirname(target), { recursive: true });
-  copyFileSync(source, target);
 }
 
 function readExistingSymlinkTarget(target: string): string | null {

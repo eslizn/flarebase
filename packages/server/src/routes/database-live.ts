@@ -1,4 +1,4 @@
-import { requireInternalKvPort } from '../lib/request-ports.js';
+import { requireInternalKv } from '../lib/worker-bindings.js';
 import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
 import {
   acquirePendingWebSocketSlot,
@@ -109,7 +109,7 @@ databaseLiveRoute.openapi(checkDatabaseConnection, async (c) => {
 
   const ip = getTrustedClientIp(c.env, c.req) ?? 'unknown';
   const kvKey = getPendingKey(ip);
-  const pendingCount = await getPendingWebSocketCount(requireInternalKvPort(c.env), kvKey).catch(() => 0);
+  const pendingCount = await getPendingWebSocketCount(requireInternalKv(c.env), kvKey).catch(() => 0);
   if (pendingCount >= MAX_PENDING_PER_IP) {
     return c.json({
       ok: false,
@@ -238,7 +238,7 @@ databaseLiveRoute.openapi(connectDatabaseSubscription, async (c) => {
 
   const ip = getTrustedClientIp(c.env, c.req) ?? 'unknown';
   const kvKey = getPendingKey(ip);
-  const kv = requireInternalKvPort(c.env);
+  const kv = requireInternalKv(c.env);
   let pendingTracked = false;
 
   try {

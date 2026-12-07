@@ -1,5 +1,5 @@
 import { env, runInDurableObject, SELF } from 'cloudflare:test';
-import { createDurableSqlDatabasePort } from '@flarebase/platform-cloudflare';
+import { createDurableTableStorage } from '../../src/lib/cloudflare/database/do-database.js';
 import { expect, it } from 'vitest';
 import type { Env } from '../../src/types.js';
 import type { TableStorageDO } from '../../src/durable-objects/table-storage-do.js';
@@ -79,12 +79,12 @@ it('rolls back DO data, schema and version when an upgrade fails, then retries',
       execute: (sql: string, params: readonly unknown[] = []) => state.storage.sql.exec(sql, ...params).toArray(),
       transaction: <T>(callback: () => T) => state.storage.transactionSync(callback),
     };
-    const before = createDurableSqlDatabasePort(db, 'jobs', { schema: { title: { type: 'string' } } });
+    const before = createDurableTableStorage(db, 'jobs', { schema: { title: { type: 'string' } } });
     await before.schema.ensureReady();
     await before.insertRecord('jobs', { id: 'original', title: 'before' });
     const schema = { title: { type: 'string' as const }, added: { type: 'number' as const } };
     const migration = { version: 2, description: 'Update a row before failing' };
-    const broken = createDurableSqlDatabasePort(db, 'jobs', { schema, migrations: [{
+    const broken = createDurableTableStorage(db, 'jobs', { schema, migrations: [{
       ...migration, up: "UPDATE jobs SET title = 'partially applied'; INSERT INTO missing_table VALUES (1);",
     }] });
     await expect(broken.schema.ensureReady()).rejects.toThrow(/missing_table/);
@@ -92,7 +92,7 @@ it('rolls back DO data, schema and version when an upgrade fails, then retries',
     expect(db.execute("SELECT value FROM _meta WHERE key = 'migration_version:jobs'")).toEqual([]);
     expect(await before.readRecord('jobs', 'original')).toMatchObject({ title: 'before' });
 
-    const repaired = createDurableSqlDatabasePort(db, 'jobs', { schema, migrations: [{
+    const repaired = createDurableTableStorage(db, 'jobs', { schema, migrations: [{
       ...migration, up: "UPDATE jobs SET added = 20 WHERE id = 'original';",
     }] });
     await repaired.schema.ensureReady();
@@ -182,7 +182,7 @@ it.each(['d1', 'do'] as const)('preserves renamed values and atomically promotes
     await apply(desired); // same catalog on restart
   };
   if (storage === 'd1') {
-    const { ensureD1Schema, _resetD1SchemaCache } = await import('@flarebase/adapter-sql/d1-schema-init');
+    const { ensureD1Schema, _resetD1SchemaCache } = await import('../../src/lib/cloudflare/database/d1-schema-init.js');
     const db = env.SCHEMA_MIGRATION_DB as D1Database;
     await exercise(async config => {
       _resetD1SchemaCache();
@@ -195,7 +195,7 @@ it.each(['d1', 'do'] as const)('preserves renamed values and atomically promotes
         execute: (sql: string, params: readonly unknown[] = []) => state.storage.sql.exec(sql, ...params).toArray(),
         transaction: <T>(cb: () => T) => state.storage.transactionSync(cb),
       };
-      await exercise(config => createDurableSqlDatabasePort(db, name, config).schema.ensureReady(), async sql => db.execute(sql));
+      await exercise(config => createDurableTableStorage(db, name, config).schema.ensureReady(), async sql => db.execute(sql));
     });
   }
 });

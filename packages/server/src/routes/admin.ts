@@ -1,6 +1,5 @@
-import { cloudflareDeployDestroy } from '@flarebase/platform-cloudflare/deploy-destroy';
-import type { ActorPort } from '@flarebase/ports';
-import { getInternalKvPort, requireInternalKvPort, getAnalyticsPort, getPushPort, requireRequestBackground } from '../lib/request-ports.js';
+import { cloudflareDeployDestroy } from '../lib/cloudflare/deploy-destroy.js';
+import { getInternalKv, requireInternalKv, getAnalytics, getPushSender, requireRequestBackground } from '../lib/worker-bindings.js';
 /**
  * Admin Dashboard routes — M12
  *
@@ -17,9 +16,9 @@ import { jwtVerify } from 'jose';
 import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
 import { bodyLimit } from 'hono/body-limit';
 import type { Env } from '../types.js';
-import { hasStorageBody, type StorageListOptions } from '@flarebase/ports';
-import { getStoragePort } from '../lib/storage-port.js';
-import { cloudflare, cloudflareActor } from '@flarebase/platform-cloudflare';
+import { hasStorageBody, type StorageListOptions } from '../lib/cloudflare/r2-types.js';
+import { getObjectStorage } from '../lib/worker-storage.js';
+import { createD1TableStorage } from '../lib/cloudflare/database/d1-database.js';
 import { FlareBaseError, getTableAccess, resolveDatabaseTables, type AuthContext } from '@flarebase/shared';
 import {
   signAdminAccessToken,
@@ -44,7 +43,7 @@ import {
   errorResponseSchema,
 } from '../lib/schemas.js';
 import * as authView from '../lib/auth-view.js';
-import { resolveAuthDb, type AuthDb } from '../lib/auth-db-adapter.js';
+import { resolveAuthDb, type AuthDb } from '../lib/auth-db.js';
 import { getPublicProfileWithCache } from './users.js';
 import { createSignedToken, parseDuration } from './storage.js';
 import {
@@ -120,13 +119,14 @@ function emptyMonitoringStats(): MonitoringStats {
 }
 
 async function fetchMonitoringStatsFromActor(
-  actor: ActorPort<Request, Response> | undefined,
+  actor: DurableObjectNamespace | undefined,
   hubName: string,
 ): Promise<MonitoringStats> {
   if (!actor) return emptyMonitoringStats();
 
   try {
-    const resp = await actor.fetch(hubName, new Request('http://internal/internal/stats', {
+    const stub = actor.get(actor.idFromName(hubName));
+    const resp = await stub.fetch(new Request('http://internal/internal/stats', {
       headers: { 'X-DO-Name': hubName },
     }));
     if (!resp.ok) return emptyMonitoringStats();
@@ -146,8 +146,8 @@ async function fetchUnifiedMonitoringStats(env: Env): Promise<MonitoringStats & 
   rooms: MonitoringStats;
 }> {
   const [databaseLive, rooms] = await Promise.all([
-    fetchMonitoringStatsFromActor(env.DATABASE_LIVE ? cloudflareActor(env.DATABASE_LIVE) : undefined, DATABASE_LIVE_HUB_DO_NAME),
-    fetchRoomMonitoringStatsFromKv(getInternalKvPort(env)),
+    fetchMonitoringStatsFromActor(env.DATABASE_LIVE, DATABASE_LIVE_HUB_DO_NAME),
+    fetchRoomMonitoringStatsFromKv(getInternalKv(env)),
   ]);
 
   const channelDetails = [
@@ -350,7 +350,7 @@ adminRoute.openapi(adminSetupStatus, async (c) => {
     publicSetupAllowed,
     setupMethod: needsSetup ? (publicSetupAllowed ? 'browser' : 'cli') : 'login',
     message: needsSetup && !publicSetupAllowed
-      ? 'Public admin setup is disabled for this deployment. Run `npm run flarebase -- admin bootstrap` with a Service Key, or use the deploy/docker bootstrap flow instead.'
+      ? 'Public admin setup is disabled for this deployment. Run `npm run flarebase -- admin bootstrap` with a Service Key, or use the deploy bootstrap flow instead.'
       : undefined,
   });
 });
@@ -390,7 +390,7 @@ adminRoute.openapi(adminSetup, async (c) => {
   if (!isPublicAdminSetupAllowed(c.env)) {
     throw new FlareBaseError(
       403,
-      'Public admin setup is disabled for this deployment. Run `npm run flarebase -- admin bootstrap` with a Service Key, or use the deploy/docker bootstrap flow instead.',
+      'Public admin setup is disabled for this deployment. Run `npm run flarebase -- admin bootstrap` with a Service Key, or use the deploy bootstrap flow instead.',
       undefined,
       'forbidden',
     );
@@ -1065,7 +1065,7 @@ api.openapi(adminUpdateUser, async (c) => {
   const normalized = await normalizeAdminUserUpdates(body);
   const user = await updateManagedAdminUser(getAuthDb(c), userId, normalized as Record<string, unknown>, {
     executionCtx: requireRequestBackground(c),
-    kv: getInternalKvPort(c.env),
+    kv: getInternalKv(c.env),
   });
   if (!user) return c.json({ code: 404, message: 'User not found.' }, 404);
   return c.json({ user: authView.sanitizeUser(user, { includeAppMetadata: true }) });
@@ -1203,7 +1203,7 @@ api.openapi(adminListBucketObjects, async (c) => {
   if (cursor) listOptions.cursor = cursor;
   if (delimiter) listOptions.delimiter = delimiter;
 
-  const result = await getStoragePort(c.env).list(listOptions);
+  const result = await getObjectStorage(c.env).list(listOptions);
   const objects = result.objects.map((obj) => ({
     key: obj.key.replace(`${bucketName}/`, ''),
     size: obj.size,
@@ -1241,7 +1241,7 @@ api.openapi(adminGetBucketObject, async (c) => {
   const bucketName = c.req.param('name')!;
   const key = decodeURIComponent(c.req.param('key')!);
   const fullKey = `${bucketName}/${key}`;
-  const obj = await getStoragePort(c.env).get(fullKey);
+  const obj = await getObjectStorage(c.env).get(fullKey);
   if (!obj || !hasStorageBody(obj)) throw new FlareBaseError(404, 'Object not found.', undefined, 'not-found');
   const headers = new Headers();
   applyStorageContentSecurityHeaders(headers, key, obj.httpMetadata?.contentType);
@@ -1269,7 +1269,7 @@ api.openapi(adminDeleteBucketObject, async (c) => {
   const key = c.req.param('key');
   const fullKey = `${bucketName}/${key}`;
 
-  await getStoragePort(c.env).delete(fullKey);
+  await getObjectStorage(c.env).delete(fullKey);
   return c.json({ ok: true, deleted: fullKey });
 });
 
@@ -1297,7 +1297,7 @@ api.openapi(adminGetBucketStats, async (c) => {
   do {
     const listOptions: StorageListOptions = { prefix: `${bucketName}/`, limit: 1000 };
     if (listCursor) listOptions.cursor = listCursor;
-    const result = await getStoragePort(c.env).list(listOptions);
+    const result = await getObjectStorage(c.env).list(listOptions);
     for (const obj of result.objects) {
       totalObjects++;
       totalSize += obj.size;
@@ -1347,7 +1347,7 @@ api.openapi(adminCreateSignedUrl, async (c) => {
 
   // Check file exists
   const fullKey = `${bucketName}/${body.key}`;
-  const obj = await getStoragePort(c.env).head(fullKey);
+  const obj = await getObjectStorage(c.env).head(fullKey);
   if (!obj) {
     throw new FlareBaseError(404, 'File not found.', undefined, 'not-found');
   }
@@ -1371,7 +1371,7 @@ api.openapi(adminCreateSignedUrl, async (c) => {
   // Build signed URL using the public storage endpoint
   const signedUrl = new URL(
     `/api/storage/${encodeURIComponent(bucketName)}/${encodeURIComponent(body.key)}`,
-    resolvePublicRequestOrigin(c.env, c.req),
+    resolvePublicRequestOrigin(c.req),
   );
   signedUrl.searchParams.set('token', token);
 
@@ -1437,7 +1437,7 @@ api.openapi(adminGetLogs, async (c) => {
       return c.json({ logs: doLogs, cursor: null });
     }
 
-    const kv = requireInternalKvPort(c.env);
+    const kv = requireInternalKv(c.env);
     const list = await kv.list({ prefix, limit });
     let logs: Array<Record<string, unknown>> = [];
 
@@ -1518,7 +1518,7 @@ api.openapi(adminGetAnalytics, async (c) => {
   const { executeAnalyticsQuery, resolveAnalyticsGroupBy } = await import('../lib/analytics-query.js');
   const groupBy = resolveAnalyticsGroupBy(range, start, end, c.req.query('groupBy') || undefined);
 
-  const result = await executeAnalyticsQuery(getAnalyticsPort(c.env), { range, category, metric, groupBy, start, end, excludeCategory });
+  const result = await executeAnalyticsQuery(getAnalytics(c.env), { range, category, metric, groupBy, start, end, excludeCategory });
   return c.json(result);
 });
 
@@ -1544,7 +1544,7 @@ api.openapi(adminGetAnalyticsEvents, async (c) => {
   const cursor = c.req.query('cursor') || '';
 
   const { queryAnalyticsEvents } = await import('../lib/analytics-query.js');
-  const result = await queryAnalyticsEvents(getAnalyticsPort(c.env), {
+  const result = await queryAnalyticsEvents(getAnalytics(c.env), {
     range, event: type === 'all' ? undefined : type, userId, metric, groupBy, limit, cursor,
   });
   return c.json(result);
@@ -1576,7 +1576,7 @@ api.openapi(adminGetOverview, async (c) => {
   const effectiveRange =
     requestedRange === '1h' || requestedRange === '6h' || requestedRange === '24h'
       ? requestedRange
-      : await resolveOverviewAutoRange(getAnalyticsPort(c.env));
+      : await resolveOverviewAutoRange(getAnalytics(c.env));
   const groupBy = resolveAnalyticsGroupBy(effectiveRange, undefined, undefined, c.req.query('groupBy') || undefined);
 
   const [userCountResult, configResult, analyticsResult, liveStatsResult] = await Promise.allSettled([
@@ -1603,7 +1603,7 @@ api.openapi(adminGetOverview, async (c) => {
       };
     })(),
     // Analytics summary
-    executeAnalyticsQuery(getAnalyticsPort(c.env), { range: effectiveRange, category: '', metric: 'overview', groupBy }),
+    executeAnalyticsQuery(getAnalytics(c.env), { range: effectiveRange, category: '', metric: 'overview', groupBy }),
     fetchUnifiedMonitoringStats(c.env),
   ]);
 
@@ -1723,7 +1723,7 @@ api.post('/dev/rename-table', async (c) => {
   }
   const db = c.env.DB;
   if (!db) throw new FlareBaseError(500, 'Local DB binding is unavailable.');
-  const { database: { schema } } = cloudflare({ DB: db }, tables);
+  const { schema } = createD1TableStorage(db, tables);
   const referencedBy = schema.findReferencingTable(oldName);
   if (referencedBy) {
     throw new FlareBaseError(409, `Table '${referencedBy}' has a foreign key to this table. Use a coordinated schema migration.`);
@@ -1976,7 +1976,7 @@ api.openapi(adminGetRecentLogs, async (c) => {
       return c.json({ logs: doLogs, total: doLogs.length });
     }
 
-    const kv = requireInternalKvPort(c.env);
+    const kv = requireInternalKv(c.env);
     const list = await kv.list({ prefix: 'log:', limit: Math.min(limit, 200) });
     let logs: Array<Record<string, unknown>> = [];
 
@@ -2196,7 +2196,7 @@ api.openapi(adminCreateUser, async (c) => {
     },
     {
       executionCtx: requireRequestBackground(c),
-      kv: getInternalKvPort(c.env),
+      kv: getInternalKv(c.env),
     },
   );
 
@@ -2224,7 +2224,7 @@ api.openapi(adminDeleteUser, async (c) => {
   await getAuthDb(c).ensureAuthSchema();
   const deleted = await deleteManagedAdminUser(getAuthDb(c), userId, {
     executionCtx: requireRequestBackground(c),
-    kv: getInternalKvPort(c.env),
+    kv: getInternalKv(c.env),
   });
   if (!deleted) {
     return c.json({ code: 404, message: 'User not found.' }, 404);
@@ -2345,7 +2345,7 @@ api.openapi(adminUploadFile, async (c) => {
   const contentType = normalizeStorageContentType(file.type);
 
   const fullKey = `${bucketName}/${key}`;
-  const result = await getStoragePort(c.env).put(fullKey, file.stream(), {
+  const result = await getObjectStorage(c.env).put(fullKey, file.stream(), {
     httpMetadata: { contentType },
     customMetadata: { uploadedBy: 'admin', originalName: file.name },
   });
@@ -2400,12 +2400,12 @@ api.openapi(adminGetPushLogs, async (c) => {
   const limit = parseInt(c.req.query('limit') || '50', 10);
 
   if (userId) {
-    const logs = await getPushLogs(requireInternalKvPort(c.env), userId, limit);
+    const logs = await getPushLogs(requireInternalKv(c.env), userId, limit);
     return c.json({ items: logs });
   }
 
   // List all recent push logs across all users
-  const kv = requireInternalKvPort(c.env);
+  const kv = requireInternalKv(c.env);
   const result = await kv.list({ prefix: 'push:log:', limit: Math.min(limit, 200) });
   const items: Array<Record<string, unknown>> = [];
   for (const key of result.keys) {
@@ -2457,7 +2457,7 @@ api.openapi(adminTestPushSend, async (c) => {
   if (!config.push?.fcm) throw new FlareBaseError(400, 'Push notifications not configured. Set push.fcm in config.', undefined, 'feature-not-enabled');
 
   const { storePushLog } = await import('../lib/push-token.js');
-  const provider = getPushPort(config.push, c.env);
+  const provider = getPushSender(config.push, c.env);
   if (!provider) throw new FlareBaseError(400, 'Push provider could not be initialized. Check push.fcm config and PUSH_FCM_SERVICE_ACCOUNT env.', undefined, 'internal-error');
 
   let sent = 0;
@@ -2480,7 +2480,7 @@ api.openapi(adminTestPushSend, async (c) => {
     }
   }
 
-  await storePushLog(requireInternalKvPort(c.env), body.userId, {
+  await storePushLog(requireInternalKv(c.env), body.userId, {
     sentAt: new Date().toISOString(),
     userId: body.userId,
     platform: 'admin-test',
@@ -2662,7 +2662,7 @@ api.openapi(adminDestroyApp, async (c) => {
   }
 
   // Read manifest from KV
-  const manifestRaw = await requireInternalKvPort(env).get('__flarebase_deploy_manifest');
+  const manifestRaw = await requireInternalKv(env).get('__flarebase_deploy_manifest');
   if (!manifestRaw) {
     throw new FlareBaseError(
       503,

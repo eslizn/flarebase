@@ -1,11 +1,9 @@
-import {
-  DatabaseWriteConflict, type DatabasePort, type DatabaseQuery, type ResponseCursorStore,
-} from '@flarebase/ports';
+import { DatabaseWriteConflict, type BusinessTableStorage, type DatabaseQuery, type ResponseCursorStore } from './cloudflare/database/table-operations.js';
 import { FlareBaseError } from '@flarebase/shared';
 
 export const tableObjectName = (name: string): string => `flarebase:table:${name.toLowerCase()}`;
 
-type RecordMethods = Omit<DatabasePort, 'capabilities' | 'query' | 'schema' | 'responseCursors' | 'searchRelated'>;
+type RecordMethods = Omit<BusinessTableStorage, 'capabilities' | 'query' | 'schema' | 'responseCursors' | 'searchRelated'>;
 type Operations = {
   [K in keyof RecordMethods]: Parameters<RecordMethods[K]> extends [string, ...infer R] ? R : never;
 } & {
@@ -20,7 +18,7 @@ export type TableObjectCommand = {
   [K in keyof Operations]: { table: string; method: K; args: Operations[K] };
 }[keyof Operations];
 
-export async function executeTableObjectCommand(port: DatabasePort, command: TableObjectCommand): Promise<unknown> {
+export async function executeTableObjectCommand(port: BusinessTableStorage, command: TableObjectCommand): Promise<unknown> {
   const { table, method, args } = command;
   switch (method) {
     case 'prepare': return null;
@@ -51,7 +49,7 @@ export async function executeTableObjectCommand(port: DatabasePort, command: Tab
 }
 
 /** Worker side of the private, structured table protocol. */
-export function createTableObjectPort(binding: DurableObjectNamespace, table: string): DatabasePort {
+export function createTableStorageStub(binding: DurableObjectNamespace, table: string): BusinessTableStorage {
   const stub = binding.get(binding.idFromName(tableObjectName(table)));
   function assertTable(name: string) {
     if (table !== name) throw new FlareBaseError(404, 'Unknown business table.');

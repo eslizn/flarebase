@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { createD1AuthPersistence } from '@flarebase/adapter-sql/auth-storage';
+import { createD1AuthPersistence } from '../../src/lib/cloudflare/database/auth-storage.js';
 import {
   ensureAuthSchema,
   confirmAnon,
@@ -11,7 +11,7 @@ import {
   registerOAuthPending,
   registerPhonePending,
   resetSchemaInit,
-} from '@flarebase/adapter-sql/auth-indexes';
+} from '../../src/lib/cloudflare/database/auth-indexes.js';
 import {
   createOAuthAccount,
   createPasskeyIdentity,
@@ -40,7 +40,7 @@ import {
   recordAuthChallengeFailure,
   storeWebAuthnChallenge,
   updateUser,
-} from '@flarebase/adapter-sql/auth-records';
+} from '../../src/lib/cloudflare/database/auth-records.js';
 import { signAccessToken, TokenInvalidError } from '../../src/lib/jwt.js';
 import { resolveAuthContextFromToken } from '../../src/middleware/auth.js';
 
