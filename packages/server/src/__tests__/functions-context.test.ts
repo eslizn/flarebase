@@ -340,17 +340,31 @@ describe('buildFunctionContext', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('does not expose raw SQL or standalone D1 on the primary admin context', () => {
-    const ctx = buildFunctionContext({
+  it('exposes primary D1 and SQL helpers without retired multi-DB aliases', () => {
+    const ctxWithoutDb = buildFunctionContext({
       request: new Request('http://localhost/api/functions/check-admin'),
       auth: null,
       config: { database: { tables: {} } },
     });
-    for (const method of ['db', 'd1', 'sql', 'sqlProviderAware', 'sqlWithDirectD1Access']) {
-      expect(ctx.admin).not.toHaveProperty(method);
+    for (const method of ['db', 'sqlProviderAware', 'sqlWithDirectD1Access']) {
+      expect(ctxWithoutDb.admin).not.toHaveProperty(method);
     }
-    expect(ctx.admin.table('notes')).not.toHaveProperty('sql');
-    expect(ctx.admin.table).toBeTypeOf('function');
+    expect(ctxWithoutDb.admin.table('notes')).not.toHaveProperty('sql');
+    expect(ctxWithoutDb.admin.table).toBeTypeOf('function');
+    expect(ctxWithoutDb.admin.sql.query).toBeTypeOf('function');
+    expect(ctxWithoutDb.admin.sql.first).toBeTypeOf('function');
+    expect(ctxWithoutDb.admin.sql.run).toBeTypeOf('function');
+    expect(ctxWithoutDb.admin.sql.batch).toBeTypeOf('function');
+    expect(() => ctxWithoutDb.admin.d1).toThrow(/Primary D1 database binding \(DB\) is not available/);
+
+    const dbStub = { prepare: vi.fn(), batch: vi.fn(), exec: vi.fn() } as unknown as D1Database;
+    const ctxWithDb = buildFunctionContext({
+      request: new Request('http://localhost/api/functions/check-admin'),
+      auth: null,
+      config: { database: { tables: {} } },
+      env: { DB: dbStub } as Env,
+    });
+    expect(ctxWithDb.admin.d1).toBe(dbStub);
   });
 
   it('prefers FLAREBASE_INTERNAL_WORKER_URL for internal self-calls', () => {

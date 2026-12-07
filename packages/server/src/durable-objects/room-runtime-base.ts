@@ -1517,6 +1517,7 @@ export class RoomRuntimeBase {
     ]);
     return buildRoomHandlerContext({
       env: this.env,
+      config: this.config,
       executionCtx: this.actor,
       serviceKey: resolveRootServiceKey(this.config, this.env),
     });

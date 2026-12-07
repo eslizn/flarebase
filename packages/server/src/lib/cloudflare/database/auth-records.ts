@@ -21,12 +21,13 @@ export async function createUser(
   input: CreateUserInput,
 ): Promise<Record<string, unknown>> {
   const now = new Date().toISOString();
+  const customClaimsStr = input.customClaims ? JSON.stringify(input.customClaims) : null;
   const metadataStr = input.metadata ? JSON.stringify(input.metadata) : null;
   const appMetadataStr = input.appMetadata ? JSON.stringify(input.appMetadata) : null;
 
   await db.run(
-    `INSERT INTO _users (id, email, passwordHash, displayName, avatarUrl, emailVisibility, role, verified, isAnonymous, locale, metadata, appMetadata, createdAt, updatedAt)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
+    `INSERT INTO _users (id, email, passwordHash, displayName, avatarUrl, emailVisibility, role, verified, isAnonymous, customClaims, locale, metadata, appMetadata, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`,
     [
       input.userId,
       input.email,
@@ -36,6 +37,7 @@ export async function createUser(
       input.emailVisibility ?? 'private',
       input.role ?? 'user',
       input.verified ? 1 : 0,
+      customClaimsStr,
       input.locale ?? 'en',
       metadataStr,
       appMetadataStr,
@@ -610,8 +612,8 @@ export async function finalizeOAuthIdentity(
     statements.push({
       sql: `INSERT INTO _users
         (id, email, passwordHash, displayName, avatarUrl, emailVisibility, role,
-         verified, isAnonymous, locale, metadata, appMetadata, createdAt, updatedAt)
-        SELECT ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?
+         verified, isAnonymous, customClaims, locale, metadata, appMetadata, createdAt, updatedAt)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?
         WHERE ${guardedWhere}`,
       params: [
         create.userId,
@@ -622,6 +624,7 @@ export async function finalizeOAuthIdentity(
         create.emailVisibility ?? 'private',
         create.role ?? 'user',
         create.verified ? 1 : 0,
+        create.customClaims ? JSON.stringify(create.customClaims) : null,
         create.locale ?? 'en',
         create.metadata ? JSON.stringify(create.metadata) : null,
         create.appMetadata ? JSON.stringify(create.appMetadata) : null,
