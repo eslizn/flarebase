@@ -1224,6 +1224,19 @@ describe('captcha config', () => {
       captcha: { siteKey: 'site' },
     }).captcha).toEqual({ siteKey: 'site' });
   });
+
+  it('validates analytics.logs modes', () => {
+    for (const logs of ['auto', 'do', 'console', 'off'] as const) {
+      expect(defineConfig({ analytics: { logs } }).analytics).toEqual({ logs });
+      expect(materializeConfig({ analytics: { logs } }).analytics).toEqual({ logs });
+    }
+    expect(() => defineConfig({ analytics: null as unknown as FlareBaseConfig['analytics'] }))
+      .toThrow(/analytics must be an object/);
+    expect(() => defineConfig({ analytics: { logs: 'invalid' as never } }))
+      .toThrow(/analytics\.logs must be one of/);
+    expect(() => materializeConfig({ analytics: { logs: 'file' as never } }))
+      .toThrow(/analytics\.logs must be one of/);
+  });
 });
 
 describe('createErrorResponse', () => {

@@ -167,7 +167,7 @@ jobs:
           bundle_sha256="$(sha256sum "$bundle" | cut -d ' ' -f 1)"
           printf 'tag=%s\nbundle_sha256=%s\npackage_tree=%s\n' "$tag" "$bundle_sha256" "$tree" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'workflow_dispatch'
+        if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) }}
         with:
           name: flarebase-release
           path: ${{ runner.temp }}/flarebase-release.bundle
@@ -236,6 +236,53 @@ jobs:
           fi
           git push origin "$ref"
           printf 'release_commit=%s\n' "$(git rev-parse --verify "$ref^{commit}")" >> "$GITHUB_OUTPUT"
+
+  publish-canary:
+    if: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: flarebase-publish-canary
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    outputs:
+      canary_commit: ${{ steps.publish-canary.outputs.canary_commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: flarebase-release
+          path: ${{ runner.temp }}/verified-release
+      - name: Sync verified prebuilt package to dist/master
+        id: publish-canary
+        env:
+          RELEASE_TAG: ${{ needs.verify.outputs.release_tag }}
+          BUNDLE_SHA256: ${{ needs.verify.outputs.bundle_sha256 }}
+          VERIFIED_PACKAGE_TREE: ${{ needs.verify.outputs.package_tree }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/verified-release/flarebase-release.bundle"
+          printf '%s  %s\n' "$BUNDLE_SHA256" "$bundle" | sha256sum --check --status
+          src_ref="refs/tags/$RELEASE_TAG"
+          git check-ref-format "$src_ref"
+          git fetch "$bundle" "$src_ref:refs/flarebase-canary/candidate"
+          tree=$(git rev-parse --verify "refs/flarebase-canary/candidate^{tree}")
+          if [[ ! "$VERIFIED_PACKAGE_TREE" =~ ^[0-9a-f]{40}$ || "$VERIFIED_PACKAGE_TREE" != "$tree" ]]; then
+            printf 'Package tree %s does not match the CI-tested candidate. dist/master not updated.\n' "$tree" >&2
+            exit 1
+          fi
+          canary_commit=$(
+            GIT_AUTHOR_NAME='flarebase-ci' \
+            GIT_AUTHOR_EMAIL='flarebase-ci@users.noreply.github.com' \
+            GIT_COMMITTER_NAME='flarebase-ci' \
+            GIT_COMMITTER_EMAIL='flarebase-ci@users.noreply.github.com' \
+            git commit-tree "$tree" -m "FlareBase dist/master (${SOURCE_SHA})"
+          )
+          git push --force origin "${canary_commit}:refs/heads/dist/master"
+          printf 'canary_commit=%s\n' "$canary_commit" >> "$GITHUB_OUTPUT"
 
   public-install:
     needs: [verify, publish]

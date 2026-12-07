@@ -11,7 +11,7 @@ export interface Env {
   ROOMS: DurableObjectNamespace;
 
   // ─── R2 Storage ───
-  STORAGE: R2Bucket;
+  STORAGE?: R2Bucket;
 
   // ─── KV (legacy OAuth fallback, WebSocket pending) ───
   KV: KVNamespace;

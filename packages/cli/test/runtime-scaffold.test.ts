@@ -269,4 +269,16 @@ describe('runtime scaffold path utilities', () => {
     expect(miniflareSelection?.manifestPath).toBe(realpathSync(join(cliMiniflareDir, 'package.json')));
     expect(realpathSync(miniflareSelection!.packageDir)).toBe(realpathSync(cliMiniflareDir));
   });
+
+  it('omits [[r2_buckets]] in buildDefaultWranglerToml when includeStorage is false', async () => {
+    const { buildDefaultWranglerToml } = await import('../src/lib/runtime-scaffold.js');
+    const withStorage = buildDefaultWranglerToml(undefined, 'demo-app');
+    const withoutStorage = buildDefaultWranglerToml(undefined, 'demo-app', { includeStorage: false });
+
+    expect(withStorage).toContain('[[r2_buckets]]');
+    expect(withStorage).toContain('binding = "STORAGE"');
+    expect(withoutStorage).not.toContain('[[r2_buckets]]');
+    expect(withoutStorage).not.toContain('binding = "STORAGE"');
+    expect(withoutStorage).toContain('[[kv_namespaces]]');
+  });
 });

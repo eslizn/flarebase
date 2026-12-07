@@ -673,6 +673,21 @@ export interface ApiConfig {
   schemaEndpoint?: boolean | 'authenticated';
 }
 
+// ─── Analytics Config ───
+
+export type AnalyticsLogsMode = 'auto' | 'do' | 'console' | 'off';
+
+export interface AnalyticsConfig {
+  /**
+   * Destination for request access logs recorded by the logger middleware.
+   * - 'auto' (default): Analytics Engine -> LogsDO -> console fallback.
+   * - 'do': Write to LogsDO (bypassing Analytics Engine), falling back to console if LOGS is unbound.
+   * - 'console': Write only to console (skips Analytics Engine and LogsDO).
+   * - 'off': Disable request access logging completely.
+   */
+  logs?: AnalyticsLogsMode;
+}
+
 // ─── Service Key Config ───
 
 export type ScopeString = string;
@@ -1174,6 +1189,7 @@ export interface FlareBaseConfig {
   functions?: FunctionsConfig;
   cloudflare?: CloudflareConfig;
   api?: ApiConfig;
+  analytics?: AnalyticsConfig;
   serviceKeys?: ServiceKeysConfig;
   plugins?: PluginInstance[];
   kv?: Record<string, KvNamespaceConfig>;
@@ -1505,6 +1521,23 @@ export function resolveDatabaseTables(config: FlareBaseConfig): Record<string, T
   return Object.fromEntries(entries);
 }
 
+const VALID_ANALYTICS_LOGS_MODES: readonly AnalyticsLogsMode[] = ['auto', 'do', 'console', 'off'];
+
+function validateAnalyticsConfig(config: FlareBaseConfig): void {
+  if (config.analytics === undefined) return;
+  if (!config.analytics || typeof config.analytics !== 'object' || Array.isArray(config.analytics)) {
+    throw new Error('analytics must be an object.');
+  }
+  if (
+    config.analytics.logs !== undefined
+    && (typeof config.analytics.logs !== 'string' || !VALID_ANALYTICS_LOGS_MODES.includes(config.analytics.logs))
+  ) {
+    throw new Error(
+      `analytics.logs must be one of: ${VALID_ANALYTICS_LOGS_MODES.join(', ')}.`,
+    );
+  }
+}
+
 export function materializeConfig(config: FlareBaseConfig): FlareBaseConfig {
   if (!config || typeof config !== 'object') {
     return {};
@@ -1520,6 +1553,7 @@ export function materializeConfig(config: FlareBaseConfig): FlareBaseConfig {
   }
 
   validatePlugins(config);
+  validateAnalyticsConfig(config);
   resolveDatabaseTables(config);
 
   assertNoLegacyConfigAliases(config);

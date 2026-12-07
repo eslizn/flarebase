@@ -10,6 +10,7 @@ import type { MiddlewareHandler } from 'hono';
 import type { Env } from '../types.js';
 import { createLogWriter } from '../lib/log-writer.js';
 import { parseRoute } from '../lib/route-parser.js';
+import { parseConfig } from '../lib/runtime-config.js';
 import { getRequestBackground } from '../lib/worker-bindings.js';
 
 type HonoEnv = { Bindings: Env };
@@ -44,6 +45,12 @@ function resolveRequestPath(c: {
 }
 
 export const loggerMiddleware: MiddlewareHandler<HonoEnv> = async (c, next) => {
+  const logsMode = parseConfig(c.env).analytics?.logs ?? 'auto';
+  if (logsMode === 'off') {
+    await next();
+    return;
+  }
+
   const background = getRequestBackground(c);
   const start = Date.now();
 
@@ -64,7 +71,9 @@ export const loggerMiddleware: MiddlewareHandler<HonoEnv> = async (c, next) => {
   const responseSize = parseInt(c.res.headers.get('content-length') || '0', 10) || 0;
   const overrides = (c.get('logFields' as never) ?? {}) as LogFieldOverrides;
 
-  const logger = createLogWriter(c.env ?? {}, background);
+  const logger = logsMode === 'auto'
+    ? createLogWriter(c.env ?? {}, background)
+    : createLogWriter(c.env ?? {}, background, { mode: logsMode });
 
   const entry = {
     method,

@@ -98,21 +98,41 @@ export function ensureRuntimeScaffold(projectDir: string, options: RuntimeScaffo
   writeRuntimeTestConfigShim(projectDir, { importPath: options.testConfigImportPath });
 }
 
-export function ensureLocalWranglerToml(projectDir: string): string {
+export interface DefaultWranglerTomlOptions {
+  /** Include the default R2 STORAGE binding block. Default: true. */
+  includeStorage?: boolean;
+}
+
+export function ensureLocalWranglerToml(
+  projectDir: string,
+  options?: DefaultWranglerTomlOptions,
+): string {
   const wranglerPath = join(projectDir, 'wrangler.toml');
   if (existsSync(wranglerPath)) return wranglerPath;
 
   writeFileSync(
     wranglerPath,
-    buildDefaultWranglerToml(undefined, deriveProjectSlug(projectDir)),
+    buildDefaultWranglerToml(undefined, deriveProjectSlug(projectDir), options),
     'utf-8',
   );
   return wranglerPath;
 }
 
-export function buildDefaultWranglerToml(accountId?: string, projectName = 'flarebase'): string {
+export function buildDefaultWranglerToml(
+  accountId?: string,
+  projectName = 'flarebase',
+  options?: DefaultWranglerTomlOptions,
+): string {
   const workerName = buildManagedWorkerName(projectName);
   const accountLine = accountId ? `account_id = "${accountId}"\n` : '';
+  const includeStorage = options?.includeStorage ?? true;
+  const storageBlock = includeStorage
+    ? `[[r2_buckets]]
+binding = "STORAGE"
+bucket_name = "${buildManagedR2BucketName(workerName)}"
+
+`
+    : '';
   const internalD1Blocks = INTERNAL_D1_BINDINGS.map(
     ({ name, binding }) => `[[d1_databases]]
 binding = "${binding}"
@@ -143,11 +163,7 @@ new_sqlite_classes = ["AuthDO", "DatabaseLiveDO", "RoomsDO"]
 tag = "v2"
 new_sqlite_classes = ["LogsDO"]
 
-[[r2_buckets]]
-binding = "STORAGE"
-bucket_name = "${buildManagedR2BucketName(workerName)}"
-
-[[kv_namespaces]]
+${storageBlock}[[kv_namespaces]]
 binding = "KV"
 id = "local"
 
