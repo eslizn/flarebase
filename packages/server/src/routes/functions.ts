@@ -21,10 +21,17 @@ import {
   httpFunctionBodyLimit,
 } from '../lib/functions.js';
 import { parseConfig } from '../lib/runtime-config.js';
-import { resolveRootServiceKey } from '../lib/service-key.js';
+import {
+  buildConstraintCtx,
+  resolveRootServiceKey,
+  resolveServiceKeyCandidate,
+  resolveValidatedServiceKey,
+} from '../lib/service-key.js';
 import { normalizeDatabaseError } from '../lib/errors.js';
 import type { AuthContext } from '../lib/functions.js';
 import { captchaMiddleware } from '../middleware/captcha-verify.js';
+import { counter, parseWindow } from '../middleware/rate-limit.js';
+import { getTrustedClientIp } from '../lib/client-ip.js';
 import { FunctionError } from '@flarebase/shared';
 
 class FunctionRequestBodyLimitError extends Error {
@@ -156,6 +163,67 @@ functionsRoute.all('/:functionName{.+}', async (c) => {
   // Auth context from middleware (set by authMiddleware earlier in chain)
   const auth = (c.get('auth' as never) || null) as AuthContext | null;
 
+  // Validate incoming Service Key (if any) against config.serviceKeys for this function scope.
+  const serviceKeyToken =
+    (c.get('serviceKeyToken' as never) as string | null | undefined) ??
+    resolveServiceKeyCandidate(c.req) ??
+    null;
+  const requiredFunctionScope = `functions:function:${matched.route.name}:execute`;
+  const serviceKeyResult = serviceKeyToken !== null
+    ? resolveValidatedServiceKey(
+        serviceKeyToken,
+        requiredFunctionScope,
+        config,
+        c.env,
+        buildConstraintCtx(c.env, c.req),
+      )
+    : { status: 'missing' as const };
+  const serviceKeyInfo = serviceKeyResult.status === 'valid' ? serviceKeyResult.key : null;
+
+  // Declarative access guard (`auth: 'user' | 'serviceKey'`).
+  const authMode = matched.route.definition.auth;
+  if (authMode === 'user' && !auth) {
+    return c.json({ code: 401, message: 'Authentication required.', error: 'UNAUTHORIZED' }, 401);
+  }
+  if (authMode === 'serviceKey') {
+    if (serviceKeyResult.status === 'forbidden') {
+      return c.json(
+        {
+          code: 403,
+          message: `Service Key lacks required scope '${requiredFunctionScope}'.`,
+          error: 'FORBIDDEN',
+        },
+        403,
+      );
+    }
+    if (serviceKeyResult.status !== 'valid') {
+      return c.json(
+        { code: 401, message: 'Valid Service Key required.', error: 'UNAUTHORIZED' },
+        401,
+      );
+    }
+  }
+
+  // Optional per-function rate limit override (bypassed by valid Service Keys).
+  const fnRateLimit = matched.route.definition.rateLimit;
+  if (fnRateLimit && !serviceKeyInfo && fnRateLimit.requests > 0) {
+    const windowSec = parseWindow(fnRateLimit.window);
+    const ip = getTrustedClientIp(c.env, c.req) ?? 'unknown';
+    const rlIdentifier = auth?.id ? `user:${auth.id}` : `ip:${ip}`;
+    const rlKey = `fn:${matched.route.name}:${rlIdentifier}`;
+    if (!counter.check(rlKey, fnRateLimit.requests, windowSec)) {
+      c.header('Retry-After', String(counter.getRetryAfter(rlKey)));
+      return c.json(
+        {
+          code: 429,
+          message: 'Too many requests. Please try again later.',
+          group: `function:${matched.route.name}`,
+        },
+        429,
+      );
+    }
+  }
+
   const workerUrl = getWorkerUrl(c.req.url, c.env) ?? 'http://localhost';
 
   let functionRequest: Request;
@@ -185,6 +253,7 @@ functionsRoute.all('/:functionName{.+}', async (c) => {
     const ctx = buildFunctionContext({
       request: functionRequest,
       auth,
+      serviceKeyInfo,
       env: c.env as never,
       executionCtx: requireRequestBackground(c),
       config,
