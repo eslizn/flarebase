@@ -22,17 +22,27 @@ const childEnv = { ...process.env, NO_COLOR: '1', WRANGLER_SEND_METRICS: 'false'
 delete childEnv.CLOUDFLARE_API_TOKEN;
 delete childEnv.CLOUDFLARE_ACCOUNT_ID;
 
+const ANSI_CSI_RE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
+
 function runCli(...args) {
   const child = spawn(process.execPath, ['--', entry, ...args], { cwd: project, env: childEnv });
   let output = '';
+  let detectedSidecarPort = null;
   for (const stream of [child.stdout, child.stderr]) {
-    stream.setEncoding('utf8').on('data', (chunk) => { output = (output + chunk).slice(-24_000); });
+    stream.setEncoding('utf8').on('data', (chunk) => {
+      output = (output + chunk).slice(-24_000);
+      if (detectedSidecarPort === null) {
+        const clean = output.replace(ANSI_CSI_RE, '');
+        const match = clean.match(/Schema Editor sidecar on :(\d+)/);
+        if (match) detectedSidecarPort = Number(match[1]);
+      }
+    });
   }
   const done = new Promise((resolve, reject) => {
     child.once('error', reject);
     child.once('close', (code, signal) => resolve({ code, signal }));
   });
-  return { child, done, output: () => output };
+  return { child, done, output: () => output, sidecarPort: () => detectedSidecarPort };
 }
 
 async function stopCli(run) {
@@ -174,11 +184,11 @@ export default defineConfig({
   assert.equal((await json(200, '/admin/api/setup/status')).needsSetup, true);
   await json(201, '/admin/api/setup', admin);
   const { accessToken: adminToken } = await json(200, '/admin/api/auth/login', admin);
-  const devInfo = await json(200, '/admin/api/data/dev-info', undefined, adminToken);
-  assert.equal(devInfo.devMode, true);
-  assert.ok(Number.isInteger(devInfo.sidecarPort));
+  assert.equal((await request('/admin/api/data/dev-info', undefined, adminToken)).status, 404, '/admin/api/data/dev-info');
+  const sidecarPort = running.sidecarPort();
+  assert.ok(Number.isInteger(sidecarPort) && sidecarPort > 0, `Missing sidecar port in dev output:\n${running.output()}`);
   async function sidecar(method, path, body) {
-    const response = await fetch(`http://127.0.0.1:${devInfo.sidecarPort}${path}`, {
+    const response = await fetch(`http://127.0.0.1:${sidecarPort}${path}`, {
       method,
       headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
