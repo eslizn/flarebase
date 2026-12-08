@@ -273,7 +273,7 @@ describe('version-bound deploy secrets', () => {
     }
   });
 
-  it('rejects remote deploy credentials and gates mapped self-destruct credentials', () => {
+  it('rejects remote deploy credentials and gates mapped runtime Cloudflare API credentials', () => {
     expect(() => assertNoDeployOnlyRemoteWorkerSecrets(
       new Set(['CLOUDFLARE_API_TOKEN', 'GITHUB_TOKEN']),
       false,
@@ -619,7 +619,7 @@ describe('version-bound deploy secrets', () => {
     }
   });
 
-  it('maps an explicit self-destruct token only to the scoped runtime name', () => {
+  it('maps an explicit runtime Cloudflare API token only to the scoped runtime name', () => {
     const sentinel = 'self-destruct-token-sentinel-9c70a1';
     const previous = process.env.FLAREBASE_SELF_DESTRUCT_CF_TOKEN;
     process.env.FLAREBASE_SELF_DESTRUCT_CF_TOKEN = sentinel;

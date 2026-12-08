@@ -2097,7 +2097,7 @@ function prepareAtomicDeploySecrets(
       if (!secretNames.has('CF_API_TOKEN')) vars['CF_API_TOKEN'] = explicitToken;
       if (!secretNames.has('CF_ACCOUNT_ID')) vars['CF_ACCOUNT_ID'] = accountId;
     } else if (!isQuiet()) {
-      console.log(chalk.yellow('  ⚠ Self-management enabled but no explicit Cloudflare token provided.'));
+      console.log(chalk.yellow('  ⚠ Runtime Cloudflare API access enabled but no explicit Cloudflare token provided.'));
       console.log(chalk.dim('    Set FLAREBASE_SELF_DESTRUCT_CF_TOKEN (or CLOUDFLARE_API_TOKEN) to a scoped token.'));
     }
   }

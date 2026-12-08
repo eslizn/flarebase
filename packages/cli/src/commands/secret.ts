@@ -94,7 +94,7 @@ secretCommand
           ? `'${key}' is a deploy/control credential and cannot be set as a Worker application secret.`
           : `'${key}' is reserved for FlareBase hosted runtime integrity and cannot be set as a Worker secret.`,
         hint: deployControlCredential
-          ? 'Pass deploy credentials through the CLI process environment. Self-destruct credentials are mapped only by the explicit deploy opt-in. The delete subcommand can remove a legacy copy.'
+          ? 'Pass deploy credentials through the CLI process environment. Runtime Cloudflare API credentials are mapped only by the explicit deploy opt-in. The delete subcommand can remove a legacy copy.'
           : 'Configure production behavior in flarebase.config.ts. The delete subcommand remains available for removing a legacy reserved secret.',
       });
     }

@@ -211,9 +211,10 @@ or ambient shell value with either selector name never grants authority.
 Deployment/control credentials are not application secrets. The selected application env file
 and existing Worker-secret preflight reject Cloudflare account/API tokens,
 npm and GitHub tokens. Supply them only to the CLI process. The sole
-exception is the explicit self-destruct opt-in, which maps the selected scoped
-token to `CF_API_TOKEN`/`CF_ACCOUNT_ID`; the original credential name is never
-uploaded.
+exception is the explicit runtime Cloudflare API opt-in, which maps the selected
+scoped token to `CF_API_TOKEN`/`CF_ACCOUNT_ID` so the Worker can query
+Analytics Engine; the original credential name is never uploaded. The Worker
+cannot delete itself or its resources; use `flarebase destroy` from the CLI.
 
 When `email.provider` is `cloudflare`, deploy validates `email.binding` as a
 Worker-safe JavaScript identifier (default `EMAIL`) and adds the required
@@ -260,7 +261,7 @@ npm run flarebase -- destroy --dry-run --purge-storage
 A completed Lean Core manifest is mandatory. The CLI verifies the Worker name
 and immutable ID in the recorded account before deleting any resource; it then
 deletes the Worker by ID without forcing deletion through external references.
-The Dashboard self-destruct flow also verifies the ID. Neither legacy records
+Neither legacy records
 nor Wrangler configuration can authorize deletion, even if the names match.
 Restore the completed manifest if it is missing or damaged.
 
