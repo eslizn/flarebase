@@ -34,6 +34,10 @@ function createMockD1(options: {
   allResults?: Array<{ results: unknown[] }>;
   /** One-based batch calls that should fail before publishing their statements. */
   batchFailures?: number[];
+  /** Stored `schemaCatalog:v1` value; lookups never consume `firstResults`. */
+  catalogFingerprint?: string | null;
+  /** Make the catalog lookup throw, like a database without `_meta`. */
+  catalogLookupError?: Error;
 } = {}): D1Database & { _calls: MockCall[]; _batchCalls: number; _batchStmts: string[][] } {
   const calls: MockCall[] = [];
   let firstCallIdx = 0;
@@ -53,6 +57,10 @@ function createMockD1(options: {
       },
       first: async () => {
         call.method = 'first';
+        if (call.bindings[0] === 'schemaCatalog:v1') {
+          if (options.catalogLookupError) throw options.catalogLookupError;
+          return options.catalogFingerprint ? { value: options.catalogFingerprint } : null;
+        }
         if (options.firstResults && firstCallIdx < options.firstResults.length) {
           return options.firstResults[firstCallIdx++];
         }
@@ -177,13 +185,35 @@ describe('ensureD1Schema', () => {
     expect(other._calls.length).toBeGreaterThan(0);
   });
 
-  it('shares in-flight initialization for concurrent callers', async () => {
+  it('never shares an in-flight initialization across concurrent callers', async () => {
     const db = createMockD1();
     const first = ensureD1Schema(db, simpleTables);
     const second = ensureD1Schema(db, simpleTables);
-    expect(first).toBe(second);
+    // A shared pending Promise would carry one Worker request's D1 I/O into another.
+    expect(first).not.toBe(second);
     await Promise.all([first, second]);
-    expect(db._calls.filter(call => call.sql.includes('CREATE TABLE IF NOT EXISTS _meta'))).toHaveLength(1);
+    await ensureD1Schema(db, simpleTables);
+    const callCount = db._calls.length;
+    await ensureD1Schema(db, simpleTables);
+    expect(db._calls).toHaveLength(callCount);
+  });
+
+  it('stores the catalog fingerprint only after every table is reconciled', async () => {
+    const db = createMockD1();
+    await ensureD1Schema(db, simpleTables);
+    const writes = db._calls.filter(call =>
+      call.sql.includes('INSERT INTO "_meta"'));
+    expect(writes.map(call => call.bindings[0])).toEqual(['schemaHash:posts', 'schemaCatalog:v1']);
+    expect(writes[1]!.bindings[1]).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('does not store or cache the catalog fingerprint when initialization fails', async () => {
+    const db = createMockD1({ batchFailures: [1] });
+    await expect(ensureD1Schema(db, simpleTables)).rejects.toThrow(/synthetic D1 batch failure 1/);
+    expect(db._calls.some(call => call.bindings[0] === 'schemaCatalog:v1' && call.sql.includes('INSERT'))).toBe(false);
+
+    await expect(ensureD1Schema(db, simpleTables)).resolves.toBeUndefined();
+    expect(db._calls.filter(call => call.sql.includes('INSERT INTO "_meta"') && call.bindings[0] === 'schemaCatalog:v1')).toHaveLength(1);
   });
 
   it('_resetD1SchemaCache clears the memory cache', async () => {
@@ -760,5 +790,109 @@ describe('ensureD1Schema — multiple tables', () => {
     );
     expect(postHash).toBeDefined();
     expect(commentHash).toBeDefined();
+  });
+});
+
+// ─── E. ensureD1Schema — warm database fast path ────────────────────────────
+
+describe('ensureD1Schema — catalog fingerprint fast path', () => {
+  beforeEach(() => {
+    _resetD1SchemaCache();
+  });
+
+  const catalog: Record<string, TableConfig> = {
+    posts: { schema: { title: { type: 'string' } }, indexes: [{ fields: ['title'] }] },
+    comments: { schema: { body: { type: 'text' } } },
+  };
+
+  async function storedFingerprint(tables: Record<string, TableConfig>): Promise<string> {
+    const db = createMockD1();
+    await ensureD1Schema(db, tables);
+    const write = db._calls.find(call =>
+      call.sql.includes('INSERT INTO "_meta"') && call.bindings[0] === 'schemaCatalog:v1');
+    _resetD1SchemaCache();
+    return String(write!.bindings[1]);
+  }
+
+  it('costs a single _meta read on a warm database cold start', async () => {
+    const db = createMockD1({ catalogFingerprint: await storedFingerprint(catalog) });
+    await ensureD1Schema(db, catalog);
+
+    expect(db._calls).toHaveLength(1);
+    expect(db._calls[0]).toMatchObject({ method: 'first', bindings: ['schemaCatalog:v1'] });
+    expect(db._batchCalls).toBe(0);
+  });
+
+  it('ignores configured-table order and non-D1 tables in the fingerprint', async () => {
+    const stored = await storedFingerprint(catalog);
+    const reordered = {
+      comments: catalog.comments!,
+      actors: { storage: 'do' as const, schema: { x: { type: 'string' as const } } },
+      posts: catalog.posts!,
+    };
+    const db = createMockD1({ catalogFingerprint: stored });
+    await ensureD1Schema(db, reordered);
+    expect(db._calls).toHaveLength(1);
+  });
+
+  it.each([
+    ['schema', { ...catalog, posts: { ...catalog.posts!, schema: { title: { type: 'string' as const }, slug: { type: 'string' as const } } } }],
+    ['indexes', { ...catalog, posts: { ...catalog.posts!, indexes: [{ fields: ['title'], unique: true }] } }],
+    ['fts', { ...catalog, posts: { ...catalog.posts!, fts: ['title'] } }],
+    ['migrations', { ...catalog, posts: { ...catalog.posts!, migrations: [{ version: 2, up: 'SELECT 1' }] } }],
+    ['tables', { posts: catalog.posts! }],
+  ])('reconciles again when the %s change', async (_label, changed) => {
+    const db = createMockD1({ catalogFingerprint: await storedFingerprint(catalog) });
+    await ensureD1Schema(db, changed as Record<string, TableConfig>);
+
+    expect(db._calls.some(call => call.bindings.includes('schemaHash:posts'))).toBe(true);
+    expect(db._calls.some(call => call.sql.includes('INSERT INTO "_meta"') && call.bindings[0] === 'schemaCatalog:v1')).toBe(true);
+  });
+
+  it('self-heals a database written by an older runtime without a catalog marker', async () => {
+    const tableConfig: TableConfig = { schema: { email: { type: 'string', unique: true } } };
+    const db = createMockD1({
+      firstResults: [{ value: computeSchemaHashSync(tableConfig) }, null],
+      allResults: [
+        { results: [{ name: 'id' }, { name: 'createdAt' }, { name: 'updatedAt' }, { name: 'email' }] },
+        { results: [] },
+      ],
+    });
+
+    await ensureD1Schema(db, { contacts: tableConfig });
+
+    expect(db._batchStmts.some(statements => statements.includes(
+      'CREATE UNIQUE INDEX "uidx_contacts_email" ON "contacts"("email");',
+    ))).toBe(true);
+    expect(db._calls.some(call => call.sql.includes('INSERT INTO "_meta"') && call.bindings[0] === 'schemaCatalog:v1')).toBe(true);
+  });
+
+  it('falls through to first-time creation when _meta does not exist yet', async () => {
+    const db = createMockD1({ catalogLookupError: new Error('D1_ERROR: no such table: _meta') });
+    await ensureD1Schema(db, catalog);
+    expect(db._calls.some(call => call.sql.includes('CREATE TABLE IF NOT EXISTS _meta'))).toBe(true);
+    expect(db._batchCalls).toBeGreaterThan(0);
+  });
+
+  it('inspects every index of a table in one concurrent round trip', async () => {
+    const tableConfig: TableConfig = { schema: { title: { type: 'string' } } };
+    const db = createMockD1({
+      firstResults: [{ value: computeSchemaHashSync(tableConfig) }],
+      allResults: [
+        { results: [{ name: 'id' }, { name: 'createdAt' }, { name: 'updatedAt' }, { name: 'title' }] },
+        { results: [
+          { name: 'idx_a', unique: 0, origin: 'c', partial: 0 },
+          { name: 'idx_b', unique: 0, origin: 'c', partial: 0 },
+        ] },
+      ],
+    });
+    const prepare = db.prepare.bind(db);
+    const prepared: string[] = [];
+    db.prepare = ((sql: string) => { prepared.push(sql); return prepare(sql); }) as typeof db.prepare;
+
+    await ensureD1Schema(db, { articles: tableConfig });
+
+    const infoQueries = prepared.filter(sql => sql.startsWith('PRAGMA index_info'));
+    expect(infoQueries).toEqual(['PRAGMA index_info("idx_a")', 'PRAGMA index_info("idx_b")']);
   });
 });

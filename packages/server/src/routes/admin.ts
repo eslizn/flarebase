@@ -319,7 +319,11 @@ adminRoute.onError((err, c) => {
   if (err instanceof FlareBaseError) {
     return c.json(err.toJSON(), err.code as 400);
   }
-  console.error('Admin Dashboard unhandled error:', err);
+  // workerd runtime errors can lose their message when logged as raw objects.
+  console.error(
+    'Admin Dashboard unhandled error:',
+    err instanceof Error ? `${err.name}: ${err.message}\n${err.stack ?? ''}` : String(err),
+  );
   return c.json({ code: 500, message: 'Admin dashboard request failed unexpectedly. Check the worker logs for the original exception.' }, 500);
 });
 

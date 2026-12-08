@@ -38,7 +38,18 @@ import {
 import type { DatabaseCatalog, TableSchema } from './table-operations.js';
 import type { D1RecordBinding, D1RecordStatement } from './d1-database.js';
 
-let schemaInitializations = new WeakMap<D1RecordBinding, Promise<void>>();
+/**
+ * Catalog fingerprints already reconciled by this isolate, keyed by D1 binding.
+ *
+ * Only completed results are cached. Never cache an in-flight initialization
+ * `Promise`: it owns D1 I/O created inside the first request's context, and
+ * Cloudflare Workers reject any other concurrent request that awaits it
+ * ("Cannot perform I/O on behalf of a different request").
+ */
+let initializedCatalogs = new WeakMap<D1RecordBinding, string>();
+
+/** `_meta` key holding the fingerprint of the last fully reconciled catalog. */
+const CATALOG_FINGERPRINT_META_KEY = 'schemaCatalog:v1';
 
 export function createD1TableSchema(db: D1RecordBinding, tables: DatabaseCatalog): TableSchema {
   return {
@@ -57,22 +68,71 @@ export function createD1TableSchema(db: D1RecordBinding, tables: DatabaseCatalog
   };
 }
 
-/** Apply the configured business schema once per primary D1 binding. */
-export function ensureD1Schema(db: D1RecordBinding, tables: DatabaseCatalog): Promise<void> {
-  const cached = schemaInitializations.get(db);
-  if (cached) return cached;
-  const initialization = (async () => {
-    await db.prepare(META_TABLE_DDL).run();
-    await db.prepare('PRAGMA foreign_keys = ON;').run();
-    for (const [tableName, config] of Object.entries(tables)) {
-      if (config.storage !== 'do') await initD1Table(db, tableName, config);
+/**
+ * Apply the configured business schema once per primary D1 binding.
+ *
+ * A warm database costs one `_meta` read: after every table has been
+ * reconciled, the catalog fingerprint is stored and compared on later cold
+ * starts. Any change to schema, indexes, FTS fields or migrations (or a
+ * database lacking the marker, e.g. written by an older runtime) falls back to
+ * the full state-based reconciliation below.
+ *
+ * Concurrent cold callers each reconcile in their own request context; every
+ * step is idempotent, and a failed run caches nothing.
+ */
+export async function ensureD1Schema(db: D1RecordBinding, tables: DatabaseCatalog): Promise<void> {
+  const entries = Object.entries(tables).filter(([, config]) => config.storage !== 'do');
+  const fingerprint = await computeD1CatalogFingerprint(entries);
+  if (initializedCatalogs.get(db) === fingerprint) return;
+
+  if (await getD1CatalogFingerprint(db) === fingerprint) {
+    initializedCatalogs.set(db, fingerprint);
+    return;
+  }
+
+  await db.prepare(META_TABLE_DDL).run();
+  await db.prepare('PRAGMA foreign_keys = ON;').run();
+  for (const [tableName, config] of entries) await initD1Table(db, tableName, config);
+  await setD1Meta(db, CATALOG_FINGERPRINT_META_KEY, fingerprint);
+  initializedCatalogs.set(db, fingerprint);
+}
+
+/** Stable SHA-256 over everything that determines the physical D1 schema. */
+async function computeD1CatalogFingerprint(
+  entries: Array<[string, DatabaseCatalog[string]]>,
+): Promise<string> {
+  const sortKeys = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(sortKeys);
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(Object.entries(value as Record<string, unknown>)
+        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+        .map(([key, item]) => [key, sortKeys(item)]));
     }
-  })();
-  schemaInitializations.set(db, initialization);
-  void initialization.catch(() => {
-    if (schemaInitializations.get(db) === initialization) schemaInitializations.delete(db);
-  });
-  return initialization;
+    return value;
+  };
+  const catalog = entries
+    .map(([name, config]) => [name, {
+      schema: config.schema ?? {},
+      indexes: config.indexes ?? [],
+      fts: config.fts ?? [],
+      migrations: (config.migrations ?? []).map(({ version, up }) => ({ version, up })),
+    }] as const)
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(JSON.stringify(sortKeys(catalog))),
+  );
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/** Read the stored catalog fingerprint; a database without `_meta` has none. */
+async function getD1CatalogFingerprint(db: D1RecordBinding): Promise<string | null> {
+  try {
+    return await getD1Meta(db, CATALOG_FINGERPRINT_META_KEY);
+  } catch {
+    // `_meta` does not exist yet: first-time initialization creates it.
+    return null;
+  }
 }
 
 /** Local schema editor only. The table, migration metadata and FTS move in one D1 batch. */
@@ -145,12 +205,15 @@ export async function renamePrimaryD1Table(
     operations.push(db.prepare('UPDATE "_meta" SET "key" = ? WHERE "key" = ?').bind(`${key}:${to}`, `${key}:${from}`));
   }
   operations.push(db.prepare('DELETE FROM "_meta" WHERE "key" = ?').bind(`fts_signature:${from}`));
+  // The renamed table set no longer matches the stored catalog fingerprint.
+  operations.push(db.prepare('DELETE FROM "_meta" WHERE "key" = ?').bind(CATALOG_FINGERPRINT_META_KEY));
   if (fts.length) {
     // No target FTS objects exist; generate and populate from the renamed table.
     for (const ddl of generateFTS5RebuildDDLs(to, fts).slice(4)) operations.push(db.prepare(ddl));
     operations.push(prepareD1Meta(db, `fts_signature:${to}`, computeSQLiteFtsSignature(fts)));
   }
   await db.batch(operations);
+  initializedCatalogs.delete(db);
   return true;
 }
 
@@ -293,22 +356,21 @@ async function planD1SchemaUpdate(
   );
 
   const indexResult = await db.prepare(`PRAGMA index_list("${escapedTableName}")`).all();
-  const existingIndexes: SQLiteIndexState[] = [];
-  for (const row of (indexResult.results ?? []) as Record<string, unknown>[]) {
-    const indexName = row.name as string;
-    const escapedIndexName = indexName.replace(/"/g, '""');
-    const indexInfo = await db.prepare(`PRAGMA index_info("${escapedIndexName}")`).all();
-    const columns = ((indexInfo.results ?? []) as Record<string, unknown>[])
+  const indexRows = (indexResult.results ?? []) as Record<string, unknown>[];
+  // One round trip instead of one per index; D1 latency dominates cold starts.
+  const indexInfos = await Promise.all(indexRows.map((row) => {
+    const escapedIndexName = (row.name as string).replace(/"/g, '""');
+    return db.prepare(`PRAGMA index_info("${escapedIndexName}")`).all();
+  }));
+  const existingIndexes: SQLiteIndexState[] = indexRows.map((row, position) => ({
+    name: row.name as string,
+    unique: Number(row.unique) === 1,
+    origin: String(row.origin ?? ''),
+    partial: Number(row.partial) === 1,
+    columns: ((indexInfos[position]!.results ?? []) as Record<string, unknown>[])
       .sort((left, right) => Number(left.seqno) - Number(right.seqno))
-      .map((column) => column.name as string);
-    existingIndexes.push({
-      name: indexName,
-      unique: Number(row.unique) === 1,
-      origin: String(row.origin ?? ''),
-      partial: Number(row.partial) === 1,
-      columns,
-    });
-  }
+      .map((column) => column.name as string),
+  }));
 
   const foreignKeyResult = await db
     .prepare(`PRAGMA foreign_key_list("${escapedTableName}")`)
@@ -621,5 +683,5 @@ function prepareD1Meta(
 
 /** Reset initialized state (for testing). */
 export function _resetD1SchemaCache(): void {
-  schemaInitializations = new WeakMap();
+  initializedCatalogs = new WeakMap();
 }
