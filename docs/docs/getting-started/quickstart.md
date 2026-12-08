@@ -11,12 +11,16 @@ Get FlareBase running in under 5 minutes.
 
 ## 1. Install and start
 
-Install from a [published GitHub tag](https://github.com/eslizn/flarebase/tags) over HTTPS. You need Node.js 26+ and Git, but no GitHub login, SSH key, or npm account. With npm 12, add `allow-git=root` to the project's `.npmrc`. Replace the example `v1.0.0` with a published tag containing the prebuilt package, not the `master` source branch. For Cloudflare development or deployment, also install the pinned Wrangler peer; an SDK-only project does not need it.
+Install `@eslizn/flarebase` from [GitHub Packages](https://github.com/eslizn/flarebase/packages). You need Node.js 26+, `@eslizn:registry=https://npm.pkg.github.com` in the project `.npmrc`, and a GitHub `read:packages` token configured in `~/.npmrc` (`//npm.pkg.github.com/:_authToken=...`). Do not install the raw `master` source branch or the unscoped `flarebase` npm package. For Cloudflare development or deployment, also install the pinned Wrangler peer; an SDK-only project does not need it.
+
+```ini title=".npmrc"
+@eslizn:registry=https://npm.pkg.github.com
+```
 
 ```json
 {
   "dependencies": {
-    "flarebase": "git+https://github.com/eslizn/flarebase.git#v1.0.0"
+    "@eslizn/flarebase": "canary"
   },
   "devDependencies": {
     "wrangler": "4.114.0"
@@ -26,7 +30,7 @@ Install from a [published GitHub tag](https://github.com/eslizn/flarebase/tags) 
 
 ```bash
 npm install
-node --input-type=module -e 'import { run } from "flarebase/tooling"; process.exitCode = await run(["init", "--no-dev"])'
+node --input-type=module -e 'import { run } from "@eslizn/flarebase/tooling"; process.exitCode = await run(["init", "--no-dev"])'
 cp .env.example .env.local
 npm run dev -- --env-file .env.local
 ```
@@ -35,14 +39,14 @@ The initializer writes `flarebase.config.ts`, a sample function, a single creden
 
 ## 2. Choose an SDK entry point
 
-The same Git dependency provides `flarebase/web` for browsers, `flarebase/admin` for trusted services, `flarebase/ssr` for session-aware servers, `flarebase/auth-ui-react` for React, and `flarebase/react-native` for mobile clients. React and React Native projects supply their platform dependencies.
+The same package provides `@eslizn/flarebase/web` for browsers, `@eslizn/flarebase/admin` for trusted services, `@eslizn/flarebase/ssr` for session-aware servers, `@eslizn/flarebase/auth-ui-react` for React, and `@eslizn/flarebase/react-native` for mobile clients. React and React Native projects supply their platform dependencies.
 
 ## 3. Define Your First Table
 
 Add your first table to the primary database in `flarebase.config.ts`:
 
 ```typescript
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 import { rateLimiting } from './config/rate-limits';
 
 export default defineConfig({

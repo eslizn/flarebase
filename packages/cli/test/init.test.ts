@@ -363,4 +363,33 @@ describe('CLI: init command', () => {
     expect(wranglerToml).toContain('[[kv_namespaces]]');
     expect(wranglerToml).toContain('[[d1_databases]]');
   });
+
+  it('scaffolds GitHub Packages imports and .npmrc when @eslizn/flarebase is configured', async () => {
+    const { initCommand } = await import('../src/commands/init.js');
+
+    writeFileSync(
+      join(testDir, 'package.json'),
+      JSON.stringify({
+        name: 'scoped-app',
+        private: true,
+        type: 'module',
+        dependencies: { '@eslizn/flarebase': 'canary' },
+      }, null, 2),
+    );
+
+    await initCommand.parseAsync([testDir, '--no-dev'], { from: 'user' });
+
+    expect(readFileSync(join(testDir, 'scripts', 'flarebase.mjs'), 'utf-8')).toContain(
+      "from '@eslizn/flarebase/tooling'",
+    );
+    expect(readFileSync(join(testDir, 'flarebase.config.ts'), 'utf-8')).toContain(
+      "from '@eslizn/flarebase'",
+    );
+    expect(readFileSync(join(testDir, 'functions', 'health.ts'), 'utf-8')).toContain(
+      "from '@eslizn/flarebase'",
+    );
+    expect(readFileSync(join(testDir, '.npmrc'), 'utf-8')).toBe(
+      '@eslizn:registry=https://npm.pkg.github.com\n',
+    );
+  });
 });

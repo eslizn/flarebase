@@ -5,20 +5,24 @@ import { once } from 'node:events';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, sep } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { verifyWorkerdRelease } from './smoke-workerd-release.mjs';
 
-const [gitDependency, ...options] = process.argv.slice(2);
-if (!gitDependency?.startsWith('git+') || !gitDependency.includes('#')
-  || options.some((option) => option !== '--workerd' && option !== '--audit')) {
-  throw new Error('Usage: node scripts/smoke-git-release.mjs <Git dependency with a version ref> [--workerd] [--audit]');
+const [packageArg, ...options] = process.argv.slice(2);
+if (!packageArg || options.some((option) => option !== '--workerd' && option !== '--audit')) {
+  throw new Error('Usage: node scripts/smoke-git-release.mjs <tarball-or-git-spec> [--workerd] [--audit]');
 }
+const isGitSpec = packageArg.startsWith('git+') || packageArg.startsWith('github:');
+const packageSpec = isGitSpec || packageArg.startsWith('file:')
+  ? packageArg
+  : `file:${resolve(packageArg)}`;
+const packageName = isGitSpec ? 'flarebase' : '@eslizn/flarebase';
 
 const project = mkdtempSync(join(tmpdir(), 'flarebase-consumer-'));
 const sourceRoot = realpathSync(fileURLToPath(new URL('../', import.meta.url)));
-assert(!realpathSync(project).startsWith(sourceRoot + sep), 'The Git consumer must not live in the source workspace.');
+assert(!realpathSync(project).startsWith(sourceRoot + sep), 'The consumer must not live in the source workspace.');
 const env = { ...process.env, CI: 'true', WRANGLER_SEND_METRICS: 'false' };
 for (const key of ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID', 'CF_API_TOKEN', 'CF_ACCOUNT_ID',
   'FLAREBASE_SERVICE_KEY', 'SERVICE_KEY', 'FLAREBASE_URL']) delete env[key];
@@ -37,28 +41,37 @@ async function stopDev() {
 }
 
 try {
-  writeFileSync(join(project, '.npmrc'), 'allow-git=root\n');
+  if (isGitSpec) {
+    writeFileSync(join(project, '.npmrc'), 'allow-git=root\n');
+  }
   const consumerManifestPath = join(project, 'package.json');
   const consumerManifest = {
     name: 'flarebase-consumer',
     private: true,
     type: 'module',
-    dependencies: { flarebase: gitDependency },
+    dependencies: { [packageName]: packageSpec },
   };
   const install = (command) => execFileSync('npm', [command, '--ignore-scripts', '--no-audit', '--no-fund'], opts);
   const readLock = () => JSON.parse(readFileSync(join(project, 'package-lock.json'), 'utf8')).packages;
   writeFileSync(consumerManifestPath, JSON.stringify(consumerManifest));
 
   install('install');
-  const gitLock = readLock()['node_modules/flarebase'].resolved;
-  assert.match(gitLock, /#[a-f0-9]{40}$/);
+  const lockKey = `node_modules/${packageName}`;
+  const installedEntry = readLock()[lockKey];
+  assert(installedEntry, `Missing lockfile entry: ${lockKey}`);
+  const lockedRef = isGitSpec ? installedEntry.resolved : installedEntry.integrity;
+  if (isGitSpec) {
+    assert.match(lockedRef, /#[a-f0-9]{40}$/);
+  } else {
+    assert.match(lockedRef, /^sha512-/);
+  }
   install('ci');
-  assert.equal(readLock()['node_modules/flarebase'].resolved, gitLock);
+  assert.equal(isGitSpec ? readLock()[lockKey].resolved : readLock()[lockKey].integrity, lockedRef);
   for (const peer of ['wrangler', 'react', 'react-dom', 'react-native', '@react-native-async-storage/async-storage']) {
     assert(!Object.keys(readLock()).some((path) => path.endsWith('/node_modules/' + peer) || path === 'node_modules/' + peer),
       `${peer} was installed without an explicit consumer dependency.`);
   }
-  const packageRoot = realpathSync(join(project, 'node_modules', 'flarebase'));
+  const packageRoot = realpathSync(join(project, 'node_modules', ...packageName.split('/')));
   assert(packageRoot.startsWith(realpathSync(project) + sep), 'FlareBase resolved outside the isolated installation.');
   const release = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8'));
   assert.equal(release.engines.node, '>=26.0.0');
@@ -73,7 +86,7 @@ try {
   for (const retired of ['commands/docker.js', 'commands/pack.js', 'templates/self-host']) {
     assert(!existsSync(join(toolingRoot, retired)), `Retired runtime file shipped: ${retired}`);
   }
-  console.log('External Git install retains the Worker and CLI without the retired platform workspaces or optional peers.');
+  console.log('Package install retains the Worker and CLI without the retired platform workspaces or optional peers.');
 
   if (options.includes('--audit')) {
     execFileSync('npm', ['audit', '--omit=dev', '--audit-level=high'], opts);
@@ -85,27 +98,27 @@ try {
   }));
   install('install');
   install('ci');
-  assert.equal(readLock()['node_modules/flarebase'].resolved, gitLock);
+  assert.equal(isGitSpec ? readLock()[lockKey].resolved : readLock()[lockKey].integrity, lockedRef);
   assert(!existsSync(join(project, 'node_modules/.bin/flarebase')));
   execFileSync(process.execPath, ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
     import { createRequire } from 'node:module';
-    import { defineConfig, defineFunction } from 'flarebase';
-    import { createClient } from 'flarebase/web';
-    import { createAdminClient } from 'flarebase/admin';
-    import * as sdk from 'flarebase/sdk';
-    import { createServerClient } from 'flarebase/ssr';
-    import { AuthForm } from 'flarebase/auth-ui-react';
-    import { run } from 'flarebase/tooling';
+    import { defineConfig, defineFunction } from ${JSON.stringify(packageName)};
+    import { createClient } from ${JSON.stringify(`${packageName}/web`)};
+    import { createAdminClient } from ${JSON.stringify(`${packageName}/admin`)};
+    import * as sdk from ${JSON.stringify(`${packageName}/sdk`)};
+    import { createServerClient } from ${JSON.stringify(`${packageName}/ssr`)};
+    import { AuthForm } from ${JSON.stringify(`${packageName}/auth-ui-react`)};
+    import { run } from ${JSON.stringify(`${packageName}/tooling`)};
     for (const entry of [defineConfig, defineFunction, createClient, createAdminClient, createServerClient, AuthForm]) {
       assert.equal(typeof entry, 'function');
     }
     for (const entry of ['core', 'ssr', 'sdk', 'plugin', 'auth-ui-react/styles.css', 'react-native']) {
-      assert(import.meta.resolve('flarebase/' + entry));
+      assert(import.meta.resolve(${JSON.stringify(`${packageName}/`)} + entry));
     }
     assert.equal(sdk.createClient, createClient);
     assert.equal(sdk.createAdminClient, createAdminClient);
-    const cjs = createRequire(import.meta.url)('flarebase/sdk');
+    const cjs = createRequire(import.meta.url)(${JSON.stringify(`${packageName}/sdk`)});
     for (const name of ['createClient', 'createAdminClient', 'increment']) {
       assert.equal(typeof cjs[name], 'function');
     }
@@ -125,7 +138,7 @@ try {
   writeFileSync(runtimeEnv, `SERVICE_KEY=${fixtureSecret}\n`, { mode: 0o600 });
   function setRevision(marker) {
     writeFileSync(join(project, 'functions', 'persistence-version.ts'), `
-      import { defineFunction } from 'flarebase';
+      import { defineFunction } from ${JSON.stringify(packageName)};
       export default defineFunction({
         trigger: { type: 'http', method: 'GET' },
         handler: async () => ({ marker: ${JSON.stringify(marker)} }),
@@ -136,7 +149,7 @@ try {
   const afterMarker = 'candidate-after';
   setRevision(beforeMarker);
   writeFileSync(join(project, 'flarebase.config.ts'), `
-    import { defineActor, defineConfig } from 'flarebase';
+    import { defineActor, defineConfig } from ${JSON.stringify(packageName)};
     export default defineConfig({
       release: true,
       actors: {
@@ -176,7 +189,7 @@ try {
     });
   `);
   writeFileSync(join(project, 'functions', 'persistence-kv.ts'), `
-    import { defineFunction } from 'flarebase';
+    import { defineFunction } from ${JSON.stringify(packageName)};
     export default defineFunction({
       trigger: { type: 'http', method: 'POST' },
       handler: async (context) => {
@@ -188,7 +201,7 @@ try {
     });
   `);
   writeFileSync(join(project, 'functions', 'persistence-actor.ts'), `
-    import { defineFunction } from 'flarebase';
+    import { defineFunction } from ${JSON.stringify(packageName)};
     export default defineFunction({
       trigger: { type: 'http', method: 'POST' },
       handler: async (ctx) => {
@@ -225,11 +238,11 @@ id = "8eab60483d504099a487e84d6e671426"
 
   const entry = join(project, 'sdk-smoke.ts');
   writeFileSync(entry, `
-    import { defineConfig, defineFunction } from 'flarebase';
-    import { createClient } from 'flarebase/web';
-    import { createAdminClient } from 'flarebase/admin';
-    import { definePlugin } from 'flarebase/plugin';
-    import { createClient as createCompatClient } from 'flarebase/sdk';
+    import { defineConfig, defineFunction } from ${JSON.stringify(packageName)};
+    import { createClient } from ${JSON.stringify(`${packageName}/web`)};
+    import { createAdminClient } from ${JSON.stringify(`${packageName}/admin`)};
+    import { definePlugin } from ${JSON.stringify(`${packageName}/plugin`)};
+    import { createClient as createCompatClient } from ${JSON.stringify(`${packageName}/sdk`)};
     export const entries = [defineConfig, defineFunction, createClient, createAdminClient, definePlugin, createCompatClient];
   `);
   const tsc = fileURLToPath(new URL('../node_modules/typescript/bin/tsc', import.meta.url));
@@ -239,9 +252,9 @@ id = "8eab60483d504099a487e84d6e671426"
     import assert from 'node:assert/strict';
     import { buildSync } from 'esbuild';
     for (const [contents, extra] of [
-      ["import { createClient } from 'flarebase/web'; console.log(createClient);", {}],
-      ["import { AuthForm } from 'flarebase/auth-ui-react'; console.log(AuthForm);", {}],
-      ["import { createClient } from 'flarebase/react-native'; console.log(createClient);", {
+      [${JSON.stringify(`import { createClient } from '${packageName}/web'; console.log(createClient);`)}, {}],
+      [${JSON.stringify(`import { AuthForm } from '${packageName}/auth-ui-react'; console.log(AuthForm);`)}, {}],
+      [${JSON.stringify(`import { createClient } from '${packageName}/react-native'; console.log(createClient);`)}, {
         conditions: ['react-native'], external: ['react-native'],
       }],
     ]) {
@@ -288,7 +301,10 @@ id = "8eab60483d504099a487e84d6e671426"
   assert(health.ok, 'Worker health failed');
   const healthBody = await health.json();
   assert.equal(healthBody.status, 'ok');
-  assert.equal(healthBody.version, release.version, 'Installed Git package and Worker must report the same version');
+  assert(
+    release.version === healthBody.version || release.version.startsWith(`${healthBody.version}-`),
+    `Installed package (${release.version}) and Worker (${healthBody.version}) versions must match`,
+  );
   for (const path of ['/admin', '/admin/', '/admin/database/tables']) {
     const page = await fetch(base + path, { redirect: 'error', signal: AbortSignal.timeout(3000) });
     assert.equal(page.status, 200, path);

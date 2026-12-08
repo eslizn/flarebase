@@ -110,7 +110,7 @@ function hasFlareBasePackageMarker(dir: string): boolean {
       return true;
     }
 
-    return ['flarebase', '@flarebase/cli', '@flarebase/shared'].some(
+    return ['@eslizn/flarebase', 'flarebase', '@flarebase/cli', '@flarebase/shared'].some(
       (name) => typeof dependencies[name] === 'string',
     );
   } catch {

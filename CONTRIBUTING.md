@@ -23,13 +23,6 @@ Run `pnpm --dir docs verify` and `pnpm --dir docs build` when changing user docs
 
 Use the [1.0 design and release criteria](specs/flarebase/lean-core-plan.md) and [DO table design](specs/flarebase-do-tables/design.md) when changing deployment, package exports, or Git release generation. The release smoke runs the same candidate in Wrangler/Miniflare and the official workerd container, and builds an upload locally with Wrangler. Pass `--workerd` to `scripts/smoke-git-release.mjs` with a local Docker engine to include the standalone path.
 
-Run the `FlareBase` workflow from the default branch with `publish` enabled to push a verified install tag. Publication requires green CI and no high or critical advisories in the candidate's clean production install. The repository must be publicly readable over HTTPS; after pushing, CI installs the same commit from GitHub in a clean consumer project without credentials. No npm registry publication is required.
+Run the `FlareBase` workflow from `master` with `publish` enabled to publish the `latest` release of `@eslizn/flarebase` to GitHub Packages. Every push to `master` that passes full verification also publishes the prebuilt package under the `canary` dist-tag (`<version>-canary.<run>.g<sha>`). Publication requires green CI and, for `latest`, zero high or critical advisories in the candidate's production install. Each package includes `build-info.json` recording its exact source commit.
 
 The separate `Workspace dependency audit` checks the full lockfile weekly and on demand. Its findings are reported separately from PR and push verification.
-
-`dist/master` is an installable snapshot of the newest verified source commit
-on `master`, not necessarily its current head. A newer unverified or failing
-commit does not prevent an older verified commit from advancing the snapshot.
-Delayed or re-run jobs cannot move it backward. Keep source history
-fast-forward; a rewrite that diverges from the published source requires
-operator intervention rather than an automatic reset.

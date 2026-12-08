@@ -25,11 +25,29 @@ export const INTERNAL_D1_BINDINGS = [
 
 export { assertSingleD1ProjectConfig };
 
-export function readFrameworkDependency(projectDir: string): string | undefined {
+export const FRAMEWORK_PACKAGE_NAMES = ['@eslizn/flarebase', 'flarebase'] as const;
+
+export interface FrameworkPackageSpec {
+  name: string;
+  spec: string;
+}
+
+export function readFrameworkPackage(projectDir: string): FrameworkPackageSpec | undefined {
   const manifest = join(projectDir, 'package.json');
   if (!existsSync(manifest)) return undefined;
   const pkg = JSON.parse(readFileSync(manifest, 'utf-8')) as { dependencies?: Record<string, string> };
-  return pkg.dependencies?.flarebase;
+  const deps = pkg.dependencies;
+  if (!deps) return undefined;
+  for (const name of FRAMEWORK_PACKAGE_NAMES) {
+    if (typeof deps[name] === 'string' && deps[name].length > 0) {
+      return { name, spec: deps[name] };
+    }
+  }
+  return undefined;
+}
+
+export function readFrameworkDependency(projectDir: string): string | undefined {
+  return readFrameworkPackage(projectDir)?.spec;
 }
 
 export function deriveProjectSlug(projectDir: string): string {

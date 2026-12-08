@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repository = fileURLToPath(new URL('../', import.meta.url));
-const { version, engines } = readJson(join(repository, 'package.json'));
+const { version: baseVersion, engines } = readJson(join(repository, 'package.json'));
 const workspaces = [
   { path: 'packages/shared', entry: '.', files: ['dist', 'src'] },
   { path: 'packages/server', files: ['openapi.json'] },
@@ -98,14 +98,40 @@ function writeSdkCompatibilityEntry(output, exports, peerNames) {
   exports['./sdk'] = { types: `${entry}.d.ts`, import: `${entry}.js`, require: `${entry}.cjs` };
 }
 
-const target = process.argv[2];
-if (!target) throw new Error('Usage: node scripts/package-release.mjs <empty-output-directory>');
+const rawArgs = process.argv.slice(2);
+let packageName = process.env.FLAREBASE_PACKAGE_NAME?.trim() || '@eslizn/flarebase';
+let releaseVersion = process.env.FLAREBASE_RELEASE_VERSION?.trim() || baseVersion;
+let target = '';
+for (let i = 0; i < rawArgs.length; i += 1) {
+  const arg = rawArgs[i];
+  if (arg === '--name') {
+    packageName = rawArgs[++i] ?? '';
+    if (!packageName) throw new Error('Missing value for --name');
+  } else if (arg.startsWith('--name=')) {
+    packageName = arg.slice('--name='.length);
+    if (!packageName) throw new Error('Missing value for --name');
+  } else if (arg === '--version') {
+    releaseVersion = rawArgs[++i] ?? '';
+    if (!releaseVersion) throw new Error('Missing value for --version');
+  } else if (arg.startsWith('--version=')) {
+    releaseVersion = arg.slice('--version='.length);
+    if (!releaseVersion) throw new Error('Missing value for --version');
+  } else if (arg.startsWith('-')) {
+    throw new Error(`Unknown option: ${arg}`);
+  } else if (!target) {
+    target = arg;
+  } else {
+    throw new Error(`Unexpected positional argument: ${arg}`);
+  }
+}
+if (!target) {
+  throw new Error('Usage: node scripts/package-release.mjs <empty-output-directory> [--name <pkg>] [--version <semver>]');
+}
 const output = resolve(target);
 mkdirSync(output, { recursive: true });
 if (readdirSync(output).length) throw new Error(`Release directory is not empty: ${output}`);
-// npm's Git installer re-packs the checkout. A top-level node_modules bundle
-// can disappear during that step; keep private modules in a regular payload
-// directory next to their public wrappers, with normal Node resolution.
+// Keep private workspace packages under payload/node_modules so normal Node resolution works
+// without relying on npm shipping a top-level node_modules directory inside the tarball.
 const privateModules = join(output, 'payload', 'node_modules');
 
 const workspaceVersions = new Map(workspaces.map(({ manifest }) => [manifest.name, manifest.version]));
@@ -115,18 +141,18 @@ const exports = { './package.json': './package.json' };
 
 for (const workspace of workspaces) {
   const { manifest } = workspace;
-  if (manifest.version !== version) {
-    throw new Error(`${manifest.name} has version ${manifest.version}; expected release version ${version}.`);
+  if (manifest.version !== baseVersion) {
+    throw new Error(`${manifest.name} has version ${manifest.version}; expected release version ${baseVersion}.`);
   }
   const packageDependencies = {};
   for (const name of Object.keys(manifest.dependencies ?? {})) {
-    const version = workspaceVersions.get(name)
+    const depVersion = workspaceVersions.get(name)
       ?? readJson(join(repository, workspace.path, 'node_modules', name, 'package.json')).version;
-    addVersion(packageDependencies, name, version);
-    if (!workspaceVersions.has(name)) addVersion(dependencies, name, version);
+    addVersion(packageDependencies, name, depVersion);
+    if (!workspaceVersions.has(name)) addVersion(dependencies, name, depVersion);
   }
-  for (const [name, version] of Object.entries(manifest.peerDependencies ?? {})) {
-    addVersion(peers, name, version);
+  for (const [name, depVersion] of Object.entries(manifest.peerDependencies ?? {})) {
+    addVersion(peers, name, depVersion);
   }
 
   const destination = join(privateModules, manifest.name);
@@ -150,11 +176,17 @@ for (const workspace of workspaces) {
 writeSdkCompatibilityEntry(output, exports, Object.keys(peers));
 
 writeJson(join(output, 'package.json'), {
-  name: 'flarebase',
-  version,
-  private: true,
+  name: packageName,
+  version: releaseVersion,
   type: 'module',
   license: 'MIT',
+  repository: {
+    type: 'git',
+    url: 'https://github.com/eslizn/flarebase.git',
+  },
+  publishConfig: {
+    registry: 'https://npm.pkg.github.com',
+  },
   engines,
   files: ['payload', 'build-info.json'],
   exports,
@@ -163,8 +195,8 @@ writeJson(join(output, 'package.json'), {
   peerDependenciesMeta: Object.fromEntries(Object.keys(peers).map((name) => [name, { optional: true }])),
 });
 writeJson(join(output, 'build-info.json'), {
-  version,
+  version: releaseVersion,
   sourceCommit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repository, encoding: 'utf8' }).trim(),
 });
 cpSync(join(repository, 'LICENSE'), join(output, 'LICENSE'));
-console.log(`FlareBase ${version} package staged at ${output}`);
+console.log(`${packageName} ${releaseVersion} package staged at ${output}`);

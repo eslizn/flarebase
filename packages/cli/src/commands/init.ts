@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import chalk from 'chalk';
 import { findAppProjectRoot } from '../lib/app-bundle.js';
 import { MIN_NODE_VERSION } from '../lib/node-version.js';
-import { readFrameworkDependency } from '../lib/project-runtime.js';
+import { readFrameworkPackage, type FrameworkPackageSpec } from '../lib/project-runtime.js';
 import { deriveProjectSlug, ensureLocalWranglerToml, ensureRuntimeScaffold } from '../lib/runtime-scaffold.js';
 
 /**
@@ -22,14 +22,15 @@ export const initCommand = new Command('init')
   .option('--open', 'Open the Admin Dashboard when auto-starting the dev server')
   .action(async (dir: string, options: { dev: boolean; open: boolean; storage: boolean; envFile?: string }) => {
     const projectDir = resolve(dir);
-    const dependency = readFrameworkDependency(projectDir)
-      ?? readFrameworkDependency(findAppProjectRoot());
-    const localEntry = dependency ? undefined : relative(
+    const frameworkPkg = readFrameworkPackage(projectDir)
+      ?? readFrameworkPackage(findAppProjectRoot());
+    const localEntry = frameworkPkg ? undefined : relative(
       projectDir,
       fileURLToPath(new URL('../../dist/index.js', import.meta.url)),
     ).replace(/\\/g, '/');
-    const installed = !dependency || hasInstalledFramework(projectDir);
-    const configImport = dependency ? 'flarebase' : '@flarebase/shared';
+    const packageName = frameworkPkg?.name ?? '@eslizn/flarebase';
+    const installed = !frameworkPkg || hasInstalledFramework(projectDir, packageName);
+    const configImport = frameworkPkg ? packageName : '@flarebase/shared';
 
     console.log(chalk.blue('⚡ Initializing FlareBase project...'));
     console.log();
@@ -86,7 +87,7 @@ export const initCommand = new Command('init')
     }
 
     const packageJsonPath = join(projectDir, 'package.json');
-    const generated = buildPackageJsonObject(deriveProjectSlug(projectDir), dependency, localEntry);
+    const generated = buildPackageJsonObject(deriveProjectSlug(projectDir), frameworkPkg, localEntry);
     if (!existsSync(packageJsonPath)) {
       writeFileSync(
         packageJsonPath,
@@ -101,13 +102,19 @@ export const initCommand = new Command('init')
       );
     }
 
-    if (dependency) {
+    if (frameworkPkg) {
       const scriptsDir = join(projectDir, 'scripts');
       mkdirSync(scriptsDir, { recursive: true });
       const runnerPath = join(scriptsDir, 'flarebase.mjs');
-      if (!existsSync(runnerPath)) writeFileSync(runnerPath, PROJECT_RUNNER);
+      if (!existsSync(runnerPath)) writeFileSync(runnerPath, buildProjectRunner(packageName));
       const npmrcPath = join(projectDir, '.npmrc');
-      if (!existsSync(npmrcPath)) writeFileSync(npmrcPath, 'allow-git=root\n');
+      if (!existsSync(npmrcPath)) {
+        if (frameworkPkg.spec.startsWith('git+') || frameworkPkg.spec.startsWith('github:')) {
+          writeFileSync(npmrcPath, 'allow-git=root\n');
+        } else if (frameworkPkg.name.startsWith('@eslizn/')) {
+          writeFileSync(npmrcPath, '@eslizn:registry=https://npm.pkg.github.com\n');
+        }
+      }
     }
 
     const wranglerPath = join(projectDir, 'wrangler.toml');
@@ -336,19 +343,25 @@ const FLAREBASE_COPILOT_GUIDANCE = `${FLAREBASE_GUIDANCE_START}
 ${FLAREBASE_GUIDANCE_END}
 `;
 
-const PROJECT_RUNNER = "import { run } from 'flarebase/tooling';\n"
-  + "process.exitCode = await run(process.argv.slice(2));\n";
+function buildProjectRunner(packageName: string): string {
+  return `import { run } from '${packageName}/tooling';\n`
+    + 'process.exitCode = await run(process.argv.slice(2));\n';
+}
 
-function hasInstalledFramework(projectDir: string): boolean {
+function hasInstalledFramework(projectDir: string, packageName: string): boolean {
   try {
-    createRequire(join(projectDir, 'package.json')).resolve('flarebase/package.json');
+    createRequire(join(projectDir, 'package.json')).resolve(`${packageName}/package.json`);
     return true;
   } catch {
     return false;
   }
 }
 
-function buildPackageJsonObject(name: string, dependency?: string, localEntry?: string) {
+function buildPackageJsonObject(
+  name: string,
+  frameworkPkg?: FrameworkPackageSpec,
+  localEntry?: string,
+) {
   const run = localEntry ? 'node -- "' + localEntry + '"' : 'node -- scripts/flarebase.mjs';
   return {
     name,
@@ -361,7 +374,7 @@ function buildPackageJsonObject(name: string, dependency?: string, localEntry?: 
       typegen: run + ' typegen',
     },
     engines: { node: `>=${MIN_NODE_VERSION}` },
-    ...(dependency ? { dependencies: { flarebase: dependency } } : {}),
+    ...(frameworkPkg ? { dependencies: { [frameworkPkg.name]: frameworkPkg.spec } } : {}),
   };
 }
 
@@ -386,7 +399,10 @@ function ensureScaffoldPackageJson(
     engines.node = generated.engines.node;
   }
   if (generated.dependencies) {
-    ensureStringMap(existing, 'dependencies').flarebase ??= generated.dependencies.flarebase;
+    const existingDeps = ensureStringMap(existing, 'dependencies');
+    for (const [depName, depSpec] of Object.entries(generated.dependencies)) {
+      existingDeps[depName] ??= depSpec;
+    }
   }
 
   if (JSON.stringify(existing) === before) return false;

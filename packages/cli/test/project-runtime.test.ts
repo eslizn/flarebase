@@ -3,6 +3,8 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
+  readFrameworkDependency,
+  readFrameworkPackage,
   readProjectWranglerContext,
   resolveLocalDevBindings,
   resolveManagedD1DatabaseName,
@@ -108,3 +110,48 @@ describe('resolveLocalDevBindings', () => {
     expect(() => resolveLocalDevBindings(config)).toThrow(`config.${key} has been removed`);
   });
 });
+
+describe('readFrameworkPackage', () => {
+  it('returns undefined when package.json is absent or has no framework dependency', () => {
+    expect(readFrameworkPackage(tmpDir)).toBeUndefined();
+    expect(readFrameworkDependency(tmpDir)).toBeUndefined();
+
+    writeFileSync(join(tmpDir, 'package.json'), JSON.stringify({ name: 'app', dependencies: { zod: '^4.0.0' } }));
+    expect(readFrameworkPackage(tmpDir)).toBeUndefined();
+    expect(readFrameworkDependency(tmpDir)).toBeUndefined();
+  });
+
+  it('prefers @eslizn/flarebase over legacy flarebase and falls back to flarebase', () => {
+    writeFileSync(
+      join(tmpDir, 'package.json'),
+      JSON.stringify({
+        name: 'app',
+        dependencies: {
+          flarebase: 'git+https://github.com/eslizn/flarebase.git#v1.0.0',
+        },
+      }),
+    );
+    expect(readFrameworkPackage(tmpDir)).toEqual({
+      name: 'flarebase',
+      spec: 'git+https://github.com/eslizn/flarebase.git#v1.0.0',
+    });
+    expect(readFrameworkDependency(tmpDir)).toBe('git+https://github.com/eslizn/flarebase.git#v1.0.0');
+
+    writeFileSync(
+      join(tmpDir, 'package.json'),
+      JSON.stringify({
+        name: 'app',
+        dependencies: {
+          flarebase: '1.0.0',
+          '@eslizn/flarebase': 'canary',
+        },
+      }),
+    );
+    expect(readFrameworkPackage(tmpDir)).toEqual({
+      name: '@eslizn/flarebase',
+      spec: 'canary',
+    });
+    expect(readFrameworkDependency(tmpDir)).toBe('canary');
+  });
+});
+

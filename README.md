@@ -22,14 +22,14 @@
 
 ## 快速开始
 
-**准备：** Node.js 26+ 和 Git。从公开 GitHub 标签安装，不需要 GitHub 登录、SSH 密钥或 npm 账号。使用 npm 12 时，在项目的 `.npmrc` 中添加 `allow-git=root`。
+**准备：** Node.js 26+ 和 Git，并在 `~/.npmrc` 配置 GitHub Packages 读取令牌（`//npm.pkg.github.com/:_authToken=<PAT_with_read:packages>`），在业务项目 `.npmrc` 中添加 `@eslizn:registry=https://npm.pkg.github.com`。不要直接安装源码分支 `master`，也不要从公共 npm 注册表安装未经授权的同名包。
 
-**1. 安装。** 把下面的依赖合并到业务项目的 `package.json`，并将示例标签 `v1.0.0` 替换为[已发布的 Git 标签](https://github.com/eslizn/flarebase/tags)。标签包含预构建安装包；不要用源码分支 `master` 代替，也不要运行 `npm install flarebase`（它会从 npm 注册表取包）。
+**1. 安装。** 把下面的依赖合并到业务项目的 `package.json`（使用最新 `master` 预览版可写 `"canary"`，正式版使用对应语义版本号）：
 
 ```json
 {
   "dependencies": {
-    "flarebase": "git+https://github.com/eslizn/flarebase.git#v1.0.0"
+    "@eslizn/flarebase": "canary"
   },
   "devDependencies": {
     "wrangler": "4.114.0"
@@ -41,7 +41,7 @@
 
 ```bash
 npm install
-node --input-type=module -e 'import { run } from "flarebase/tooling"; process.exitCode = await run(["init", "--no-dev"])'
+node --input-type=module -e 'import { run } from "@eslizn/flarebase/tooling"; process.exitCode = await run(["init", "--no-dev"])'
 cp .env.example .env.local
 npm run dev -- --env-file .env.local
 ```
@@ -62,7 +62,7 @@ posts: {
 在 Web 应用中，用 SDK 读取数据：
 
 ```typescript
-import { createClient } from 'flarebase/web';
+import { createClient } from '@eslizn/flarebase/web';
 
 const client = createClient('http://localhost:8787');
 const { items } = await client.table('posts')
@@ -71,7 +71,7 @@ const { items } = await client.table('posts')
   .getList();
 ```
 
-同一个依赖还提供 `flarebase/admin`（受信服务端）、`flarebase/ssr`（服务端会话）、`flarebase/auth-ui-react`（React 认证界面）及 `flarebase/react-native`（移动端）。只使用 SDK 的项目无需安装 Wrangler。参阅 [SDK 指南](docs/docs/sdks/overview.md)。
+同一个依赖还提供 `@eslizn/flarebase/admin`（受信服务端）、`@eslizn/flarebase/ssr`（服务端会话）、`@eslizn/flarebase/auth-ui-react`（React 认证界面）及 `@eslizn/flarebase/react-native`（移动端）。只使用 SDK 的项目无需安装 Wrangler。参阅 [SDK 指南](docs/docs/sdks/overview.md)。
 
 ## 三种运行方式
 
@@ -87,7 +87,7 @@ const { items } = await client.table('posts')
 
 参阅 [开发指南](CONTRIBUTING.md) 和 [更新日志](CHANGELOG.md)。贡献者可运行 `pnpm install --frozen-lockfile`、`pnpm build` 和 `pnpm test:unit`；维护者用 `pnpm release:stage <空目录>` 生成候选包。
 
-发布 CI 在独立业务项目中验证 Miniflare 重启、workerd 容器替换和 Cloudflare 部署预检。维护者可从 `FlareBase` 工作流手动推送已验证的 Git 标签；推送后会再验证一次无凭据的 HTTPS 安装。包内的 `build-info.json` 记录对应的源码提交。
+每次推送至 `master` 并通过全量 CI（包括 Miniflare、workerd 容器与打包安装包冒烟测试）后，工作流会自动将预构建包 `@eslizn/flarebase` 发布至 GitHub Packages 的 `canary` dist-tag；手动勾选 `publish` 触发 `FlareBase` 工作流则会发布 `latest` 正式版本，随后通过无源码凭据安装校验。包内 `build-info.json` 记录对应的源码提交。
 
 ## 许可证
 

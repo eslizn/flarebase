@@ -5,37 +5,41 @@ slug: /sdks
 
 # SDK Overview
 
-FlareBase ships JavaScript and TypeScript SDKs for Web, Node.js, and React Native through a single Git dependency.
+FlareBase ships JavaScript and TypeScript SDKs for Web, Node.js, and React Native through a single `@eslizn/flarebase` GitHub Packages release.
 
-## Install from Git
+## Install from GitHub Packages
 
-Add a [published GitHub tag](https://github.com/eslizn/flarebase/tags) to your application's `package.json`, replacing the example version below. The public HTTPS URL requires no GitHub credentials.
+Configure `@eslizn:registry=https://npm.pkg.github.com` in the project `.npmrc` (and authenticate via `~/.npmrc` `//npm.pkg.github.com/:_authToken=...` with `read:packages`), then install `@eslizn/flarebase`:
+
+```ini title=".npmrc"
+@eslizn:registry=https://npm.pkg.github.com
+```
 
 ```json
 {
   "dependencies": {
-    "flarebase": "git+https://github.com/eslizn/flarebase.git#v1.0.0"
+    "@eslizn/flarebase": "canary"
   }
 }
 ```
 
-Set `allow-git=root` in the project `.npmrc` when using npm 12. Run `npm install` and commit the resulting `package-lock.json`. See the [Quickstart](/docs/getting-started/quickstart) to initialize a backend.
+Run `npm install` and commit the resulting `package-lock.json`. See the [Quickstart](/docs/getting-started/quickstart) to initialize a backend.
 
 ## Choose an entry point
 
 | Entry point | Use |
 | --- | --- |
-| `flarebase/web` | Browser apps with user sessions and access rules |
-| `flarebase/react-native` | React Native apps with platform-specific storage and auth integration |
-| `flarebase/ssr` | Server-side rendering with cookie-backed user sessions |
-| `flarebase/admin` | Trusted Node.js services and scripts using a Service Key |
-| `flarebase/core` | Low-level HTTP client and shared types |
-| `flarebase/auth-ui-react` | React auth components and optional `flarebase/auth-ui-react/styles.css` |
+| `@eslizn/flarebase/web` | Browser apps with user sessions and access rules |
+| `@eslizn/flarebase/react-native` | React Native apps with platform-specific storage and auth integration |
+| `@eslizn/flarebase/ssr` | Server-side rendering with cookie-backed user sessions |
+| `@eslizn/flarebase/admin` | Trusted Node.js services and scripts using a Service Key |
+| `@eslizn/flarebase/core` | Low-level HTTP client and shared types |
+| `@eslizn/flarebase/auth-ui-react` | React auth components and optional `@eslizn/flarebase/auth-ui-react/styles.css` |
 
 ### Web
 
 ```typescript
-import { createClient } from 'flarebase/web';
+import { createClient } from '@eslizn/flarebase/web';
 
 const client = createClient('http://localhost:8787');
 ```
@@ -43,7 +47,7 @@ const client = createClient('http://localhost:8787');
 ### Node.js Admin
 
 ```typescript
-import { createAdminClient } from 'flarebase/admin';
+import { createAdminClient } from '@eslizn/flarebase/admin';
 
 const admin = createAdminClient(process.env.FLAREBASE_URL!, {
   serviceKey: process.env.FLAREBASE_SERVICE_KEY!,
