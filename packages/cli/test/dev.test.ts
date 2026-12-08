@@ -360,6 +360,23 @@ describe('Runtime config scaffold', () => {
     expect(existsSync(join(tmpDir, '.flarebase', 'runtime', 'server', 'app-assets', 'admin', 'index.html'))).toBe(true);
   });
 
+  it('omits admin-build and app-assets/admin when includeAdminAssets is false', () => {
+    mkdirSync(join(tmpDir, 'web', 'dist', 'assets'), { recursive: true });
+    writeFileSync(join(tmpDir, 'web', 'dist', 'index.html'), '<!doctype html><title>app</title>');
+    writeFileSync(join(tmpDir, 'web', 'dist', 'assets', 'main.js'), 'console.log("app");');
+
+    ensureRuntimeScaffold(tmpDir, {
+      includeAdminAssets: false,
+      frontend: {
+        directory: './web/dist',
+      },
+    });
+
+    expect(existsSync(join(tmpDir, '.flarebase', 'runtime', 'server', 'app-assets', 'index.html'))).toBe(true);
+    expect(existsSync(join(tmpDir, '.flarebase', 'runtime', 'server', 'app-assets', 'admin'))).toBe(false);
+    expect(existsSync(join(tmpDir, '.flarebase', 'runtime', 'server', 'admin-build'))).toBe(false);
+  });
+
   it('writes an ESM-resolvable @flarebase/shared shim for config evaluation', () => {
     ensureProjectSharedPackageLink(tmpDir);
 

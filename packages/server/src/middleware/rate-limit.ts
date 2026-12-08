@@ -12,6 +12,7 @@ import {
 import { parseConfig } from '../lib/runtime-config.js';
 import { counter } from '../lib/rate-limit-counter.js';
 import { getTrustedClientIp } from '../lib/client-ip.js';
+import { isAdminEnabled } from '../lib/admin-routing.js';
 import { resolveFrontendAssetPath } from '../lib/frontend-assets.js';
 import { normalizeFrontendMountPath } from '../lib/frontend-config.js';
 import { usesCustomBearerAuth } from '../lib/functions.js';
@@ -140,6 +141,7 @@ export function isRateLimitExemptStaticRequest(
     method?: string;
     accept?: string | null;
     config?: FlareBaseConfig;
+    adminEnabled?: boolean;
   } = {},
 ): boolean {
   const method = (options.method ?? 'GET').toUpperCase();
@@ -153,14 +155,18 @@ export function isRateLimitExemptStaticRequest(
   }
 
   // Built-in dashboard and integration-harness assets are served by ASSETS.
+  if (path === '/harness' || path.startsWith('/harness/')) {
+    return true;
+  }
   if (
-    path === '/admin'
-    || path.startsWith('/admin/')
-    || path === '/harness'
-    || path.startsWith('/harness/')
-    || path === '/favicon.ico'
-    || path === '/favicon.svg'
-    || path.startsWith('/_app/')
+    options.adminEnabled !== false
+    && (
+      path === '/admin'
+      || path.startsWith('/admin/')
+      || path === '/favicon.ico'
+      || path === '/favicon.svg'
+      || path.startsWith('/_app/')
+    )
   ) {
     return true;
   }
@@ -224,6 +230,7 @@ export const rateLimitMiddleware: MiddlewareHandler<HonoEnv> = async (c, next) =
     method: c.req.method,
     accept: c.req.header('accept'),
     config,
+    adminEnabled: isAdminEnabled(c.env, config),
   })) {
     await next();
     return;

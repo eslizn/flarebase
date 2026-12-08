@@ -25,6 +25,30 @@ interface MockCall {
   method: 'first' | 'all' | 'run';
 }
 
+interface MockIndexState {
+  name: string;
+  unique?: number;
+  origin?: string;
+  partial?: number;
+  columns?: string[];
+  sql?: string;
+}
+
+interface MockFkState {
+  from: string;
+  table: string;
+  to?: string;
+  on_update?: string;
+  on_delete?: string;
+  match?: string;
+}
+
+interface MockTableState {
+  columns: string[];
+  indexes?: MockIndexState[];
+  foreignKeys?: MockFkState[];
+}
+
 function createMockD1(options: {
   firstResult?: unknown;
   allResult?: { results: unknown[] };
@@ -32,18 +56,168 @@ function createMockD1(options: {
   firstResults?: unknown[];
   /** Per-call sequential results for `.all()` */
   allResults?: Array<{ results: unknown[] }>;
-  /** One-based batch calls that should fail before publishing their statements. */
+  /** Initial `_meta` key/value pairs */
+  meta?: Record<string, string>;
+  /** Initial physical table definitions returned by catalog snapshot and PRAGMA queries */
+  tables?: Record<string, MockTableState>;
+  /** One-based write/DDL batch calls that should fail before publishing their statements. */
   batchFailures?: number[];
   /** Stored `schemaCatalog:v1` value; lookups never consume `firstResults`. */
   catalogFingerprint?: string | null;
   /** Make the catalog lookup throw, like a database without `_meta`. */
   catalogLookupError?: Error;
-} = {}): D1Database & { _calls: MockCall[]; _batchCalls: number; _batchStmts: string[][] } {
+} = {}): D1Database & {
+  _calls: MockCall[];
+  _batchCalls: number;
+  _batchStmts: string[][];
+  _snapshotBatchCalls: number;
+  _snapshotBatchStmts: string[][];
+} {
   const calls: MockCall[] = [];
   let firstCallIdx = 0;
   let allCallIdx = 0;
   let batchCalls = 0;
+  let snapshotBatchCalls = 0;
   const batchStmts: string[][] = [];
+  const snapshotBatchStmts: string[][] = [];
+  const hasMetaState = options.meta !== undefined;
+  const metaState: Record<string, string> = { ...(options.meta ?? {}) };
+  if (options.catalogFingerprint && metaState['schemaCatalog:v1'] === undefined) {
+    metaState['schemaCatalog:v1'] = options.catalogFingerprint;
+  }
+  const hasTableState = options.tables !== undefined;
+  const tableState: Record<string, MockTableState> = {};
+  if (options.tables) {
+    for (const [name, state] of Object.entries(options.tables)) {
+      tableState[name] = {
+        columns: [...state.columns],
+        indexes: state.indexes?.map((idx) => ({
+          ...idx,
+          columns: idx.columns ? [...idx.columns] : undefined,
+        })),
+        foreignKeys: state.foreignKeys?.map((fk) => ({ ...fk })),
+      };
+    }
+  }
+
+  function resolveSnapshotRows(sql: string, bindings: unknown[]): unknown[] | null {
+    if (sql === 'SELECT "key", "value" FROM "_meta"') {
+      return Object.entries(metaState).map(([key, value]) => ({ key, value }));
+    }
+    const tableNames = bindings.map(String);
+    if (sql.includes('pragma_table_info(t."name")')) {
+      return tableNames.flatMap((tableName) =>
+        (tableState[tableName]?.columns ?? []).map((name) => ({ tableName, name })),
+      );
+    }
+    if (sql.includes('pragma_index_list(t."name")')) {
+      return tableNames.flatMap((tableName) =>
+        (tableState[tableName]?.indexes ?? []).flatMap((idx): Array<{
+          tableName: string;
+          indexName: string;
+          unique: number;
+          origin: string;
+          partial: number;
+          seqno: number | null;
+          columnName: string | null;
+        }> => {
+          const cols = idx.columns ?? [];
+          if (cols.length === 0) {
+            return [{
+              tableName,
+              indexName: idx.name,
+              unique: idx.unique ?? 0,
+              origin: idx.origin ?? 'c',
+              partial: idx.partial ?? 0,
+              seqno: null,
+              columnName: null,
+            }];
+          }
+          return cols.map((columnName, seqno) => ({
+            tableName,
+            indexName: idx.name,
+            unique: idx.unique ?? 0,
+            origin: idx.origin ?? 'c',
+            partial: idx.partial ?? 0,
+            seqno,
+            columnName,
+          }));
+        }),
+      );
+    }
+    if (sql.includes('pragma_foreign_key_list(t."name")')) {
+      return tableNames.flatMap((tableName) =>
+        (tableState[tableName]?.foreignKeys ?? []).map((fk) => ({
+          tableName,
+          from: fk.from,
+          table: fk.table,
+          to: fk.to ?? 'id',
+          on_update: fk.on_update ?? 'NO ACTION',
+          on_delete: fk.on_delete ?? 'NO ACTION',
+          match: fk.match ?? 'NONE',
+        })),
+      );
+    }
+    if (sql.includes('"sqlite_master"') && sql.includes('"tbl_name"')) {
+      return tableNames.flatMap((tableName) =>
+        (tableState[tableName]?.indexes ?? [])
+          .filter((idx) => idx.sql)
+          .map((idx) => ({ tableName, name: idx.name, sql: idx.sql })),
+      );
+    }
+    return null;
+  }
+
+  function applyWriteMutation(sql: string, bindings: unknown[]): void {
+    if (sql.includes('INSERT INTO "_meta"') && bindings.length >= 2) {
+      metaState[String(bindings[0])] = String(bindings[1]);
+      return;
+    }
+    const addCol = sql.match(/ALTER TABLE "([^"]+)" ADD COLUMN "([^"]+)"/i);
+    if (addCol) {
+      const [, tbl, col] = addCol;
+      if (tbl && col && tableState[tbl] && !tableState[tbl].columns.includes(col)) {
+        tableState[tbl].columns.push(col);
+      }
+      return;
+    }
+    const createIdx = sql.match(/CREATE (UNIQUE )?INDEX (?:IF NOT EXISTS )?"([^"]+)" ON "([^"]+)"\s*\(([^)]+)\)/i);
+    if (createIdx) {
+      const [, uniqueKw, idxName, tbl, colsRaw] = createIdx;
+      if (tbl && idxName && colsRaw && tableState[tbl]) {
+        const columns = Array.from(colsRaw.matchAll(/"([^"]+)"/g), (m) => m[1]!);
+        const indexes = tableState[tbl].indexes ?? (tableState[tbl].indexes = []);
+        if (!indexes.some((i) => i.name === idxName)) {
+          indexes.push({
+            name: idxName,
+            unique: uniqueKw ? 1 : 0,
+            origin: 'c',
+            partial: 0,
+            columns,
+            sql,
+          });
+        }
+      }
+      return;
+    }
+    const dropIdx = sql.match(/DROP INDEX (?:IF EXISTS )?"([^"]+)"/i);
+    if (dropIdx) {
+      const idxName = dropIdx[1];
+      if (idxName) {
+        for (const tbl of Object.values(tableState)) {
+          if (tbl.indexes) {
+            tbl.indexes = tbl.indexes.filter((i) => i.name !== idxName);
+          }
+        }
+      }
+    }
+  }
+
+  function isSnapshotBatch(stmts: any[]): boolean {
+    return stmts.length > 0 && stmts.every((s: any) =>
+      s._sql === 'SELECT "key", "value" FROM "_meta"' || s._sql.includes('"sqlite_master"'),
+    );
+  }
 
   function makeStmt(sql: string): any {
     const call: MockCall = { sql, bindings: [], method: 'run' };
@@ -51,6 +225,7 @@ function createMockD1(options: {
 
     const stmt = {
       _sql: sql,
+      _call: call,
       bind: (...values: unknown[]) => {
         call.bindings = values;
         return stmt;
@@ -59,7 +234,11 @@ function createMockD1(options: {
         call.method = 'first';
         if (call.bindings[0] === 'schemaCatalog:v1') {
           if (options.catalogLookupError) throw options.catalogLookupError;
-          return options.catalogFingerprint ? { value: options.catalogFingerprint } : null;
+          return metaState['schemaCatalog:v1'] ? { value: metaState['schemaCatalog:v1'] } : null;
+        }
+        if ((hasMetaState || options.meta) && sql.includes('_meta') && call.bindings.length === 1) {
+          const val = metaState[String(call.bindings[0])];
+          return val !== undefined ? { value: val } : null;
         }
         if (options.firstResults && firstCallIdx < options.firstResults.length) {
           return options.firstResults[firstCallIdx++];
@@ -68,6 +247,55 @@ function createMockD1(options: {
       },
       all: async () => {
         call.method = 'all';
+        if (hasTableState) {
+          const tableInfoMatch = sql.match(/^PRAGMA table_info\("([^"]+)"\)/i);
+          if (tableInfoMatch) {
+            const cols = tableState[tableInfoMatch[1]!]?.columns ?? [];
+            return { results: cols.map((name) => ({ name })) };
+          }
+          const indexListMatch = sql.match(/^PRAGMA index_list\("([^"]+)"\)/i);
+          if (indexListMatch) {
+            const idxs = tableState[indexListMatch[1]!]?.indexes ?? [];
+            return {
+              results: idxs.map((idx) => ({
+                name: idx.name,
+                unique: idx.unique ?? 0,
+                origin: idx.origin ?? 'c',
+                partial: idx.partial ?? 0,
+              })),
+            };
+          }
+          const indexInfoMatch = sql.match(/^PRAGMA index_info\("([^"]+)"\)/i);
+          if (indexInfoMatch) {
+            const idxName = indexInfoMatch[1]!;
+            for (const tbl of Object.values(tableState)) {
+              const found = tbl.indexes?.find((i) => i.name === idxName);
+              if (found) {
+                return { results: (found.columns ?? []).map((name, seqno) => ({ seqno, name })) };
+              }
+            }
+            return { results: [] };
+          }
+          const fkMatch = sql.match(/^PRAGMA foreign_key_list\("([^"]+)"\)/i);
+          if (fkMatch) {
+            const fks = tableState[fkMatch[1]!]?.foreignKeys ?? [];
+            return {
+              results: fks.map((fk) => ({
+                from: fk.from,
+                table: fk.table,
+                to: fk.to ?? 'id',
+                on_update: fk.on_update ?? 'NO ACTION',
+                on_delete: fk.on_delete ?? 'NO ACTION',
+                match: fk.match ?? 'NONE',
+              })),
+            };
+          }
+          if (sql.includes('"sqlite_master"') && sql.includes('"type" = \'index\'')) {
+            const tblName = String(call.bindings[0] ?? '');
+            const idxs = (tableState[tblName]?.indexes ?? []).filter((i) => i.sql);
+            return { results: idxs.map((i) => ({ name: i.name, sql: i.sql })) };
+          }
+        }
         if (options.allResults && allCallIdx < options.allResults.length) {
           return options.allResults[allCallIdx++];
         }
@@ -75,6 +303,7 @@ function createMockD1(options: {
       },
       run: async () => {
         call.method = 'run';
+        applyWriteMutation(sql, call.bindings);
         return { success: true };
       },
     };
@@ -84,19 +313,36 @@ function createMockD1(options: {
   const db = {
     prepare: (sql: string) => makeStmt(sql),
     batch: async (stmts: any[]) => {
+      if (isSnapshotBatch(stmts)) {
+        snapshotBatchCalls++;
+        snapshotBatchStmts.push(stmts.map((s: any) => s._sql));
+        return stmts.map((s: any) => {
+          s._call.method = 'all';
+          return {
+            success: true,
+            results: resolveSnapshotRows(s._sql, s._call.bindings) ?? [],
+          };
+        });
+      }
       batchCalls++;
       batchStmts.push(stmts.map((s: any) => s._sql));
       if (options.batchFailures?.includes(batchCalls)) {
         throw new Error(`synthetic D1 batch failure ${batchCalls}`);
       }
-      return stmts;
+      for (const s of stmts) {
+        applyWriteMutation(s._sql, s._call.bindings);
+      }
+      return stmts.map(() => ({ success: true, results: [] }));
     },
     _calls: calls,
     _batchCalls: 0,
     _batchStmts: batchStmts,
+    _snapshotBatchCalls: 0,
+    _snapshotBatchStmts: snapshotBatchStmts,
   };
 
   Object.defineProperty(db, '_batchCalls', { get: () => batchCalls });
+  Object.defineProperty(db, '_snapshotBatchCalls', { get: () => snapshotBatchCalls });
 
   return db as any;
 }
@@ -138,11 +384,14 @@ describe('ensureD1Schema', () => {
     const db = createMockD1();
     await ensureD1Schema(db, simpleTables);
 
-    // Should query _meta for schemaHash:posts
-    const hashCheck = db._calls.find(c =>
-      c.sql.includes('_meta') && c.bindings.includes('schemaHash:posts'),
+    const metaSnapshotRead = db._calls.find(c =>
+      c.sql === 'SELECT "key", "value" FROM "_meta"' && c.method === 'all',
     );
-    expect(hashCheck).toBeDefined();
+    const hashWrite = db._calls.find(c =>
+      c.sql.includes('INSERT INTO "_meta"') && c.bindings[0] === 'schemaHash:posts',
+    );
+    expect(metaSnapshotRead).toBeDefined();
+    expect(hashWrite).toBeDefined();
   });
 
   it('creates table DDL when no stored hash exists', async () => {
@@ -235,17 +484,10 @@ describe('ensureD1Schema — schema update', () => {
     _resetD1SchemaCache();
   });
 
-  it('detects schema hash mismatch and runs PRAGMA table_info', async () => {
-    // Simulate: _meta has a stale hash for 'posts'
+  it('detects schema hash mismatch and inspects schema columns via catalog snapshot', async () => {
     const db = createMockD1({
-      // first .first() call returns stale hash, rest return null
-      firstResults: [{ value: 'stale-hash' }],
-      allResults: [
-        // PRAGMA table_info returns existing columns
-        { results: [{ name: 'id' }, { name: 'title' }] },
-        // PRAGMA index_list returns no indexes
-        { results: [] },
-      ],
+      meta: { 'schemaHash:posts': 'stale-hash' },
+      tables: { posts: { columns: ['id', 'title'] } },
     });
 
     await ensureD1Schema(db, {
@@ -257,9 +499,9 @@ describe('ensureD1Schema — schema update', () => {
       },
     });
 
-    // Should run PRAGMA table_info to detect existing columns
-    const pragmaInfo = db._calls.find(c => c.sql.includes('PRAGMA table_info'));
+    const pragmaInfo = db._calls.find(c => /pragma_table_info/i.test(c.sql));
     expect(pragmaInfo).toBeDefined();
+    expect(db._batchStmts.flat().some(sql => sql.includes('ADD COLUMN "content"'))).toBe(true);
   });
 
   it('self-heals a missing unique index even when an older runtime stored the current hash', async () => {
@@ -267,16 +509,11 @@ describe('ensureD1Schema — schema update', () => {
       schema: { email: { type: 'string', unique: true } },
     };
     const db = createMockD1({
-      firstResults: [{ value: computeSchemaHashSync(tableConfig) }, null],
-      allResults: [
-        { results: [
-          { name: 'id' },
-          { name: 'createdAt' },
-          { name: 'updatedAt' },
-          { name: 'email' },
-        ] },
-        { results: [] },
-      ],
+      meta: { 'schemaHash:contacts': computeSchemaHashSync(tableConfig) },
+      tables: {
+        contacts: { columns: ['id', 'createdAt', 'updatedAt', 'email'] },
+      },
+      firstResults: [null],
     });
 
     await ensureD1Schema(db, { contacts: tableConfig });
@@ -291,24 +528,20 @@ describe('ensureD1Schema — schema update', () => {
       schema: { categoryId: { type: 'string', references: 'categories' } },
     };
     const db = createMockD1({
-      firstResults: [{ value: computeSchemaHashSync(tableConfig) }],
-      allResults: [
-        { results: [
-          { name: 'id' },
-          { name: 'createdAt' },
-          { name: 'updatedAt' },
-          { name: 'categoryId' },
-        ] },
-        { results: [] },
-        { results: [{
-          from: 'categoryId',
-          table: 'categories',
-          to: 'id',
-          on_update: 'NO ACTION',
-          on_delete: 'SET NULL',
-          match: 'NONE',
-        }] },
-      ],
+      meta: { 'schemaHash:posts': computeSchemaHashSync(tableConfig) },
+      tables: {
+        posts: {
+          columns: ['id', 'createdAt', 'updatedAt', 'categoryId'],
+          foreignKeys: [{
+            from: 'categoryId',
+            table: 'categories',
+            to: 'id',
+            on_update: 'NO ACTION',
+            on_delete: 'SET NULL',
+            match: 'NONE',
+          }],
+        },
+      },
     });
 
     await ensureD1Schema(db, { posts: tableConfig });
@@ -320,16 +553,10 @@ describe('ensureD1Schema — schema update', () => {
 
   it('adds unique fields with a separate index in the same transactional batch', async () => {
     const db = createMockD1({
-      firstResults: [{ value: 'stale-hash' }],
-      allResults: [
-        { results: [
-          { name: 'id' },
-          { name: 'createdAt' },
-          { name: 'updatedAt' },
-          { name: 'pageId' },
-        ] },
-        { results: [] },
-      ],
+      meta: { 'schemaHash:notion_import_mappings': 'stale-hash' },
+      tables: {
+        notion_import_mappings: { columns: ['id', 'createdAt', 'updatedAt', 'pageId'] },
+      },
     });
 
     await ensureD1Schema(db, {
@@ -355,16 +582,11 @@ describe('ensureD1Schema — schema update', () => {
 
   it('enables unique on an existing D1 column after a duplicate-free preflight', async () => {
     const db = createMockD1({
-      firstResults: [{ value: 'stale-hash' }, null],
-      allResults: [
-        { results: [
-          { name: 'id' },
-          { name: 'createdAt' },
-          { name: 'updatedAt' },
-          { name: 'email' },
-        ] },
-        { results: [] },
-      ],
+      meta: { 'schemaHash:contacts': 'stale-hash' },
+      tables: {
+        contacts: { columns: ['id', 'createdAt', 'updatedAt', 'email'] },
+      },
+      firstResults: [null],
     });
 
     await ensureD1Schema(db, {
@@ -387,16 +609,11 @@ describe('ensureD1Schema — schema update', () => {
 
   it('fails D1 unique enablement on duplicates without storing the new hash', async () => {
     const db = createMockD1({
-      firstResults: [{ value: 'stale-hash' }, { duplicate: 1 }],
-      allResults: [
-        { results: [
-          { name: 'id' },
-          { name: 'createdAt' },
-          { name: 'updatedAt' },
-          { name: 'email' },
-        ] },
-        { results: [] },
-      ],
+      meta: { 'schemaHash:contacts': 'stale-hash' },
+      tables: {
+        contacts: { columns: ['id', 'createdAt', 'updatedAt', 'email'] },
+      },
+      firstResults: [{ duplicate: 1 }],
     });
 
     await expect(ensureD1Schema(db, {
@@ -418,22 +635,19 @@ describe('ensureD1Schema — schema update', () => {
 
   it('drops only the managed D1 field index when unique is disabled', async () => {
     const db = createMockD1({
-      firstResults: [{ value: 'stale-hash' }],
-      allResults: [
-        { results: [
-          { name: 'id' },
-          { name: 'createdAt' },
-          { name: 'updatedAt' },
-          { name: 'email' },
-        ] },
-        { results: [{
-          name: 'uidx_contacts_email',
-          unique: 1,
-          origin: 'c',
-          partial: 0,
-        }] },
-        { results: [{ seqno: 0, name: 'email' }] },
-      ],
+      meta: { 'schemaHash:contacts': 'stale-hash' },
+      tables: {
+        contacts: {
+          columns: ['id', 'createdAt', 'updatedAt', 'email'],
+          indexes: [{
+            name: 'uidx_contacts_email',
+            unique: 1,
+            origin: 'c',
+            partial: 0,
+            columns: ['email'],
+          }],
+        },
+      },
     });
 
     await ensureD1Schema(db, {
@@ -449,22 +663,19 @@ describe('ensureD1Schema — schema update', () => {
 
   it('fails D1 inline unique removal without storing the new hash', async () => {
     const db = createMockD1({
-      firstResults: [{ value: 'stale-hash' }],
-      allResults: [
-        { results: [
-          { name: 'id' },
-          { name: 'createdAt' },
-          { name: 'updatedAt' },
-          { name: 'email' },
-        ] },
-        { results: [{
-          name: 'sqlite_autoindex_contacts_2',
-          unique: 1,
-          origin: 'u',
-          partial: 0,
-        }] },
-        { results: [{ seqno: 0, name: 'email' }] },
-      ],
+      meta: { 'schemaHash:contacts': 'stale-hash' },
+      tables: {
+        contacts: {
+          columns: ['id', 'createdAt', 'updatedAt', 'email'],
+          indexes: [{
+            name: 'sqlite_autoindex_contacts_2',
+            unique: 1,
+            origin: 'u',
+            partial: 0,
+            columns: ['email'],
+          }],
+        },
+      },
     });
 
     await expect(ensureD1Schema(db, {
@@ -481,37 +692,30 @@ describe('ensureD1Schema — schema update', () => {
 
   it('rebuilds removed D1 foreign keys and declared indexes in one bounded batch', async () => {
     const db = createMockD1({
-      firstResults: [{ value: 'stale-hash' }],
-      allResults: [
-        { results: [
-          { name: 'id' },
-          { name: 'createdAt' },
-          { name: 'updatedAt' },
-          { name: 'workspaceId' },
-          { name: 'pageId' },
-          { name: 'message' },
-        ] },
-        { results: [] },
-        { results: [
-          {
-            from: 'pageId',
-            table: 'pages',
-            to: 'id',
-            on_update: 'NO ACTION',
-            on_delete: 'CASCADE',
-            match: 'NONE',
-          },
-          {
-            from: 'workspaceId',
-            table: 'workspaces',
-            to: 'id',
-            on_update: 'NO ACTION',
-            on_delete: 'CASCADE',
-            match: 'NONE',
-          },
-        ] },
-        { results: [] },
-      ],
+      meta: { 'schemaHash:notifications': 'stale-hash' },
+      tables: {
+        notifications: {
+          columns: ['id', 'createdAt', 'updatedAt', 'workspaceId', 'pageId', 'message'],
+          foreignKeys: [
+            {
+              from: 'pageId',
+              table: 'pages',
+              to: 'id',
+              on_update: 'NO ACTION',
+              on_delete: 'CASCADE',
+              match: 'NONE',
+            },
+            {
+              from: 'workspaceId',
+              table: 'workspaces',
+              to: 'id',
+              on_update: 'NO ACTION',
+              on_delete: 'CASCADE',
+              match: 'NONE',
+            },
+          ],
+        },
+      },
     });
 
     await ensureD1Schema(db, {
@@ -548,28 +752,21 @@ describe('ensureD1Schema — schema update', () => {
   });
 
   it('keeps a failed D1 foreign-key rebuild retryable without advancing the schema hash', async () => {
-    const physicalState = [
-      { results: [
-        { name: 'id' },
-        { name: 'createdAt' },
-        { name: 'updatedAt' },
-        { name: 'workspaceId' },
-        { name: 'pageId' },
-      ] },
-      { results: [] },
-      { results: [{
-        from: 'pageId',
-        table: 'pages',
-        to: 'id',
-        on_update: 'NO ACTION',
-        on_delete: 'CASCADE',
-        match: 'NONE',
-      }] },
-      { results: [] },
-    ];
     const db = createMockD1({
-      firstResults: [{ value: 'stale-hash' }, { value: 'stale-hash' }],
-      allResults: [...physicalState, ...physicalState],
+      meta: { 'schemaHash:notifications': 'stale-hash' },
+      tables: {
+        notifications: {
+          columns: ['id', 'createdAt', 'updatedAt', 'workspaceId', 'pageId'],
+          foreignKeys: [{
+            from: 'pageId',
+            table: 'pages',
+            to: 'id',
+            on_update: 'NO ACTION',
+            on_delete: 'CASCADE',
+            match: 'NONE',
+          }],
+        },
+      },
       batchFailures: [1],
     });
     const tables = {
@@ -626,14 +823,7 @@ describe('ensureD1Schema — migrations', () => {
   });
 
   it('runs pending migrations when schema hash matches', async () => {
-    // We need to force hash match — pass a config that produces the stored hash
-    // Since we can't predict the hash, test that migration SQL runs
-    // Use fresh DB (no stored hash) with migrations
-    const db2 = createMockD1({
-      firstResults: [
-        null,  // schemaHash:posts → null = fresh table
-      ],
-    });
+    const db2 = createMockD1();
 
     await ensureD1Schema(db2, {
       posts: {
@@ -654,28 +844,14 @@ describe('ensureD1Schema — migrations', () => {
 
   it('runs a pending D1 duplicate repair before finalizing a new unique index', async () => {
     const db = createMockD1({
-      firstResults: [
-        { value: 'stale-hash' },
-        { value: '1' },
-        null,
-      ],
-      allResults: [
-        { results: [
-          { name: 'id' },
-          { name: 'createdAt' },
-          { name: 'updatedAt' },
-          { name: 'email' },
-        ] },
-        { results: [] },
-        { results: [] },
-        { results: [
-          { name: 'id' },
-          { name: 'createdAt' },
-          { name: 'updatedAt' },
-          { name: 'email' },
-        ] },
-        { results: [] },
-      ],
+      meta: {
+        'schemaHash:contacts': 'stale-hash',
+        'migration_version:contacts': '1',
+      },
+      tables: {
+        contacts: { columns: ['id', 'createdAt', 'updatedAt', 'email'] },
+      },
+      firstResults: [null],
     });
 
     await ensureD1Schema(db, {
@@ -715,25 +891,14 @@ describe('ensureD1Schema — migrations', () => {
 
   it('makes a missing preparation column available before its D1 data migration', async () => {
     const db = createMockD1({
-      firstResults: [{ value: 'stale-hash' }, { value: '1' }, null],
-      allResults: [
-        { results: [
-          { name: 'id' },
-          { name: 'createdAt' },
-          { name: 'updatedAt' },
-          { name: 'email' },
-        ] },
-        { results: [] },
-        { results: [] },
-        { results: [
-          { name: 'id' },
-          { name: 'createdAt' },
-          { name: 'updatedAt' },
-          { name: 'email' },
-          { name: 'normalizedEmail' },
-        ] },
-        { results: [] },
-      ],
+      meta: {
+        'schemaHash:contacts': 'stale-hash',
+        'migration_version:contacts': '1',
+      },
+      tables: {
+        contacts: { columns: ['id', 'createdAt', 'updatedAt', 'email'] },
+      },
+      firstResults: [null],
     });
 
     await ensureD1Schema(db, {
@@ -852,11 +1017,11 @@ describe('ensureD1Schema — catalog fingerprint fast path', () => {
   it('self-heals a database written by an older runtime without a catalog marker', async () => {
     const tableConfig: TableConfig = { schema: { email: { type: 'string', unique: true } } };
     const db = createMockD1({
-      firstResults: [{ value: computeSchemaHashSync(tableConfig) }, null],
-      allResults: [
-        { results: [{ name: 'id' }, { name: 'createdAt' }, { name: 'updatedAt' }, { name: 'email' }] },
-        { results: [] },
-      ],
+      meta: { 'schemaHash:contacts': computeSchemaHashSync(tableConfig) },
+      tables: {
+        contacts: { columns: ['id', 'createdAt', 'updatedAt', 'email'] },
+      },
+      firstResults: [null],
     });
 
     await ensureD1Schema(db, { contacts: tableConfig });
@@ -874,25 +1039,114 @@ describe('ensureD1Schema — catalog fingerprint fast path', () => {
     expect(db._batchCalls).toBeGreaterThan(0);
   });
 
-  it('inspects every index of a table in one concurrent round trip', async () => {
-    const tableConfig: TableConfig = { schema: { title: { type: 'string' } } };
-    const db = createMockD1({
-      firstResults: [{ value: computeSchemaHashSync(tableConfig) }],
-      allResults: [
-        { results: [{ name: 'id' }, { name: 'createdAt' }, { name: 'updatedAt' }, { name: 'title' }] },
-        { results: [
-          { name: 'idx_a', unique: 0, origin: 'c', partial: 0 },
-          { name: 'idx_b', unique: 0, origin: 'c', partial: 0 },
-        ] },
-      ],
+  it('reconciles 12 existing tables in one batched catalog snapshot without per-table PRAGMA queries', async () => {
+    const multiTables: Record<string, TableConfig> = {};
+    const mockMeta: Record<string, string> = {};
+    const mockTables: Record<string, MockTableState> = {};
+    for (let i = 0; i < 12; i++) {
+      const name = `table_${i}`;
+      const config: TableConfig = {
+        schema: {
+          slug: { type: 'string', unique: true },
+          categoryId: { type: 'string', references: 'categories' },
+          title: { type: 'string' },
+        },
+        indexes: [{ fields: ['title'] }],
+      };
+      multiTables[name] = config;
+      mockMeta[`schemaHash:${name}`] = computeSchemaHashSync(config);
+      mockTables[name] = {
+        columns: ['id', 'createdAt', 'updatedAt', 'slug', 'categoryId', 'title'],
+        indexes: [
+          {
+            name: `uidx_${name}_slug`,
+            unique: 1,
+            origin: 'c',
+            partial: 0,
+            columns: ['slug'],
+            sql: `CREATE UNIQUE INDEX "uidx_${name}_slug" ON "${name}"("slug")`,
+          },
+          {
+            name: `idx_${name}_categoryId`,
+            unique: 0,
+            origin: 'c',
+            partial: 0,
+            columns: ['categoryId'],
+            sql: `CREATE INDEX "idx_${name}_categoryId" ON "${name}"("categoryId")`,
+          },
+          {
+            name: `idx_${name}_title`,
+            unique: 0,
+            origin: 'c',
+            partial: 0,
+            columns: ['title'],
+            sql: `CREATE INDEX "idx_${name}_title" ON "${name}"("title")`,
+          },
+        ],
+        foreignKeys: [{ from: 'categoryId', table: 'categories', to: 'id', on_update: 'NO ACTION', on_delete: 'SET NULL', match: 'NONE' }],
+      };
+    }
+
+    const db = createMockD1({ meta: mockMeta, tables: mockTables });
+    await ensureD1Schema(db, multiTables);
+
+    expect(db._snapshotBatchCalls).toBe(1);
+    expect(db._batchCalls).toBe(0);
+    expect(db._batchStmts).toEqual([]);
+    const standalonePragmas = db._calls.filter(c =>
+      /^PRAGMA (table_info|index_list|index_info|foreign_key_list)\b/i.test(c.sql),
+    );
+    expect(standalonePragmas).toHaveLength(0);
+    expect(db._calls.filter(c =>
+      c.sql.includes('INSERT INTO "_meta"') && c.bindings[0] === 'schemaCatalog:v1',
+    )).toHaveLength(1);
+  });
+
+  it('chunks catalog snapshot inspection when reconciling more than 90 tables', async () => {
+    const largeCatalog: Record<string, TableConfig> = {};
+    const mockMeta: Record<string, string> = {};
+    const mockTables: Record<string, MockTableState> = {};
+    for (let i = 0; i < 95; i++) {
+      const name = `t_${String(i).padStart(3, '0')}`;
+      const config: TableConfig = { schema: { title: { type: 'string' } } };
+      largeCatalog[name] = config;
+      mockMeta[`schemaHash:${name}`] = computeSchemaHashSync(config);
+      mockTables[name] = { columns: ['id', 'createdAt', 'updatedAt', 'title'] };
+    }
+
+    const db = createMockD1({ meta: mockMeta, tables: mockTables });
+    await ensureD1Schema(db, largeCatalog);
+
+    expect(db._snapshotBatchCalls).toBe(1);
+    const colQueries = db._calls.filter(c => /pragma_table_info/i.test(c.sql));
+    expect(colQueries).toHaveLength(2);
+    expect(colQueries[0]!.bindings).toHaveLength(90);
+    expect(colQueries[1]!.bindings).toHaveLength(5);
+  });
+
+  it('creates a fresh non-FTS table and its indexes in a single DDL batch', async () => {
+    const db = createMockD1();
+    await ensureD1Schema(db, {
+      articles: {
+        schema: {
+          title: { type: 'string' },
+          slug: { type: 'string', unique: true },
+          code: { type: 'string' },
+        },
+        indexes: [
+          { fields: ['title'] },
+          { fields: ['code'], unique: true },
+        ],
+      },
     });
-    const prepare = db.prepare.bind(db);
-    const prepared: string[] = [];
-    db.prepare = ((sql: string) => { prepared.push(sql); return prepare(sql); }) as typeof db.prepare;
 
-    await ensureD1Schema(db, { articles: tableConfig });
-
-    const infoQueries = prepared.filter(sql => sql.startsWith('PRAGMA index_info'));
-    expect(infoQueries).toEqual(['PRAGMA index_info("idx_a")', 'PRAGMA index_info("idx_b")']);
+    expect(db._batchCalls).toBe(1);
+    const batch = db._batchStmts[0]!;
+    expect(batch.some(sql =>
+      sql.includes('CREATE TABLE IF NOT EXISTS "articles"') && sql.includes('"slug" TEXT UNIQUE'),
+    )).toBe(true);
+    expect(batch.some(sql => sql.includes('CREATE INDEX IF NOT EXISTS "idx_articles_title"'))).toBe(true);
+    expect(batch.some(sql => sql.includes('CREATE UNIQUE INDEX IF NOT EXISTS "idx_articles_code"'))).toBe(true);
+    expect(batch.some(sql => sql.includes('INSERT INTO "_meta"'))).toBe(true);
   });
 });

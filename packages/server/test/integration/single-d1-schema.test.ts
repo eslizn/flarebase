@@ -86,3 +86,56 @@ it('rearms the real OAuth coordinator alarm for the next durable expiry', async 
     expect(await state.storage.getAlarm()).toBe(expiresAt);
   });
 });
+
+it('reconciles a multi-table catalog snapshot and self-heals a dropped index on real Miniflare D1', async () => {
+  const db = env.DB as D1Database;
+  const probeTables = {
+    snapshot_parents: {
+      schema: {
+        slug: { type: 'string' as const, unique: true },
+        title: { type: 'string' as const },
+      },
+      indexes: [{ fields: ['title'] }],
+    },
+    snapshot_children: {
+      schema: {
+        parentId: { type: 'string' as const, references: 'snapshot_parents' as const },
+        code: { type: 'string' as const },
+      },
+      indexes: [{ fields: ['parentId', 'code'] }],
+    },
+  };
+
+  _resetD1SchemaCache();
+  await ensureD1Schema(db, probeTables);
+
+  expect(
+    await db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_snapshot_parents_title'").first('name'),
+  ).toBe('idx_snapshot_parents_title');
+  expect(
+    await db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_snapshot_children_parentId_code'").first('name'),
+  ).toBe('idx_snapshot_children_parentId_code');
+  expect(
+    await db.prepare("SELECT value FROM _meta WHERE key = 'schemaCatalog:v1'").first('value'),
+  ).toEqual(expect.any(String));
+
+  // Simulate a stale runtime / missing catalog marker alongside a missing index.
+  await db.batch([
+    db.prepare('DROP INDEX IF EXISTS "idx_snapshot_parents_title"'),
+    db.prepare("DELETE FROM _meta WHERE key = 'schemaCatalog:v1'"),
+  ]);
+  expect(
+    await db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_snapshot_parents_title'").first('name'),
+  ).toBeNull();
+
+  _resetD1SchemaCache();
+  await ensureD1Schema(db, probeTables);
+
+  expect(
+    await db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_snapshot_parents_title'").first('name'),
+  ).toBe('idx_snapshot_parents_title');
+  expect(
+    await db.prepare("SELECT value FROM _meta WHERE key = 'schemaCatalog:v1'").first('value'),
+  ).toEqual(expect.any(String));
+});
+

@@ -58,6 +58,8 @@ interface AppBundleOptions {
   configEvaluationEnv?: NodeJS.ProcessEnv;
   /** The verified published Wrangler migration prefix for this deployment. */
   tableStorageMigrationOrder?: readonly string[];
+  /** Include built-in admin dashboard assets in the staged runtime (default: true). */
+  includeAdminAssets?: boolean;
   /** Test-only fault hook for coherent publication boundary coverage. */
   publicationFaultInjector?: (point: AppBundlePublicationPoint) => void;
 }
@@ -475,6 +477,9 @@ function buildAppBundleGeneration(
     testConfigImportPath: hasTestConfigModule
       ? './bundle/config/flarebase.test.config.bundle.js'
       : './src/generated-config.ts',
+    ...(options.includeAdminAssets !== undefined
+      ? { includeAdminAssets: options.includeAdminAssets }
+      : {}),
   });
   options.publicationFaultInjector?.('after-runtime-scaffold');
   if (options.injectedEnv && Object.keys(options.injectedEnv).length > 0) {

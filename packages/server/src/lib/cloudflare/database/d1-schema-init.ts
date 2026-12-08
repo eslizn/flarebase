@@ -90,11 +90,185 @@ export async function ensureD1Schema(db: D1RecordBinding, tables: DatabaseCatalo
     return;
   }
 
-  await db.prepare(META_TABLE_DDL).run();
-  await db.prepare('PRAGMA foreign_keys = ON;').run();
-  for (const [tableName, config] of entries) await initD1Table(db, tableName, config);
+  // Run outside db.batch(): SQLite treats PRAGMA foreign_keys as a no-op inside transactions.
+  await Promise.all([
+    db.prepare(META_TABLE_DDL).run(),
+    db.prepare('PRAGMA foreign_keys = ON;').run(),
+  ]);
+  const snapshot = entries.length > 0
+    ? await loadD1CatalogSnapshot(db, entries.map(([name]) => name))
+    : undefined;
+  for (const [tableName, config] of entries) await initD1Table(db, tableName, config, snapshot);
   await setD1Meta(db, CATALOG_FINGERPRINT_META_KEY, fingerprint);
   initializedCatalogs.set(db, fingerprint);
+}
+
+interface D1CatalogSnapshot {
+  meta: Map<string, string>;
+  existingTables: Set<string>;
+  columnsByTable: Map<string, Set<string>>;
+  indexesByTable: Map<string, SQLiteIndexState[]>;
+  foreignKeysByTable: Map<string, Record<string, unknown>[]>;
+  indexDefinitionsByTable: Map<string, Array<{ name?: unknown; sql?: unknown }>>;
+}
+
+// Keep each IN (...) list safely under D1's 100-bind-parameter ceiling.
+const D1_SNAPSHOT_TABLE_CHUNK_SIZE = 90;
+
+/** Load _meta and physical schema state for all configured D1 tables in one batch. */
+async function loadD1CatalogSnapshot(
+  db: D1RecordBinding,
+  tableNames: readonly string[],
+): Promise<D1CatalogSnapshot> {
+  const meta = new Map<string, string>();
+  const existingTables = new Set<string>();
+  const columnsByTable = new Map<string, Set<string>>();
+  const indexesByTable = new Map<string, SQLiteIndexState[]>();
+  const foreignKeysByTable = new Map<string, Record<string, unknown>[]>();
+  const indexDefinitionsByTable = new Map<string, Array<{ name?: unknown; sql?: unknown }>>();
+
+  const chunks: string[][] = [];
+  for (let offset = 0; offset < tableNames.length; offset += D1_SNAPSHOT_TABLE_CHUNK_SIZE) {
+    chunks.push(tableNames.slice(offset, offset + D1_SNAPSHOT_TABLE_CHUNK_SIZE));
+  }
+
+  const statements: D1RecordStatement[] = [
+    db.prepare('SELECT "key", "value" FROM "_meta"'),
+  ];
+  for (const chunk of chunks) {
+    const placeholders = chunk.map(() => '?').join(', ');
+    statements.push(
+      db.prepare(
+        'SELECT t."name" AS "tableName", c."name" AS "name" '
+        + 'FROM "sqlite_master" AS t '
+        + 'JOIN pragma_table_info(t."name") AS c '
+        + `WHERE t."type" = 'table' AND t."name" IN (${placeholders})`,
+      ).bind(...chunk),
+      db.prepare(
+        'SELECT t."name" AS "tableName", il."name" AS "indexName", il."unique" AS "unique", '
+        + 'il."origin" AS "origin", il."partial" AS "partial", '
+        + 'ii."seqno" AS "seqno", ii."name" AS "columnName" '
+        + 'FROM "sqlite_master" AS t '
+        + 'JOIN pragma_index_list(t."name") AS il '
+        + 'LEFT JOIN pragma_index_info(il."name") AS ii ON 1 = 1 '
+        + `WHERE t."type" = 'table' AND t."name" IN (${placeholders})`,
+      ).bind(...chunk),
+      db.prepare(
+        'SELECT t."name" AS "tableName", fk."from", fk."table", fk."to", '
+        + 'fk."on_update", fk."on_delete", fk."match" '
+        + 'FROM "sqlite_master" AS t '
+        + 'JOIN pragma_foreign_key_list(t."name") AS fk '
+        + `WHERE t."type" = 'table' AND t."name" IN (${placeholders})`,
+      ).bind(...chunk),
+      db.prepare(
+        'SELECT "tbl_name" AS "tableName", "name", "sql" '
+        + 'FROM "sqlite_master" '
+        + `WHERE "type" = 'index' AND "tbl_name" IN (${placeholders})`,
+      ).bind(...chunk),
+    );
+  }
+
+  const results = await db.batch<Record<string, unknown>>(statements);
+  for (const row of results[0]?.results ?? []) {
+    if (typeof row.key === 'string' && typeof row.value === 'string') {
+      meta.set(row.key, row.value);
+    }
+  }
+
+  const indexGroups = new Map<string, Map<string, {
+    name: string;
+    unique: boolean;
+    origin: string;
+    partial: boolean;
+    columns: Array<{ seqno: number; name: string }>;
+  }>>();
+
+  for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex += 1) {
+    const base = 1 + chunkIndex * 4;
+    for (const row of results[base]?.results ?? []) {
+      const tableName = row.tableName as string;
+      const colName = row.name as string;
+      if (!tableName || !colName) continue;
+      existingTables.add(tableName);
+      let cols = columnsByTable.get(tableName);
+      if (!cols) {
+        cols = new Set();
+        columnsByTable.set(tableName, cols);
+      }
+      cols.add(colName);
+    }
+
+    for (const row of results[base + 1]?.results ?? []) {
+      const tableName = row.tableName as string;
+      const indexName = row.indexName as string;
+      if (!tableName || !indexName) continue;
+      let byIndex = indexGroups.get(tableName);
+      if (!byIndex) {
+        byIndex = new Map();
+        indexGroups.set(tableName, byIndex);
+      }
+      let group = byIndex.get(indexName);
+      if (!group) {
+        group = {
+          name: indexName,
+          unique: Number(row.unique) === 1,
+          origin: String(row.origin ?? ''),
+          partial: Number(row.partial) === 1,
+          columns: [],
+        };
+        byIndex.set(indexName, group);
+      }
+      if (typeof row.columnName === 'string' && row.columnName.length > 0) {
+        group.columns.push({ seqno: Number(row.seqno), name: row.columnName });
+      }
+    }
+
+    for (const row of results[base + 2]?.results ?? []) {
+      const tableName = row.tableName as string;
+      if (!tableName) continue;
+      let list = foreignKeysByTable.get(tableName);
+      if (!list) {
+        list = [];
+        foreignKeysByTable.set(tableName, list);
+      }
+      list.push(row);
+    }
+
+    for (const row of results[base + 3]?.results ?? []) {
+      const tableName = row.tableName as string;
+      if (!tableName) continue;
+      let list = indexDefinitionsByTable.get(tableName);
+      if (!list) {
+        list = [];
+        indexDefinitionsByTable.set(tableName, list);
+      }
+      list.push({ name: row.name, sql: row.sql });
+    }
+  }
+
+  for (const [tableName, byIndex] of indexGroups) {
+    indexesByTable.set(
+      tableName,
+      Array.from(byIndex.values(), (entry) => ({
+        name: entry.name,
+        unique: entry.unique,
+        origin: entry.origin,
+        partial: entry.partial,
+        columns: entry.columns
+          .sort((left, right) => left.seqno - right.seqno)
+          .map((column) => column.name),
+      })),
+    );
+  }
+
+  return {
+    meta,
+    existingTables,
+    columnsByTable,
+    indexesByTable,
+    foreignKeysByTable,
+    indexDefinitionsByTable,
+  };
 }
 
 /** Stable SHA-256 over everything that determines the physical D1 schema. */
@@ -224,14 +398,17 @@ async function initD1Table(
   db: D1RecordBinding,
   tableName: string,
   config: DatabaseCatalog[string],
+  snapshot?: D1CatalogSnapshot,
 ): Promise<void> {
   const currentHash = computeSchemaHashSync(config);
 
   // Check stored hash
-  const storedHash = await getD1Meta(db, `schemaHash:${tableName}`);
+  const storedHash = snapshot
+    ? (snapshot.meta.get(`schemaHash:${tableName}`) ?? null)
+    : await getD1Meta(db, `schemaHash:${tableName}`);
 
   if (storedHash === currentHash) {
-    const pending = await getPendingD1Migrations(db, tableName, config);
+    const pending = await getPendingD1Migrations(db, tableName, config, snapshot);
     if (pending.length > 0) {
       const rebuiltTable = await runD1ExistingTableUpgrade(
         db,
@@ -239,6 +416,7 @@ async function initD1Table(
         config,
         pending,
         null,
+        snapshot,
       );
       if (rebuiltTable) {
         await recordD1FtsSignatureAfterRebuild(db, tableName, config);
@@ -248,11 +426,11 @@ async function initD1Table(
     } else {
       // Older runtimes could save this hash without materializing a UNIQUE
       // change on an existing column, so reconciliation remains state-based.
-      const rebuiltTable = await handleD1SchemaUpdate(db, tableName, config);
+      const { rebuiltTable, mutated } = await handleD1SchemaUpdate(db, tableName, config, snapshot);
       if (rebuiltTable) {
         await recordD1FtsSignatureAfterRebuild(db, tableName, config);
       } else {
-        await ensureD1FTSAndIndexes(db, tableName, config);
+        await ensureD1FTSAndIndexes(db, tableName, config, mutated ? undefined : snapshot);
       }
     }
     return;
@@ -266,6 +444,19 @@ async function initD1Table(
     // First time — create table + indexes + FTS5
     const ddls = generateTableDDL(tableName, config);
     const stmts = ddls.map(ddl => db.prepare(ddl));
+    const tableAlreadyExisted = snapshot ? snapshot.existingTables.has(tableName) : true;
+    if (!tableAlreadyExisted && !config.fts?.length) {
+      if (config.migrations?.length) {
+        const maxVersion = Math.max(...config.migrations.map((m: MigrationConfig) => m.version));
+        stmts.push(prepareD1Meta(db, `migration_version:${tableName}`, String(maxVersion)));
+      }
+      stmts.push(prepareD1Meta(db, `schemaHash:${tableName}`, currentHash));
+      if (stmts.length > 0) {
+        await db.batch(stmts);
+      }
+      return;
+    }
+
     if (stmts.length > 0) {
       await db.batch(stmts);
     }
@@ -281,7 +472,7 @@ async function initD1Table(
       await setD1Meta(db, `migration_version:${tableName}`, String(maxVersion));
     }
   } else {
-    const pending = await getPendingD1Migrations(db, tableName, config);
+    const pending = await getPendingD1Migrations(db, tableName, config, snapshot);
     if (pending.length > 0) {
       // D1 has no interactive transaction API. Build one bounded batch from a
       // single physical-schema snapshot so additive columns, pending data
@@ -293,6 +484,7 @@ async function initD1Table(
         config,
         pending,
         currentHash,
+        snapshot,
       );
       if (rebuiltTable) {
         await recordD1FtsSignatureAfterRebuild(db, tableName, config);
@@ -302,11 +494,11 @@ async function initD1Table(
       return;
     }
 
-    const rebuiltTable = await handleD1SchemaUpdate(db, tableName, config);
+    const { rebuiltTable, mutated } = await handleD1SchemaUpdate(db, tableName, config, snapshot);
     if (rebuiltTable) {
       await recordD1FtsSignatureAfterRebuild(db, tableName, config);
     } else {
-      await ensureD1FTSAndIndexes(db, tableName, config);
+      await ensureD1FTSAndIndexes(db, tableName, config, mutated ? undefined : snapshot);
     }
   }
 
@@ -322,15 +514,19 @@ async function handleD1SchemaUpdate(
   db: D1RecordBinding,
   tableName: string,
   config: DatabaseCatalog[string],
-): Promise<boolean> {
-  const plan = await planD1SchemaUpdate(db, tableName, config, true);
+  snapshot?: D1CatalogSnapshot,
+): Promise<{ rebuiltTable: boolean; mutated: boolean }> {
+  const plan = await planD1SchemaUpdate(db, tableName, config, true, [], snapshot);
   const migrationDDLs = [...plan.additiveDDLs, ...plan.constraintDDLs];
   if (migrationDDLs.length > 0) {
     // D1 batches are transactional, so column and index reconciliation either
     // commits together or remains wholly retryable.
     await db.batch(migrationDDLs.map((ddl) => db.prepare(ddl)));
   }
-  return plan.rebuiltTable;
+  return {
+    rebuiltTable: plan.rebuiltTable,
+    mutated: migrationDDLs.length > 0,
+  };
 }
 
 interface D1SchemaUpdatePlan {
@@ -346,38 +542,44 @@ async function planD1SchemaUpdate(
   config: DatabaseCatalog[string],
   preflightUnique: boolean,
   pending: readonly MigrationConfig[] = [],
+  snapshot?: D1CatalogSnapshot,
 ): Promise<D1SchemaUpdatePlan> {
   const escapedTableName = tableName.replace(/"/g, '""');
 
-  // Get existing columns from PRAGMA table_info
-  const colResult = await db.prepare(`PRAGMA table_info("${escapedTableName}")`).all();
-  const existingCols = new Set(
-    (colResult.results ?? []).map((r: Record<string, unknown>) => r.name as string),
-  );
+  // Get existing columns from snapshot or PRAGMA table_info
+  const existingCols = snapshot
+    ? new Set(snapshot.columnsByTable.get(tableName) ?? [])
+    : new Set(
+      ((await db.prepare(`PRAGMA table_info("${escapedTableName}")`).all()).results ?? [])
+        .map((r: Record<string, unknown>) => r.name as string),
+    );
 
-  const indexResult = await db.prepare(`PRAGMA index_list("${escapedTableName}")`).all();
-  const indexRows = (indexResult.results ?? []) as Record<string, unknown>[];
-  // One round trip instead of one per index; D1 latency dominates cold starts.
-  const indexInfos = await Promise.all(indexRows.map((row) => {
-    const escapedIndexName = (row.name as string).replace(/"/g, '""');
-    return db.prepare(`PRAGMA index_info("${escapedIndexName}")`).all();
-  }));
-  const existingIndexes: SQLiteIndexState[] = indexRows.map((row, position) => ({
-    name: row.name as string,
-    unique: Number(row.unique) === 1,
-    origin: String(row.origin ?? ''),
-    partial: Number(row.partial) === 1,
-    columns: ((indexInfos[position]!.results ?? []) as Record<string, unknown>[])
-      .sort((left, right) => Number(left.seqno) - Number(right.seqno))
-      .map((column) => column.name as string),
-  }));
+  let existingIndexes: SQLiteIndexState[];
+  if (snapshot) {
+    existingIndexes = snapshot.indexesByTable.get(tableName) ?? [];
+  } else {
+    const indexResult = await db.prepare(`PRAGMA index_list("${escapedTableName}")`).all();
+    const indexRows = (indexResult.results ?? []) as Record<string, unknown>[];
+    // One round trip instead of one per index; D1 latency dominates cold starts.
+    const indexInfos = await Promise.all(indexRows.map((row) => {
+      const escapedIndexName = (row.name as string).replace(/"/g, '""');
+      return db.prepare(`PRAGMA index_info("${escapedIndexName}")`).all();
+    }));
+    existingIndexes = indexRows.map((row, position) => ({
+      name: row.name as string,
+      unique: Number(row.unique) === 1,
+      origin: String(row.origin ?? ''),
+      partial: Number(row.partial) === 1,
+      columns: ((indexInfos[position]!.results ?? []) as Record<string, unknown>[])
+        .sort((left, right) => Number(left.seqno) - Number(right.seqno))
+        .map((column) => column.name as string),
+    }));
+  }
 
-  const foreignKeyResult = await db
-    .prepare(`PRAGMA foreign_key_list("${escapedTableName}")`)
-    .all();
-  const actualForeignKeys = normalizeSQLiteForeignKeyRows(
-    (foreignKeyResult.results ?? []) as Record<string, unknown>[],
-  );
+  const rawForeignKeys = snapshot
+    ? (snapshot.foreignKeysByTable.get(tableName) ?? [])
+    : ((await db.prepare(`PRAGMA foreign_key_list("${escapedTableName}")`).all()).results ?? []) as Record<string, unknown>[];
+  const actualForeignKeys = normalizeSQLiteForeignKeyRows(rawForeignKeys);
   const desiredForeignKeys = getDeclaredSQLiteForeignKeys(config);
   const rebuiltTable = !sqliteForeignKeysMatch(actualForeignKeys, desiredForeignKeys);
 
@@ -478,10 +680,15 @@ async function planD1SchemaUpdate(
 }
 
 async function configuredIndexDDLs(
-  db: D1RecordBinding, table: string, indexes: ReturnType<typeof resolveTableIndexes>,
+  db: D1RecordBinding,
+  table: string,
+  indexes: ReturnType<typeof resolveTableIndexes>,
+  snapshot?: D1CatalogSnapshot,
 ): Promise<string[]> {
-  const rows = await db.prepare(INDEX_DEFINITIONS_SQL).bind(table).all();
-  return planConfiguredIndexes(table, indexes, rows.results ?? []);
+  const rows = snapshot
+    ? (snapshot.indexDefinitionsByTable.get(table) ?? [])
+    : ((await db.prepare(INDEX_DEFINITIONS_SQL).bind(table).all()).results ?? []);
+  return planConfiguredIndexes(table, indexes, rows);
 }
 
 /**
@@ -491,13 +698,14 @@ async function ensureD1FTSAndIndexes(
   db: D1RecordBinding,
   tableName: string,
   config: DatabaseCatalog[string],
+  snapshot?: D1CatalogSnapshot,
 ): Promise<void> {
   const stmts: D1RecordStatement[] = [];
 
   // Re-apply indexes (CREATE IF NOT EXISTS is idempotent)
   const indexes = resolveTableIndexes(config);
   if (indexes.length > 0) {
-    const indexDDLs = await configuredIndexDDLs(db, tableName, indexes);
+    const indexDDLs = await configuredIndexDDLs(db, tableName, indexes, snapshot);
     for (const ddl of indexDDLs) {
       stmts.push(db.prepare(ddl));
     }
@@ -509,7 +717,9 @@ async function ensureD1FTSAndIndexes(
     const inspection = await inspectD1FTSArtifacts(db, tableName, config.fts);
     assertD1FtsRebuildSafe(tableName, inspection.rebuildSafe);
     const desiredSignature = computeSQLiteFtsSignature(config.fts);
-    const storedSignature = await getD1Meta(db, `fts_signature:${tableName}`);
+    const storedSignature = snapshot
+      ? (snapshot.meta.get(`fts_signature:${tableName}`) ?? null)
+      : await getD1Meta(db, `fts_signature:${tableName}`);
 
     if (!inspection.healthy || storedSignature !== desiredSignature) {
       for (const ddl of generateFTS5RebuildDDLs(tableName, config.fts)) {
@@ -577,11 +787,14 @@ async function getPendingD1Migrations(
   db: D1RecordBinding,
   tableName: string,
   config: DatabaseCatalog[string],
+  snapshot?: D1CatalogSnapshot,
 ): Promise<MigrationConfig[]> {
   if (!config.migrations?.length) return [];
 
   const versionKey = `migration_version:${tableName}`;
-  const currentVersionStr = await getD1Meta(db, versionKey);
+  const currentVersionStr = snapshot
+    ? (snapshot.meta.get(versionKey) ?? null)
+    : await getD1Meta(db, versionKey);
   const currentVersion = parseInt(currentVersionStr || '1', 10);
 
   return config.migrations
@@ -599,8 +812,9 @@ async function runD1ExistingTableUpgrade(
   config: DatabaseCatalog[string],
   pending: MigrationConfig[],
   nextSchemaHash: string | null,
+  snapshot?: D1CatalogSnapshot,
 ): Promise<boolean> {
-  const plan = await planD1SchemaUpdate(db, tableName, config, false, pending);
+  const plan = await planD1SchemaUpdate(db, tableName, config, false, pending, snapshot);
   const statements: D1RecordStatement[] = [];
 
   for (const ddl of plan.additiveDDLs) {
@@ -614,7 +828,7 @@ async function runD1ExistingTableUpgrade(
   }
   const indexes = resolveTableIndexes(config);
   if (!plan.rebuiltTable && indexes.length > 0) {
-    for (const ddl of await configuredIndexDDLs(db, tableName, indexes)) {
+    for (const ddl of await configuredIndexDDLs(db, tableName, indexes, snapshot)) {
       statements.push(db.prepare(ddl));
     }
   }

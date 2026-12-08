@@ -33,3 +33,13 @@ export function resolveAdminFaviconTarget(adminOrigin: string | undefined): stri
   if (!origin) return null;
   return `${origin}/favicon.svg`;
 }
+
+export function isAdminEnabled(
+  env?: { FLAREBASE_ADMIN_ENABLED?: string },
+  config?: { admin?: { enabled?: boolean } },
+): boolean {
+  const raw = env?.FLAREBASE_ADMIN_ENABLED?.trim().toLowerCase();
+  if (raw === 'false' || raw === '0' || raw === 'off' || raw === 'no') return false;
+  if (raw === 'true' || raw === '1' || raw === 'on' || raw === 'yes') return true;
+  return config?.admin?.enabled !== false;
+}

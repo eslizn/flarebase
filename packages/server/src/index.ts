@@ -1,6 +1,10 @@
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-import { FlareBaseError } from '@flarebase/shared';
+import {
+  FlareBaseError,
+  type HomepageConfig,
+  type HomepageHandler,
+} from '@flarebase/shared';
 import type { HonoEnv } from './lib/hono.js';
 import type { OpenApiSpec } from './lib/openapi.js';
 import type { Env } from './types.js';
@@ -16,7 +20,7 @@ import { internalGuardMiddleware } from './middleware/internal-guard.js';
 import { authMiddleware } from './middleware/auth.js';
 import { loggerMiddleware } from './middleware/logger.js';
 import { createAdminAssetRequest } from './lib/admin-assets.js';
-import { resolveAdminFaviconTarget, resolveAdminRedirectTarget } from './lib/admin-routing.js';
+import { isAdminEnabled, resolveAdminFaviconTarget, resolveAdminRedirectTarget } from './lib/admin-routing.js';
 import { applyFrontendAssetHeaders, createFrontendAssetRequest } from './lib/frontend-assets.js';
 
 // ─── DO Re-exports (wrangler needs exports from main entry) ───
@@ -39,6 +43,106 @@ function assetUnavailableMessage(
   const label = `${assetName[0].toUpperCase()}${assetName.slice(1)}`;
   const verb = assetName === 'harness assets' ? 'are' : 'is';
   return `${label} ${verb} not deployed for this worker. Deploy the assets bundle or configure ADMIN_ORIGIN if they are hosted elsewhere.`;
+}
+
+function notFoundResponse(
+  c: { req: { url: string }; json: (data: unknown, status: 404) => Response },
+): Response {
+  return c.json({
+    code: 404,
+    message: `Path '${new URL(c.req.url).pathname}' was not found on this FlareBase server.`,
+  }, 404);
+}
+
+function homepageHeadersWithDefaults(
+  configured: Record<string, string> | undefined,
+  defaultContentType?: string,
+): Headers {
+  const headers = new Headers(configured);
+  if (defaultContentType && !headers.has('content-type')) {
+    headers.set('content-type', defaultContentType);
+  }
+  return headers;
+}
+
+async function renderHomepageResponse(
+  homepage: HomepageConfig | HomepageHandler,
+  request: Request,
+  env: Env,
+): Promise<Response> {
+  const isHead = request.method.toUpperCase() === 'HEAD';
+  const cfg: HomepageConfig = typeof homepage === 'function' ? { handler: homepage } : homepage;
+
+  if (cfg.handler) {
+    const result = await cfg.handler({
+      request,
+      env: env as unknown as Record<string, unknown>,
+    });
+    if (result instanceof Response) {
+      if (!cfg.headers && cfg.status === undefined && !isHead) {
+        return result;
+      }
+      const headers = new Headers(result.headers);
+      for (const [name, value] of Object.entries(cfg.headers ?? {})) {
+        headers.set(name, value);
+      }
+      return new Response(isHead ? null : result.body, {
+        status: cfg.status ?? result.status,
+        statusText: result.statusText,
+        headers,
+      });
+    }
+    if (typeof result === 'string') {
+      const headers = homepageHeadersWithDefaults(cfg.headers, 'text/plain; charset=utf-8');
+      return new Response(isHead ? null : result, { status: cfg.status ?? 200, headers });
+    }
+    const headers = homepageHeadersWithDefaults(cfg.headers, 'application/json; charset=utf-8');
+    return new Response(isHead ? null : JSON.stringify(result), { status: cfg.status ?? 200, headers });
+  }
+
+  if (cfg.redirect !== undefined) {
+    const headers = new Headers(cfg.headers);
+    headers.set('location', new URL(cfg.redirect, request.url).toString());
+    return new Response(null, { status: cfg.status ?? 302, headers });
+  }
+
+  if (cfg.html !== undefined) {
+    const headers = homepageHeadersWithDefaults(cfg.headers, 'text/html; charset=utf-8');
+    return new Response(isHead ? null : cfg.html, { status: cfg.status ?? 200, headers });
+  }
+
+  if (cfg.text !== undefined) {
+    const headers = homepageHeadersWithDefaults(cfg.headers, 'text/plain; charset=utf-8');
+    return new Response(isHead ? null : cfg.text, { status: cfg.status ?? 200, headers });
+  }
+
+  const headers = homepageHeadersWithDefaults(cfg.headers, 'application/json; charset=utf-8');
+  return new Response(isHead ? null : JSON.stringify(cfg.json ?? {}), {
+    status: cfg.status ?? 200,
+    headers,
+  });
+}
+
+function filterOpenApiDocumentForAdmin(spec: OpenApiSpec, adminEnabled: boolean): OpenApiSpec {
+  if (adminEnabled) return spec;
+  const filteredPaths = Object.fromEntries(
+    Object.entries(spec.paths ?? {}).filter(([path]) => !path.startsWith('/admin/api/')),
+  );
+  const components = spec.components
+    ? {
+        ...spec.components,
+        securitySchemes: spec.components.securitySchemes
+          ? Object.fromEntries(
+              Object.entries(spec.components.securitySchemes).filter(([key]) => key !== 'adminBearerAuth'),
+            )
+          : undefined,
+      }
+    : undefined;
+  return {
+    ...spec,
+    paths: filteredPaths,
+    ...(components ? { components } : {}),
+  };
 }
 
 function getFrontendConfig(env: Env): FrontendConfigLike | undefined {
@@ -131,18 +235,10 @@ function finalizeApp(app: Hono<HonoEnv>): Hono<HonoEnv> {
       return frontendResponse;
     }
 
-    return c.json({
-      code: 404,
-      message: `Path '${new URL(c.req.url).pathname}' was not found on this FlareBase server.`,
-    }, 404);
+    return notFoundResponse(c);
   });
 
-  app.notFound((c) => {
-    return c.json({
-      code: 404,
-      message: `Path '${new URL(c.req.url).pathname}' was not found on this FlareBase server.`,
-    }, 404);
-  });
+  app.notFound((c) => notFoundResponse(c));
 
   app.onError((err, c) => {
     if (err instanceof SyntaxError) {
@@ -216,17 +312,17 @@ function getOpenApiSpecBuilder(): Promise<(origin: string) => OpenApiSpec> {
 function buildCoreApp(): Hono<HonoEnv> {
   const app = createBaseApp();
 
-  app.get('/', async (c) => {
+  app.on(['GET', 'HEAD'], '/', async (c) => {
     const env = c.env as Env;
+    const config = parseConfig(env);
+    if (config.homepage !== undefined) {
+      return renderHomepageResponse(config.homepage, c.req.raw, env);
+    }
     const frontendResponse = await serveFrontendAsset({ env, req: c.req });
     if (frontendResponse) {
       return frontendResponse;
     }
-    return c.json({
-      name: 'FlareBase API',
-      docs: '/openapi.json',
-      admin: env.ASSETS || env.ADMIN_ORIGIN?.trim() ? '/admin' : null,
-    });
+    return notFoundResponse(c);
   });
 
   app.get('/favicon.ico', async (c) => {
@@ -234,6 +330,9 @@ function buildCoreApp(): Hono<HonoEnv> {
     const frontendResponse = await serveFrontendAsset({ env, req: c.req });
     if (frontendResponse) {
       return frontendResponse;
+    }
+    if (!isAdminEnabled(env, parseConfig(env))) {
+      return notFoundResponse(c);
     }
     const externalFaviconUrl = resolveAdminFaviconTarget(env.ADMIN_ORIGIN);
     if (externalFaviconUrl) {
@@ -256,6 +355,9 @@ function buildCoreApp(): Hono<HonoEnv> {
     if (frontendResponse) {
       return frontendResponse;
     }
+    if (!isAdminEnabled(env, parseConfig(env))) {
+      return notFoundResponse(c);
+    }
     const externalFaviconUrl = resolveAdminFaviconTarget(env.ADMIN_ORIGIN);
     if (externalFaviconUrl) {
       return c.redirect(externalFaviconUrl, 302);
@@ -271,6 +373,13 @@ function buildCoreApp(): Hono<HonoEnv> {
 
   app.get('/_app/*', async (c) => {
     const env = c.env as Env;
+    if (!isAdminEnabled(env, parseConfig(env))) {
+      const frontendResponse = await serveFrontendAsset({ env, req: c.req });
+      if (frontendResponse) {
+        return frontendResponse;
+      }
+      return notFoundResponse(c);
+    }
     const assets = env.ASSETS;
     if (assets) {
       return assets.fetch(c.req.raw);
@@ -281,6 +390,9 @@ function buildCoreApp(): Hono<HonoEnv> {
 
   app.get('/admin/*', async (c) => {
     const env = c.env as Env;
+    if (!isAdminEnabled(env, parseConfig(env))) {
+      return notFoundResponse(c);
+    }
     const externalAdminUrl = resolveAdminRedirectTarget(c.req.url, env.ADMIN_ORIGIN);
     if (externalAdminUrl) {
       return c.redirect(externalAdminUrl, 302);
@@ -294,6 +406,9 @@ function buildCoreApp(): Hono<HonoEnv> {
 
   app.get('/admin', async (c) => {
     const env = c.env as Env;
+    if (!isAdminEnabled(env, parseConfig(env))) {
+      return notFoundResponse(c);
+    }
     const externalAdminUrl = resolveAdminRedirectTarget(c.req.url, env.ADMIN_ORIGIN);
     if (externalAdminUrl) {
       return c.redirect(externalAdminUrl, 302);
@@ -332,8 +447,12 @@ function buildCoreApp(): Hono<HonoEnv> {
   });
 
   app.get('/openapi.json', async (c) => {
+    const env = c.env as Env;
     const buildSpec = await getOpenApiSpecBuilder();
-    return c.json(buildSpec(new URL(c.req.url).origin));
+    return c.json(filterOpenApiDocumentForAdmin(
+      buildSpec(new URL(c.req.url).origin),
+      isAdminEnabled(env, parseConfig(env)),
+    ));
   });
 
   return finalizeApp(app);
@@ -365,7 +484,8 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     await ensureServerStartup();
     const domain = resolveRouteDomain(new URL(request.url).pathname);
-    const app = domain ? await getDomainApp(domain) : coreApp;
+    const adminDisabled = domain?.mount === '/admin/api' && !isAdminEnabled(env, parseConfig(env));
+    const app = domain && !adminDisabled ? await getDomainApp(domain) : coreApp;
     return app.fetch(request, env, ctx);
   },
 

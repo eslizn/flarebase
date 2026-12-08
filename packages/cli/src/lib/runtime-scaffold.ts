@@ -50,6 +50,7 @@ interface RuntimeScaffoldOptions {
   dependencyProjectDir?: string;
   configImportPath?: string;
   testConfigImportPath?: string;
+  includeAdminAssets?: boolean;
 }
 
 export function getRuntimeRoot(projectDir: string): string {
@@ -71,18 +72,21 @@ export function getRuntimeAssetsDir(projectDir: string): string {
 export function ensureRuntimeScaffold(projectDir: string, options: RuntimeScaffoldOptions = {}): void {
   const runtimeRoot = getRuntimeRoot(projectDir);
   const dependencyProjectDir = options.dependencyProjectDir ?? projectDir;
+  const includeAdminAssets = options.includeAdminAssets !== false;
   const serverPackage = resolveServerRuntimePackage(dependencyProjectDir);
-  const sources = readRuntimeSources(serverPackage.manifestPath);
+  const sources = readRuntimeSources(serverPackage.manifestPath, includeAdminAssets);
   mkdirSync(runtimeRoot, { recursive: true });
 
   copyRuntimeDir(sources.sourceDir, getRuntimeServerSrcDir(projectDir));
   const adminBuildDir = getRuntimeAdminBuildDir(projectDir);
-  copyRuntimeDir(sources.dashboardDir, adminBuildDir);
-  normalizeAdminBuildBase(adminBuildDir);
+  if (includeAdminAssets) {
+    copyRuntimeDir(sources.dashboardDir, adminBuildDir);
+    normalizeAdminBuildBase(adminBuildDir);
+  }
   prepareRuntimeAssets(
     projectDir,
     options.frontendProjectDir ?? projectDir,
-    adminBuildDir,
+    includeAdminAssets ? adminBuildDir : null,
     options.frontend ?? undefined,
   );
   ensureRuntimeNodeModules(
@@ -195,14 +199,20 @@ function assertCopyTreeHasNoSymbolicLinks(source: string): void {
   }
 }
 
-function readRuntimeSources(manifestPath: string): { sourceDir: string; dashboardDir: string } {
+function readRuntimeSources(
+  manifestPath: string,
+  requireDashboard = true,
+): { sourceDir: string; dashboardDir: string } {
   const { flarebaseRuntime } = JSON.parse(readFileSync(manifestPath, 'utf-8')) as {
     flarebaseRuntime?: { source: string; dashboard: string };
   };
   const packageRoot = dirname(manifestPath);
   const sourceDir = resolve(packageRoot, flarebaseRuntime?.source ?? 'src');
   const dashboardDir = resolve(packageRoot, flarebaseRuntime?.dashboard ?? 'admin-build');
-  for (const file of [join(sourceDir, 'index.ts'), join(dashboardDir, 'index.html')]) {
+  const required = requireDashboard
+    ? [join(sourceDir, 'index.ts'), join(dashboardDir, 'index.html')]
+    : [join(sourceDir, 'index.ts')];
+  for (const file of required) {
     if (!existsSync(file)) throw new Error(`Runtime asset is missing: ${file} (from ${manifestPath})`);
   }
   return { sourceDir, dashboardDir };
@@ -211,14 +221,16 @@ function readRuntimeSources(manifestPath: string): { sourceDir: string; dashboar
 function prepareRuntimeAssets(
   projectDir: string,
   sourceProjectDir: string,
-  adminBuildDir: string,
+  adminBuildDir: string | null,
   frontend: FrontendConfigLike | undefined,
 ): void {
   const assetsDir = getRuntimeAssetsDir(projectDir);
   rmSync(assetsDir, { recursive: true, force: true });
   mkdirSync(assetsDir, { recursive: true });
 
-  copyRuntimeDir(adminBuildDir, join(assetsDir, 'admin'));
+  if (adminBuildDir) {
+    copyRuntimeDir(adminBuildDir, join(assetsDir, 'admin'));
+  }
   copyFrontendBuild(sourceProjectDir, assetsDir, frontend);
 }
 

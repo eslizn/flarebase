@@ -44,6 +44,8 @@ export interface Env {
   ASSETS?: { fetch(request: Request): Promise<Response> };
   /** External admin dashboard origin when the dashboard is deployed separately. */
   ADMIN_ORIGIN?: string;
+  /** Enable/disable Admin Dashboard (/admin, /admin/api/*). Defaults to enabled unless 'false'/'0'/'off'/'no'. */
+  FLAREBASE_ADMIN_ENABLED?: string;
 
   // ─── Secrets ───
   JWT_USER_SECRET?: string;
