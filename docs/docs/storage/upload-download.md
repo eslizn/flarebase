@@ -203,6 +203,12 @@ weaken the application-origin response headers.
 
 ## Check File Exists
 
+`bucket.exists(key)` sends a HEAD request without downloading the file. It
+returns `true` on success and `false` only on HTTP 404. Authentication or
+permission errors, rate limits, server errors, and network failures reject the
+promise. Handle those failures separately; do not treat them as a signal to
+upload or overwrite the file.
+
 ```typescript
 const bucket = client.storage.bucket('avatars');
 

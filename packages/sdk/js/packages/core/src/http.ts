@@ -750,27 +750,24 @@ export class HttpClient {
     return response;
   }
 
-  /** Raw HEAD request (returns Response, for existence checks) */
-  async headRaw(path: string): Promise<Response> {
+  private async requestHead(path: string, allowNotFound = false): Promise<Response> {
     const url = new URL(path, this.baseUrl);
     const headers = await this.buildHeaders(false);
     const response = await fetch(url.toString(), { method: 'HEAD', headers });
-    if (!response.ok) {
+    if (!response.ok && !(allowNotFound && response.status === 404)) {
       const body = await response.json().catch(() => null);
       throw parseErrorResponse(response.status, body);
     }
     return response;
   }
 
-  /** HEAD request — returns true if resource exists (2xx), false otherwise */
+  /** Raw HEAD request, throwing for any non-success status. */
+  async headRaw(path: string): Promise<Response> {
+    return this.requestHead(path);
+  }
+
+  /** HEAD request — true for 2xx, false for 404, throws for other failures. */
   async head(path: string): Promise<boolean> {
-    const url = new URL(path, this.baseUrl);
-    const headers = await this.buildHeaders(false);
-    try {
-      const response = await fetch(url.toString(), { method: 'HEAD', headers });
-      return response.ok;
-    } catch {
-      return false;
-    }
+    return (await this.requestHead(path, true)).ok;
   }
 }

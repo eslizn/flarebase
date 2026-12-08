@@ -376,7 +376,7 @@ bucket.createSignedUrls(keys[], {expiresIn?})               → Promise<Array<{k
 bucket.createSignedUploadUrl(key, {expiresIn?, maxFileSize?}) → Promise<{url, expiresAt, maxFileSize, uploadedBy}>
 bucket.getMetadata(key)                                     → Promise<FileInfo>
 bucket.updateMetadata(key, {customMetadata?, contentType?}) → Promise<FileInfo>
-bucket.exists(key)                                          → Promise<boolean>
+bucket.exists(key)                                          → Promise<boolean> (false only for 404; rejects on other failures)
 bucket.list({prefix?, cursor?, limit?}?)                    → Promise<{files: FileInfo[], cursor, truncated}>
 bucket.delete(key)                                          → Promise<void>
 bucket.deleteMany(keys[])                                   → Promise<{deleted, failed}>

@@ -12,6 +12,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createAdminClient } from '../../../admin/src/index.js';
+import { createClient } from '../../../web/src/index.js';
 
 const BASE_URL = process.env['BASE_URL'] || 'http://localhost:8688';
 const SERVICE_KEY = process.env['SERVICE_KEY'] || 'test-service-key-for-admin';
@@ -623,6 +624,17 @@ describe('E2E core — Storage advanced', () => {
     expect(result.failed).toHaveLength(0);
     await expect(bucketRef.exists(keyA)).resolves.toBe(false);
     await expect(bucketRef.exists(keyB)).resolves.toBe(false);
+  });
+
+  it('exists() rejects denied reads for a file confirmed to exist', async () => {
+    const privateBucket = 'documents';
+    const key = `core-e2e-private-${crypto.randomUUID()}.txt`;
+    await admin.storage.upload(privateBucket, key, new Blob(['private']));
+    createdFiles.push({ bucket: privateBucket, key });
+    await expect(admin.storage.bucket(privateBucket).exists(key)).resolves.toBe(true);
+
+    const client = createClient(BASE_URL);
+    await expect(client.storage.bucket(privateBucket).exists(key)).rejects.toMatchObject({ status: 403 });
   });
 
   it('initiateResumableUpload + getUploadParts + resumeUpload complete successfully', async () => {

@@ -334,19 +334,12 @@ export class StorageBucket {
   }
 
   /**
-   * Check if a file exists.
-   *
-   * NOTE: Direct HTTP — uses HEAD request. Generated core has no HEAD method support;
-   * headRaw() is the only way to check existence without downloading the file.
+   * Check whether a file exists without downloading it.
+   * Returns false only for HTTP 404; other HTTP and network failures reject.
    */
   async exists(key: string): Promise<boolean> {
     const encodedKey = key.split('/').map(encodeURIComponent).join('/');
-    try {
-      await this.httpClient.headRaw(`/api/storage/${this.bucketName}/${encodedKey}`);
-      return true;
-    } catch {
-      return false;
-    }
+    return this.httpClient.head(`/api/storage/${this.bucketName}/${encodedKey}`);
   }
 
   /**

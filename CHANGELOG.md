@@ -11,6 +11,7 @@
 - Database record IDs `count` and `search` are reserved. Upsert requires a trusted server path or a Service Key with write scope for that table. Database subscriptions use flat table and record channels; reconnecting does not replay missed events.
 - Rooms use one `room` configuration and `client.room(roomId)`. Plugin tables and HTTP functions share the application catalog without automatic plugin prefixes.
 - Push uses FCM only. KV HTTP operations require matching namespace scopes; there is no public HTTP route for internal OAuth state.
+- Storage SDK `bucket.exists(key)` returns `false` only for HTTP 404. Other HTTP errors and network failures now reject. Handle those failures separately from a missing file.
 
 ### Database
 
