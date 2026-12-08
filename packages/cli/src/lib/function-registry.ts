@@ -1,7 +1,6 @@
 import {
   existsSync,
   mkdirSync,
-  readFileSync,
   readdirSync,
   writeFileSync,
 } from 'node:fs';
@@ -47,37 +46,8 @@ export function buildRouteName(relPath: string): string {
   return name;
 }
 
-/**
- * Detect named exports (GET, POST, PUT, PATCH, DELETE) and default export.
- * Uses regex scanning — no full TS parser needed.
- */
-export function detectExports(filePath: string, sourceText?: string): {
-  methods: string[];
-  hasDefaultExport: boolean;
-  hasTriggerExport: boolean;
-  definedFunctionExports: string[];
-} {
-  const content = sourceText ?? readFileSync(filePath, 'utf-8');
-  const methods: string[] = [];
-  const validMethods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
-  for (const method of validMethods) {
-    if (new RegExp(`export\\s+(?:(?:async\\s+)?function|const|let|var)\\s+${method}\\b`).test(content)) {
-      methods.push(method);
-    }
-  }
-  const hasDefaultExport = /export\s+default\b/.test(content);
-  const hasTriggerExport =
-    /export\s+(?:(?:const|let|var)\s+trigger\b|(?:async\s+)?function\s+trigger\b)/.test(content);
-  // Named defineFunction exports (DB/auth/storage/schedule triggers that are
-  // not HTTP routes). Without registration these definitions never reach the
-  // function registry, so their triggers silently never fire.
-  const definedFunctionExports: string[] = [];
-  const defineFunctionPattern = /export\s+const\s+([A-Za-z_$][\w$]*)\s*=\s*defineFunction\s*\(/g;
-  for (let match = defineFunctionPattern.exec(content); match; match = defineFunctionPattern.exec(content)) {
-    if (!validMethods.includes(match[1])) definedFunctionExports.push(match[1]);
-  }
-  return { methods, hasDefaultExport, hasTriggerExport, definedFunctionExports };
-}
+/** Inspect actual declarations, not example export syntax in comments or strings. */
+export const detectExports = inspectFileFunctionDefinitions;
 
 /**
  * Scan functions/ directory recursively for .ts files.
@@ -120,21 +90,10 @@ export function scanFunctions(functionsDir: string): ScannedFunction[] {
 
       const relPath = relative(functionsDir, fullPath).replace(/\\/g, '/');
       const routeName = buildRouteName(relPath);
-      // Read each registry source once and share it between existing HTTP
-      // export detection and static schedule extraction.
-      const sourceText = readFileSync(fullPath, 'utf-8');
-      const { methods, hasDefaultExport, hasTriggerExport } =
-        detectExports(fullPath, sourceText);
-      const { definedFunctionExports, scheduleTriggers } = inspectFileFunctionDefinitions(fullPath, sourceText);
-
       results.push({
         name: routeName,
         relativePath: relPath,
-        methods,
-        hasDefaultExport,
-        hasTriggerExport,
-        definedFunctionExports,
-        scheduleTriggers,
+        ...detectExports(fullPath),
         isMiddleware: false,
       });
     }
@@ -194,38 +153,41 @@ export function generateFunctionRegistry(
   const resolveFunctionImportPath = options?.resolveFunctionImportPath
     ?? ((fn: ScannedFunction, baseImportPath: string) => `${baseImportPath}/${fn.relativePath}`);
 
-  for (const fn of functions) {
-    const importPath = resolveFunctionImportPath(fn, functionsImportBasePath);
-    const safeName = fn.relativePath.replace(/\.ts$/, '').replace(/[^a-zA-Z0-9_]/g, '_');
-
+  for (const [index, fn] of functions.entries()) {
+    // Import bindings are code identifiers; original paths and route names are data.
+    const moduleName = `route${index}`;
+    const importPath = JSON.stringify(resolveFunctionImportPath(fn, functionsImportBasePath));
     if (fn.isMiddleware) {
-      imports.push(`import ${safeName}_module from '${importPath}';`);
+      imports.push(`import ${moduleName} from ${importPath};`);
       const middlewareDir = fn.relativePath.replace(/\/?_middleware\.ts$/, '');
-      middlewareRegistrations.push(`  registerMiddleware('${middlewareDir}', ${safeName}_module);`);
+      middlewareRegistrations.push(`  registerMiddleware(${JSON.stringify(middlewareDir)}, ${moduleName});`);
       continue;
     }
 
     const namedDefinitions = fn.definedFunctionExports ?? [];
-    if (fn.methods.length > 0) {
-      imports.push(`import * as ${safeName}_module from '${importPath}';`);
-      for (const method of fn.methods) {
-        const regName = fn.name || '/';
-        const runtimeTriggerArg = fn.hasTriggerExport ? `, ${safeName}_module.trigger` : '';
-        registrations.push(
-          `  registerFunction('${regName}', wrapMethodExport(${safeName}_module.${method}, '${method}'${runtimeTriggerArg}));`,
-        );
-      }
-    } else if (fn.hasDefaultExport) {
-      imports.push(`import ${safeName}_module from '${importPath}';`);
-      registrations.push(`  registerFunction('${fn.name || '/'}', wrapMethodExport(${safeName}_module, '*'));`);
-    } else if (namedDefinitions.length > 0) {
-      imports.push(`import * as ${safeName}_module from '${importPath}';`);
+    if (!fn.methods.length && !fn.hasDefaultExport && !namedDefinitions.length) continue;
+    imports.push(`import * as ${moduleName} from ${importPath};`);
+    const route = fn.name || '/';
+    const routeKey = JSON.stringify(route);
+    for (const method of fn.methods) {
+      const triggerArg = fn.hasTriggerExport ? `, ${moduleName}.trigger` : '';
+      registrations.push(
+        `  registerFunction(${routeKey}, wrapMethodExport(${moduleName}.${method}, '${method}'${triggerArg}));`,
+      );
     }
-    // Named defineFunction exports register alongside any HTTP methods in the
-    // same file. Registry keys are namespaced per export to avoid collisions.
+    if (fn.hasDefaultExport) {
+      const definition = `wrapMethodExport(${moduleName}.default, '*')`;
+      if (fn.methods.length) {
+        // Named methods own this file's HTTP routes; keep any non-HTTP default trigger.
+        registrations.push(`  const ${moduleName}Default = ${definition};`,
+          `  if (${moduleName}Default.trigger.type !== 'http') registerFunction(${routeKey}, ${moduleName}Default);`);
+      } else {
+        registrations.push(`  registerFunction(${routeKey}, ${definition});`);
+      }
+    }
     for (const exportName of namedDefinitions) {
       registrations.push(
-        `  registerFunction('${fn.name || '/'}#${exportName}', ${safeName}_module.${exportName} as FunctionDefinition);`,
+        `  registerFunction(${JSON.stringify(`${route}#${exportName}`)}, ${moduleName}.${exportName} as FunctionDefinition);`,
       );
     }
   }
@@ -239,7 +201,7 @@ import type { FunctionDefinition } from '@flarebase/shared';
 import { registerFunction, registerPluginFunctions, registerMiddleware, wrapMethodExport, rebuildCompiledRoutes } from './lib/functions.js';
 import { parseConfig } from './lib/runtime-config.js';
 import { RoomsDO } from './durable-objects/rooms-do.js';
-import config from '${configImportPath}';
+import config from ${JSON.stringify(configImportPath)};
 
 ${imports.join('\n')}
 

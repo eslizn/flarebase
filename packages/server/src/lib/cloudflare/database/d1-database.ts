@@ -58,16 +58,6 @@ export function createD1TableStorage(db: D1RecordBinding, businessTables: Databa
       ).bind(...values).all<DatabaseRecord>();
       return results;
     },
-    async readEqualRecords(table, criteria, limit) {
-      const target = tableIdentifier(table);
-      if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('Exact selection limit must be 1–100.');
-      const entries = Object.entries(criteria);
-      const conditions = entries.map(([field]) => `${identifier(field)} = ?`);
-      const where = conditions.length ? ` WHERE ${conditions.join(' AND ')}` : '';
-      const { results } = await db.prepare(`SELECT * FROM ${target}${where} LIMIT ${limit}`)
-        .bind(...entries.map(([, value]) => value)).all<DatabaseRecord>();
-      return results;
-    },
     async importRecords(table, values, upsert) {
       const target = tableIdentifier(table);
       if (!values.length) return;

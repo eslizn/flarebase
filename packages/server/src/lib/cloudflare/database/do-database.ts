@@ -57,13 +57,6 @@ export function createDurableTableStorage(
         `SELECT * FROM ${target} WHERE ${identifier(field)} IN (${values.map(() => '?').join(', ')})`, values,
       ) : [];
     },
-    async readEqualRecords(table, criteria, limit) {
-      tableIdentifier(table);
-      if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new FlareBaseError(400, 'Exact selection limit must be 1–100.');
-      const entries = Object.entries(criteria);
-      const where = entries.length ? ` WHERE ${entries.map(([field]) => `${identifier(field)} = ?`).join(' AND ')}` : '';
-      return db.execute(`SELECT * FROM ${target}${where} LIMIT ${limit}`, entries.map(([, value]) => value));
-    },
     async readRecord(table, id) {
       tableIdentifier(table);
       return db.execute(`SELECT * FROM ${target} WHERE "id" = ?`, [id])[0] ?? null;

@@ -8,6 +8,7 @@ const hash = (value) => createHash('sha256').update(value).digest('hex');
 const table = '/api/db/tables/persistence_probe';
 const durableTable = '/api/db/tables/durable_probe';
 const kvFunction = '/api/functions/persistence-kv';
+const actorFunction = '/api/functions/persistence-actor';
 const storage = '/api/storage/persistence-probe';
 const ensure = (condition, description) => {
   if (!condition) throw new Error(description);
@@ -112,6 +113,8 @@ async function run() {
     ensure(typeof durable?.id === 'string' && durable.id.length > 0, 'Durable Object table write returned no record ID.');
     ensure((await json(kvFunction, 200, { token, data: { marker: nonce } })).marker === nonce,
       'KV write did not match.');
+    ensure((await json(actorFunction, 200, { token, data: { marker: nonce } })).marker === nonce,
+      'Actor write did not match.');
     const form = new FormData();
     const file = randomBytes(512);
     form.append('key', `${nonce}.bin`);
@@ -129,10 +132,11 @@ async function run() {
   ensure(durable?.id === evidence.durableRowId && durable?.marker === evidence.nonce,
     'Persisted Durable Object record did not match.');
   ensure((await json(kvFunction, 200, { token, data: {} })).marker === evidence.nonce, 'Persisted KV value did not match.');
+  ensure((await json(actorFunction, 200, { token, data: {} })).marker === evidence.nonce, 'Persisted actor state did not match.');
   const response = await request(`${storage}/${evidence.nonce}.bin`, 200, { token });
   ensure(hash(Buffer.from(await response.arrayBuffer())) === evidence.fileSha256, 'Persisted R2 bytes did not match.');
   if (phase === 'before') writeFileSync(stateFile, JSON.stringify(evidence, null, 2) + '\n');
-  console.log(`${runtime} ${phase}: administrator and user logged in; D1, DO, KV and R2 data matched.`);
+  console.log(`${runtime} ${phase}: administrator and user logged in; D1, DO table, actor, KV and R2 data matched.`);
 }
 
 run().catch((error) => {

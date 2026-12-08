@@ -98,17 +98,19 @@
 		{/each}
 	</div>
 
-	<div class="tab-content">
-		{#if activeTab === 'records'}
-			<RecordsTab {tableName} initialSearch={$page.url.searchParams.get('search') ?? ''} />
-		{:else if activeTab === 'schema'}
-			<SchemaTab {tableName} />
-		{:else if activeTab === 'rules'}
-			<RulesTab {tableName} />
-		{:else if activeTab === 'sdk'}
-			<SdkSnippets {tableName} />
-		{/if}
-	</div>
+	{#key tableName}
+		<div class="tab-content">
+			{#if activeTab === 'records'}
+				<RecordsTab {tableName} initialSearch={$page.url.searchParams.get('search') ?? ''} />
+			{:else if activeTab === 'schema'}
+				<SchemaTab {tableName} />
+			{:else if activeTab === 'rules'}
+				<RulesTab {tableName} />
+			{:else if activeTab === 'sdk'}
+				<SdkSnippets {tableName} />
+			{/if}
+		</div>
+	{/key}
 </div>
 
 <style>

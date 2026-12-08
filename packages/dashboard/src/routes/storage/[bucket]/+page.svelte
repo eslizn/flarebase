@@ -158,6 +158,7 @@
 
 			if (append) {
 				objects = [...objects, ...files];
+				folders = [...new Set([...folders, ...(res.folders || [])])];
 			} else {
 				objects = files;
 				folders = res.folders || [];

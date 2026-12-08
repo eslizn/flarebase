@@ -34,7 +34,9 @@ export async function hashAuthSecret(secret: string): Promise<string> {
 
 export async function authSecretLookupKeys(secret: string): Promise<string[]> {
   const hashed = await hashAuthSecret(secret);
-  return secret.startsWith('sha256:') ? [secret] : [hashed, secret];
+  // Legacy rows can contain raw tokens, but the digest namespace is reserved
+  // for storage. Never use caller-supplied digest text as a lookup key.
+  return secret.startsWith('sha256:') ? [hashed] : [hashed, secret];
 }
 
 export async function verifyAuthSecret(secret: string, storedHash: string): Promise<boolean> {

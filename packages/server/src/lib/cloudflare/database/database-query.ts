@@ -1,5 +1,6 @@
 import { FlareBaseError } from '@flarebase/shared';
-import type { DatabaseCatalog, BusinessTableStorage, DatabaseRecord, SearchRelatedInput } from './table-operations.js';
+import type { DatabaseCatalog, BusinessTableStorage, DatabaseRecord, FilterTuple, SearchRelatedInput } from './table-operations.js';
+import { identifier } from './record-statements.js';
 import type { D1RecordBinding } from './d1-database.js';
 import {
   buildListQuery, buildSearchQuery, buildSubstringSearchQuery, buildSqliteFtsArtifactQuery,
@@ -19,7 +20,7 @@ function textFields({ schema }: TableDefinition): string[] {
 export function createD1DatabaseQueries(
   db: D1RecordBinding,
   definition: (table: string) => TableDefinition,
-): Pick<BusinessTableStorage, 'query' | 'searchRelated'> {
+): Pick<BusinessTableStorage, 'query' | 'searchRelated' | 'readEqualRecords'> {
   return createSQLiteDatabaseQueries(async (sql, params) => {
     const { results } = await db.prepare(sql).bind(...params).all<DatabaseRecord>();
     return results ?? [];
@@ -29,7 +30,7 @@ export function createD1DatabaseQueries(
 export function createSQLiteDatabaseQueries(
   execute: (sql: string, params: unknown[]) => Promise<DatabaseRecord[]>,
   definition: (table: string) => TableDefinition,
-): Pick<BusinessTableStorage, 'query' | 'searchRelated'> {
+): Pick<BusinessTableStorage, 'query' | 'searchRelated' | 'readEqualRecords'> {
 
   async function requireHealthyIndex(table: string, fields: string[]) {
     const { sql, params } = buildSqliteFtsArtifactQuery(table);
@@ -59,6 +60,17 @@ export function createSQLiteDatabaseQueries(
   }
 
   return {
+    async readEqualRecords(table, criteria, limit) {
+      const { schema } = definition(table);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new FlareBaseError(400, 'Exact selection limit must be 1–100.');
+      const { filters } = normalizeSQLiteBooleanQueryOptions({
+        filters: Object.entries(criteria).map(([field, value]): FilterTuple => [field, '==', value]),
+      }, schema);
+      // SQLite IS performs null-safe equality without changing non-null comparisons.
+      const where = filters.length ? ` WHERE ${filters.map(([field]) => `${identifier(field)} IS ?`).join(' AND ')}` : '';
+      return execute(`SELECT * FROM ${identifier(table)}${where} LIMIT ${limit}`, filters.map(([, , value]) => value));
+    },
+
     async query(table, search) {
       const config = definition(table);
       const ftsFields = config.fts?.length ? config.fts : undefined;

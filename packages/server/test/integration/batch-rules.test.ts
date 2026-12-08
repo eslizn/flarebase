@@ -3,6 +3,7 @@
  * Filtered writes report only authorized rows, even when every match is denied.
  * Service Keys exercise the privileged path; retired namespace URLs stay absent.
  */
+import { env } from 'cloudflare:test';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 
 const BASE = 'http://localhost';
@@ -51,14 +52,14 @@ let token: string;
 let userId: string;
 
 const cleanup: Record<string, string[]> = {
-  '/api/db/tables/batch_rule_rows': [],
-  '/api/db/tables/secure_posts': [],
-  '/api/db/tables/denied_notes': [],
-  '/api/db/tables/tx_rule_rows': [],
+  batch_rule_rows: [],
+  secure_posts: [],
+  denied_notes: [],
+  tx_rule_rows: [],
 };
 
 function track(tablePath: string, id: string) {
-  cleanup[tablePath].push(id);
+  cleanup[tablePath.slice('/api/db/tables/'.length)].push(id);
 }
 
 beforeAll(async () => {
@@ -69,11 +70,13 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  for (const [tablePath, ids] of Object.entries(cleanup)) {
-    for (const id of ids) {
-      const result = await skApi('DELETE', `${tablePath}/${id}`);
-      expect([200, 404]).toContain(result.status); // Some cases already deleted their fixtures.
-    }
+  // Cleanup is not an API assertion. Remove just this suite's fixtures in one
+  // D1 request per table; rows deleted by the tests themselves are harmless.
+  const db = env.DB as D1Database;
+  for (const [table, ids] of Object.entries(cleanup)) {
+    if (!ids.length) continue;
+    await db.prepare(`DELETE FROM "${table}" WHERE id IN (SELECT value FROM json_each(?))`)
+      .bind(JSON.stringify(ids)).run();
   }
 });
 

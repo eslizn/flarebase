@@ -25,7 +25,12 @@ export interface ScannedScheduleTrigger {
   cron: string;
 }
 
+const HTTP_METHOD_EXPORTS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+
 export interface ScannedFunctionDefinitions {
+  methods: string[];
+  hasDefaultExport: boolean;
+  hasTriggerExport: boolean;
   definedFunctionExports: string[];
   scheduleTriggers: ScannedScheduleTrigger[];
 }
@@ -281,8 +286,16 @@ export function inspectFileFunctionDefinitions(
     if (cron) triggers.push({ exportName, cron });
   };
 
+  const exportedNames = new Set<string>();
+  let hasDefaultExport = false;
+  for (const declaration of sourceFile.getFunctions()) {
+    if (!declaration.hasExportKeyword() || !declaration.getBody()) continue;
+    if (declaration.hasDefaultKeyword()) hasDefaultExport = true;
+    else if (declaration.getName()) exportedNames.add(declaration.getNameOrThrow());
+  }
   for (const assignment of sourceFile.getExportAssignments()) {
     if (assignment.isExportEquals()) continue;
+    hasDefaultExport = true;
     const expression = unwrapExpression(assignment.getExpression());
     if (Node.isIdentifier(expression) && sourceFile.getFunction(expression.getText())) {
       // A local function declaration is unambiguously an HTTP handler.
@@ -292,11 +305,12 @@ export function inspectFileFunctionDefinitions(
   }
 
   for (const statement of sourceFile.getVariableStatements()) {
-    if (!statement.isExported()) continue;
+    if (!statement.hasExportKeyword() || statement.hasDeclareKeyword()) continue;
     for (const declaration of statement.getDeclarations()) {
       const initializer = declaration.getInitializer();
-      if (!initializer) continue;
       const exportName = declaration.getName();
+      exportedNames.add(exportName);
+      if (!initializer) continue;
       if (exportName === 'trigger') continue;
       const resolved = resolveLocalConstExpression(initializer, sourceFile);
       // Named HTTP exports are always registered as HTTP handlers. Imported or
@@ -310,7 +324,7 @@ export function inspectFileFunctionDefinitions(
         names,
         `${filePath} export '${exportName}'`,
       );
-      if (['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(exportName)) {
+      if (HTTP_METHOD_EXPORTS.includes(exportName)) {
         if (cron) {
           throw new Error(
             `${filePath} export '${exportName}' is an HTTP method export and cannot declare a schedule trigger.`,
@@ -341,6 +355,9 @@ export function inspectFileFunctionDefinitions(
   }
 
   return {
+    methods: HTTP_METHOD_EXPORTS.filter((name) => exportedNames.has(name)),
+    hasDefaultExport,
+    hasTriggerExport: exportedNames.has('trigger'),
     definedFunctionExports: definedFunctionExports.sort(),
     scheduleTriggers: triggers.sort((a, b) => (
       a.exportName < b.exportName ? -1 : a.exportName > b.exportName ? 1 : 0

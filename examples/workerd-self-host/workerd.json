@@ -11,7 +11,8 @@
       { "name": "DATABASE_LIVE", "class_name": "DatabaseLiveDO" },
       { "name": "ROOMS", "class_name": "RoomsDO" },
       { "name": "LOGS", "class_name": "LogsDO" },
-      { "name": "TABLE_STORAGE", "class_name": "TableStorageDO" }
+      { "name": "TABLE_STORAGE", "class_name": "TableStorageDO" },
+      { "name": "ACTORS", "class_name": "ActorDO" }
     ]
   },
   "exports": {
@@ -19,7 +20,8 @@
     "DatabaseLiveDO": { "type": "durable-object", "storage": "sqlite" },
     "RoomsDO": { "type": "durable-object", "storage": "sqlite" },
     "LogsDO": { "type": "durable-object", "storage": "sqlite" },
-    "TableStorageDO": { "type": "durable-object", "storage": "sqlite" }
+    "TableStorageDO": { "type": "durable-object", "storage": "sqlite" },
+    "ActorDO": { "type": "durable-object", "storage": "sqlite" }
   },
   "triggers": { "crons": ["0 3 * * *"] }
 }

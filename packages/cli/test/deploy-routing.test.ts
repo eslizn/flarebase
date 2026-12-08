@@ -12,6 +12,8 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { buildSync } from 'esbuild';
 import { tmpdir } from 'node:os';
 import { _internals } from '../src/commands/deploy.js';
 import { generateFunctionRegistry } from '../src/lib/function-registry.js';
@@ -477,7 +479,7 @@ describe('detectExports — named defineFunction exports', () => {
     );
     const { methods, definedFunctionExports } = detectExports(filePath);
     expect(methods).toEqual(['POST']);
-    expect(definedFunctionExports).toEqual(['onPageInsert', 'onPageDelete']);
+    expect(definedFunctionExports).toEqual(['onPageDelete', 'onPageInsert']);
   });
 });
 
@@ -497,9 +499,80 @@ describe('generateFunctionRegistry — named defineFunction exports', () => {
     const outPath = join(tmpDir, '_functions-registry.ts');
     generateFunctionRegistry(functions, outPath);
     const generated = readFileSync(outPath, 'utf-8');
-    expect(generated).toContain(`import * as on_page_index_module from`);
+    expect(generated).toContain(`import * as route0 from`);
     expect(generated).toContain(
-      `registerFunction('on-page-index#onPageInsert', on_page_index_module.onPageInsert as FunctionDefinition);`,
+      `registerFunction("on-page-index#onPageInsert", route0.onPageInsert as FunctionDefinition);`,
     );
+  });
+});
+
+describe('generated filesystem registry', () => {
+  function runRegistry(files: Record<string, string>): Array<[string, unknown]> {
+    const dir = join(tmpDir, 'functions');
+    mkdirSync(dir);
+    for (const [name, source] of Object.entries(files)) {
+      writeFileSync(join(dir, name), source);
+    }
+    const entry = join(tmpDir, 'registry.ts');
+    generateFunctionRegistry(scanFunctions(dir), entry, {
+      configImportPath: './config.ts', functionsImportBasePath: './functions',
+    });
+    mkdirSync(join(tmpDir, 'lib'));
+    mkdirSync(join(tmpDir, 'durable-objects'));
+    writeFileSync(join(tmpDir, 'config.ts'), 'export default {};');
+    writeFileSync(join(tmpDir, 'lib/runtime-config.js'), 'export const parseConfig = () => ({});');
+    writeFileSync(join(tmpDir, 'durable-objects/rooms-do.js'), 'export class RoomsDO {}');
+    writeFileSync(join(tmpDir, 'lib/functions.js'), `
+      export const entries = [];
+      export const registerFunction = (key, definition) => entries.push([key, definition]);
+      export const wrapMethodExport = (definition) => definition;
+      export const registerMiddleware = () => {};
+      export const registerPluginFunctions = () => {};
+      export const rebuildCompiledRoutes = () => {};
+    `);
+    writeFileSync(join(tmpDir, 'run.ts'), `
+      import { initFunctionRegistry } from './registry';
+      import { entries } from './lib/functions';
+      initFunctionRegistry();
+      export default entries;
+    `);
+    const output = join(tmpDir, 'registry.cjs');
+    buildSync({ entryPoints: [join(tmpDir, 'run.ts')], outfile: output, bundle: true, format: 'cjs', logLevel: 'silent' });
+    return createRequire(import.meta.url)(output).default;
+  }
+
+  it('registers named events from the module alongside its default definition', () => {
+    expect(runRegistry({ 'jobs.ts': `
+      const defineFunction = (d) => d;
+      export default defineFunction({trigger: {type: 'schedule', cron: '1 * * * *'}});
+      export const hourly = defineFunction({trigger: {type: 'schedule', cron: '2 * * * *'}});
+    ` })).toEqual([
+      ['jobs', {trigger: {type: 'schedule', cron: '1 * * * *'}}],
+      ['jobs#hourly', {trigger: {type: 'schedule', cron: '2 * * * *'}}],
+    ]);
+  });
+
+  it('does not register examples in comments or strings as HTTP methods', () => {
+    expect(runRegistry({ 'echo.ts': `
+      // export const GET = async () => false;
+      const example = "export const POST = helper;";
+      export default {trigger: {type: 'http', method: 'PUT'}};
+    ` })).toEqual([['echo', {trigger: {type: 'http', method: 'PUT'}}]]);
+  });
+
+  it('retains a default scheduled job alongside a named HTTP method', () => {
+    expect(runRegistry({ 'mixed.ts': `
+      export const GET = {trigger: {type: 'http', method: 'GET'}};
+      export default {trigger: {type: 'schedule', cron: '1 * * * *'}};
+    ` })).toEqual([
+      ['mixed', {trigger: {type: 'http', method: 'GET'}}],
+      ['mixed', {trigger: {type: 'schedule', cron: '1 * * * *'}}],
+    ]);
+  });
+
+  it('keeps independent legal route names even when they are not JavaScript identifiers', () => {
+    const routes = ['42', 'a-b', 'a_b', "today's"];
+    expect(runRegistry(Object.fromEntries(routes.map((name) => [name + '.ts', 'export default () => 1;'])))
+      .map(([key]) => key).sort()).toEqual(routes.sort());
   });
 });

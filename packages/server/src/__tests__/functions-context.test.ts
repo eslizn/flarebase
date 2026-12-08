@@ -300,6 +300,21 @@ describe('buildFunctionContext', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [{ limit: 0 }, 100, 0],
+    [{ limit: 5000, cursor: '-5' }, 1000, 0],
+  ] as const)('normalizes local user pagination like the HTTP API: %j', async (options, limit, offset) => {
+    const listUsers = vi.fn().mockResolvedValue({ users: [], total: 1500 });
+    const ctx = buildFunctionContext({
+      request: new Request('http://localhost/api/functions/list-users'),
+      auth: null,
+      config: {},
+      authRecords: { ensureAuthSchema: vi.fn(), listUsers } as unknown as AuthRecords,
+    });
+    expect((await ctx.admin.auth.listUsers(options)).cursor).toBe(String(offset + limit));
+    expect(listUsers).toHaveBeenCalledWith(limit, offset);
+  });
+
   it('routes admin.kv through the configured KV binding when env is available', async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);

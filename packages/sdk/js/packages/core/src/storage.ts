@@ -16,7 +16,7 @@
  * catch (e) { if (e instanceof ResumableUploadError) await bucket.resumeUpload(e.key, e.uploadId); }
  */
 
-import type { HttpClient } from './http.js';
+import { throwIfAborted, type HttpClient } from './http.js';
 import type { GeneratedDbApi } from './generated/api-core.js';
 import { getMimeType } from './mime.js';
 
@@ -32,6 +32,21 @@ import { getMimeType } from './mime.js';
  * const result = await task;
  */
 export type UploadTask<T> = Promise<T> & { cancel: () => void };
+
+function startUpload<T>(parent: AbortSignal | undefined, run: (signal: AbortSignal) => Promise<T>): UploadTask<T> {
+  const controller = new AbortController();
+  const forwardAbort = () => controller.abort(parent?.reason);
+  const task = (async () => {
+    throwIfAborted(parent);
+    parent?.addEventListener('abort', forwardAbort, { once: true });
+    try {
+      return await run(controller.signal);
+    } finally {
+      parent?.removeEventListener('abort', forwardAbort);
+    }
+  })();
+  return Object.assign(task, { cancel: () => controller.abort() });
+}
 
 export interface FileInfo {
   key: string;
@@ -155,20 +170,12 @@ export class StorageBucket {
     data: File | Blob | ArrayBuffer | Uint8Array,
     options?: UploadOptions,
   ): UploadTask<FileInfo> {
-    const controller = new AbortController();
-    if (options?.signal) {
-      options.signal.addEventListener('abort', () => controller.abort(options.signal!.reason), { once: true });
-    }
-
-    // Resolve contentType: explicit > File.type > extension > fallback
+    // Resolve contentType: explicit > Blob/File metadata > extension > fallback.
     const contentType = options?.contentType
-      || (data instanceof File && data.type ? data.type : null)
+      || (data instanceof Blob && data.type)
       || getMimeType(key);
 
-    const mergedOptions: UploadOptions = { ...options, contentType, signal: controller.signal };
-
-    const promise = this._doUpload(key, data, mergedOptions);
-    return Object.assign(promise, { cancel: () => controller.abort() }) as UploadTask<FileInfo>;
+    return startUpload(options?.signal, signal => this._doUpload(key, data, { ...options, contentType, signal }));
   }
 
   /** Internal upload logic (separated from upload() for UploadTask wrapping). */
@@ -184,7 +191,9 @@ export class StorageBucket {
     }
 
     const formData = new FormData();
-    const blob = data instanceof Blob ? data : new Blob([data as BlobPart], { type: options.contentType });
+    const blob = data instanceof Blob && data.type === options.contentType
+      ? data
+      : new Blob([data as BlobPart], { type: options.contentType });
     formData.append('file', blob, key);
     formData.append('key', key);
     if (options.customMetadata) {
@@ -486,6 +495,7 @@ export class StorageBucket {
     }
 
     // 3. Complete multipart upload
+    throwIfAborted(options?.signal);
     const completeBody = { uploadId, key, parts };
     return this.core
       ? await this.core.completeMultipartUpload(this.bucketName, completeBody, {}) as FileInfo
@@ -536,14 +546,7 @@ export class StorageBucket {
     data: File | Blob | ArrayBuffer | Uint8Array,
     options?: UploadOptions,
   ): UploadTask<FileInfo> {
-    const controller = new AbortController();
-    if (options?.signal) {
-      options.signal.addEventListener('abort', () => controller.abort(options.signal!.reason), { once: true });
-    }
-
-    const mergedOptions: UploadOptions = { ...options, signal: controller.signal };
-    const promise = this._doResumeUpload(key, uploadId, data, mergedOptions);
-    return Object.assign(promise, { cancel: () => controller.abort() }) as UploadTask<FileInfo>;
+    return startUpload(options?.signal, signal => this._doResumeUpload(key, uploadId, data, { ...options, signal }));
   }
 
   /** Internal resume upload logic. */
@@ -615,6 +618,7 @@ export class StorageBucket {
     }
 
     // 3. Complete
+    throwIfAborted(options.signal);
     // Sort parts by partNumber for R2
     allParts.sort((a, b) => a.partNumber - b.partNumber);
     const completeBody = { uploadId, key, parts: allParts };

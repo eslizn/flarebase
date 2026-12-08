@@ -136,9 +136,17 @@ try {
   const afterMarker = 'candidate-after';
   setRevision(beforeMarker);
   writeFileSync(join(project, 'flarebase.config.ts'), `
-    import { defineConfig } from 'flarebase';
+    import { defineActor, defineConfig } from 'flarebase';
     export default defineConfig({
       release: true,
+      actors: {
+        probe: defineActor({
+          async onCall(ctx, method, marker) {
+            if (method === 'write') await ctx.storage.put('marker', marker);
+            return await ctx.storage.get('marker');
+          },
+        }),
+      },
       auth: { emailAuth: true },
       serviceKeys: { keys: [{ kid: 'root', tier: 'root', scopes: ['*'],
         secretSource: 'dashboard', secretRef: 'SERVICE_KEY' }] },
@@ -179,6 +187,17 @@ try {
       },
     });
   `);
+  writeFileSync(join(project, 'functions', 'persistence-actor.ts'), `
+    import { defineFunction } from 'flarebase';
+    export default defineFunction({
+      trigger: { type: 'http', method: 'POST' },
+      handler: async (ctx) => {
+        const { marker } = await ctx.request.json();
+        const actor = ctx.admin.actor('probe').id('persistence');
+        return { marker: await actor.call(typeof marker === 'string' ? 'write' : 'read', marker) };
+      },
+    });
+  `);
   // Named application KV bindings are explicit inputs to Wrangler local dev.
   const wranglerConfig = join(project, 'wrangler.toml');
   writeFileSync(wranglerConfig, readFileSync(wranglerConfig, 'utf8') + `
@@ -190,7 +209,7 @@ id = "8eab60483d504099a487e84d6e671426"
     join(project, 'scripts', 'flarebase.mjs'), '--json', 'deploy', '--dry-run',
   ], { ...opts, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], timeout: 90_000 }));
   assert.equal(dryRun.status, 'dry-run');
-  assert.equal(dryRun.functions, 3);
+  assert.equal(dryRun.functions, 4);
   assert(existsSync(join(dryRun.bundleDir, 'wrangler.toml')));
   assert(existsSync(join(dryRun.bundleDir, '.flarebase/runtime/server/src/_functions-registry.ts')));
   assert(!existsSync(join(dryRun.bundleDir, 'flarebase-app.json')));

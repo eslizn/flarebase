@@ -123,7 +123,7 @@ Infrastructure services:
 - **D1**: Cloudflare's distributed SQLite (primary DB for auth, business tables, and retained operational data)
 - **KV**: Cloudflare KV (ephemeral caches, pending WebSocket slots, and push delivery logs)
 - **R2**: Cloudflare R2 file storage
-- **DO Storage**: Room state, realtime and analytics services, and short-lived OAuth coordination. Business tables do not live in Durable Objects.
+- **DO Storage**: Room state, realtime and analytics services, short-lived OAuth coordination, keyed application actors, and business tables explicitly configured with `storage: 'do'`.
 
 ### Post-Deploy Verification
 
@@ -181,13 +181,15 @@ Make binding and resource names stable and keep the named volume across replacem
 
 ## Storage and Actor Boundaries
 
-The Worker enforces authorization and routes business, auth, and control
-operations to the primary D1 binding. They share its capacity and failure
-domain within a deployment. The other bindings have separate roles:
+The Worker enforces authorization. By default, business tables share the
+primary D1 binding with auth and control state. A table configured with
+`storage: 'do'` uses its own SQLite Durable Object instead.
 
 ```text
 Worker
-  ├─ D1 (DB)                 Business tables, authentication, and control state
+  ├─ D1 (DB)                 Default business tables, authentication, and control state
+  ├─ Table storage (DO)      Opt-in business tables
+  ├─ Application actors (DO) Keyed state and alarms
   ├─ OAuth coordinator (DO)  Short-lived, one-time OAuth state
   ├─ Live hub (DO)          Subscriptions and custom broadcasts
   ├─ Room actors (DO)       Room state, members, and signals
@@ -195,8 +197,8 @@ Worker
   └─ R2 / KV               File storage and key-value data
 ```
 
-Separate deployments are required for independent physical databases,
-resource ownership, or failure domains. See
+DO-backed tables still belong to the same deployment. Use separate
+deployments for independent primary databases and resource ownership. See
 [Data Isolation](/docs/why-flarebase/data-isolation) and
 [Cost Analysis](/docs/why-flarebase/cost-analysis) for workload-sizing guidance.
 

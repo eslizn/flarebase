@@ -125,6 +125,14 @@ afterEach(() => {
 });
 
 describe('function registry wrapping', () => {
+  it.each(['GET', 'POST'])('routes a raw default handler for %s', async (method) => {
+    registerFunction('greet', wrapMethodExport(async () => ({ hello: 'world' }), '*'));
+    rebuildCompiledRoutes();
+    const response = await invokeFunction('greet', method);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ hello: 'world' });
+  });
+
   it('preserves full default-export function definitions with non-HTTP triggers', () => {
     const scheduleFunction: FunctionDefinition = {
       trigger: { type: 'schedule', cron: '*/15 * * * *' },

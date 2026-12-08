@@ -122,3 +122,21 @@ test('walks database tools and ops pages while exercising core controls', async 
 	diagnostics.assertNoUnexpectedErrors();
 	mock.assertNoUnhandled();
 });
+
+test('does not carry selected records into another table during client-side navigation', async ({ page }) => {
+	const mock = await bootstrapAdminApp(page);
+	await signIn(page);
+	await page.locator('.sidebar').getByRole('link', { name: 'Tables' }).click();
+	await page.getByRole('link', { name: 'View ERD Diagram' }).click();
+	await page.getByRole('link', { name: 'Open table posts' }).click();
+	await page.getByRole('row').filter({ hasText: 'Hello world' }).getByRole('checkbox').check();
+	await expect(page.getByRole('button', { name: 'Delete 1 row', exact: true })).toBeVisible();
+
+	await page.keyboard.press('Control+k');
+	await page.getByPlaceholder('Search pages, tables...').fill('tasks');
+	await page.getByPlaceholder('Search pages, tables...').press('Enter');
+	await expect(page).toHaveURL(/\/database\/tables\/tasks$/);
+	await expect(page.getByText('This table has no records yet.')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Delete 1 row', exact: true })).toHaveCount(0);
+	mock.assertNoUnhandled();
+});

@@ -48,7 +48,7 @@ function abortReason(signal: AbortSignal): unknown {
   return error;
 }
 
-function throwIfAborted(signal?: AbortSignal): void {
+export function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw abortReason(signal);
 }
 

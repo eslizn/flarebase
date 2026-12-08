@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { createD1TableStorage, createDurableTableStorage } from '../lib/cloudflare/database/d1-database.js';
 import { defineConfig } from '@flarebase/shared';
 import { buildInternalHandlerContext } from '../lib/internal-request.js';
 import { _resetD1SchemaCache } from '../lib/cloudflare/database/d1-schema-init.js';
@@ -179,6 +180,30 @@ describe('Primary D1 boolean filters', () => {
     }
   });
 
+});
+
+describe.each(['D1', 'DO'] as const)('%s exact record selection for table hooks', (backend) => {
+  it('supports null and schema boolean criteria together', async () => {
+    const database = new DatabaseSync(':memory:');
+    try {
+      database.exec(`
+        CREATE TABLE flags (id TEXT PRIMARY KEY, title TEXT, enabled INTEGER);
+        INSERT INTO flags VALUES ('match', NULL, 0), ('not-null', 'set', 0), ('enabled', NULL, 1);
+      `);
+      const store = backend === 'D1'
+        ? createD1TableStorage(sqliteD1(database), { flags: TABLE })
+        : createDurableTableStorage({
+          execute: (sql, params = []) => database.prepare(sql).all(...params as SQLInputValue[]),
+          transaction: (callback) => callback(),
+        }, 'flags', TABLE);
+      expect((await store.readEqualRecords('flags', { title: null }, 100)).map(row => row.id).sort())
+        .toEqual(['enabled', 'match']);
+      expect(await store.readEqualRecords('flags', { title: null, enabled: false }, 1))
+        .toMatchObject([{ id: 'match' }]);
+    } finally {
+      database.close();
+    }
+  });
 });
 
 describe('SQLite boolean filter normalization boundary', () => {

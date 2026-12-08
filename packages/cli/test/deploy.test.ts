@@ -1392,13 +1392,13 @@ describe('generateFunctionRegistry', () => {
 
     expect(content).toContain('Auto-generated function registry');
     expect(content).toMatch(
-      /import onUserCreated_module from '\.\.\/(?:\.\.\/)*functions\/onUserCreated\.ts'/,
+      /import \* as route0 from "\.\.\/(?:\.\.\/)*functions\/onUserCreated\.ts"/,
     );
     expect(content).toMatch(
-      /import onPostPublished_module from '\.\.\/(?:\.\.\/)*functions\/onPostPublished\.ts'/,
+      /import \* as route1 from "\.\.\/(?:\.\.\/)*functions\/onPostPublished\.ts"/,
     );
-    expect(content).toContain("registerFunction('onUserCreated', wrapMethodExport(onUserCreated_module, '*'));");
-    expect(content).toContain("registerFunction('onPostPublished', wrapMethodExport(onPostPublished_module, '*'));");
+    expect(content).toContain(`registerFunction("onUserCreated", wrapMethodExport(route0.default, '*'));`);
+    expect(content).toContain(`registerFunction("onPostPublished", wrapMethodExport(route1.default, '*'));`);
     expect(content).toContain("import { parseConfig } from './lib/runtime-config.js'");
     expect(content).toContain('const keepBundled = [config, registerMiddleware, RoomsDO];');
     expect(content).toContain('registerPluginFunctions(parseConfig().plugins);');
@@ -1414,7 +1414,7 @@ describe('generateFunctionRegistry', () => {
     const content = readFileSync(outputPath, 'utf-8');
     expect(content).toContain('initFunctionRegistry');
     // No user function imports — only plugin registration boilerplate
-    expect(content).not.toMatch(/from '\.\.\/(?:\.\.\/)*functions\//);
+    expect(content).not.toMatch(/from "\.\.\/(?:\.\.\/)*functions\//);
   });
 
   it('wires module-level trigger metadata for method exports', () => {
@@ -1436,10 +1436,10 @@ describe('generateFunctionRegistry', () => {
 
     const content = readFileSync(outputPath, 'utf-8');
     expect(content).toMatch(
-      /import \* as custom_alias_module from '\.\.\/(?:\.\.\/)*functions\/custom-alias\.ts'/,
+      /import \* as route0 from "\.\.\/(?:\.\.\/)*functions\/custom-alias\.ts"/,
     );
     expect(content).toContain(
-      "registerFunction('custom-alias', wrapMethodExport(custom_alias_module.GET, 'GET', custom_alias_module.trigger));",
+      `registerFunction("custom-alias", wrapMethodExport(route0.GET, 'GET', route0.trigger));`,
     );
   });
 
@@ -1461,8 +1461,8 @@ describe('generateFunctionRegistry', () => {
     generateFunctionRegistry(functions, outputPath);
 
     const content = readFileSync(outputPath, 'utf-8');
-    expect(content).toContain("registerFunction('echo', wrapMethodExport(echo_module.GET, 'GET'));");
-    expect(content).not.toContain("echo_module.trigger");
+    expect(content).toContain(`registerFunction("echo", wrapMethodExport(route0.GET, 'GET'));`);
+    expect(content).not.toContain("route0.trigger");
   });
 
   it('handles nested function paths', () => {
@@ -1483,7 +1483,7 @@ describe('generateFunctionRegistry', () => {
 
     const content = readFileSync(outputPath, 'utf-8');
     expect(content).toMatch(
-      /import auth_onLogin_module from '\.\.\/(?:\.\.\/)*functions\/auth\/onLogin\.ts'/,
+      /import \* as route0 from "\.\.\/(?:\.\.\/)*functions\/auth\/onLogin\.ts"/,
     );
   });
 
@@ -1504,8 +1504,8 @@ describe('generateFunctionRegistry', () => {
     generateFunctionRegistry(functions, outputPath);
 
     const content = readFileSync(outputPath, 'utf-8');
-    expect(content).toContain('import on_user_created_module');
-    expect(content).toContain("registerFunction('on-user-created'");
+    expect(content).toContain('import * as route0');
+    expect(content).toContain(`registerFunction("on-user-created"`);
   });
 
   it('creates output directory if it does not exist', () => {
@@ -1524,7 +1524,7 @@ describe('generateFunctionRegistry', () => {
     generateFunctionRegistry([], outputPath, { configImportPath: './generated-config.js' });
 
     const content = readFileSync(outputPath, 'utf-8');
-    expect(content).toContain("import config from './generated-config.js'");
+    expect(content).toContain(`import config from "./generated-config.js"`);
   });
 });
 

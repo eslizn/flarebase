@@ -8,7 +8,16 @@ pnpm build
 pnpm test:unit
 ```
 
-The server lives in `packages/server`, the SvelteKit admin dashboard in `packages/dashboard`, the tooling in `packages/cli`, and the JavaScript and TypeScript SDKs in `packages/sdk`. Run `pnpm dev` from the workspace to start the Worker and the dashboard development server. In an initialized consumer project, run `npm run dev` to start the installed Worker with the bundled dashboard.
+The server lives in `packages/server`, the SvelteKit admin dashboard in `packages/dashboard`, the tooling in `packages/cli`, and the JavaScript and TypeScript SDKs in `packages/sdk`. On a fresh checkout, create a disposable business project for the Worker and run the dashboard against it. From the workspace root after building:
+
+```bash
+pnpm flarebase init .tmp/workspace-dev --no-dev
+# First start only: create an empty private env file without overwriting an existing one.
+(umask 077; touch .tmp/workspace-dev/.env.local)
+FLAREBASE_PROJECT_DIR=.tmp/workspace-dev npm run dev -- --env-file .env.local
+```
+
+The env file is relative to the selected project. If you already have a root `flarebase.config.ts`, you can omit `FLAREBASE_PROJECT_DIR`. Starting dev leaves existing state alone. To archive and reset the fixture’s current D1 store, stop dev and use the CLI’s `dev --reset-local-db` from that project with the same port and isolation settings. In an initialized consumer project, use `npm run dev -- --env-file .env.local` for the installed Worker with its bundled dashboard.
 
 Run `pnpm --dir docs verify` and `pnpm --dir docs build` when changing user docs. See [SDK end-to-end tests](docs/development/sdk-e2e.md) for running the SDK suites against a local Worker.
 

@@ -43,6 +43,7 @@ import {
   upsertExternalIdentity as upsertUserExternalIdentity,
 } from './auth-external-identity.js';
 import { createSessionAndTokens } from './auth-session-issuer.js';
+import { parsePagination } from './pagination.js';
 import { parseConfig } from './runtime-config.js';
 import type { Env } from '../types.js';
 import { hasStorageBody, type ObjectStorage, type StorageListOptions, type StoragePutOptions } from './cloudflare/r2-types.js';
@@ -812,7 +813,7 @@ export function wrapMethodExport(
   return {
     trigger: {
       type: 'http',
-      method: method as 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+      ...(method === '*' ? {} : { method: method as HttpTrigger['method'] }),
       ...(runtimeTrigger?.path ? { path: runtimeTrigger.path } : path ? { path } : {}),
     },
     ...(auth !== undefined ? { auth } : {}),
@@ -1055,8 +1056,7 @@ export function buildAdminAuthContext(options: AdminAuthOptions): AdminAuthConte
         // call admin.auth.listUsers() before any auth route has initialized
         // the schema (e.g. a bootstrap function probing for existing users).
         await authRecords.ensureAuthSchema();
-        const limit = opts?.limit ?? 100;
-        const offset = opts?.cursor ? parseInt(opts.cursor, 10) : 0;
+        const { limit, offset } = parsePagination(opts?.limit?.toString(), opts?.cursor);
         const result = await authRecords.listUsers(limit, offset);
         const nextOffset = offset + limit;
         return {

@@ -972,11 +972,11 @@ describe('Functions Registry — generateFunctionRegistry()', () => {
 
     expect(existsSync(registryPath)).toBe(true);
     const content = readFileSync(registryPath, 'utf-8');
-    expect(content).toContain('import echo_module');
-    expect(content).toContain('import onUserCreated_module');
-    expect(content).toContain("registerFunction('echo', wrapMethodExport(echo_module, '*'));");
+    expect(content).toContain('import * as route0');
+    expect(content).toContain('import * as route1');
+    expect(content).toContain(`registerFunction("echo", wrapMethodExport(route0.default, '*'));`);
     expect(content).toContain(
-      "registerFunction('onUserCreated', wrapMethodExport(onUserCreated_module, '*'));",
+      `registerFunction("onUserCreated", wrapMethodExport(route1.default, '*'));`,
     );
     expect(content).toContain('initFunctionRegistry');
     expect(content).toContain('Auto-generated');
@@ -1001,7 +1001,7 @@ describe('Functions Registry — generateFunctionRegistry()', () => {
     const content = readFileSync(registryPath, 'utf-8');
     expect(content).toContain('../../../../functions/hooks/onAuth.ts');
     expect(content).toContain(
-      "registerFunction('hooks/onAuth', wrapMethodExport(hooks_onAuth_module, '*'));",
+      `registerFunction("hooks/onAuth", wrapMethodExport(route0.default, '*'));`,
     );
   });
 
@@ -1043,7 +1043,7 @@ describe('Functions Registry — generateFunctionRegistry()', () => {
       registryPath,
     );
     const content1 = readFileSync(registryPath, 'utf-8');
-    expect(content1).toContain("'v1'");
+    expect(content1).toContain('"v1"');
 
     generateFunctionRegistry(
       [
@@ -1058,8 +1058,8 @@ describe('Functions Registry — generateFunctionRegistry()', () => {
       registryPath,
     );
     const content2 = readFileSync(registryPath, 'utf-8');
-    expect(content2).toContain("'v2'");
-    expect(content2).not.toContain("'v1'");
+    expect(content2).toContain('"v2"');
+    expect(content2).not.toContain('"v1"');
   });
 
   it('supports a custom runtime config import path', () => {
@@ -1070,7 +1070,7 @@ describe('Functions Registry — generateFunctionRegistry()', () => {
     generateFunctionRegistry([], registryPath, { configImportPath: './generated-config.js' });
 
     const content = readFileSync(registryPath, 'utf-8');
-    expect(content).toContain("import config from './generated-config.js'");
+    expect(content).toContain(`import config from "./generated-config.js"`);
     expect(content).toContain("import { parseConfig } from './lib/runtime-config.js'");
     expect(content).toContain('const keepBundled = [config, registerMiddleware, RoomsDO];');
     expect(content).toContain('registerPluginFunctions(parseConfig().plugins);');
@@ -1100,7 +1100,7 @@ describe('Functions Registry — generateFunctionRegistry()', () => {
 
     const content = readFileSync(registryPath, 'utf-8');
     expect(content).toContain(
-      "import * as dev_auth_probe_module from '../../../functions/dev/auth-probe.ts'",
+      `import * as route0 from "../../../functions/dev/auth-probe.ts"`,
     );
   });
 
@@ -1124,8 +1124,8 @@ describe('Full Pipeline — scan → generate', () => {
     generateFunctionRegistry(userFunctions, registryPath);
 
     const content = readFileSync(registryPath, 'utf-8');
-    expect(content).toContain("registerFunction('echo'");
-    expect(content).toContain("registerFunction('auth-hook'");
+    expect(content).toContain(`registerFunction("echo"`);
+    expect(content).toContain(`registerFunction("auth-hook"`);
   });
 
   it('re-generates registry when functions change', () => {
@@ -1139,15 +1139,15 @@ describe('Full Pipeline — scan → generate', () => {
     let functions = scanFunctions(functionsDir);
     generateFunctionRegistry(functions, registryPath);
     let content = readFileSync(registryPath, 'utf-8');
-    expect(content).toContain("registerFunction('echo'");
-    expect(content).not.toContain("registerFunction('send-report'");
+    expect(content).toContain(`registerFunction("echo"`);
+    expect(content).not.toContain(`registerFunction("send-report"`);
 
     writeFileSync(join(functionsDir, 'send-report.ts'), 'export default {}');
     functions = scanFunctions(functionsDir);
     generateFunctionRegistry(functions, registryPath);
     content = readFileSync(registryPath, 'utf-8');
-    expect(content).toContain("registerFunction('echo'");
-    expect(content).toContain("registerFunction('send-report'");
+    expect(content).toContain(`registerFunction("echo"`);
+    expect(content).toContain(`registerFunction("send-report"`);
   });
 
   it('removes deleted functions from registry', () => {
@@ -1162,14 +1162,14 @@ describe('Full Pipeline — scan → generate', () => {
     let functions = scanFunctions(functionsDir);
     generateFunctionRegistry(functions, registryPath);
     let content = readFileSync(registryPath, 'utf-8');
-    expect(content).toContain("'temp'");
+    expect(content).toContain('"temp"');
 
     rmSync(join(functionsDir, 'temp.ts'));
     functions = scanFunctions(functionsDir);
     generateFunctionRegistry(functions, registryPath);
     content = readFileSync(registryPath, 'utf-8');
-    expect(content).not.toContain("'temp'");
-    expect(content).toContain("'echo'");
+    expect(content).not.toContain('"temp"');
+    expect(content).toContain('"echo"');
   });
 });
 
@@ -1279,9 +1279,9 @@ describe('Edge Cases', () => {
     );
 
     const content = readFileSync(registryPath, 'utf-8');
-    // Hyphens should be replaced with underscores for valid JS identifiers
-    expect(content).toContain('on_user_created_module');
-    expect(content).toContain("registerFunction('on-user-created'");
+    // Import bindings must not depend on punctuation in the public route.
+    expect(content).toContain('import * as route0 ');
+    expect(content).toContain(`registerFunction("on-user-created"`);
   });
 
   it('handles empty functions/ directory', () => {

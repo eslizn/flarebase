@@ -118,7 +118,7 @@ describe('bucket page', () => {
 						uploaded: '2026-03-05T10:00:00.000Z',
 						httpMetadata: { contentType: 'application/pdf' },
 					}],
-					folders: [],
+					folders: ['folder/nested/', 'folder/later/'],
 					cursor: null,
 				});
 			}
@@ -154,6 +154,8 @@ describe('bucket page', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Load More' }));
 		await waitFor(() => {
 			expect(screen.getByText('report.pdf')).toBeInTheDocument();
+			expect(screen.getByRole('button', { name: 'later/' })).toBeInTheDocument();
+			expect(screen.getAllByRole('button', { name: 'nested/' })).toHaveLength(1);
 		});
 	});
 

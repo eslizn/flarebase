@@ -94,7 +94,7 @@ describe('auth-token helpers', () => {
     expect(keys).toHaveLength(2);
     expect(keys[0]).toMatch(/^sha256:[a-f0-9]{64}$/);
     expect(keys[1]).toBe('raw-magic-link-token');
-    await expect(authSecretLookupKeys(keys[0])).resolves.toEqual([keys[0]]);
+    await expect(authSecretLookupKeys(keys[0])).resolves.toEqual([await hashAuthSecret(keys[0])]);
   });
 });
 
