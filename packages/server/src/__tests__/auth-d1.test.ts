@@ -187,15 +187,22 @@ describe('ensureAuthSchema', () => {
     expect(db._batchCalls).toBe(batchCount1 + 1);
   });
 
-  it('deduplicates concurrent initialization only within the same binding', async () => {
+  it('never shares an in-flight initialization across callers, but caches completed work per binding', async () => {
     const storageIdentity = {};
     const db = createMockAuthDb();
     const first = { ...db, storageIdentity };
     const second = { ...db, storageIdentity };
     const independent = createMockAuthDb();
-    await Promise.all([ensureAuthSchema(first), ensureAuthSchema(second), ensureAuthSchema(independent)]);
-    expect(db._batchCalls).toBe(1);
+    const pending = [ensureAuthSchema(first), ensureAuthSchema(second), ensureAuthSchema(independent)];
+    expect(pending[0]).not.toBe(pending[1]);
+    await Promise.all(pending);
+    // Idempotent DDL ran once per concurrent caller (no cross-request Promise reuse).
+    expect(db._batchCalls).toBe(2);
     expect(independent._batchCalls).toBe(1);
+
+    await ensureAuthSchema(first);
+    await ensureAuthSchema(second);
+    expect(db._batchCalls).toBe(2);
   });
 
   it('retries a failed initialization for the same binding', async () => {

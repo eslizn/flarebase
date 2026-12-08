@@ -116,7 +116,7 @@ describe('authoritative access-token session validation', () => {
     expect(first).toHaveBeenCalledTimes(1);
   });
 
-  it('shares only an in-flight exact-key check and rereads revocation after settlement', async () => {
+  it('reads every concurrent exact-key check independently and rereads revocation', async () => {
     const gate = deferred();
     let active = true;
     const first = vi.fn(async () => {
@@ -130,20 +130,21 @@ describe('authoritative access-token session validation', () => {
     } as unknown as D1Database;
     const env = { DB: authDb } as Record<string, unknown>;
 
+    // Concurrent Worker requests must not await each other's D1 I/O.
     const concurrent = [
       isAuthSessionActive(env, 'user-1', 'session-1'),
       isAuthSessionActive(env, 'user-1', 'session-1'),
     ];
-    await vi.waitFor(() => expect(first).toHaveBeenCalled());
+    await vi.waitFor(() => expect(first).toHaveBeenCalledTimes(2));
     gate.resolve();
     await expect(Promise.all(concurrent)).resolves.toEqual([true, true]);
 
     active = false;
     await expect(isAuthSessionActive(env, 'user-1', 'session-1')).resolves.toBe(false);
-    expect(first).toHaveBeenCalledTimes(2);
+    expect(first).toHaveBeenCalledTimes(3);
   });
 
-  it('isolates session and authority keys while sharing an in-flight failure only once', async () => {
+  it('isolates session and authority keys and reports each failure independently', async () => {
     const failureGate = deferred();
     const firstA = vi.fn(async (sessionId: string) => {
       if (sessionId === 'session-failure') {
@@ -180,17 +181,16 @@ describe('authoritative access-token session validation', () => {
       isAuthSessionActive(envA, 'user-1', 'session-failure').catch((error) => error),
       isAuthSessionActive(envA, 'user-1', 'session-failure').catch((error) => error),
     ];
-    await vi.waitFor(() => expect(firstA.mock.calls.length).toBeGreaterThanOrEqual(3));
+    await vi.waitFor(() => expect(firstA).toHaveBeenCalledTimes(4));
     failureGate.resolve();
     const failures = await Promise.all(failed);
     expect(failures).toEqual([
       expect.any(AuthSessionAuthorityUnavailableError),
       expect.any(AuthSessionAuthorityUnavailableError),
     ]);
-    expect(firstA).toHaveBeenCalledTimes(3);
 
     await expect(isAuthSessionActive(envA, 'user-1', 'session-a')).resolves.toBe(true);
-    expect(firstA).toHaveBeenCalledTimes(4);
+    expect(firstA).toHaveBeenCalledTimes(5);
   });
 
   it('keeps revoked results distinct from authority provider failures', async () => {

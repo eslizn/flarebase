@@ -1,25 +1,12 @@
 import { resolveAuthDb } from './auth-db.js';
 
 const SESSION_AUTHORITY_TIMEOUT_MS = 2_000;
-const sessionAuthorityInFlightByBinding = new WeakMap<
-  object,
-  Map<string, Promise<boolean>>
->();
 
 export class AuthSessionAuthorityUnavailableError extends Error {
   constructor(message = 'Authentication session authority is temporarily unavailable.') {
     super(message);
     this.name = 'AuthSessionAuthorityUnavailableError';
   }
-}
-
-function authSessionAuthorityBinding(env: Record<string, unknown>): object {
-  const db = env.DB;
-  return (typeof db === 'object' && db !== null) || typeof db === 'function' ? db : env;
-}
-
-function authSessionAuthorityKey(userId: string, sessionId: string): string {
-  return JSON.stringify([userId, sessionId]);
 }
 
 async function readAuthSessionActive(
@@ -56,32 +43,16 @@ async function readAuthSessionActive(
  * A missing/expired row is a normal revoked result. Provider/DB failures stay
  * distinguishable so callers can fail closed without telling SDKs to erase
  * otherwise valid credentials.
+ *
+ * Every call reads the row in its own request context. Do not share in-flight
+ * reads across callers here: concurrent Worker requests (for example parallel
+ * SDK calls with the same token) cannot await each other's D1 I/O. Durable
+ * Objects coalesce their own WebSocket checks before calling this function.
  */
-export async function isAuthSessionActive(
+export function isAuthSessionActive(
   env: Record<string, unknown>,
   userId: string,
   sessionId: string,
 ): Promise<boolean> {
-  const binding = authSessionAuthorityBinding(env);
-  const key = authSessionAuthorityKey(userId, sessionId);
-  let inFlight = sessionAuthorityInFlightByBinding.get(binding);
-  const active = inFlight?.get(key);
-  if (active) return active;
-
-  if (!inFlight) {
-    inFlight = new Map();
-    sessionAuthorityInFlightByBinding.set(binding, inFlight);
-  }
-
-  const operation = readAuthSessionActive(env, userId, sessionId);
-  inFlight.set(key, operation);
-  const cleanup = () => {
-    if (inFlight?.get(key) !== operation) return;
-    inFlight.delete(key);
-    if (inFlight.size === 0 && sessionAuthorityInFlightByBinding.get(binding) === inFlight) {
-      sessionAuthorityInFlightByBinding.delete(binding);
-    }
-  };
-  void operation.then(cleanup, cleanup);
-  return operation;
+  return readAuthSessionActive(env, userId, sessionId);
 }

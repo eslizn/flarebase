@@ -244,24 +244,23 @@ const authSchemaStatements = AUTH_D1_SCHEMA.split(/;\s*\n/)
   .filter(Boolean)
   .map((sql) => ({ sql }));
 
-let schemaInitializations = new WeakMap<object, Promise<void>>();
+/**
+ * Bindings whose auth schema finished initializing. Only completed work is
+ * cached: an in-flight `Promise` holds D1 I/O owned by the first request and
+ * cannot be awaited from another request in Cloudflare Workers.
+ */
+let initializedSchemas = new WeakSet<object>();
 
-export function ensureAuthSchema(db: AuthDb): Promise<void> {
+export async function ensureAuthSchema(db: AuthDb): Promise<void> {
   const binding = db.storageIdentity ?? db;
-  const cached = schemaInitializations.get(binding);
-  if (cached) return cached;
-
-  const initialized = Promise.resolve().then(() => db.batch(authSchemaStatements));
-  schemaInitializations.set(binding, initialized);
-  void initialized.catch(() => {
-    if (schemaInitializations.get(binding) === initialized) schemaInitializations.delete(binding);
-  });
-  return initialized;
+  if (initializedSchemas.has(binding)) return;
+  await db.batch(authSchemaStatements);
+  initializedSchemas.add(binding);
 }
 
 // Reset for testing
 export function resetSchemaInit(): void {
-  schemaInitializations = new WeakMap();
+  initializedSchemas = new WeakSet();
 }
 
 // ─── Email Index ───

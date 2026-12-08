@@ -45,7 +45,9 @@ CREATE INDEX IF NOT EXISTS _scheduled_delivery_items_settled_idx
   ON ${SCHEDULED_DELIVERY_TABLE} (settled_at, status);
 `;
 
-const scheduledSchemaPromises = new WeakMap<object, Promise<void>>();
+// Only completed initializations are cached; an in-flight Promise would carry
+// one request's D1 I/O into another, which Cloudflare Workers reject.
+const scheduledSchemaReady = new WeakSet<object>();
 
 function preparedStatement(
   db: SchedulerD1Binding,
@@ -57,19 +59,14 @@ function preparedStatement(
 }
 
 async function ensureScheduledDeliverySchema(db: SchedulerD1Binding): Promise<void> {
-  const existing = scheduledSchemaPromises.get(db as object);
-  if (existing) return existing;
+  if (scheduledSchemaReady.has(db as object)) return;
 
   const statements = SCHEDULED_DELIVERY_SCHEMA.split(/;\s*\n/)
     .map((sql) => sql.trim())
     .filter(Boolean)
     .map((sql) => preparedStatement(db, sql));
-  const pending = db.batch(statements).then(() => undefined).catch((error) => {
-    scheduledSchemaPromises.delete(db as object);
-    throw error;
-  });
-  scheduledSchemaPromises.set(db as object, pending);
-  return pending;
+  await db.batch(statements);
+  scheduledSchemaReady.add(db as object);
 }
 
 function rowToState(row: ScheduledDeliveryRow): ScheduledDeliveryState {
