@@ -786,5 +786,32 @@ export default defineConfig({
     expect(stagedWrangler).toContain('{ name = "ACTORS", class_name = "ActorDO" }');
     expect(stagedWrangler).toContain('tag = "flarebase-actors-v1"');
     expect(stagedWrangler).toContain('new_sqlite_classes = ["ActorDO"]');
+    expect(stagedWrangler).not.toContain('AuthDO');
+    expect(stagedWrangler).not.toContain('DatabaseLiveDO');
+    expect(stagedWrangler).not.toContain('RoomsDO');
+    expect(stagedWrangler).not.toContain('LogsDO');
+  });
+
+  it('omits all Durable Object bindings and migrations for configs that do not enable DO features', () => {
+    const projectDir = createTempProject('minimal-no-do');
+    writeFileSync(
+      join(projectDir, 'flarebase.config.ts'),
+      [
+        "import { defineConfig } from '@flarebase/shared';",
+        'export default defineConfig({',
+        '  auth: { emailAuth: true },',
+        '  database: { tables: { notes: { schema: { title: { type: "string" } } } } },',
+        '});',
+        '',
+      ].join('\n'),
+    );
+
+    const bundle = syncAppBundle(projectDir, 'worker-bundle');
+    const stagedWrangler = readFileSync(join(bundle.outputDir, 'wrangler.toml'), 'utf-8');
+
+    expect(stagedWrangler).not.toContain('[durable_objects]');
+    expect(stagedWrangler).not.toContain('[[migrations]]');
+    expect(stagedWrangler).not.toContain('AuthDO');
+    expect(stagedWrangler).not.toContain('RoomsDO');
   });
 });

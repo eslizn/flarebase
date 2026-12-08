@@ -169,11 +169,9 @@ describe('ensureWranglerToml', () => {
     expect(content).toContain('directory = ".flarebase/runtime/server/app-assets"');
     expect(content).toContain('compatibility_date');
     expect(content).toMatch(/^database_id = "local"$/m);
-    expect(content).toContain('[durable_objects]');
+    expect(content).not.toContain('[durable_objects]');
+    expect(content).not.toContain('[[migrations]]');
     expect(content).not.toContain('DatabaseDO');
-    expect(content).toContain('AuthDO');
-    expect(content).toContain('{ name = "ROOMS", class_name = "RoomsDO" }');
-    expect(content).toContain('new_sqlite_classes = ["AuthDO", "DatabaseLiveDO", "RoomsDO"]');
   });
 
   it('injects account_id into existing wrangler.toml without account_id', () => {

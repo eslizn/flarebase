@@ -3,13 +3,13 @@
  * Each binding corresponds to a wrangler.toml entry.
  */
 export interface Env {
-  // ─── Durable Objects ───
-  AUTH: DurableObjectNamespace;
-  DATABASE_LIVE: DurableObjectNamespace;
+  // ─── Durable Objects (provisioned on demand) ───
+  AUTH?: DurableObjectNamespace;
+  DATABASE_LIVE?: DurableObjectNamespace;
   TABLE_STORAGE?: DurableObjectNamespace;
   ACTORS?: DurableObjectNamespace;
   /** Room DO — per-room state synchronization, members, and signals */
-  ROOMS: DurableObjectNamespace;
+  ROOMS?: DurableObjectNamespace;
 
   // ─── R2 Storage ───
   STORAGE?: R2Bucket;

@@ -230,6 +230,9 @@ databaseLiveRoute.openapi(connectDatabaseSubscription, async (c) => {
   }
 
   const config = parseConfig(c.env);
+  if (!c.env.DATABASE_LIVE) {
+    return c.json({ code: 503, message: 'Database Live is unavailable.' }, 503);
+  }
   const channelResult = resolveDatabaseLiveChannel(config, c.req.url);
   if (!channelResult.ok) {
     return c.json({ code: 400, message: channelResult.message }, 400);

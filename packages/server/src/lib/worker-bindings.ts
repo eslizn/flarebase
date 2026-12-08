@@ -11,7 +11,7 @@ import type { OAuthStateCoordinator } from './cloudflare/oauth-state-types.js';
 import type { PushSender } from './cloudflare/push-types.js';
 import type { WorkerBackground } from './cloudflare/runtime-types.js';
 import type { VectorIndex } from './cloudflare/vector-types.js';
-import type { EmailConfig, FlareBaseConfig, PushConfig } from '@flarebase/shared';
+import { FlareBaseError, type EmailConfig, type FlareBaseConfig, type PushConfig } from '@flarebase/shared';
 import type { Env } from '../types.js';
 
 const ceilingBindings = {
@@ -78,6 +78,14 @@ export function getPushSender(config: PushConfig | undefined, env: Env): PushSen
 }
 
 export function getOAuthStateCoordinator(env: Pick<Env, 'AUTH'>): OAuthStateCoordinator {
+  if (!env.AUTH) {
+    throw new FlareBaseError(
+      503,
+      'OAuth state coordinator (AUTH Durable Object) is not configured for this Worker.',
+      undefined,
+      'oauth-not-configured',
+    );
+  }
   return cloudflareOAuthState(env.AUTH);
 }
 

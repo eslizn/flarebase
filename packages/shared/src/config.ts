@@ -835,6 +835,12 @@ export interface PushConfig {
 }
 
 export interface DatabaseLiveConfig {
+  /**
+   * Enable or disable Database Live (DatabaseLiveDO) provisioning.
+   * Presence of the `databaseLive` config block enables provisioning unless
+   * explicitly set to `false`.
+   */
+  enabled?: boolean;
   authTimeoutMs?: number;
   batchThreshold?: number;
 }

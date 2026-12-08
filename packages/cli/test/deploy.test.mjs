@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { cloudflareDeploy, readPublishedWorkerMigrationTag } from '../src/lib/cloudflare/deploy.js';
+import {
+  cloudflareDeploy,
+  readPublishedWorkerMigrationTag,
+  readPublishedWorkerMigrationTagOptional,
+} from '../src/lib/cloudflare/deploy.js';
 
 const { process, URL, Response } = globalThis;
 
@@ -15,9 +19,15 @@ test('verifies the migration tag of the exact published Worker and fails closed 
     assert.equal(init.redirect, 'error');
     return Response.json({ success: true, result: items });
   });
+  const readOptional = (items) => readPublishedWorkerMigrationTagOptional(accountId, 'worker-a', 'test-token', async () => {
+    return Response.json({ success: true, result: items });
+  });
   assert.equal(await read([{ id: 'worker-b', migration_tag: 'other' }, { id: 'worker-a', migration_tag: 'previous' }]), 'previous');
   await assert.rejects(() => read([{ id: 'worker-b', migration_tag: 'other' }]), /Could not verify/);
   await assert.rejects(() => read([{ id: 'worker-a' }]), /Could not verify/);
+  assert.equal(await readOptional([{ id: 'worker-a', migration_tag: 'previous' }]), 'previous');
+  assert.equal(await readOptional([{ id: 'worker-a' }]), null);
+  await assert.rejects(() => readOptional([{ id: 'worker-b', migration_tag: 'other' }]), /Could not verify/);
 });
 
 test('scopes synchronous provisioning to the selected account and staged Wrangler config', () => {

@@ -16,7 +16,7 @@ import {
 import { randomBytes } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { buildSync } from 'esbuild';
-import { materializeConfig, resolveDatabaseTables, type FlareBaseConfig, type PluginInstance } from '@flarebase/shared';
+import { materializeConfig, type FlareBaseConfig, type PluginInstance } from '@flarebase/shared';
 import { buildBundleWithEsbuild } from './node-tools.js';
 import { readWranglerMain, setWranglerMain } from './cloudflare-wrangler-resources.js';
 import { loadConfigSafe } from './load-config.js';
@@ -39,6 +39,8 @@ import {
   assertNoProtectedWranglerRuntimeSelectors,
   normalizeLegacyFlareBaseAssetsDirectory,
   configureManagedDoWrangler,
+  hasAnyManagedDoSelection,
+  resolveManagedDoSelection,
 } from './deploy-shared.js';
 import {
   buildManagedScheduleManifest,
@@ -484,14 +486,11 @@ function buildAppBundleGeneration(
   bundleConfigModules(projectDir, outputDir, configFile, testConfigFile);
   const functions = syncAppBundleFunctions(projectDir, outputDir, config.plugins);
   stageProjectWranglerToml(projectDir, outputDir);
-  const hasDoTables = Object.values(resolveDatabaseTables(config as FlareBaseConfig)).some(
-    (table) => table.storage === 'do',
-  );
-  const hasActors = Object.keys((config as FlareBaseConfig).actors ?? {}).length > 0;
-  if (hasDoTables || hasActors || options.tableStorageMigrationOrder?.length) {
+  const managedDoSelection = resolveManagedDoSelection(config as FlareBaseConfig);
+  if (hasAnyManagedDoSelection(managedDoSelection) || options.tableStorageMigrationOrder?.length) {
     configureManagedDoWrangler(
       join(outputDir, 'wrangler.toml'),
-      { tableStorage: hasDoTables, actors: hasActors },
+      managedDoSelection,
       options.tableStorageMigrationOrder,
     );
   }

@@ -128,4 +128,8 @@ describe('OAuth durable completion coordinator', () => {
     await expect(getOAuthStateCoordinator(env).claim('stolen-key', 'claim-c'))
       .resolves.toEqual({ status: 'completed', value: 'winner' });
   });
+
+  it('throws a 503 error when the optional AUTH Durable Object binding is not configured', () => {
+    expect(() => getOAuthStateCoordinator({ AUTH: undefined })).toThrow(/AUTH Durable Object/);
+  });
 });
