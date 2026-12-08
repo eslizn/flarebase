@@ -7,7 +7,7 @@ import {
   type PrimaryD1Target,
 } from '../lib/primary-d1-ownership.js';
 import {
-  ensureKvOwnership, finalizeKvOwnership, isOwnedKv, planKvBindings, type KvBindingPlan,
+  ensureKvOwnership, finalizeKvOwnership, planKvBindings, type KvBindingPlan,
 } from '../lib/cloudflare-kv-ownership.js';
 import {
   finalizeVectorizeOwnership, planVectorizeBindings, provisionVectorizeOwnership, type VectorizeBinding,
@@ -1788,9 +1788,6 @@ export const deployCommand = new Command('deploy')
       console.log(chalk.dim(`  Saved deploy manifest: ${deployManifestPath}`));
     }
 
-    // Store deploy manifest in KV for runtime self-destruct
-    storeManifestInKv(completedManifest, deployment.kv.writeOwnershipManifest);
-
     // A custom domain is verified against the authenticated account for this
     // request. The manifest retains its separate workers.dev identity authority.
     const postDeployUrl = bootstrapAdminOrigin
@@ -2202,31 +2199,4 @@ function collectAuthEnvWarnings(vars: Record<string, string>): string[] {
   return missing.length > 0
     ? [`OAuth settings not supplied for ${missing.join('; ')}. Provide them through --env-file or ensure they exist in Workers Secrets.`]
     : [];
-}
-
-function storeManifestInKv(
-  manifest: CloudflareDeployManifest,
-  write: (namespaceId: string, serializedManifest: string) => void,
-): void {
-  // Find the internal KV namespace ID from manifest resources
-  const kvResource = manifest.resources.find(
-    (r) => isOwnedKv(r) && r.binding === 'KV',
-  );
-  if (!kvResource?.id) {
-    if (!isQuiet()) {
-      console.log(chalk.dim('  ⚠ KV namespace ID not found — skipping manifest KV store'));
-    }
-    return;
-  }
-
-  try {
-    write(kvResource.id, JSON.stringify(manifest));
-    if (!isQuiet()) {
-      console.log(chalk.dim('  Deploy manifest stored in KV for runtime access'));
-    }
-  } catch {
-    if (!isQuiet()) {
-      console.log(chalk.dim('  ⚠ Could not store deploy manifest in KV — dashboard "Delete App" may not work'));
-    }
-  }
 }

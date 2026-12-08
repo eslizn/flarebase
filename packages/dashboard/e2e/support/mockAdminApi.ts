@@ -455,7 +455,7 @@ export async function installMockAdminApi(
 		if (path === 'data/functions' && method === 'GET') {
 			await route.fulfill(jsonResponse(200, {
 				functions: [
-					{ path: 'hello', methods: ['POST', 'GET'], type: 'public' },
+					{ path: 'hello', methods: ['POST', 'GET'], type: 'http' },
 				],
 			}));
 			return;

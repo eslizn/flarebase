@@ -86,7 +86,6 @@ exports[`OpenAPI spec stability > operation list matches snapshot 2`] = `
   "POST /admin/api/auth/refresh",
   "POST /admin/api/data/admins",
   "POST /admin/api/data/cleanup-anon",
-  "POST /admin/api/data/destroy-app",
   "POST /admin/api/data/push/test-send",
   "POST /admin/api/data/rules-test",
   "POST /admin/api/data/storage/buckets/{name}/signed-url",

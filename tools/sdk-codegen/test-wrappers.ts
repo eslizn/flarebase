@@ -304,7 +304,6 @@ const EXCLUDED_OPS: Record<string, string> = {
   adminCreateAdmin: 'admin dashboard',
   adminDeleteAdmin: 'admin dashboard',
   adminChangePassword: 'admin dashboard',
-  adminDestroyApp: 'admin dashboard',
   // ── Admin: Backup ──
 };
 

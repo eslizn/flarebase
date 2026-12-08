@@ -33,7 +33,7 @@ describe('functions page', () => {
 			functions: [{
 				path: 'hello',
 				methods: ['POST'],
-				type: 'public',
+				type: 'http',
 			}],
 		});
 		const fetchMock = vi.fn();
@@ -65,7 +65,7 @@ describe('functions page', () => {
 			functions: [{
 				path: 'hello',
 				methods: ['POST', 'GET'],
-				type: 'public',
+				type: 'http',
 			}],
 		});
 

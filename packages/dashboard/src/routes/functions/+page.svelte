@@ -61,7 +61,7 @@
 
 	// ── Execute ──────────────────────────────────────
 	async function executeFn() {
-		if (!selectedFn) return;
+		if (!selectedFn || selectedFn.type !== 'http') return;
 		executing = true;
 		response = null;
 
@@ -192,12 +192,13 @@
 					</div>
 
 					<div class="fn-exec__controls">
-						<select class="fn-select" bind:value={method}>
+						{#if selectedFn.type !== 'http'}<span class="fn-label">{selectedFn.type} trigger — runs automatically and cannot be invoked manually.</span>{/if}
+						<select class="fn-select" bind:value={method} disabled={selectedFn.type !== 'http'}>
 							{#each selectedFn.methods as m}
 								<option value={m}>{m}</option>
 							{/each}
 						</select>
-						<Button variant="primary" size="sm" onclick={executeFn} loading={executing}>Execute</Button>
+						<Button variant="primary" size="sm" onclick={executeFn} loading={executing} disabled={selectedFn.type !== 'http'}>Execute</Button>
 					</div>
 
 						{#if method !== 'GET' && method !== 'HEAD'}

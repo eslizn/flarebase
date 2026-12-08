@@ -66,7 +66,6 @@ export interface DeployCaptchaWidget {
 export interface CloudflareDeployment {
   readonly database: WranglerNamedResource;
   readonly kv: WranglerNamedResource & {
-    writeOwnershipManifest(namespaceId: string, serializedManifest: string): void;
   };
   readonly vectorIndex: {
     lookup(name: string): Promise<DeployVectorIndex | null>;

@@ -1,5 +1,3 @@
-export type DatabaseProvider = 'do' | 'd1' | 'neon' | 'postgres';
-
 export interface TableTargetOptions {
   search?: string | null;
   tab?: string | null;

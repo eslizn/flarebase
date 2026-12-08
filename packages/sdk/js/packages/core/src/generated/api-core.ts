@@ -584,7 +584,6 @@ export class ApiPaths {
   static readonly ADMIN_GET_AUTH_SETTINGS = '/admin/api/data/auth/settings';
   static readonly ADMIN_CLEANUP_ANON = '/admin/api/data/cleanup-anon';
   static readonly ADMIN_GET_CONFIG_INFO = '/admin/api/data/config-info';
-  static readonly ADMIN_DESTROY_APP = '/admin/api/data/destroy-app';
   static readonly ADMIN_GET_DEV_INFO = '/admin/api/data/dev-info';
   static readonly ADMIN_GET_EMAIL_TEMPLATES = '/admin/api/data/email/templates';
   static readonly ADMIN_LIST_FUNCTIONS = '/admin/api/data/functions';

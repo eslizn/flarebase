@@ -109,7 +109,7 @@ export interface ConstraintContext {
   env?: string;
   /** Client IP from the runtime-authorized forwarding source */
   ip?: string;
-  /** Tenant ID — auto-injected from DB URL instanceId (§15/136) */
+  /** Tenant ID supplied by the caller's rule context (no longer derived from a DB namespace/instance) */
   tenantId?: string;
 }
 
@@ -133,8 +133,7 @@ export function buildConstraintCtx(
   };
   if (req) {
     ctx.ip = getTrustedClientIp(env, req);
-    // Note: tenantId is auto-injected from DB URL instanceId in rules.ts (§15)
-    // tenantId: from DB namespace+id in URL path (§2/#136)
+    // tenantId is not injected here; the single-database path has no namespace/instance segment.
   }
   return ctx;
 }

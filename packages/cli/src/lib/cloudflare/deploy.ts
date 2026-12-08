@@ -318,12 +318,6 @@ export function cloudflareDeploy(options: DeploymentTransport): CloudflareDeploy
         throw new Error('Cannot verify owned KV by ID and title before destroy.');
       }
     },
-    writeOwnershipManifest(id, serializedManifest) {
-      if (!isKvId(id)) throw new Error('Invalid KV namespace ID.');
-      runResource([
-        'wrangler', 'kv', 'key', 'put', '--namespace-id', id,
-      ], ['pipe', 'pipe', 'pipe'], ['--remote', '__flarebase_deploy_manifest', serializedManifest]);
-    },
     async deleteVerified(id) {
       const response = await options.request(kvUrl(id), { method: 'DELETE', headers: headers(), redirect: 'error' });
       if (!response.ok || (await response.json() as { success?: unknown } | null)?.success !== true) {

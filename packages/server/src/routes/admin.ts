@@ -1,4 +1,3 @@
-import { cloudflareDeployDestroy } from '../lib/cloudflare/deploy-destroy.js';
 import { getInternalKv, requireInternalKv, getAnalytics, getPushSender, requireRequestBackground } from '../lib/worker-bindings.js';
 /**
  * Admin Dashboard routes — M12
@@ -10,7 +9,6 @@ import { getInternalKv, requireInternalKv, getAnalytics, getPushSender, requireR
  *
  * Admin accounts are managed in the primary D1 database.
  */
-import { destroyVerifiedDeployment, verifySelfDestructStorage, type DeployManifest } from '../lib/cloudflare-destroy-preflight.js';
 import { evaluatePrimaryTableRule } from '../lib/primary-table-rules.js';
 import { jwtVerify } from 'jose';
 import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
@@ -27,6 +25,7 @@ import {
   TokenInvalidError,
   verifyAdminRefreshTokenWithFallback,
 } from '../lib/jwt.js';
+import { getRegisteredFunctions, getRegistryName } from '../lib/functions.js';
 import { hashPassword, verifyPassword } from '../lib/password.js';
 import { generateId } from '../lib/uuid.js';
 import { validateKey, buildConstraintCtx, extractBearerToken, resolveServiceKeyCandidate } from '../lib/service-key.js';
@@ -1866,27 +1865,31 @@ const adminListFunctions = createRoute({
 });
 
 api.openapi(adminListFunctions, (c) => {
-  try {
-    const config = parseConfig(c.env) as Record<string, unknown>;
-    const functionsConfig = config.functions as Record<string, unknown> | undefined;
-    const functions: Array<{ path: string; methods: string[]; type: string }> = [];
-
-    if (functionsConfig && typeof functionsConfig === 'object') {
-      // Extract function routes from config
-      for (const [path, fn] of Object.entries(functionsConfig)) {
-        if (typeof fn === 'object' && fn !== null) {
-          const fnObj = fn as Record<string, unknown>;
-          const methods = Array.isArray(fnObj.methods) ? fnObj.methods as string[] : ['POST'];
-          const type = (fnObj.type as string) ?? 'endpoint';
-          functions.push({ path, methods, type });
-        }
-      }
-    }
-
-    return c.json({ functions });
-  } catch {
-    return c.json({ functions: [] });
+  // Functions are discovered from the registry populated at startup from
+  // ./functions (file-system routing) and plugins, not from config keys.
+  const entries = new Map<string, { path: string; methods: Set<string>; type: string; auth?: string }>();
+  for (const [key, def] of getRegisteredFunctions()) {
+    const name = getRegistryName(key, def);
+    if (name.startsWith('__hook__/')) continue;
+    const trigger = def.trigger as unknown as { type: string; method?: string; path?: string };
+    const path = trigger.type === 'http'
+      ? String(trigger.path ?? name).trim().replace(/^\/+|\/+$/g, '')
+      : name;
+    const id = `${trigger.type}:${path}`;
+    const entry = entries.get(id) ?? { path, methods: new Set<string>(), type: trigger.type };
+    if (trigger.type === 'http') entry.methods.add((trigger.method || '*').toUpperCase());
+    entries.set(id, entry);
   }
+  const functions = [...entries.values()]
+    .map(({ path, methods, type }) => ({
+      path,
+      methods: type === 'http'
+        ? (methods.has('*') ? ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] : [...methods])
+        : [],
+      type,
+    }))
+    .sort((l, r) => l.path.localeCompare(r.path));
+  return c.json({ functions });
 });
 
 // ─── Config Info API ───
@@ -2604,100 +2607,6 @@ api.openapi(adminChangePassword, async (c) => {
   const hash = await hashPassword(body.password);
   await getAuthDb(c).updateAdminPassword(id, hash);
   return c.json({ success: true });
-});
-
-// ─── Destroy App (Self-Destruct) ───
-
-const adminDestroyApp = createRoute({
-  operationId: 'adminDestroyApp',
-  method: 'post',
-  path: '/destroy-app',
-  tags: ['admin'],
-  summary: 'Delete all Cloudflare resources and the Worker itself (self-destruct)',
-  request: {
-    body: {
-      content: {
-        'application/json': {
-          schema: z.object({
-            confirm: z.literal('DELETE_ALL_RESOURCES'),
-          }),
-        },
-      },
-      required: true,
-    },
-  },
-  responses: {
-    200: {
-      description: 'Destruction result',
-      content: {
-        'application/json': {
-          schema: z.object({
-            success: z.boolean(),
-            deleted: z.array(z.string()),
-            failed: z.array(z.object({ resource: z.string(), error: z.string() })),
-            message: z.string(),
-          }),
-        },
-      },
-    },
-    400: { description: 'Bad request', content: { 'application/json': { schema: errorResponseSchema } } },
-    503: { description: 'Not available', content: { 'application/json': { schema: errorResponseSchema } } },
-  },
-});
-
-api.openapi(adminDestroyApp, async (c) => {
-  const env = c.env as Env;
-  const body = await c.req.json<{ confirm: string }>();
-
-  if (body.confirm !== 'DELETE_ALL_RESOURCES') {
-    throw new FlareBaseError(400, 'Confirmation string must be "DELETE_ALL_RESOURCES"', undefined, 'bad_request');
-  }
-
-  const apiToken = env.CF_API_TOKEN;
-  const accountId = env.CF_ACCOUNT_ID;
-
-  if (!apiToken || !accountId) {
-    throw new FlareBaseError(
-      503,
-      'Self-destruct is not available. CF_API_TOKEN and CF_ACCOUNT_ID must be set as Worker secrets during deploy.',
-      undefined,
-      'unavailable',
-    );
-  }
-
-  // Read manifest from KV
-  const manifestRaw = await requireInternalKv(env).get('__flarebase_deploy_manifest');
-  if (!manifestRaw) {
-    throw new FlareBaseError(
-      503,
-      'Deploy manifest not found in KV. Redeploy or use CLI `flarebase destroy` instead.',
-      undefined,
-      'unavailable',
-    );
-  }
-
-  let manifest: DeployManifest;
-  try {
-    manifest = JSON.parse(manifestRaw);
-  } catch {
-    throw new FlareBaseError(503, 'Deploy manifest is corrupted.', undefined, 'unavailable');
-  }
-
-  let verified: Awaited<ReturnType<typeof verifySelfDestructStorage>>;
-  let management: ReturnType<typeof cloudflareDeployDestroy>;
-  try {
-    management = cloudflareDeployDestroy(accountId, apiToken);
-    verified = await verifySelfDestructStorage(manifest, accountId, management);
-  } catch {
-    throw new FlareBaseError(
-      503,
-      'Cloudflare Worker or resource ownership could not be verified. No deletion was attempted; inspect the deploy manifest or use the CLI.',
-      undefined,
-      'unavailable',
-    );
-  }
-
-  return c.json(await destroyVerifiedDeployment(manifest, verified, management));
 });
 
 // Mount JWT-protected sub-app under /data/

@@ -356,7 +356,7 @@ export async function getSessionByRefreshToken(
  * Rotate refresh token on a session.
  * current -> previous, new -> current.
  *
- * Uses dialect-aware SQL for json_set (SQLite) vs jsonb_set (PostgreSQL).
+ * Uses SQLite json_set.
  */
 export async function rotateRefreshToken(
   db: AuthDb,
@@ -1121,7 +1121,7 @@ export async function finalizeAnonymousEmailUpgrade(
       params: [now],
     },
     {
-      // This no-op update acquires the PostgreSQL row lock before any identity
+      // This no-op update acquires the row write lock before any identity
       // mutation. A concurrent sign-out either wins first (and this upgrade
       // fails) or waits until the atomic replacement has committed.
       sql: `UPDATE _sessions SET metadata = metadata

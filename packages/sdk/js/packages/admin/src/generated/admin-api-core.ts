@@ -151,8 +151,6 @@ export interface GeneratedAdminApi {
   adminDeleteAdmin(id: string): Promise<unknown>;
   /** Change admin password — PUT /admin/api/data/admins/{id}/password */
   adminChangePassword(id: string, body: unknown): Promise<unknown>;
-  /** Delete all Cloudflare resources and the Worker itself (self-destruct) — POST /admin/api/data/destroy-app */
-  adminDestroyApp(body: unknown): Promise<unknown>;
 }
 
 // ─── Implementation ────────────────────────────────────────────────────────
@@ -453,10 +451,6 @@ export class DefaultAdminApi implements GeneratedAdminApi {
 
   async adminChangePassword(id: string, body: unknown): Promise<unknown> {
     return this.transport.request('PUT', `/admin/api/data/admins/${id}/password`, { body });
-  }
-
-  async adminDestroyApp(body: unknown): Promise<unknown> {
-    return this.transport.request('POST', '/admin/api/data/destroy-app', { body });
   }
 
 }

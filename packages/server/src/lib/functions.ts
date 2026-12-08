@@ -377,7 +377,7 @@ function buildRegistryKey(name: string, def: FunctionDefinition): string {
   return `${name}${HTTP_REGISTRY_SEPARATOR}${method}`;
 }
 
-function getRegistryName(key: string, def: FunctionDefinition): string {
+export function getRegistryName(key: string, def: FunctionDefinition): string {
   if (def.trigger.type !== 'http') return key;
   const separatorIndex = key.lastIndexOf(HTTP_REGISTRY_SEPARATOR);
   return separatorIndex === -1 ? key : key.slice(0, separatorIndex);

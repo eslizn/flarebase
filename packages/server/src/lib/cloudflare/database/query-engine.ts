@@ -162,9 +162,8 @@ export function sqliteFtsArtifactsAreHealthy(
  * filter contract boolean-shaped while translating only those authoritative
  * schema fields before any SQLite SQL builder consumes the options.
  *
- * PostgreSQL callers must not use this helper because PostgreSQL columns and
- * bind parameters remain native booleans. Schemaless/unknown fields and
- * already numeric values are deliberately left unchanged.
+ * Schemaless/unknown fields and already numeric values are deliberately left
+ * unchanged.
  */
 export function normalizeSQLiteBooleanQueryOptions<T extends DatabaseQueryOptions>(
   options: T,

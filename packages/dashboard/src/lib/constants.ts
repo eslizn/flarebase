@@ -20,12 +20,8 @@ export const AUTO_FIELDS = ['id', 'createdAt', 'updatedAt'] as const;
 /** Maximum lengths for validation. */
 export const LIMITS = {
 	TABLE_NAME_MAX: 63,
-	FIELD_NAME_MAX: 63,
-	NAMESPACE_MAX: 63
+	FIELD_NAME_MAX: 63
 } as const;
-
-/** Namespace for system-internal tables. */
-export const SYSTEM_NAMESPACE = '_system';
 
 // ── Shared Types ─────────────────────────────────────────
 

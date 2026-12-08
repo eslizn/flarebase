@@ -29,7 +29,6 @@
 		{ label: 'Events', description: 'Event timeline', href: `${base}/analytics/events`, category: 'Analytics' },
 		{ label: 'Logs', description: 'Application logs', href: `${base}/logs`, category: 'Monitoring' },
 		{ label: 'Live', description: 'WebSocket monitoring', href: `${base}/monitoring`, category: 'Monitoring' },
-		{ label: 'Backup', description: 'Backup and restore', href: `${base}/backup`, category: 'System' },
 		{ label: 'Project Info', description: 'Environment and resource overview', href: `${base}/settings`, category: 'System' },
 	];
 
