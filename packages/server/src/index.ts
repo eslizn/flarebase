@@ -11,6 +11,7 @@ import type { Env } from './types.js';
 import type { FrontendConfigLike } from './lib/frontend-config.js';
 import { ensureServerStartup } from './lib/runtime-startup.js';
 import { parseConfig } from './lib/runtime-config.js';
+import { hydrateRuntimeSettings } from './lib/runtime-settings.js';
 import { SERVER_VERSION } from './lib/version.js';
 import { resolveRouteDomain, routeDomains, type RouteDomain } from './lib/route-domains.js';
 import { corsMiddleware } from './middleware/cors.js';
@@ -480,16 +481,31 @@ function getDomainApp(domain: RouteDomain): Promise<Hono<HonoEnv>> {
   return promise;
 }
 
+const RUNTIME_SETTINGS_ROUTE_MOUNTS = new Set([
+  '/api/auth',
+  '/api/auth/admin',
+  '/api/auth/oauth',
+  '/api/functions',
+  '/api/config',
+  '/api/captcha',
+  '/api/push',
+  '/admin/api',
+]);
+
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     await ensureServerStartup();
     const domain = resolveRouteDomain(new URL(request.url).pathname);
+    if (domain && RUNTIME_SETTINGS_ROUTE_MOUNTS.has(domain.mount)) {
+      await hydrateRuntimeSettings(env);
+    }
     const adminDisabled = domain?.mount === '/admin/api' && !isAdminEnabled(env, parseConfig(env));
     const app = domain && !adminDisabled ? await getDomainApp(domain) : coreApp;
     return app.fetch(request, env, ctx);
   },
 
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
+    await hydrateRuntimeSettings(env);
     const { executeManagedScheduledEvent } = await import('./lib/managed-scheduled-runtime.js');
     const report = await executeManagedScheduledEvent(event, env, ctx);
 

@@ -30,9 +30,12 @@ never commit that copy or reuse another deployment's signing and OAuth keys.
 | Standalone workerd container | An explicit, read-only runtime config mounted at `/app/wrangler.json`, rendered from a private env file. Never use that file as a Docker build input. |
 
 For allowlists and precedence, see the [CLI reference](/docs/cli/reference).
-The [Admin Dashboard](/docs/admin-dashboard) edits OAuth credentials only in
-the writable file selected by `dev --env-file`. It does not write platform or
-process secrets.
+Runtime authentication settings, OAuth credentials, WeChat Mini Program secrets,
+email templates, and external integration credentials (Email, Push FCM, SMS,
+CAPTCHA) can also be configured at runtime across both local development and
+deployed Workers via the [Admin Dashboard](/docs/admin-dashboard) or
+`flarebase settings`. They are persisted in D1 (`_runtime_settings`) with
+secrets AES-GCM encrypted and override static defaults.
 
 `release` controls the default access policy for application tables; it is
 not an environment name. Running a local test with `release: true` enables

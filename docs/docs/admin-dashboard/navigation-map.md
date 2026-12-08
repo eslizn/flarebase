@@ -12,9 +12,9 @@ This page tracks the current Admin Dashboard route surface in the shipped app.
 | ---------- | --------------- | ----------------------------- | ------------------------------------------------- |
 | Overview   | Overview        | `/admin`                      | Project home with auto-ranged traffic summary, services, and quick actions |
 | Auth       | Users           | `/admin/auth`                 | User list and account actions                     |
-| Auth       | Auth Settings   | `/admin/auth/settings`        | Auth provider and email configuration; editable in local dev |
-| Auth       | Email Templates | `/admin/auth/email-templates` | Template editing and preview                      |
-| Database   | Tables          | `/admin/database/tables`      | Primary database tables, schema, records, and access rules |
+| Auth       | Auth Settings   | `/admin/auth/settings`        | Runtime auth methods, OAuth providers, and WeChat Mini Program settings |
+| Auth       | Email Templates | `/admin/auth/email-templates` | Runtime email template editing and live preview   |
+| Database   | Tables          | `/admin/database/tables`      | Primary database tables, records, read-only schema, and access rules |
 | Database   | ERD             | `/admin/database/erd`         | Primary database relationship diagram with links to tables |
 | Storage    | Files           | `/admin/storage`              | Bucket and object browser                         |
 | Functions  | Functions       | `/admin/functions`            | Registered function list and execution UI         |
@@ -28,7 +28,7 @@ This page tracks the current Admin Dashboard route surface in the shipped app.
 | Monitoring | Logs            | `/admin/logs`                 | Request and runtime logs                          |
 | Monitoring | Live            | `/admin/monitoring`           | Active room and database-live connections         |
 | System     | API Docs        | `/admin/docs`                 | Embedded docs viewer                              |
-| System     | Project Info    | `/admin/settings`             | Runtime and config overview                       |
+| System     | Project Info    | `/admin/settings`             | Instance overview, runtime integrations, and admin accounts |
 
 ## Supporting Routes
 
@@ -39,8 +39,7 @@ These routes exist in the dashboard codebase even when they are not shown as top
 | `/admin/login`                   | Admin sign-in screen                                                 |
 | `/admin/auth/[userId]`           | User detail page                                                     |
 | `/admin/database`                | Database landing route used by nested layouts                        |
-| `/admin/database/tables/new`     | New table creation flow                                              |
-| `/admin/database/tables/[table]` | Table detail with target-aware records, create-row drawer, and schema tools |
+| `/admin/database/tables/[table]` | Table detail with target-aware records, create-row drawer, rules tester, and read-only schema view |
 | `/admin/storage/[bucket]`        | Bucket-specific object browser                                       |
 
 ## Coverage Note

@@ -115,8 +115,6 @@ export interface GeneratedAdminApi {
   adminGetAnalyticsEvents(): Promise<unknown>;
   /** Get project overview for dashboard home — GET /admin/api/data/overview */
   adminGetOverview(query: Record<string, string>): Promise<unknown>;
-  /** Get dev mode status and sidecar port — GET /admin/api/data/dev-info */
-  adminGetDevInfo(): Promise<unknown>;
   /** Batch import records into a table — POST /admin/api/data/tables/{name}/import */
   adminImportTable(name: string, body: unknown): Promise<unknown>;
   /** Evaluate access rules with simulated auth context — POST /admin/api/data/rules-test */
@@ -127,10 +125,24 @@ export interface GeneratedAdminApi {
   adminGetConfigInfo(): Promise<unknown>;
   /** Get recent request logs with filtering — GET /admin/api/data/logs/recent */
   adminGetRecentLogs(): Promise<unknown>;
-  /** Get OAuth provider config — GET /admin/api/data/auth/settings */
+  /** Get auth and provider settings — GET /admin/api/data/auth/settings */
   adminGetAuthSettings(): Promise<unknown>;
+  /** Update runtime auth settings — PUT /admin/api/data/auth/settings */
+  adminUpdateAuthSettings(body: unknown): Promise<unknown>;
+  /** Reset runtime auth settings to config defaults — DELETE /admin/api/data/auth/settings */
+  adminResetAuthSettings(): Promise<unknown>;
   /** Get email template and subject config — GET /admin/api/data/email/templates */
   adminGetEmailTemplates(): Promise<unknown>;
+  /** Update runtime email templates — PUT /admin/api/data/email/templates */
+  adminUpdateEmailTemplates(body: unknown): Promise<unknown>;
+  /** Reset runtime email templates to config defaults — DELETE /admin/api/data/email/templates */
+  adminResetEmailTemplates(): Promise<unknown>;
+  /** Get runtime integration settings (email, push, sms, captcha) — GET /admin/api/data/settings/integrations */
+  adminGetIntegrationsSettings(): Promise<unknown>;
+  /** Update runtime integration settings — PUT /admin/api/data/settings/integrations */
+  adminUpdateIntegrationsSettings(body: unknown): Promise<unknown>;
+  /** Reset runtime integration settings to defaults — DELETE /admin/api/data/settings/integrations */
+  adminResetIntegrationsSettings(query: Record<string, string>): Promise<unknown>;
   /** Disable MFA for a user — DELETE /admin/api/data/users/{id}/mfa */
   adminDeleteUserMfa(id: string): Promise<unknown>;
   /** Send password reset email for a user — POST /admin/api/data/users/{id}/send-password-reset */
@@ -381,10 +393,6 @@ export class DefaultAdminApi implements GeneratedAdminApi {
     return this.transport.request('GET', '/admin/api/data/overview', { query });
   }
 
-  async adminGetDevInfo(): Promise<unknown> {
-    return this.transport.request('GET', '/admin/api/data/dev-info');
-  }
-
   async adminImportTable(name: string, body: unknown): Promise<unknown> {
     return this.transport.request('POST', `/admin/api/data/tables/${name}/import`, { body });
   }
@@ -409,8 +417,36 @@ export class DefaultAdminApi implements GeneratedAdminApi {
     return this.transport.request('GET', '/admin/api/data/auth/settings');
   }
 
+  async adminUpdateAuthSettings(body: unknown): Promise<unknown> {
+    return this.transport.request('PUT', '/admin/api/data/auth/settings', { body });
+  }
+
+  async adminResetAuthSettings(): Promise<unknown> {
+    return this.transport.request('DELETE', '/admin/api/data/auth/settings');
+  }
+
   async adminGetEmailTemplates(): Promise<unknown> {
     return this.transport.request('GET', '/admin/api/data/email/templates');
+  }
+
+  async adminUpdateEmailTemplates(body: unknown): Promise<unknown> {
+    return this.transport.request('PUT', '/admin/api/data/email/templates', { body });
+  }
+
+  async adminResetEmailTemplates(): Promise<unknown> {
+    return this.transport.request('DELETE', '/admin/api/data/email/templates');
+  }
+
+  async adminGetIntegrationsSettings(): Promise<unknown> {
+    return this.transport.request('GET', '/admin/api/data/settings/integrations');
+  }
+
+  async adminUpdateIntegrationsSettings(body: unknown): Promise<unknown> {
+    return this.transport.request('PUT', '/admin/api/data/settings/integrations', { body });
+  }
+
+  async adminResetIntegrationsSettings(query: Record<string, string>): Promise<unknown> {
+    return this.transport.request('DELETE', '/admin/api/data/settings/integrations', { query });
   }
 
   async adminDeleteUserMfa(id: string): Promise<unknown> {

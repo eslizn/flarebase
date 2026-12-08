@@ -24,6 +24,7 @@ import { getPushAccess, getPushHandlers } from '@flarebase/shared';
 import type { AuthContext, PushHookCtx, PushSendInput, PushSendOutput } from '@flarebase/shared';
 import type { Env } from '../types.js';
 import { parseConfig } from '../lib/runtime-config.js';
+import { runtimeSettingsMiddleware } from '../lib/runtime-settings.js';
 import { validateKey, buildConstraintCtx } from '../lib/service-key.js';
 import { zodDefaultHook, jsonResponseSchema, errorResponseSchema } from '../lib/schemas.js';
 import { resolveAuthDb, type AuthDb } from '../lib/auth-db.js';
@@ -33,6 +34,7 @@ import type { PushPayload, PushSender } from '../lib/cloudflare/push-types.js';
 
 
 export const pushRoute = new OpenAPIHono<HonoEnv>({ defaultHook: zodDefaultHook });
+pushRoute.use('*', runtimeSettingsMiddleware);
 
 /** Chunk size for token-based multicast (500 tokens per batch). */
 const TOKEN_CHUNK_SIZE = 500;

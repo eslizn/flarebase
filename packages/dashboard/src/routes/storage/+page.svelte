@@ -3,14 +3,10 @@
 	import { base } from '$app/paths';
 	import { api } from '$lib/api';
 	import { describeActionError } from '$lib/error-messages';
-	import { devInfoStore } from '$lib/stores/devInfo';
-	import { toastError, toastSuccess } from '$lib/stores/toast.svelte';
+	import { toastError } from '$lib/stores/toast.svelte';
 	import PageShell from '$lib/components/layout/PageShell.svelte';
 	import { storageDocs } from '$lib/docs-links';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
-	import Button from '$lib/components/ui/Button.svelte';
-	import Input from '$lib/components/ui/Input.svelte';
-	import Modal from '$lib/components/ui/Modal.svelte';
 
 	interface BucketStats {
 		totalObjects: number;
@@ -20,14 +16,6 @@
 	let loading = $state(true);
 	let buckets = $state<string[]>([]);
 	let bucketStats = $state<Record<string, BucketStats>>({});
-	let createOpen = $state(false);
-	let createName = $state('');
-	let createError = $state('');
-	let creating = $state(false);
-
-	function sleep(ms: number) {
-		return new Promise((resolve) => setTimeout(resolve, ms));
-	}
 
 	async function loadBuckets(): Promise<string[]> {
 		const res = await api.fetch<{ buckets: string[] }>('data/storage/buckets');
@@ -38,25 +26,6 @@
 			bucketStats = {};
 		}
 		return res.buckets;
-	}
-
-	async function waitForBucketReload(name: string, attempts = 20, delayMs = 300): Promise<boolean> {
-		for (let attempt = 0; attempt < attempts; attempt += 1) {
-			try {
-				const current = await loadBuckets();
-				if (current.includes(name)) {
-					return true;
-				}
-			} catch {
-				// The worker may still be restarting; keep polling until timeout.
-			}
-
-			if (attempt < attempts - 1) {
-				await sleep(delayMs);
-			}
-		}
-
-		return false;
 	}
 
 	function formatSize(bytes: number): string {
@@ -94,54 +63,9 @@
 			loading = false;
 		}
 	});
-
-	async function handleCreateBucket() {
-		const name = createName.trim();
-		if (!name) {
-			createError = 'Bucket name is required.';
-			return;
-		}
-
-		creating = true;
-		createError = '';
-		try {
-			await api.schemaMutation('schema/storage/buckets', {
-				method: 'POST',
-				body: { name },
-			});
-
-			const bucketVisible = await waitForBucketReload(name);
-			if (!bucketVisible && !buckets.includes(name)) {
-				buckets = [...buckets, name];
-				bucketStats = {
-					...bucketStats,
-					[name]: { totalObjects: 0, totalSize: 0 },
-				};
-			}
-
-			createOpen = false;
-			createName = '';
-			toastSuccess(`Bucket "${name}" created`);
-		} catch (err) {
-			createError = describeActionError(err, 'Failed to create bucket.');
-			toastError(createError);
-		} finally {
-			creating = false;
-		}
-	}
 </script>
 
-<PageShell title="Storage" description="Manage file storage buckets" docsHref={storageDocs}>
-	{#snippet actions()}
-		{#if $devInfoStore.devMode}
-			<Button variant="primary" size="sm" onclick={() => {
-				createError = '';
-				createOpen = true;
-			}}>
-				+ Create Bucket
-			</Button>
-		{/if}
-	{/snippet}
+<PageShell title="Storage" description="Browse files and storage buckets" docsHref={storageDocs}>
 	{#if loading}
 		<div class="loading-state">
 			<div class="loading-spinner"></div>
@@ -150,7 +74,7 @@
 	{:else if buckets.length === 0}
 		<EmptyState
 			title="No buckets"
-			description="No storage buckets found. Buckets are defined in your FlareBase configuration."
+			description="No storage buckets found. Buckets are defined in flarebase.config.ts."
 		/>
 	{:else}
 		<div class="bucket-grid">
@@ -179,19 +103,6 @@
 		</div>
 	{/if}
 </PageShell>
-
-<Modal bind:open={createOpen} title="Create Bucket" maxWidth="420px">
-	{#snippet children()}
-		<div class="create-modal">
-			<Input label="Bucket Name" bind:value={createName} placeholder="uploads" error={createError || undefined} />
-			<p class="create-modal__hint">This adds a new bucket entry to <code>flarebase.config.ts</code> for local development.</p>
-		</div>
-	{/snippet}
-	{#snippet footer()}
-		<Button variant="secondary" onclick={() => (createOpen = false)}>Cancel</Button>
-		<Button variant="primary" loading={creating} onclick={handleCreateBucket}>Create Bucket</Button>
-	{/snippet}
-</Modal>
 
 <style>
 	.loading-state {
@@ -270,17 +181,5 @@
 	.bucket-card__hint {
 		font-size: 12px;
 		color: var(--color-text-tertiary);
-	}
-
-	.create-modal {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-3);
-	}
-
-	.create-modal__hint {
-		margin: 0;
-		font-size: 12px;
-		color: var(--color-text-secondary);
 	}
 </style>

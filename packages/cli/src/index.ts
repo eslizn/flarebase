@@ -14,6 +14,7 @@ import { migrationCommand } from './commands/migration.js';
 import { upgradeCommand } from './commands/upgrade.js';
 import { seedCommand } from './commands/seed.js';
 import { adminCommand } from './commands/admin.js';
+import { settingsCommand } from './commands/settings.js';
 import { pluginsCommand } from './commands/plugins.js';
 import { createPluginCommand } from './commands/create-plugin.js';
 import { webhookTestCommand } from './commands/webhook-test.js';
@@ -137,6 +138,7 @@ program.addCommand(typegenCommand);
 program.addCommand(secretCommand);
 program.addCommand(keysCommand);
 program.addCommand(adminCommand);
+program.addCommand(settingsCommand);
 
 // ─── Plugins & Tools ───
 program.addCommand(pluginsCommand);
@@ -150,7 +152,7 @@ program.addHelpText('after', `
 Commands by category:
   Core:         init, dev (dv), deploy (dp), destroy, logs (l), upgrade (up)
   Database:     migration (mg), seed, typegen (tg)
-  Security:     secret, keys, admin
+  Security:     secret, keys, admin, settings
   Plugins:      plugins, create-plugin, webhook-test
   Utilities:    describe, telemetry
 

@@ -354,12 +354,14 @@ export function resolveFcmEndpoints(
 export function createPushProvider(
   config?: FcmConfig,
   env?: PushProviderEnv,
+  options?: { preferConfigServiceAccount?: boolean },
 ): PushSender | null {
   if (!config?.fcm) return null;
 
-  // Primary: direct env binding
-  const serviceAccountJson =
-    env?.PUSH_FCM_SERVICE_ACCOUNT ?? config.fcm.serviceAccount;
+  // D1 runtime settings take precedence when explicitly saved; otherwise env var wins over static fallback.
+  const serviceAccountJson = options?.preferConfigServiceAccount
+    ? (config.fcm.serviceAccount ?? env?.PUSH_FCM_SERVICE_ACCOUNT)
+    : (env?.PUSH_FCM_SERVICE_ACCOUNT ?? config.fcm.serviceAccount);
 
   if (!serviceAccountJson) return null;
 

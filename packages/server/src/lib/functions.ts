@@ -43,6 +43,10 @@ import {
   upsertExternalIdentity as upsertUserExternalIdentity,
 } from './auth-external-identity.js';
 import { createSessionAndTokens } from './auth-session-issuer.js';
+import {
+  exchangeWeChatMiniProgramCode as exchangeWeChatCode,
+  resolveWeChatMiniProgramConfig,
+} from './wechat-miniprogram.js';
 import { parsePagination } from './pagination.js';
 import { parseConfig } from './runtime-config.js';
 import type { Env } from '../types.js';
@@ -1252,6 +1256,22 @@ export function buildAdminAuthContext(options: AdminAuthOptions): AdminAuthConte
         refreshToken: tokens.refreshToken,
         sessionId: tokens.sessionId,
       };
+    },
+
+    async exchangeWeChatMiniProgramCode(code: string): Promise<{
+      openid: string;
+      unionid?: string;
+    }> {
+      const creds = resolveWeChatMiniProgramConfig(env);
+      if (!creds) {
+        throw new FlareBaseError(
+          400,
+          'WeChat Mini Program is not configured in Auth Settings.',
+          undefined,
+          'provider-not-configured',
+        );
+      }
+      return exchangeWeChatCode(code, creds);
     },
   };
 }

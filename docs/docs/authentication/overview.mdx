@@ -23,6 +23,7 @@ This feature is in **beta**. Core behavior is stable and ready to try, but some 
 - **Hooks**: [Authentication Delivery Hooks](/docs/functions/mail-hooks) and the [Authentication Context Hook](/docs/server/enrich-auth) customize outbound email/SMS and request-scoped auth metadata.
 - **Triggers**: [Authentication Triggers](/docs/authentication/hooks) run backend logic during sign-up, sign-in, token refresh, password reset, and account lifecycle events.
 - **Handlers**: Inline authentication behavior lives under `auth.handlers.*` in `flarebase.config.ts`.
+- **Runtime Settings**: Auth methods, OAuth client credentials, WeChat Mini Program (`wechat-mp`), MFA TOTP, password policy, passkeys, and email templates can be edited at runtime across all environments via **Dashboard → Auth Settings** or `flarebase settings`.
 :::
 
 ## Auth Methods
@@ -32,6 +33,7 @@ This feature is in **beta**. Core behavior is stable and ready to try, but some 
   { icon: "✨", title: "Magic Link", description: "Passwordless email login — click a link, no password needed" },
   { icon: "🔢", title: "Email OTP", description: "6-digit passwordless codes delivered by email" },
   { icon: "🌐", title: "OAuth", description: "Google, GitHub, Apple, Discord, and 10 more providers" },
+  { icon: "💬", title: "WeChat Mini Program", description: "First-class code2session sign-in (POST /api/auth/wechat-miniprogram) and encrypted runtime AppSecret" },
   { icon: "🪪", title: "Passkeys", description: "WebAuthn login with biometrics and security keys" },
   { icon: "📱", title: "Phone / SMS", description: "OTP-based phone login — verify identity with a 6-digit SMS code" },
   { icon: "👤", title: "Anonymous", description: "Instant sign-in with no credentials — upgradeable to full account later" },

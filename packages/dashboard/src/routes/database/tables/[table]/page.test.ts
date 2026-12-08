@@ -18,7 +18,6 @@ const mocks = vi.hoisted(() => {
 	return {
 		goto: vi.fn(),
 		apiFetch: vi.fn(),
-		schemaMutation: vi.fn(),
 		page: {
 			subscribe(run: (value: PageState) => void) {
 				run(pageState);
@@ -43,13 +42,6 @@ const mocks = vi.hoisted(() => {
 				schemaState.schema.members = next;
 			},
 		},
-		devMode: true,
-		devInfoStore: {
-			subscribe(run: (value: { devMode: boolean }) => void) {
-				run({ devMode: mocks.devMode });
-				return () => undefined;
-			},
-		},
 	};
 });
 
@@ -68,16 +60,11 @@ vi.mock('$app/stores', () => ({
 vi.mock('$lib/api', () => ({
 	api: {
 		fetch: mocks.apiFetch,
-		schemaMutation: mocks.schemaMutation,
 	},
 }));
 
 vi.mock('$lib/stores/schema', () => ({
 	schemaStore: mocks.schemaStore,
-}));
-
-vi.mock('$lib/stores/devInfo', () => ({
-	devInfoStore: mocks.devInfoStore,
 }));
 
 vi.mock('$lib/stores/toast.svelte', () => ({
@@ -105,21 +92,9 @@ import TableDetailPage from './+page.svelte';
 
 describe('table detail page', () => {
 	beforeEach(() => {
-		mocks.devMode = true;
 		mocks.goto.mockReset();
 		mocks.apiFetch.mockReset();
-		mocks.schemaMutation.mockReset();
 		mocks.schemaStore.loadSchema.mockClear();
-		mocks.schemaMutation.mockResolvedValue({
-			items: [
-				{
-					projectId: 'proj_123',
-					projectName: 'shared-prod',
-					orgId: 'org_123',
-					orgName: 'FlareBase',
-				},
-			],
-		});
 		mocks.page.set('http://localhost/admin/database/tables/members');
 		mocks.schemaStore.setTableDef({ fields: {} });
 	});

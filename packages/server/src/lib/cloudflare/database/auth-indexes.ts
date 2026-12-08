@@ -235,6 +235,13 @@ CREATE TABLE IF NOT EXISTS _auth_challenges (
 CREATE INDEX IF NOT EXISTS idx_auth_challenges_expiry ON _auth_challenges(expiresAt);
 CREATE INDEX IF NOT EXISTS idx_auth_challenges_user ON _auth_challenges(userId, kind);
 
+CREATE TABLE IF NOT EXISTS _runtime_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  encrypted INTEGER NOT NULL DEFAULT 0,
+  updatedAt TEXT NOT NULL
+);
+
 `;
 
 // ─── Schema Initialization ───

@@ -5,7 +5,7 @@
  * No more DO shard routing — single D1 database for all users.
  */
 import type { WorkerBackground } from '../lib/cloudflare/runtime-types.js';
-import { getInternalKv, getEmailSender, getPushSender, getRateLimitCeiling, requireRequestBackground } from '../lib/worker-bindings.js';
+import { getInternalKv, getEmailSender, getPushSender, getRateLimitCeiling, getRequestBackground, requireRequestBackground } from '../lib/worker-bindings.js';
 import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
 import type { Env } from '../types.js';
 import { FlareBaseError, getAuthAccess, getAuthHandlers } from '@flarebase/shared';
@@ -24,6 +24,7 @@ import {
 } from '../lib/service-key.js';
 import { counter, getLimit } from '../middleware/rate-limit.js';
 import { parseConfig } from '../lib/runtime-config.js';
+import { runtimeSettingsMiddleware } from '../lib/runtime-settings.js';
 import {
   buildEmailActionUrl,
   parseClientRedirectInput,
@@ -78,6 +79,12 @@ import {
   AuthSessionAuthorityUnavailableError,
   isAuthSessionActive,
 } from '../lib/auth-session-authority.js';
+import { upsertExternalIdentity } from '../lib/auth-external-identity.js';
+import {
+  WECHAT_MINIPROGRAM_PROVIDER_ID,
+  exchangeWeChatMiniProgramCode,
+  resolveWeChatMiniProgramConfig,
+} from '../lib/wechat-miniprogram.js';
 
 
 /** Resolve AuthDb from Hono context or raw env. Defaults to D1 (DB binding). */
@@ -1113,6 +1120,8 @@ function getAnonymousAuthEnabled(env: Env): boolean {
 }
 
 // ─── D1 Schema Middleware ───
+
+authRoute.use('*', runtimeSettingsMiddleware);
 
 authRoute.use('*', async (c, next) => {
   assertAuthTransportAllowed(c);
@@ -5221,4 +5230,121 @@ authRoute.openapi(resetPassword, async (c) => {
   // Revoke all sessions (force re-login)
   await db.deleteAllUserSessions(userId);
   return c.json({ ok: true, message: 'Password reset. All sessions revoked.' });
+});
+
+// ─── WeChat Mini Program Signin ───
+
+const signinWeChatMiniProgram = createRoute({
+  operationId: 'authSigninWeChatMiniProgram',
+  method: 'post',
+  path: '/wechat-miniprogram',
+  tags: ['client'],
+  summary: 'Sign in with WeChat Mini Program code',
+  request: {
+    body: {
+      content: {
+        'application/json': {
+          schema: z.strictObject({
+            code: z.string().min(1).max(512),
+          }),
+        },
+      },
+      required: true,
+    },
+  },
+  responses: {
+    200: { description: 'Success', content: { 'application/json': { schema: jsonResponseSchema } } },
+    400: { description: 'Bad request', content: { 'application/json': { schema: errorResponseSchema } } },
+    401: { description: 'Invalid WeChat code', content: { 'application/json': { schema: errorResponseSchema } } },
+    403: { description: 'Account disabled or denied', content: { 'application/json': { schema: errorResponseSchema } } },
+    404: { description: 'WeChat Mini Program not configured', content: { 'application/json': { schema: errorResponseSchema } } },
+    502: { description: 'Upstream WeChat error', content: { 'application/json': { schema: errorResponseSchema } } },
+  },
+});
+
+authRoute.openapi(signinWeChatMiniProgram, async (c) => {
+  const creds = resolveWeChatMiniProgramConfig(c.env);
+  if (!creds) {
+    throw new FlareBaseError(
+      404,
+      'WeChat Mini Program authentication is not configured.',
+      undefined,
+      'provider-not-configured',
+    );
+  }
+
+  const body = await c.req.json<{ code: string }>();
+  await ensureAuthActionAllowed(c, 'signIn', { provider: WECHAT_MINIPROGRAM_PROVIDER_ID });
+
+  const exchanged = await exchangeWeChatMiniProgramCode(body.code, creds);
+  const db = getAuthDb(c);
+  const bg = getRequestBackground(c);
+
+  const { user, created } = await upsertExternalIdentity(
+    db,
+    {
+      provider: WECHAT_MINIPROGRAM_PROVIDER_ID,
+      providerUserId: exchanged.openid,
+      customClaims: {
+        openid: exchanged.openid,
+        ...(exchanged.unionid ? { unionid: exchanged.unionid } : {}),
+      },
+    },
+    { kv: getInternalKv(c.env), executionCtx: bg },
+  );
+
+  const userId = String(user.id);
+  const rawUser = await db.getUserById(userId);
+  const effectiveUser = rawUser ?? user;
+  if (Number(effectiveUser.disabled) === 1) {
+    throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
+  }
+
+  const sanitizedUser = rawUser ? authView.sanitizeUser(rawUser) : authView.sanitizeUser(user);
+  if (bg) {
+    await executeAuthHook(
+      c.env,
+      bg,
+      created ? 'beforeSignUp' : 'beforeSignIn',
+      sanitizedUser,
+      {
+        blocking: true,
+        workerUrl: getWorkerUrl(c.req.url, c.env),
+        authMethod: 'wechat-miniprogram',
+        authProvider: WECHAT_MINIPROGRAM_PROVIDER_ID,
+      },
+    );
+  }
+
+  const ip = getClientIP(c.env, c.req.raw);
+  const session = await createSessionAndTokens(
+    c.env,
+    userId,
+    ip,
+    c.req.header('user-agent') || '',
+  );
+
+  if (bg) {
+    bg.waitUntil(
+      executeAuthHook(
+        c.env,
+        bg,
+        created ? 'afterSignUp' : 'afterSignIn',
+        sanitizedUser,
+        {
+          workerUrl: getWorkerUrl(c.req.url, c.env),
+          authMethod: 'wechat-miniprogram',
+          authProvider: WECHAT_MINIPROGRAM_PROVIDER_ID,
+        },
+      ).catch(() => {}),
+    );
+  }
+
+  return sessionResponse(c, {
+    user: sanitizedUser,
+    accessToken: session.accessToken,
+    refreshToken: session.refreshToken,
+    sessionId: session.sessionId,
+    created,
+  });
 });

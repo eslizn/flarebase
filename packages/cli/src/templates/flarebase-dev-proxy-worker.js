@@ -12,8 +12,6 @@ const LOCAL_DEV_SIDECAR_PORT = null;
 const SIDECAR_PATH_PREFIX = '/admin/api/data/dev-sidecar/';
 const SIDECAR_BODY_LIMIT = 1024 * 1024;
 const CONFIG_ROUTES = [
-  { path: /^auth\/settings$/, methods: ['GET', 'PUT'] },
-  { path: /^email\/templates$/, methods: ['GET', 'PUT'] },
   { path: /^schema\/storage\/buckets$/, methods: ['POST'] },
   { path: /^schema\/tables$/, methods: ['POST'] },
   { path: /^schema\/tables\/[a-zA-Z][a-zA-Z0-9_]*$/, methods: ['DELETE'] },
@@ -69,14 +67,10 @@ async function forwardConfiguration(request, url) {
     return configError(404, 'Not found.');
   }
 
-  const target = new URL(`http://127.0.0.1:${LOCAL_DEV_SIDECAR_PORT}/${path}`);
-  for (const [key, value] of url.searchParams) {
-    if (path !== 'auth/settings' || key !== 'target' || target.searchParams.has(key)
-      || (value !== 'development' && value !== 'release')) {
-      return configError(400, 'Unsupported development configuration query.');
-    }
-    target.searchParams.set(key, value);
+  if (url.searchParams.size > 0) {
+    return configError(400, 'Unsupported development configuration query.');
   }
+  const target = new URL(`http://127.0.0.1:${LOCAL_DEV_SIDECAR_PORT}/${path}`);
 
   const headers = new Headers({ Authorization: authorization });
   let body;

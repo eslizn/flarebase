@@ -21,6 +21,7 @@ import {
   httpFunctionBodyLimit,
 } from '../lib/functions.js';
 import { parseConfig } from '../lib/runtime-config.js';
+import { runtimeSettingsMiddleware } from '../lib/runtime-settings.js';
 import {
   buildConstraintCtx,
   resolveRootServiceKey,
@@ -126,6 +127,7 @@ function isFunctionErrorLike(
 }
 
 export const functionsRoute = new OpenAPIHono<HonoEnv>();
+functionsRoute.use('*', runtimeSettingsMiddleware);
 
 /**
  * Dynamic HTTP trigger handler with pattern matching.

@@ -1,6 +1,7 @@
 import { materializeConfig, type FlareBaseConfig } from '@flarebase/shared';
 import { counter } from './rate-limit-counter.js';
 import { assertReleaseRuntimeIntegrity } from './release-runtime-integrity.js';
+import { getMergedRuntimeConfig } from './runtime-settings.js';
 
 const RUNTIME_CONFIG_GLOBAL_KEY = '__FLAREBASE_RUNTIME_CONFIG__';
 
@@ -47,7 +48,7 @@ export function setConfig(config: FlareBaseConfig): void {
  * Non-release compatibility priority: request-scoped FLAREBASE_CONFIG →
  * setConfig() singleton → {}. A bundled release singleton is authoritative.
  */
-export function parseConfig(env?: unknown): FlareBaseConfig {
+export function parseBaseConfig(env?: unknown): FlareBaseConfig {
   let runtimeConfig = _runtimeConfig;
   if (runtimeConfig === null) {
     const globalConfig = readGlobalRuntimeConfig();
@@ -65,8 +66,11 @@ export function parseConfig(env?: unknown): FlareBaseConfig {
   );
 
   const envConfig = parseEnvConfig(env);
-  if (envConfig) return envConfig;
-  return runtimeConfig ?? {};
+  return envConfig ?? runtimeConfig ?? {};
+}
+
+export function parseConfig(env?: unknown): FlareBaseConfig {
+  return getMergedRuntimeConfig(parseBaseConfig(env), env);
 }
 
 function parseEnvConfig(env?: unknown): FlareBaseConfig | null {

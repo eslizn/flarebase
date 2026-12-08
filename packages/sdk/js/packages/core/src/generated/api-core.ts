@@ -89,6 +89,8 @@ export interface GeneratedDbApi {
   authRequestPasswordReset(body: unknown): Promise<unknown>;
   /** Reset password with token — POST /api/auth/reset-password */
   authResetPassword(body: unknown): Promise<unknown>;
+  /** Sign in with WeChat Mini Program code — POST /api/auth/wechat-miniprogram */
+  authSigninWeChatMiniProgram(body: unknown): Promise<unknown>;
   /** Start OAuth redirect — GET /api/auth/oauth/{provider} */
   oauthRedirect(provider: string, query?: Record<string, string>): Promise<unknown>;
   /** Atomically exchange a verified OAuth callback ticket — POST /api/auth/oauth/exchange */
@@ -107,6 +109,24 @@ export interface GeneratedDbApi {
   oauthLinkCallback(provider: string, query: Record<string, string>): Promise<unknown>;
   /** OAuth link form-post callback — POST /api/auth/oauth/link/{provider}/callback */
   oauthLinkCallbackPost(provider: string, body: unknown): Promise<unknown>;
+  /** List business table records the caller is allowed to read — GET /api/db/tables/{table} */
+  dbListRecords(table: string, query: Record<string, string>): Promise<unknown>;
+  /** Insert a business table record — POST /api/db/tables/{table} */
+  dbInsertRecord(table: string, body: unknown, query: Record<string, string>): Promise<unknown>;
+  /** Count business table records the caller is allowed to read — GET /api/db/tables/{table}/count */
+  dbCountRecords(table: string, query: Record<string, string>): Promise<unknown>;
+  /** Search business table records the caller is allowed to read — GET /api/db/tables/{table}/search */
+  dbSearchRecords(table: string, query: Record<string, string>): Promise<unknown>;
+  /** Get a business table record — GET /api/db/tables/{table}/{id} */
+  dbGetRecord(table: string, id: string, query: Record<string, string>): Promise<unknown>;
+  /** Update a business table record — PATCH /api/db/tables/{table}/{id} */
+  dbUpdateRecord(table: string, id: string, body: unknown): Promise<unknown>;
+  /** Delete a business table record — DELETE /api/db/tables/{table}/{id} */
+  dbDeleteRecord(table: string, id: string): Promise<unknown>;
+  /** Commit a mixed batch on one business table — POST /api/db/tables/{table}/batch */
+  dbBatchRecords(table: string, body: unknown, query: Record<string, string>): Promise<unknown>;
+  /** Commit a filtered batch on the records the caller may change — POST /api/db/tables/{table}/batch-by-filter */
+  dbBatchByFilter(table: string, body: unknown): Promise<unknown>;
   /** Check database live subscription WebSocket prerequisites — GET /api/db/connect-check */
   checkDatabaseSubscriptionConnection(query: Record<string, string>): Promise<unknown>;
   /** Connect to database live subscriptions WebSocket — GET /api/db/subscribe */
@@ -169,24 +189,6 @@ export interface GeneratedDbApi {
   getRoomSummaries(body: unknown): Promise<unknown>;
   /** Track custom events — POST /api/analytics/track */
   trackEvents(body: unknown): Promise<unknown>;
-  /** List business table records the caller is allowed to read — GET /api/db/tables/{table} */
-  dbListRecords(table: string, query: Record<string, string>): Promise<unknown>;
-  /** Insert a business table record — POST /api/db/tables/{table} */
-  dbInsertRecord(table: string, body: unknown, query: Record<string, string>): Promise<unknown>;
-  /** Get a business table record — GET /api/db/tables/{table}/{id} */
-  dbGetRecord(table: string, id: string, query: Record<string, string>): Promise<unknown>;
-  /** Update a business table record — PATCH /api/db/tables/{table}/{id} */
-  dbUpdateRecord(table: string, id: string, body: unknown): Promise<unknown>;
-  /** Delete a business table record — DELETE /api/db/tables/{table}/{id} */
-  dbDeleteRecord(table: string, id: string): Promise<unknown>;
-  /** Count business table records the caller is allowed to read — GET /api/db/tables/{table}/count */
-  dbCountRecords(table: string, query: Record<string, string>): Promise<unknown>;
-  /** Search business table records the caller is allowed to read — GET /api/db/tables/{table}/search */
-  dbSearchRecords(table: string, query: Record<string, string>): Promise<unknown>;
-  /** Commit a mixed batch on one business table — POST /api/db/tables/{table}/batch */
-  dbBatchRecords(table: string, body: unknown, query: Record<string, string>): Promise<unknown>;
-  /** Commit a filtered batch on the records the caller may change — POST /api/db/tables/{table}/batch-by-filter */
-  dbBatchByFilter(table: string, body: unknown): Promise<unknown>;
 }
 
 // ─── Implementation ────────────────────────────────────────────────────────
@@ -367,6 +369,10 @@ export class DefaultDbApi implements GeneratedDbApi {
     return this.transport.request('POST', '/api/auth/reset-password', { body });
   }
 
+  async authSigninWeChatMiniProgram(body: unknown): Promise<unknown> {
+    return this.transport.request('POST', '/api/auth/wechat-miniprogram', { body });
+  }
+
   async oauthRedirect(provider: string, query?: Record<string, string>): Promise<unknown> {
     return query === undefined
       ? this.transport.request('GET', `/api/auth/oauth/${provider}`)
@@ -405,6 +411,42 @@ export class DefaultDbApi implements GeneratedDbApi {
 
   async oauthLinkCallbackPost(provider: string, body: unknown): Promise<unknown> {
     return this.transport.request('POST', `/api/auth/oauth/link/${provider}/callback`, { body });
+  }
+
+  async dbListRecords(table: string, query: Record<string, string>): Promise<unknown> {
+    return this.transport.request('GET', `/api/db/tables/${table}`, { query });
+  }
+
+  async dbInsertRecord(table: string, body: unknown, query: Record<string, string>): Promise<unknown> {
+    return this.transport.request('POST', `/api/db/tables/${table}`, { body, query });
+  }
+
+  async dbCountRecords(table: string, query: Record<string, string>): Promise<unknown> {
+    return this.transport.request('GET', `/api/db/tables/${table}/count`, { query });
+  }
+
+  async dbSearchRecords(table: string, query: Record<string, string>): Promise<unknown> {
+    return this.transport.request('GET', `/api/db/tables/${table}/search`, { query });
+  }
+
+  async dbGetRecord(table: string, id: string, query: Record<string, string>): Promise<unknown> {
+    return this.transport.request('GET', `/api/db/tables/${table}/${id}`, { query });
+  }
+
+  async dbUpdateRecord(table: string, id: string, body: unknown): Promise<unknown> {
+    return this.transport.request('PATCH', `/api/db/tables/${table}/${id}`, { body });
+  }
+
+  async dbDeleteRecord(table: string, id: string): Promise<unknown> {
+    return this.transport.request('DELETE', `/api/db/tables/${table}/${id}`);
+  }
+
+  async dbBatchRecords(table: string, body: unknown, query: Record<string, string>): Promise<unknown> {
+    return this.transport.request('POST', `/api/db/tables/${table}/batch`, { body, query });
+  }
+
+  async dbBatchByFilter(table: string, body: unknown): Promise<unknown> {
+    return this.transport.request('POST', `/api/db/tables/${table}/batch-by-filter`, { body });
   }
 
   async checkDatabaseSubscriptionConnection(query: Record<string, string>): Promise<unknown> {
@@ -531,42 +573,6 @@ export class DefaultDbApi implements GeneratedDbApi {
     return this.transport.request('POST', '/api/analytics/track', { body });
   }
 
-  async dbListRecords(table: string, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('GET', `/api/db/tables/${table}`, { query });
-  }
-
-  async dbInsertRecord(table: string, body: unknown, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('POST', `/api/db/tables/${table}`, { body, query });
-  }
-
-  async dbGetRecord(table: string, id: string, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('GET', `/api/db/tables/${table}/${id}`, { query });
-  }
-
-  async dbUpdateRecord(table: string, id: string, body: unknown): Promise<unknown> {
-    return this.transport.request('PATCH', `/api/db/tables/${table}/${id}`, { body });
-  }
-
-  async dbDeleteRecord(table: string, id: string): Promise<unknown> {
-    return this.transport.request('DELETE', `/api/db/tables/${table}/${id}`);
-  }
-
-  async dbCountRecords(table: string, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('GET', `/api/db/tables/${table}/count`, { query });
-  }
-
-  async dbSearchRecords(table: string, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('GET', `/api/db/tables/${table}/search`, { query });
-  }
-
-  async dbBatchRecords(table: string, body: unknown, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('POST', `/api/db/tables/${table}/batch`, { body, query });
-  }
-
-  async dbBatchByFilter(table: string, body: unknown): Promise<unknown> {
-    return this.transport.request('POST', `/api/db/tables/${table}/batch-by-filter`, { body });
-  }
-
 }
 
 // ─── Path Constants ────────────────────────────────────────────────────────
@@ -582,10 +588,13 @@ export class ApiPaths {
   static readonly ADMIN_GET_ANALYTICS = '/admin/api/data/analytics';
   static readonly ADMIN_GET_ANALYTICS_EVENTS = '/admin/api/data/analytics/events';
   static readonly ADMIN_GET_AUTH_SETTINGS = '/admin/api/data/auth/settings';
+  static readonly ADMIN_UPDATE_AUTH_SETTINGS = '/admin/api/data/auth/settings';
+  static readonly ADMIN_RESET_AUTH_SETTINGS = '/admin/api/data/auth/settings';
   static readonly ADMIN_CLEANUP_ANON = '/admin/api/data/cleanup-anon';
   static readonly ADMIN_GET_CONFIG_INFO = '/admin/api/data/config-info';
-  static readonly ADMIN_GET_DEV_INFO = '/admin/api/data/dev-info';
   static readonly ADMIN_GET_EMAIL_TEMPLATES = '/admin/api/data/email/templates';
+  static readonly ADMIN_UPDATE_EMAIL_TEMPLATES = '/admin/api/data/email/templates';
+  static readonly ADMIN_RESET_EMAIL_TEMPLATES = '/admin/api/data/email/templates';
   static readonly ADMIN_LIST_FUNCTIONS = '/admin/api/data/functions';
   static readonly ADMIN_GET_LOGS = '/admin/api/data/logs';
   static readonly ADMIN_GET_RECENT_LOGS = '/admin/api/data/logs/recent';
@@ -596,6 +605,9 @@ export class ApiPaths {
   static readonly ADMIN_GET_PUSH_TOKENS = '/admin/api/data/push/tokens';
   static readonly ADMIN_RULES_TEST = '/admin/api/data/rules-test';
   static readonly ADMIN_GET_SCHEMA = '/admin/api/data/schema';
+  static readonly ADMIN_GET_INTEGRATIONS_SETTINGS = '/admin/api/data/settings/integrations';
+  static readonly ADMIN_UPDATE_INTEGRATIONS_SETTINGS = '/admin/api/data/settings/integrations';
+  static readonly ADMIN_RESET_INTEGRATIONS_SETTINGS = '/admin/api/data/settings/integrations';
   static readonly ADMIN_LIST_BUCKETS = '/admin/api/data/storage/buckets';
   static adminListBucketObjects(name: string) { return `/admin/api/data/storage/buckets/${name}/objects`; }
   static adminGetBucketObject(name: string, key: string) { return `/admin/api/data/storage/buckets/${name}/objects/${key}`; }
@@ -682,6 +694,7 @@ export class ApiPaths {
   static readonly AUTH_VERIFY_LINK_PHONE = '/api/auth/verify-link-phone';
   static readonly AUTH_VERIFY_MAGIC_LINK = '/api/auth/verify-magic-link';
   static readonly AUTH_VERIFY_PHONE = '/api/auth/verify-phone';
+  static readonly AUTH_SIGNIN_WE_CHAT_MINI_PROGRAM = '/api/auth/wechat-miniprogram';
   static readonly GET_CAPTCHA_CHALLENGE = '/api/captcha/challenge';
   static readonly GET_CONFIG = '/api/config';
   static readonly DATABASE_LIVE_BROADCAST = '/api/db/broadcast';

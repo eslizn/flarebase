@@ -254,7 +254,7 @@ Current local callback targets used by the harness:
 
 When these links are opened in the harness, FlareBase verifies the token and the harness updates the signed-in session automatically where possible.
 
-:::info Local external-provider dev mode
+:::info Sending external email during local dev
 If you want local `wrangler dev` to send real external email instead of local capture/fallback delivery, set `FLAREBASE_AUTH_FORCE_LOCAL_DELIVERY=false`.
 
 In this repository, local worker startup also uses a generated dev shim. If you change your environment inputs while running `wrangler dev` directly, make sure the generated local config has been refreshed before restarting the worker.

@@ -49,7 +49,6 @@ const overviewResponse = {
 		authProviders: ['google'],
 		liveConnections: 3,
 		liveChannels: 2,
-		devMode: true,
 	},
 	traffic: {
 		appliedRange: '6h',

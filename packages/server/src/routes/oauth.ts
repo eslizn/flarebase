@@ -14,6 +14,7 @@ import type { Env } from '../types.js';
 import { FlareBaseError, getAuthAccess } from '@flarebase/shared';
 import type { AuthAccess } from '@flarebase/shared';
 import { parseConfig } from '../lib/runtime-config.js';
+import { runtimeSettingsMiddleware } from '../lib/runtime-settings.js';
 import {
   appendRedirectParams,
   parseClientRedirectInput,
@@ -90,6 +91,7 @@ function getOAuthRuntimeConfig(env: Env): OAuthRuntimeConfig {
 }
 
 export const oauthRoute = new OpenAPIHono<HonoEnv>({ defaultHook: zodDefaultHook });
+oauthRoute.use('*', runtimeSettingsMiddleware);
 
 // Error handler for OAuth sub-app
 oauthRoute.onError((err, c) => {

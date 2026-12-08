@@ -4,13 +4,10 @@
 	import { base } from '$app/paths';
 	import { onMount } from 'svelte';
 	import { schemaStore, tableNames } from '$lib/stores/schema';
-	import { devInfoStore } from '$lib/stores/devInfo';
-	import Button from '$lib/components/ui/Button.svelte';
 
 	let { children }: { children: Snippet } = $props();
 
 	let selectedTable = $derived($page.params.table ?? '');
-	let isDevMode = $derived($devInfoStore.devMode);
 	const SIDEBAR_WIDTH_KEY = 'flarebase_tables_sidebar_width';
 	const SIDEBAR_MIN_WIDTH = 180;
 	const SIDEBAR_MAX_WIDTH = 360;
@@ -93,20 +90,7 @@
 	<!-- Inner Sidebar -->
 	<aside class="tables-sidebar" style={`width:${sidebarWidth}px; min-width:${sidebarWidth}px;`}>
 		<div class="tables-sidebar__header">
-			{#if isDevMode}
-				<div class="tables-create-actions">
-					<a href="{base}/database/tables/new" class="tables-create-link">
-						<Button variant="primary" size="sm">+ Table</Button>
-					</a>
-				</div>
-			{:else}
-				<div class="tables-create-actions" aria-label="Schema editing unavailable outside dev mode">
-					<Button variant="primary" size="sm" disabled>+ Table</Button>
-				</div>
-				<p class="tables-dev-note">
-					Schema changes require dev mode. Start <code>pnpm dev</code> to add tables, edit schema, or run upgrades.
-				</p>
-			{/if}
+			<span class="tables-sidebar__heading">Tables ({$tableNames.length})</span>
 		</div>
 
 		<nav class="tables-sidebar__list">
@@ -170,37 +154,18 @@
 
 	.tables-sidebar__header {
 		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
+		align-items: center;
+		justify-content: space-between;
 		padding: var(--space-3);
 		border-bottom: 1px solid var(--color-border);
 	}
 
-	.tables-create-link {
-		text-decoration: none;
-	}
-
-	.tables-create-actions {
-		display: flex;
-		gap: var(--space-2);
-	}
-
-	.tables-dev-note {
-		margin: 0;
+	.tables-sidebar__heading {
 		font-size: 12px;
-		line-height: 1.5;
+		font-weight: 600;
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
 		color: var(--color-text-secondary);
-	}
-
-	.tables-dev-note code {
-		font-family: var(--font-mono);
-		padding: 1px 6px;
-		background: var(--color-bg-secondary);
-		border-radius: var(--radius-sm);
-	}
-
-	.tables-create-link :global(button) {
-		width: 100%;
 	}
 
 	.tables-sidebar__list {

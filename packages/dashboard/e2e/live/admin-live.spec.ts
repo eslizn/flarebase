@@ -36,10 +36,10 @@ test.describe.serial('live admin smoke', () => {
 		diagnostics.assertNoUnexpectedErrors();
 	});
 
-	test('loads only local Auth Settings when the browser can reach only the Worker', async ({ page }) => {
+	test('loads and saves runtime Auth Settings directly against the Worker without a sidecar', async ({ page }) => {
 		await ensureAdminSession(page);
 		const origin = new URL(page.url()).origin;
-		const path = '/admin/api/data/dev-sidecar/auth/settings';
+		const path = '/admin/api/data/auth/settings';
 		const unauthenticated = await page.request.get(path);
 		expect(unauthenticated.status()).toBe(401);
 		const invalidSession = await page.request.get(path, {
@@ -47,7 +47,6 @@ test.describe.serial('live admin smoke', () => {
 		});
 		expect(invalidSession.status()).toBe(401);
 
-		// A forwarded preview makes only the Worker origin reachable from the browser.
 		await page.route(url => url.origin !== origin, route => route.abort('connectionrefused'));
 		const responses: string[] = [];
 		page.on('response', (response) => {
@@ -59,7 +58,6 @@ test.describe.serial('live admin smoke', () => {
 		await page.locator('.sidebar').getByRole('link', { name: 'Auth Settings' }).click();
 		await expect(page.getByRole('button', { name: 'Save Changes' })).toBeVisible();
 		expect(responses).toEqual([`200 ${path}`]);
-		await expect(page.getByRole('tablist', { name: 'OAuth environment target' })).toHaveCount(0);
 		await expect(page.locator('.sidebar').getByText('DEV', { exact: true })).toHaveCount(0);
 	});
 
@@ -82,7 +80,7 @@ test.describe.serial('live admin smoke', () => {
 		expect(await cardRows()).toBe(1);
 
 		await page.setViewportSize({ width: 390, height: 844 });
-		await expect.poll(cardRows).toBe(3);
+		await expect.poll(cardRows).toBe(4);
 		const navigationToggle = page.getByRole('button', { name: 'Toggle menu' });
 		const breadcrumb = page.getByRole('navigation', { name: 'Breadcrumb' }).getByText('Auth Settings');
 		await expect(navigationToggle).toBeVisible();
@@ -96,15 +94,8 @@ test.describe.serial('live admin smoke', () => {
 		})).toBe(0);
 	});
 
-	test('creates a primary table through the Schema Editor and loads real storage buckets', async ({ page }) => {
-		let waitingForSchemaReload = false;
-		const diagnostics = monitorBrowserDiagnostics(page, {
-			// The CLI rebuilds the Worker after saving config. Only the schema
-			// readiness poll may briefly fail; it must recover before navigation.
-			expectConnectionRefused: url => waitingForSchemaReload
-				&& url.origin === new URL(page.url()).origin
-				&& url.pathname === '/admin/api/data/schema',
-		});
+	test('inspects read-only table schemas and loads real storage buckets', async ({ page }) => {
+		const diagnostics = monitorBrowserDiagnostics(page);
 
 		await ensureAdminSession(page);
 
@@ -116,17 +107,9 @@ test.describe.serial('live admin smoke', () => {
 		await expect(page.getByRole('button', { name: 'Records', exact: true })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Query', exact: true })).toHaveCount(0);
 
-		await page.getByRole('link', { name: '+ Table', exact: true }).click();
-		await expect(page).toHaveURL(/\/admin\/database\/tables\/new$/);
-		await page.getByLabel('Table Name').fill('dashboard_notes');
-		const createRequest = page.waitForResponse(response => response.url().endsWith('/schema/tables') && response.request().method() === 'POST');
-		waitingForSchemaReload = true;
-		await page.getByRole('button', { name: 'Create Table' }).click();
-		expect((await createRequest).status()).toBe(201);
-		// The app waits up to 15s each for schema propagation and a successful record read.
-		await expect(page).toHaveURL(/\/admin\/database\/tables\/dashboard_notes$/, { timeout: 35_000 });
-		await expect(page.getByRole('heading', { name: 'dashboard_notes' })).toBeVisible();
-		waitingForSchemaReload = false;
+		await page.getByRole('button', { name: 'Schema', exact: true }).click();
+		await expect(page.getByText(/code-first|read-only mode/i)).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Delete Table' })).toHaveCount(0);
 
 		await page.locator('.sidebar').getByRole('link', { name: 'Files' }).click();
 		await expect(page).toHaveURL(/\/admin\/storage$/);

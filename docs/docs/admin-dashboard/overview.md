@@ -35,17 +35,23 @@ Admin password recovery is handled through the CLI, not by email.
 
 Use `--local` when you need to update the admin account stored in your local D1 dev database. Use the remote form when you need to recover a deployed dashboard.
 
-## Local Configuration Editing
+## Runtime Settings vs Code-First Topology
 
-Project Info shows **Local configuration editing** and **Access policy**
-separately. The first reports whether the CLI's local editor is available;
-the second reports whether missing table rules allow or deny requests. Neither
-setting identifies a deployment stage.
+FlareBase splits project configuration into two clear layers:
 
-In a forwarded dev preview, forward only the main Worker port. The browser
-sends approved schema, Auth Settings, and email template requests to the same
-origin; the proxy forwards them to a loopback-only editor that verifies the
-active admin session. See [Schema Editor](/docs/admin-dashboard/schema-editor).
+1. **Runtime Settings (always editable in Dashboard and CLI)**: Stored in primary D1 (`_runtime_settings`, with secrets AES-GCM encrypted using `JWT_ADMIN_SECRET`). Editable across both local development and deployed workers:
+   - **Auth Settings** (`/admin/auth/settings`): Email/Password, Anonymous, Phone Auth (SMS OTP), Magic Link, Email OTP, MFA (TOTP), Password Policy, Passkeys, Session TTLs/limits, Allowed Redirect URLs, OAuth provider client IDs/secrets, and WeChat Mini Program (`wechat-mp`).
+   - **Email Templates** (`/admin/auth/email-templates`): Multilingual verification, password reset, magic link, email OTP, and email change subjects/templates.
+   - **Runtime Integrations** (`/admin/settings`): Email provider (`resend`, `sendgrid`, `mailgun`, `ses`, `cloudflare`), Push (FCM project ID & service account JSON), SMS (`twilio`, `messagebird`, `vonage`), and CAPTCHA (Cloudflare Turnstile).
+   - Or manage these via CLI with `flarebase settings get|set|reset`.
+
+2. **Code-First Topology (read-only in Dashboard)**: Defined in `flarebase.config.ts`, `./functions`, and Wrangler bindings, and applied via `flarebase dev` or `flarebase deploy`:
+   - Database tables, column schemas, indexes, FTS5, and access rules
+   - Storage buckets
+   - HTTP/trigger/scheduled functions and Actors/Rooms
+   - Rate limits, KV/Vectorize bindings, Service Keys, CORS, and `release` policy
+
+Project Info shows the **Access policy** (`Deny by default` when `release: true`, or `Allow by default`), which controls whether missing table rules allow or deny requests and does not identify a deployment stage.
 
 ## Features
 
@@ -55,23 +61,23 @@ For the current page-by-page route map, see [Navigation Map](/docs/admin-dashboa
 
 - **Records**: Table detail pages browse, edit, and import records from the primary database. Only configured app and plugin tables are listed; system tables are managed by dedicated pages.
 - **Create Row Drawer**: `+ Add Row` opens a right-side create-record drawer instead of an inline placeholder row, which keeps wider schemas easier to work with.
-- **Schema ERD**: A diagram of the configured tables, fields, and foreign-key relationships in the primary database. Pan, zoom, or open a table from the diagram.
+- **Schema Inspection & ERD**: Inspect table columns, indexes, FTS5 configuration, and view the interactive ERD diagram of primary database relationships. Schema changes are authored in `flarebase.config.ts`. See [Schema Inspection & Code-First Schemas](/docs/admin-dashboard/schema-editor).
 - **Rules Test**: Simulate access rule evaluation by selecting a user (or providing custom auth context) and testing read/insert/update/delete/access operations per table.
 - **CSV Import**: Import records with column mapping, type inference, and preview.
 
 ### Auth & Users
 
 - **Users**: Browse, search, filter, and manage user accounts. Change roles, disable accounts, invalidate sessions.
-- **Auth Settings**: In local dev, core auth settings write back to `flarebase.config.ts`. OAuth is editable only when dev was started with a writable private `--env-file`; using only process variables leaves OAuth read-only without exposing its credentials. Deployed dashboards show their instance's runtime settings without credentials. Supply deployed OAuth settings through that deployment; there is no environment switch.
+- **Auth Settings**: Configure auth toggles, session TTLs, redirect URLs, password policy, passkeys, OAuth providers, and WeChat Mini Program credentials across all environments. Secrets are stored encrypted in D1 and never echoed back in read responses.
+- **Email Templates**: Edit and preview localized auth email subjects and HTML templates at runtime, or reset back to `flarebase.config.ts` defaults.
 
 ### Storage
 
-- **Files**: Browse R2 buckets, list files, view metadata, and delete objects.
-- **Create Buckets**: In dev mode, the storage view can add logical buckets to `flarebase.config.ts` without leaving the dashboard.
+- **Files**: Browse R2 buckets, list files, upload/download objects, view metadata, and delete objects. Buckets themselves are declared in `flarebase.config.ts`.
 
 ### Functions
 
-- **Functions UI**: List all registered functions from config. Execute functions with custom HTTP method, JSON body, headers. View response status, body, and timing.
+- **Functions UI**: List all functions discovered from `./functions` and plugins at runtime. Execute HTTP functions with custom method, JSON body, and headers, and view response status, body, and timing.
 
 ### Analytics & Monitoring
 
@@ -85,7 +91,7 @@ For the current page-by-page route map, see [Navigation Map](/docs/admin-dashboa
 ### System
 
 - **API Docs**: Embedded docs surface at `/admin/docs` for fast lookup while you work in the dashboard.
-- **Project Info**: Shows whether local configuration editing is available, the access policy, the primary D1 table count, auth settings, storage buckets, and KV and Vectorize bindings.
+- **Project Info**: Shows access policy, primary D1 table count, auth summary, storage buckets, rate limits, KV/Vectorize bindings, **Runtime Integrations** cards (Email, Push FCM, SMS, CAPTCHA), and **Admin Accounts** management.
 
 ## Dashboard Sessions
 

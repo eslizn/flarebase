@@ -4150,6 +4150,180 @@
         }
       }
     },
+    "/api/auth/wechat-miniprogram": {
+      "post": {
+        "operationId": "authSigninWeChatMiniProgram",
+        "tags": [
+          "client"
+        ],
+        "summary": "Sign in with WeChat Mini Program code",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  }
+                },
+                "required": [
+                  "code"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {},
+                  "description": "JSON response"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid WeChat code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "WeChat Mini Program not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream WeChat error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/auth/admin/users/{id}": {
       "get": {
         "operationId": "adminAuthGetUser",
@@ -5720,6 +5894,2515 @@
           },
           "400": {
             "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/db/tables/{table}": {
+      "get": {
+        "operationId": "dbListRecords",
+        "tags": [
+          "client"
+        ],
+        "summary": "List business table records the caller is allowed to read",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "Business table name",
+              "example": "posts"
+            },
+            "required": true,
+            "description": "Business table name",
+            "name": "table",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Max items to return",
+              "example": "20"
+            },
+            "required": false,
+            "description": "Max items to return",
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Offset for pagination",
+              "example": "0"
+            },
+            "required": false,
+            "description": "Offset for pagination",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Page number (1-based)",
+              "example": "1"
+            },
+            "required": false,
+            "description": "Page number (1-based)",
+            "name": "page",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Items per page",
+              "example": "20"
+            },
+            "required": false,
+            "description": "Items per page",
+            "name": "perPage",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Cursor for next page"
+            },
+            "required": false,
+            "description": "Cursor for next page",
+            "name": "after",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Cursor for previous page"
+            },
+            "required": false,
+            "description": "Cursor for previous page",
+            "name": "before",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Sort: field:asc,field2:desc",
+              "example": "createdAt:desc"
+            },
+            "required": false,
+            "description": "Sort: field:asc,field2:desc",
+            "name": "sort",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "JSON-encoded filter tuples",
+              "example": "[[\"status\",\"==\",\"active\"]]"
+            },
+            "required": false,
+            "description": "JSON-encoded filter tuples",
+            "name": "filter",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "JSON-encoded OR filter tuples"
+            },
+            "required": false,
+            "description": "JSON-encoded OR filter tuples",
+            "name": "orFilter",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated field names to return"
+            },
+            "required": false,
+            "description": "Comma-separated field names to return",
+            "name": "fields",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Request the exact authorized count in offset mode; otherwise total is null",
+              "example": "true"
+            },
+            "required": false,
+            "description": "Request the exact authorized count in offset mode; otherwise total is null",
+            "name": "includeTotal",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Exact maximum UTF-8 JSON response bytes (minimum 512); requires stable id-keyset pagination",
+              "example": "4096"
+            },
+            "required": false,
+            "description": "Exact maximum UTF-8 JSON response bytes (minimum 512); requires stable id-keyset pagination",
+            "name": "maxResponseBytes",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Opaque forward cursor for a maxResponseBytes request"
+            },
+            "required": false,
+            "description": "Opaque forward cursor for a maxResponseBytes request",
+            "name": "responseAfter",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Opaque backward cursor for a maxResponseBytes request"
+            },
+            "required": false,
+            "description": "Opaque backward cursor for a maxResponseBytes request",
+            "name": "responseBefore",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 1024,
+              "description": "Comma-separated reference fields (up to five). Requires permission to read each related row.",
+              "example": "categoryId"
+            },
+            "required": false,
+            "description": "Comma-separated reference fields (up to five). Requires permission to read each related row.",
+            "name": "expand",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized records",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": {}
+                      },
+                      "description": "Result items"
+                    },
+                    "total": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "description": "Total count (offset mode)"
+                    },
+                    "hasMore": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ],
+                      "description": "More pages available (cursor mode)"
+                    },
+                    "cursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Cursor for next page"
+                    },
+                    "page": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "description": "Current page (offset mode)"
+                    },
+                    "perPage": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "description": "Items per page (offset mode)"
+                    },
+                    "returnedBytes": {
+                      "type": "integer",
+                      "description": "Exact serialized UTF-8 response bytes, including this field; present for maxResponseBytes requests"
+                    },
+                    "cursorExpiresAt": {
+                      "type": "string",
+                      "description": "Sliding expiry of the provider-owned opaque bounded cursor"
+                    },
+                    "oversizedItem": {
+                      "type": "boolean",
+                      "description": "True when one oversized source row was isolated as an empty page and the cursor resumes after it"
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "total",
+                    "hasMore",
+                    "cursor",
+                    "page",
+                    "perPage"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Byte limit cannot fit the page metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Read-rule evaluation budget exceeded; narrow the filters and retry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "dbInsertRecord",
+        "tags": [
+          "client"
+        ],
+        "summary": "Insert a business table record",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "Business table name",
+              "example": "posts"
+            },
+            "required": true,
+            "description": "Business table name",
+            "name": "table",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true"
+              ],
+              "description": "Insert or update. Requires trusted server code or table-write Service Key."
+            },
+            "required": false,
+            "description": "Insert or update. Requires trusted server code or table-write Service Key.",
+            "name": "upsert",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Unique scalar field used for upsert; defaults to id."
+            },
+            "required": false,
+            "description": "Unique scalar field used for upsert; defaults to id.",
+            "name": "conflictTarget",
+            "in": "query"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": {},
+                "description": "Record values. Explicit IDs cannot contain a colon or equal count or search."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Upsert updated a record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "item": {
+                      "type": "object",
+                      "additionalProperties": {},
+                      "description": "A single database record"
+                    },
+                    "action": {
+                      "type": "string",
+                      "enum": [
+                        "inserted",
+                        "updated"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "item",
+                    "action"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": {},
+                      "description": "A single database record"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "item": {
+                          "type": "object",
+                          "additionalProperties": {},
+                          "description": "A single database record"
+                        },
+                        "action": {
+                          "type": "string",
+                          "enum": [
+                            "inserted",
+                            "updated"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "item",
+                        "action"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The row changed after authorization or a unique constraint was violated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/db/tables/{table}/count": {
+      "get": {
+        "operationId": "dbCountRecords",
+        "tags": [
+          "client"
+        ],
+        "summary": "Count business table records the caller is allowed to read",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "Business table name",
+              "example": "posts"
+            },
+            "required": true,
+            "description": "Business table name",
+            "name": "table",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "JSON-encoded filter tuples",
+              "example": "[[\"status\",\"==\",\"active\"]]"
+            },
+            "required": false,
+            "description": "JSON-encoded filter tuples",
+            "name": "filter",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "JSON-encoded OR filter tuples"
+            },
+            "required": false,
+            "description": "JSON-encoded OR filter tuples",
+            "name": "orFilter",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized count",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "total"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Read-rule evaluation budget exceeded; narrow the filters and retry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/db/tables/{table}/search": {
+      "get": {
+        "operationId": "dbSearchRecords",
+        "tags": [
+          "client"
+        ],
+        "summary": "Search business table records the caller is allowed to read",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "Business table name",
+              "example": "posts"
+            },
+            "required": true,
+            "description": "Business table name",
+            "name": "table",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Max items to return",
+              "example": "20"
+            },
+            "required": false,
+            "description": "Max items to return",
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Offset for pagination",
+              "example": "0"
+            },
+            "required": false,
+            "description": "Offset for pagination",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Page number (1-based)",
+              "example": "1"
+            },
+            "required": false,
+            "description": "Page number (1-based)",
+            "name": "page",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Items per page",
+              "example": "20"
+            },
+            "required": false,
+            "description": "Items per page",
+            "name": "perPage",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Cursor for next page"
+            },
+            "required": false,
+            "description": "Cursor for next page",
+            "name": "after",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Cursor for previous page"
+            },
+            "required": false,
+            "description": "Cursor for previous page",
+            "name": "before",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Sort: field:asc,field2:desc",
+              "example": "createdAt:desc"
+            },
+            "required": false,
+            "description": "Sort: field:asc,field2:desc",
+            "name": "sort",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "JSON-encoded filter tuples",
+              "example": "[[\"status\",\"==\",\"active\"]]"
+            },
+            "required": false,
+            "description": "JSON-encoded filter tuples",
+            "name": "filter",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "JSON-encoded OR filter tuples"
+            },
+            "required": false,
+            "description": "JSON-encoded OR filter tuples",
+            "name": "orFilter",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated field names to return"
+            },
+            "required": false,
+            "description": "Comma-separated field names to return",
+            "name": "fields",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Request the exact authorized count in offset mode; otherwise total is null",
+              "example": "true"
+            },
+            "required": false,
+            "description": "Request the exact authorized count in offset mode; otherwise total is null",
+            "name": "includeTotal",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Exact maximum UTF-8 JSON response bytes (minimum 512); requires stable id-keyset pagination",
+              "example": "4096"
+            },
+            "required": false,
+            "description": "Exact maximum UTF-8 JSON response bytes (minimum 512); requires stable id-keyset pagination",
+            "name": "maxResponseBytes",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Opaque forward cursor for a maxResponseBytes request"
+            },
+            "required": false,
+            "description": "Opaque forward cursor for a maxResponseBytes request",
+            "name": "responseAfter",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Opaque backward cursor for a maxResponseBytes request"
+            },
+            "required": false,
+            "description": "Opaque backward cursor for a maxResponseBytes request",
+            "name": "responseBefore",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 1024,
+              "description": "Comma-separated reference fields (up to five). Requires permission to read each related row.",
+              "example": "categoryId"
+            },
+            "required": false,
+            "description": "Comma-separated reference fields (up to five). Requires permission to read each related row.",
+            "name": "expand",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096,
+              "description": "Search term. Results default to ID order, not full-index relevance order."
+            },
+            "required": true,
+            "description": "Search term. Results default to ID order, not full-index relevance order.",
+            "name": "search",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized matching records",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": {}
+                      },
+                      "description": "Result items"
+                    },
+                    "total": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "description": "Total count (offset mode)"
+                    },
+                    "hasMore": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ],
+                      "description": "More pages available (cursor mode)"
+                    },
+                    "cursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Cursor for next page"
+                    },
+                    "page": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "description": "Current page (offset mode)"
+                    },
+                    "perPage": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "description": "Items per page (offset mode)"
+                    },
+                    "returnedBytes": {
+                      "type": "integer",
+                      "description": "Exact serialized UTF-8 response bytes, including this field; present for maxResponseBytes requests"
+                    },
+                    "cursorExpiresAt": {
+                      "type": "string",
+                      "description": "Sliding expiry of the provider-owned opaque bounded cursor"
+                    },
+                    "oversizedItem": {
+                      "type": "boolean",
+                      "description": "True when one oversized source row was isolated as an empty page and the cursor resumes after it"
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "total",
+                    "hasMore",
+                    "cursor",
+                    "page",
+                    "perPage"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Byte limit cannot fit the page metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Search index unavailable or read-rule evaluation budget exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/db/tables/{table}/{id}": {
+      "get": {
+        "operationId": "dbGetRecord",
+        "tags": [
+          "client"
+        ],
+        "summary": "Get a business table record",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "Business table name",
+              "example": "posts"
+            },
+            "required": true,
+            "description": "Business table name",
+            "name": "table",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Record ID"
+            },
+            "required": true,
+            "description": "Record ID",
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated fields to return"
+            },
+            "required": false,
+            "description": "Comma-separated fields to return",
+            "name": "fields",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 1024,
+              "description": "Comma-separated reference fields (up to five). Requires permission to read each related row.",
+              "example": "categoryId"
+            },
+            "required": false,
+            "description": "Comma-separated reference fields (up to five). Requires permission to read each related row.",
+            "name": "expand",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Record found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {},
+                  "description": "A single database record"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Read-rule evaluation budget exceeded; narrow the filters and retry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "dbUpdateRecord",
+        "tags": [
+          "client"
+        ],
+        "summary": "Update a business table record",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "Business table name",
+              "example": "posts"
+            },
+            "required": true,
+            "description": "Business table name",
+            "name": "table",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Record ID"
+            },
+            "required": true,
+            "description": "Record ID",
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {},
+                  "description": "A single database record"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The row changed after authorization or a unique constraint was violated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "dbDeleteRecord",
+        "tags": [
+          "client"
+        ],
+        "summary": "Delete a business table record",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "Business table name",
+              "example": "posts"
+            },
+            "required": true,
+            "description": "Business table name",
+            "name": "table",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Record ID"
+            },
+            "required": true,
+            "description": "Record ID",
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deleted": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    }
+                  },
+                  "required": [
+                    "deleted"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The row changed after authorization or a unique constraint was violated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/db/tables/{table}/batch": {
+      "post": {
+        "operationId": "dbBatchRecords",
+        "tags": [
+          "client"
+        ],
+        "summary": "Commit a mixed batch on one business table",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "Business table name",
+              "example": "posts"
+            },
+            "required": true,
+            "description": "Business table name",
+            "name": "table",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true"
+              ],
+              "description": "Insert or update. Requires trusted server code or table-write Service Key."
+            },
+            "required": false,
+            "description": "Insert or update. Requires trusted server code or table-write Service Key.",
+            "name": "upsert",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Unique scalar field used for upsert; defaults to id."
+            },
+            "required": false,
+            "description": "Unique scalar field used for upsert; defaults to id.",
+            "name": "conflictTarget",
+            "in": "query"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "inserts": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": {}
+                    },
+                    "maxItems": 100
+                  },
+                  "updates": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "data": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "maxItems": 100
+                  },
+                  "deletes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "maxItems": 100
+                  }
+                },
+                "additionalProperties": false,
+                "description": "1 to 100 inserts, updates and deletes combined, committed atomically. IDs cannot repeat within a batch. The combined materialized data and row snapshots cannot exceed 8 MiB."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Committed changes, or upsert results in request order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "inserted": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": {},
+                            "description": "A single database record"
+                          }
+                        },
+                        "updated": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": {},
+                            "description": "A single database record"
+                          }
+                        },
+                        "deleted": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "inserted",
+                        "updated",
+                        "deleted"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "results": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "item": {
+                                "type": "object",
+                                "additionalProperties": {},
+                                "description": "A single database record"
+                              },
+                              "action": {
+                                "type": "string",
+                                "enum": [
+                                  "inserted",
+                                  "updated"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "item",
+                              "action"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "results"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The row changed after authorization or a unique constraint was violated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body exceeds 1 MiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/db/tables/{table}/batch-by-filter": {
+      "post": {
+        "operationId": "dbBatchByFilter",
+        "tags": [
+          "client"
+        ],
+        "summary": "Commit a filtered batch on the records the caller may change",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "Business table name",
+              "example": "posts"
+            },
+            "required": true,
+            "description": "Business table name",
+            "name": "table",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "update"
+                        ]
+                      },
+                      "filter": {
+                        "type": "array",
+                        "items": {
+                          "type": "array",
+                          "prefixItems": [
+                            {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            {}
+                          ]
+                        },
+                        "minItems": 1
+                      },
+                      "orFilter": {
+                        "type": "array",
+                        "items": {
+                          "type": "array",
+                          "prefixItems": [
+                            {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            {}
+                          ]
+                        },
+                        "maxItems": 5
+                      },
+                      "update": {
+                        "type": "object",
+                        "additionalProperties": {}
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "filter",
+                      "update"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "delete"
+                        ]
+                      },
+                      "filter": {
+                        "type": "array",
+                        "items": {
+                          "type": "array",
+                          "prefixItems": [
+                            {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            {}
+                          ]
+                        },
+                        "minItems": 1
+                      },
+                      "orFilter": {
+                        "type": "array",
+                        "items": {
+                          "type": "array",
+                          "prefixItems": [
+                            {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            {}
+                          ]
+                        },
+                        "maxItems": 5
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "filter"
+                    ],
+                    "additionalProperties": false
+                  }
+                ],
+                "description": "All authorized matches commit together; more than 100 authorized matches or 8 MiB of materialized data and row snapshots reject the request. No limit, truncation or continuation."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized changes only; does not report skipped rows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "processed": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "succeeded": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "processed",
+                    "succeeded"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The row changed after authorization or a unique constraint was violated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body exceeds 1 MiB",
             "content": {
               "application/json": {
                 "schema": {
@@ -13751,37 +16434,6 @@
         ]
       }
     },
-    "/admin/api/data/dev-info": {
-      "get": {
-        "operationId": "adminGetDevInfo",
-        "tags": [
-          "admin"
-        ],
-        "summary": "Get dev mode status and sidecar port",
-        "responses": {
-          "200": {
-            "description": "Dev info",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": {},
-                  "description": "JSON response"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "adminBearerAuth": []
-          },
-          {
-            "serviceKeyAuth": []
-          }
-        ]
-      }
-    },
     "/admin/api/data/tables/{name}/import": {
       "post": {
         "operationId": "adminImportTable",
@@ -14162,10 +16814,297 @@
         "tags": [
           "admin"
         ],
-        "summary": "Get OAuth provider config",
+        "summary": "Get auth and provider settings",
         "responses": {
           "200": {
             "description": "Auth settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {},
+                  "description": "JSON response"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminBearerAuth": []
+          },
+          {
+            "serviceKeyAuth": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "adminUpdateAuthSettings",
+        "tags": [
+          "admin"
+        ],
+        "summary": "Update runtime auth settings",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "emailAuth": {
+                    "type": "boolean"
+                  },
+                  "anonymousAuth": {
+                    "type": "boolean"
+                  },
+                  "phoneAuth": {
+                    "type": "boolean"
+                  },
+                  "allowedOAuthProviders": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "allowedRedirectUrls": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "session": {
+                    "type": "object",
+                    "properties": {
+                      "accessTokenTTL": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "refreshTokenTTL": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "maxActiveSessions": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 1000
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "magicLink": {
+                    "type": "object",
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "autoCreate": {
+                        "type": "boolean"
+                      },
+                      "tokenTTL": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "emailOtp": {
+                    "type": "object",
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "autoCreate": {
+                        "type": "boolean"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "mfa": {
+                    "type": "object",
+                    "properties": {
+                      "totp": {
+                        "type": "boolean"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "passwordPolicy": {
+                    "type": "object",
+                    "properties": {
+                      "minLength": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 1,
+                        "maximum": 256
+                      },
+                      "requireUppercase": {
+                        "type": "boolean"
+                      },
+                      "requireLowercase": {
+                        "type": "boolean"
+                      },
+                      "requireNumber": {
+                        "type": "boolean"
+                      },
+                      "requireSpecial": {
+                        "type": "boolean"
+                      },
+                      "checkLeaked": {
+                        "type": "boolean"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "passkeys": {
+                    "type": "object",
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "rpName": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "rpID": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "origin": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "oauth": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "object",
+                      "properties": {
+                        "clientId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "clientSecret": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "miniPrograms": {
+                    "type": "object",
+                    "properties": {
+                      "wechat": {
+                        "type": "object",
+                        "properties": {
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "appId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "appSecret": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated auth settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {},
+                  "description": "JSON response"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminBearerAuth": []
+          },
+          {
+            "serviceKeyAuth": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "adminResetAuthSettings",
+        "tags": [
+          "admin"
+        ],
+        "summary": "Reset runtime auth settings to config defaults",
+        "responses": {
+          "200": {
+            "description": "Reset auth settings",
             "content": {
               "application/json": {
                 "schema": {
@@ -14197,6 +17136,480 @@
         "responses": {
           "200": {
             "description": "Email template config",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {},
+                  "description": "JSON response"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminBearerAuth": []
+          },
+          {
+            "serviceKeyAuth": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "adminUpdateEmailTemplates",
+        "tags": [
+          "admin"
+        ],
+        "summary": "Update runtime email templates",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "verification",
+                      "passwordReset",
+                      "magicLink",
+                      "emailOtp",
+                      "emailChange"
+                    ]
+                  },
+                  "locale": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{2,16}$"
+                  },
+                  "subject": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "template": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "appName": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "defaultLocale": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^[A-Za-z0-9_-]{2,16}$"
+                  },
+                  "verifyUrl": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "resetUrl": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "magicLinkUrl": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "emailChangeUrl": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated email templates",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {},
+                  "description": "JSON response"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminBearerAuth": []
+          },
+          {
+            "serviceKeyAuth": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "adminResetEmailTemplates",
+        "tags": [
+          "admin"
+        ],
+        "summary": "Reset runtime email templates to config defaults",
+        "responses": {
+          "200": {
+            "description": "Reset email templates",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {},
+                  "description": "JSON response"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminBearerAuth": []
+          },
+          {
+            "serviceKeyAuth": []
+          }
+        ]
+      }
+    },
+    "/admin/api/data/settings/integrations": {
+      "get": {
+        "operationId": "adminGetIntegrationsSettings",
+        "tags": [
+          "admin"
+        ],
+        "summary": "Get runtime integration settings (email, push, sms, captcha)",
+        "responses": {
+          "200": {
+            "description": "Integration settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {},
+                  "description": "JSON response"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminBearerAuth": []
+          },
+          {
+            "serviceKeyAuth": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "adminUpdateIntegrationsSettings",
+        "tags": [
+          "admin"
+        ],
+        "summary": "Update runtime integration settings",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "object",
+                    "properties": {
+                      "provider": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "enum": [
+                          "resend",
+                          "sendgrid",
+                          "mailgun",
+                          "ses",
+                          "cloudflare",
+                          null
+                        ]
+                      },
+                      "from": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "appName": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "apiKey": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "domain": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "region": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "accountId": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "binding": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "push": {
+                    "type": "object",
+                    "properties": {
+                      "fcm": {
+                        "type": "object",
+                        "properties": {
+                          "projectId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "serviceAccount": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "sms": {
+                    "type": "object",
+                    "properties": {
+                      "provider": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "enum": [
+                          "twilio",
+                          "messagebird",
+                          "vonage",
+                          null
+                        ]
+                      },
+                      "from": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "accountSid": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "authToken": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "apiKey": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "apiSecret": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "captcha": {
+                    "type": "object",
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "siteKey": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "secretKey": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "hostnames": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "maxItems": 10
+                      },
+                      "siteverifyTimeout": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 250,
+                        "maximum": 30000
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated integration settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {},
+                  "description": "JSON response"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "HTTP status code",
+                      "example": 400
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable message",
+                      "example": "Invalid request body"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminBearerAuth": []
+          },
+          {
+            "serviceKeyAuth": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "adminResetIntegrationsSettings",
+        "tags": [
+          "admin"
+        ],
+        "summary": "Reset runtime integration settings to defaults",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "email",
+                "push",
+                "sms",
+                "captcha"
+              ]
+            },
+            "required": false,
+            "name": "section",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Reset integration settings",
             "content": {
               "application/json": {
                 "schema": {
@@ -14818,2515 +18231,6 @@
             "serviceKeyAuth": []
           }
         ]
-      }
-    },
-    "/api/db/tables/{table}": {
-      "get": {
-        "operationId": "dbListRecords",
-        "tags": [
-          "client"
-        ],
-        "summary": "List business table records the caller is allowed to read",
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "description": "Business table name",
-              "example": "posts"
-            },
-            "required": true,
-            "description": "Business table name",
-            "name": "table",
-            "in": "path"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Max items to return",
-              "example": "20"
-            },
-            "required": false,
-            "description": "Max items to return",
-            "name": "limit",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Offset for pagination",
-              "example": "0"
-            },
-            "required": false,
-            "description": "Offset for pagination",
-            "name": "offset",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Page number (1-based)",
-              "example": "1"
-            },
-            "required": false,
-            "description": "Page number (1-based)",
-            "name": "page",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Items per page",
-              "example": "20"
-            },
-            "required": false,
-            "description": "Items per page",
-            "name": "perPage",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Cursor for next page"
-            },
-            "required": false,
-            "description": "Cursor for next page",
-            "name": "after",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Cursor for previous page"
-            },
-            "required": false,
-            "description": "Cursor for previous page",
-            "name": "before",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Sort: field:asc,field2:desc",
-              "example": "createdAt:desc"
-            },
-            "required": false,
-            "description": "Sort: field:asc,field2:desc",
-            "name": "sort",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "JSON-encoded filter tuples",
-              "example": "[[\"status\",\"==\",\"active\"]]"
-            },
-            "required": false,
-            "description": "JSON-encoded filter tuples",
-            "name": "filter",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "JSON-encoded OR filter tuples"
-            },
-            "required": false,
-            "description": "JSON-encoded OR filter tuples",
-            "name": "orFilter",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Comma-separated field names to return"
-            },
-            "required": false,
-            "description": "Comma-separated field names to return",
-            "name": "fields",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Request the exact authorized count in offset mode; otherwise total is null",
-              "example": "true"
-            },
-            "required": false,
-            "description": "Request the exact authorized count in offset mode; otherwise total is null",
-            "name": "includeTotal",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Exact maximum UTF-8 JSON response bytes (minimum 512); requires stable id-keyset pagination",
-              "example": "4096"
-            },
-            "required": false,
-            "description": "Exact maximum UTF-8 JSON response bytes (minimum 512); requires stable id-keyset pagination",
-            "name": "maxResponseBytes",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Opaque forward cursor for a maxResponseBytes request"
-            },
-            "required": false,
-            "description": "Opaque forward cursor for a maxResponseBytes request",
-            "name": "responseAfter",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Opaque backward cursor for a maxResponseBytes request"
-            },
-            "required": false,
-            "description": "Opaque backward cursor for a maxResponseBytes request",
-            "name": "responseBefore",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "maxLength": 1024,
-              "description": "Comma-separated reference fields (up to five). Requires permission to read each related row.",
-              "example": "categoryId"
-            },
-            "required": false,
-            "description": "Comma-separated reference fields (up to five). Requires permission to read each related row.",
-            "name": "expand",
-            "in": "query"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Authorized records",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "items": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "additionalProperties": {}
-                      },
-                      "description": "Result items"
-                    },
-                    "total": {
-                      "type": [
-                        "number",
-                        "null"
-                      ],
-                      "description": "Total count (offset mode)"
-                    },
-                    "hasMore": {
-                      "type": [
-                        "boolean",
-                        "null"
-                      ],
-                      "description": "More pages available (cursor mode)"
-                    },
-                    "cursor": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "description": "Cursor for next page"
-                    },
-                    "page": {
-                      "type": [
-                        "number",
-                        "null"
-                      ],
-                      "description": "Current page (offset mode)"
-                    },
-                    "perPage": {
-                      "type": [
-                        "number",
-                        "null"
-                      ],
-                      "description": "Items per page (offset mode)"
-                    },
-                    "returnedBytes": {
-                      "type": "integer",
-                      "description": "Exact serialized UTF-8 response bytes, including this field; present for maxResponseBytes requests"
-                    },
-                    "cursorExpiresAt": {
-                      "type": "string",
-                      "description": "Sliding expiry of the provider-owned opaque bounded cursor"
-                    },
-                    "oversizedItem": {
-                      "type": "boolean",
-                      "description": "True when one oversized source row was isolated as an empty page and the cursor resumes after it"
-                    }
-                  },
-                  "required": [
-                    "items",
-                    "total",
-                    "hasMore",
-                    "cursor",
-                    "page",
-                    "perPage"
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid request",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "Byte limit cannot fit the page metadata",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Read-rule evaluation budget exceeded; narrow the filters and retry",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "operationId": "dbInsertRecord",
-        "tags": [
-          "client"
-        ],
-        "summary": "Insert a business table record",
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "description": "Business table name",
-              "example": "posts"
-            },
-            "required": true,
-            "description": "Business table name",
-            "name": "table",
-            "in": "path"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "enum": [
-                "true"
-              ],
-              "description": "Insert or update. Requires trusted server code or table-write Service Key."
-            },
-            "required": false,
-            "description": "Insert or update. Requires trusted server code or table-write Service Key.",
-            "name": "upsert",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "description": "Unique scalar field used for upsert; defaults to id."
-            },
-            "required": false,
-            "description": "Unique scalar field used for upsert; defaults to id.",
-            "name": "conflictTarget",
-            "in": "query"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": {},
-                "description": "Record values. Explicit IDs cannot contain a colon or equal count or search."
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Upsert updated a record",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "item": {
-                      "type": "object",
-                      "additionalProperties": {},
-                      "description": "A single database record"
-                    },
-                    "action": {
-                      "type": "string",
-                      "enum": [
-                        "inserted",
-                        "updated"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "item",
-                    "action"
-                  ]
-                }
-              }
-            }
-          },
-          "201": {
-            "description": "Created",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "type": "object",
-                      "additionalProperties": {},
-                      "description": "A single database record"
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "item": {
-                          "type": "object",
-                          "additionalProperties": {},
-                          "description": "A single database record"
-                        },
-                        "action": {
-                          "type": "string",
-                          "enum": [
-                            "inserted",
-                            "updated"
-                          ]
-                        }
-                      },
-                      "required": [
-                        "item",
-                        "action"
-                      ]
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid request",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The row changed after authorization or a unique constraint was violated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/db/tables/{table}/{id}": {
-      "get": {
-        "operationId": "dbGetRecord",
-        "tags": [
-          "client"
-        ],
-        "summary": "Get a business table record",
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "description": "Business table name",
-              "example": "posts"
-            },
-            "required": true,
-            "description": "Business table name",
-            "name": "table",
-            "in": "path"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Record ID"
-            },
-            "required": true,
-            "description": "Record ID",
-            "name": "id",
-            "in": "path"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Comma-separated fields to return"
-            },
-            "required": false,
-            "description": "Comma-separated fields to return",
-            "name": "fields",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "maxLength": 1024,
-              "description": "Comma-separated reference fields (up to five). Requires permission to read each related row.",
-              "example": "categoryId"
-            },
-            "required": false,
-            "description": "Comma-separated reference fields (up to five). Requires permission to read each related row.",
-            "name": "expand",
-            "in": "query"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Record found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": {},
-                  "description": "A single database record"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid request",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Read-rule evaluation budget exceeded; narrow the filters and retry",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          }
-        }
-      },
-      "patch": {
-        "operationId": "dbUpdateRecord",
-        "tags": [
-          "client"
-        ],
-        "summary": "Update a business table record",
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "description": "Business table name",
-              "example": "posts"
-            },
-            "required": true,
-            "description": "Business table name",
-            "name": "table",
-            "in": "path"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Record ID"
-            },
-            "required": true,
-            "description": "Record ID",
-            "name": "id",
-            "in": "path"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": {}
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Updated record",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": {},
-                  "description": "A single database record"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid request",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The row changed after authorization or a unique constraint was violated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "operationId": "dbDeleteRecord",
-        "tags": [
-          "client"
-        ],
-        "summary": "Delete a business table record",
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "description": "Business table name",
-              "example": "posts"
-            },
-            "required": true,
-            "description": "Business table name",
-            "name": "table",
-            "in": "path"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Record ID"
-            },
-            "required": true,
-            "description": "Record ID",
-            "name": "id",
-            "in": "path"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Deleted record",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "deleted": {
-                      "type": "boolean",
-                      "enum": [
-                        true
-                      ]
-                    }
-                  },
-                  "required": [
-                    "deleted"
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid request",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The row changed after authorization or a unique constraint was violated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/db/tables/{table}/count": {
-      "get": {
-        "operationId": "dbCountRecords",
-        "tags": [
-          "client"
-        ],
-        "summary": "Count business table records the caller is allowed to read",
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "description": "Business table name",
-              "example": "posts"
-            },
-            "required": true,
-            "description": "Business table name",
-            "name": "table",
-            "in": "path"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "JSON-encoded filter tuples",
-              "example": "[[\"status\",\"==\",\"active\"]]"
-            },
-            "required": false,
-            "description": "JSON-encoded filter tuples",
-            "name": "filter",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "JSON-encoded OR filter tuples"
-            },
-            "required": false,
-            "description": "JSON-encoded OR filter tuples",
-            "name": "orFilter",
-            "in": "query"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Authorized count",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "total": {
-                      "type": "integer",
-                      "minimum": 0
-                    }
-                  },
-                  "required": [
-                    "total"
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid request",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Read-rule evaluation budget exceeded; narrow the filters and retry",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/db/tables/{table}/search": {
-      "get": {
-        "operationId": "dbSearchRecords",
-        "tags": [
-          "client"
-        ],
-        "summary": "Search business table records the caller is allowed to read",
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "description": "Business table name",
-              "example": "posts"
-            },
-            "required": true,
-            "description": "Business table name",
-            "name": "table",
-            "in": "path"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Max items to return",
-              "example": "20"
-            },
-            "required": false,
-            "description": "Max items to return",
-            "name": "limit",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Offset for pagination",
-              "example": "0"
-            },
-            "required": false,
-            "description": "Offset for pagination",
-            "name": "offset",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Page number (1-based)",
-              "example": "1"
-            },
-            "required": false,
-            "description": "Page number (1-based)",
-            "name": "page",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Items per page",
-              "example": "20"
-            },
-            "required": false,
-            "description": "Items per page",
-            "name": "perPage",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Cursor for next page"
-            },
-            "required": false,
-            "description": "Cursor for next page",
-            "name": "after",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Cursor for previous page"
-            },
-            "required": false,
-            "description": "Cursor for previous page",
-            "name": "before",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Sort: field:asc,field2:desc",
-              "example": "createdAt:desc"
-            },
-            "required": false,
-            "description": "Sort: field:asc,field2:desc",
-            "name": "sort",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "JSON-encoded filter tuples",
-              "example": "[[\"status\",\"==\",\"active\"]]"
-            },
-            "required": false,
-            "description": "JSON-encoded filter tuples",
-            "name": "filter",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "JSON-encoded OR filter tuples"
-            },
-            "required": false,
-            "description": "JSON-encoded OR filter tuples",
-            "name": "orFilter",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Comma-separated field names to return"
-            },
-            "required": false,
-            "description": "Comma-separated field names to return",
-            "name": "fields",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Request the exact authorized count in offset mode; otherwise total is null",
-              "example": "true"
-            },
-            "required": false,
-            "description": "Request the exact authorized count in offset mode; otherwise total is null",
-            "name": "includeTotal",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Exact maximum UTF-8 JSON response bytes (minimum 512); requires stable id-keyset pagination",
-              "example": "4096"
-            },
-            "required": false,
-            "description": "Exact maximum UTF-8 JSON response bytes (minimum 512); requires stable id-keyset pagination",
-            "name": "maxResponseBytes",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Opaque forward cursor for a maxResponseBytes request"
-            },
-            "required": false,
-            "description": "Opaque forward cursor for a maxResponseBytes request",
-            "name": "responseAfter",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Opaque backward cursor for a maxResponseBytes request"
-            },
-            "required": false,
-            "description": "Opaque backward cursor for a maxResponseBytes request",
-            "name": "responseBefore",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "maxLength": 1024,
-              "description": "Comma-separated reference fields (up to five). Requires permission to read each related row.",
-              "example": "categoryId"
-            },
-            "required": false,
-            "description": "Comma-separated reference fields (up to five). Requires permission to read each related row.",
-            "name": "expand",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 4096,
-              "description": "Search term. Results default to ID order, not full-index relevance order."
-            },
-            "required": true,
-            "description": "Search term. Results default to ID order, not full-index relevance order.",
-            "name": "search",
-            "in": "query"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Authorized matching records",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "items": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "additionalProperties": {}
-                      },
-                      "description": "Result items"
-                    },
-                    "total": {
-                      "type": [
-                        "number",
-                        "null"
-                      ],
-                      "description": "Total count (offset mode)"
-                    },
-                    "hasMore": {
-                      "type": [
-                        "boolean",
-                        "null"
-                      ],
-                      "description": "More pages available (cursor mode)"
-                    },
-                    "cursor": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "description": "Cursor for next page"
-                    },
-                    "page": {
-                      "type": [
-                        "number",
-                        "null"
-                      ],
-                      "description": "Current page (offset mode)"
-                    },
-                    "perPage": {
-                      "type": [
-                        "number",
-                        "null"
-                      ],
-                      "description": "Items per page (offset mode)"
-                    },
-                    "returnedBytes": {
-                      "type": "integer",
-                      "description": "Exact serialized UTF-8 response bytes, including this field; present for maxResponseBytes requests"
-                    },
-                    "cursorExpiresAt": {
-                      "type": "string",
-                      "description": "Sliding expiry of the provider-owned opaque bounded cursor"
-                    },
-                    "oversizedItem": {
-                      "type": "boolean",
-                      "description": "True when one oversized source row was isolated as an empty page and the cursor resumes after it"
-                    }
-                  },
-                  "required": [
-                    "items",
-                    "total",
-                    "hasMore",
-                    "cursor",
-                    "page",
-                    "perPage"
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid request",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "Byte limit cannot fit the page metadata",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Search index unavailable or read-rule evaluation budget exceeded",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/db/tables/{table}/batch": {
-      "post": {
-        "operationId": "dbBatchRecords",
-        "tags": [
-          "client"
-        ],
-        "summary": "Commit a mixed batch on one business table",
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "description": "Business table name",
-              "example": "posts"
-            },
-            "required": true,
-            "description": "Business table name",
-            "name": "table",
-            "in": "path"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "enum": [
-                "true"
-              ],
-              "description": "Insert or update. Requires trusted server code or table-write Service Key."
-            },
-            "required": false,
-            "description": "Insert or update. Requires trusted server code or table-write Service Key.",
-            "name": "upsert",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "description": "Unique scalar field used for upsert; defaults to id."
-            },
-            "required": false,
-            "description": "Unique scalar field used for upsert; defaults to id.",
-            "name": "conflictTarget",
-            "in": "query"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "inserts": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "additionalProperties": {}
-                    },
-                    "maxItems": 100
-                  },
-                  "updates": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "id": {
-                          "type": "string",
-                          "minLength": 1
-                        },
-                        "data": {
-                          "type": "object",
-                          "additionalProperties": {}
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "data"
-                      ],
-                      "additionalProperties": false
-                    },
-                    "maxItems": 100
-                  },
-                  "deletes": {
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "maxItems": 100
-                  }
-                },
-                "additionalProperties": false,
-                "description": "1 to 100 inserts, updates and deletes combined, committed atomically. IDs cannot repeat within a batch. The combined materialized data and row snapshots cannot exceed 8 MiB."
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Committed changes, or upsert results in request order",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "type": "object",
-                      "properties": {
-                        "inserted": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "additionalProperties": {},
-                            "description": "A single database record"
-                          }
-                        },
-                        "updated": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "additionalProperties": {},
-                            "description": "A single database record"
-                          }
-                        },
-                        "deleted": {
-                          "type": "integer",
-                          "minimum": 0
-                        }
-                      },
-                      "required": [
-                        "inserted",
-                        "updated",
-                        "deleted"
-                      ]
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "results": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "item": {
-                                "type": "object",
-                                "additionalProperties": {},
-                                "description": "A single database record"
-                              },
-                              "action": {
-                                "type": "string",
-                                "enum": [
-                                  "inserted",
-                                  "updated"
-                                ]
-                              }
-                            },
-                            "required": [
-                              "item",
-                              "action"
-                            ]
-                          }
-                        }
-                      },
-                      "required": [
-                        "results"
-                      ]
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid request",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The row changed after authorization or a unique constraint was violated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body exceeds 1 MiB",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/db/tables/{table}/batch-by-filter": {
-      "post": {
-        "operationId": "dbBatchByFilter",
-        "tags": [
-          "client"
-        ],
-        "summary": "Commit a filtered batch on the records the caller may change",
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "description": "Business table name",
-              "example": "posts"
-            },
-            "required": true,
-            "description": "Business table name",
-            "name": "table",
-            "in": "path"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "oneOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "action": {
-                        "type": "string",
-                        "enum": [
-                          "update"
-                        ]
-                      },
-                      "filter": {
-                        "type": "array",
-                        "items": {
-                          "type": "array",
-                          "prefixItems": [
-                            {
-                              "type": "string",
-                              "minLength": 1
-                            },
-                            {
-                              "type": "string",
-                              "minLength": 1
-                            },
-                            {}
-                          ]
-                        },
-                        "minItems": 1
-                      },
-                      "orFilter": {
-                        "type": "array",
-                        "items": {
-                          "type": "array",
-                          "prefixItems": [
-                            {
-                              "type": "string",
-                              "minLength": 1
-                            },
-                            {
-                              "type": "string",
-                              "minLength": 1
-                            },
-                            {}
-                          ]
-                        },
-                        "maxItems": 5
-                      },
-                      "update": {
-                        "type": "object",
-                        "additionalProperties": {}
-                      }
-                    },
-                    "required": [
-                      "action",
-                      "filter",
-                      "update"
-                    ],
-                    "additionalProperties": false
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "action": {
-                        "type": "string",
-                        "enum": [
-                          "delete"
-                        ]
-                      },
-                      "filter": {
-                        "type": "array",
-                        "items": {
-                          "type": "array",
-                          "prefixItems": [
-                            {
-                              "type": "string",
-                              "minLength": 1
-                            },
-                            {
-                              "type": "string",
-                              "minLength": 1
-                            },
-                            {}
-                          ]
-                        },
-                        "minItems": 1
-                      },
-                      "orFilter": {
-                        "type": "array",
-                        "items": {
-                          "type": "array",
-                          "prefixItems": [
-                            {
-                              "type": "string",
-                              "minLength": 1
-                            },
-                            {
-                              "type": "string",
-                              "minLength": 1
-                            },
-                            {}
-                          ]
-                        },
-                        "maxItems": 5
-                      }
-                    },
-                    "required": [
-                      "action",
-                      "filter"
-                    ],
-                    "additionalProperties": false
-                  }
-                ],
-                "description": "All authorized matches commit together; more than 100 authorized matches or 8 MiB of materialized data and row snapshots reject the request. No limit, truncation or continuation."
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Authorized changes only; does not report skipped rows",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "processed": {
-                      "type": "integer",
-                      "minimum": 0
-                    },
-                    "succeeded": {
-                      "type": "integer",
-                      "minimum": 0
-                    }
-                  },
-                  "required": [
-                    "processed",
-                    "succeeded"
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid request",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The row changed after authorization or a unique constraint was violated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body exceeds 1 MiB",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "number",
-                      "description": "HTTP status code",
-                      "example": 400
-                    },
-                    "message": {
-                      "type": "string",
-                      "description": "Human-readable message",
-                      "example": "Invalid request body"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message"
-                  ]
-                }
-              }
-            }
-          }
-        }
       }
     }
   },

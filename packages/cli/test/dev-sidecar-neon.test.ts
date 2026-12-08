@@ -20,7 +20,7 @@ it('does not restore the removed Neon provisioner for an active local admin', as
     if (!address || typeof address === 'string') throw new Error('Expected a TCP port.');
     const token = await new SignJWT({ sub: 'local-admin' }).setProtectedHeader({ alg: 'HS256' })
       .setIssuer('flarebase:admin').setExpirationTime('1m').sign(new TextEncoder().encode(adminSecret));
-    const verifySession = vi.fn(async () => Response.json({ devMode: true }));
+    const verifySession = vi.fn(async () => Response.json({ release: false }));
     vi.stubGlobal('fetch', verifySession);
 
     const result = await realFetch(`http://127.0.0.1:${address.port}/integrations/neon/databases`, {

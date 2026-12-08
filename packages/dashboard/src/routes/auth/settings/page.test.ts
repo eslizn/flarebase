@@ -1,51 +1,19 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => {
-	type DevInfoState = { devMode: boolean; sidecarPort: number | null; loaded: boolean };
-	let devInfoState: DevInfoState = { devMode: true, sidecarPort: 4312, loaded: true };
-	const subscribers = new Set<(value: DevInfoState) => void>();
-
-	return {
-		apiFetch: vi.fn(),
-		schemaMutation: vi.fn(),
-		ApiError: class ApiError extends Error {
-			status: number;
-			code: number | string;
-
-			constructor(status: number, code: number | string, message: string) {
-				super(message);
-				this.name = 'ApiError';
-				this.status = status;
-				this.code = code;
-			}
-		},
-		toastError: vi.fn(),
-		addToast: vi.fn(),
-		loadDevInfo: vi.fn().mockResolvedValue(undefined),
-		devInfoStore: {
-			subscribe(run: (value: DevInfoState) => void) {
-				run(devInfoState);
-				subscribers.add(run);
-				return () => subscribers.delete(run);
-			},
-		},
-		setDevMode(value: boolean) {
-			devInfoState = { devMode: value, sidecarPort: value ? 4312 : null, loaded: true };
-			for (const run of subscribers) run(devInfoState);
-		},
-	};
-});
+const mocks = vi.hoisted(() => ({
+	apiFetch: vi.fn(),
+	toastError: vi.fn(),
+	addToast: vi.fn(),
+}));
 
 vi.mock('$app/paths', () => ({
 	base: '/admin',
 }));
 
 vi.mock('$lib/api', () => ({
-	ApiError: mocks.ApiError,
 	api: {
 		fetch: mocks.apiFetch,
-		schemaMutation: mocks.schemaMutation,
 	},
 }));
 
@@ -54,19 +22,15 @@ vi.mock('$lib/stores/toast.svelte', () => ({
 	addToast: mocks.addToast,
 }));
 
-vi.mock('$lib/stores/devInfo', () => ({
-	devInfoStore: mocks.devInfoStore,
-	loadDevInfo: mocks.loadDevInfo,
-}));
-
 import AuthSettingsPage from './+page.svelte';
 
 function buildSettings(overrides: Record<string, unknown> = {}) {
 	return {
-		oauthEditable: true,
+		source: 'config',
 		providers: ['google'],
 		emailAuth: true,
 		anonymousAuth: false,
+		phoneAuth: false,
 		allowedRedirectUrls: ['https://app.example.com/auth/*'],
 		session: {
 			accessTokenTTL: '15m',
@@ -82,6 +46,17 @@ function buildSettings(overrides: Record<string, unknown> = {}) {
 			enabled: false,
 			autoCreate: true,
 		},
+		mfa: {
+			totp: false,
+		},
+		passwordPolicy: {
+			minLength: 8,
+			requireUppercase: false,
+			requireLowercase: false,
+			requireNumber: false,
+			requireSpecial: false,
+			checkLeaked: false,
+		},
 		passkeys: {
 			enabled: true,
 			rpName: 'JuneBase',
@@ -91,7 +66,18 @@ function buildSettings(overrides: Record<string, unknown> = {}) {
 		oauth: {
 			google: {
 				clientId: 'gid',
-				clientSecret: 'gsecret',
+				hasClientSecret: true,
+			},
+			discord: {
+				clientId: 'did',
+				hasClientSecret: true,
+			},
+		},
+		miniPrograms: {
+			wechat: {
+				enabled: false,
+				appId: null,
+				hasAppSecret: false,
 			},
 		},
 		...overrides,
@@ -101,202 +87,141 @@ function buildSettings(overrides: Record<string, unknown> = {}) {
 describe('auth settings page', () => {
 	beforeEach(() => {
 		mocks.apiFetch.mockReset();
-		mocks.schemaMutation.mockReset();
 		mocks.toastError.mockReset();
 		mocks.addToast.mockReset();
-		mocks.loadDevInfo.mockClear();
-		mocks.setDevMode(true);
 	});
 
-	it('loads, resets and saves only the local OAuth settings through the sidecar', async () => {
-		mocks.schemaMutation.mockResolvedValueOnce(buildSettings()).mockResolvedValueOnce({ ok: true });
-		render(AuthSettingsPage);
-
-		expect(await screen.findByDisplayValue('gid')).toBeInTheDocument();
-		expect(mocks.schemaMutation.mock.calls).toEqual([['auth/settings']]);
-		expect(screen.queryByRole('tablist', { name: 'OAuth environment target' })).not.toBeInTheDocument();
-
-		const secret = screen.getByPlaceholderText('Google client secret');
-		const save = screen.getByRole('button', { name: 'Save Changes' });
-		await fireEvent.input(secret, { target: { value: '' } });
-		await fireEvent.click(save);
-		expect(mocks.toastError).toHaveBeenCalledWith('Google requires both a client ID and client secret.');
-		expect(mocks.schemaMutation).toHaveBeenCalledTimes(1);
-
-		await fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
-		expect(secret).toHaveValue('gsecret');
-		expect(save).toBeDisabled();
-
-		await fireEvent.input(secret, { target: { value: 'gsecret-next' } });
-		await fireEvent.click(save);
-
-		await waitFor(() => {
-			expect(mocks.addToast).toHaveBeenCalledWith({
-				type: 'success',
-				message: 'Local auth settings saved.',
-			});
+	it('loads runtime settings, preserves existing masked secrets when left blank, and resets to defaults', async () => {
+		const initial = buildSettings();
+		const updated = buildSettings({
+			source: 'runtime',
+			phoneAuth: true,
+			mfa: { totp: true },
+			providers: ['google', 'discord'],
+			miniPrograms: {
+				wechat: {
+					enabled: true,
+					appId: 'wx123',
+					hasAppSecret: true,
+				},
+			},
 		});
-		expect(mocks.schemaMutation.mock.calls).toEqual([
-			['auth/settings'],
-			['auth/settings', {
-				method: 'PUT',
-				body: expect.objectContaining({
-					emailAuth: true,
-					allowedOAuthProviders: ['google'],
-					oauth: expect.objectContaining({
-						google: { clientId: 'gid', clientSecret: 'gsecret-next' },
-					}),
-				}),
-			}],
-		]);
-		expect(save).toBeDisabled();
-	});
 
-	it('includes newly enabled oauth providers in the save payload', async () => {
-		mocks.schemaMutation.mockImplementation((path: string, opts?: { method?: string; body?: unknown }) => {
-			if (path === 'auth/settings' && !opts?.method) {
-				return Promise.resolve(buildSettings({
-					providers: ['google'],
-					oauth: {
-						google: {
-							clientId: 'gid',
-							clientSecret: 'gsecret',
-						},
-						discord: {
-							clientId: 'did',
-							clientSecret: 'dsecret',
-						},
-					},
-				}));
+		mocks.apiFetch.mockImplementation((path: string, opts?: { method?: string }) => {
+			if (path === 'data/auth/settings' && !opts?.method) {
+				return Promise.resolve(initial);
 			}
-
-			if (path === 'auth/settings' && opts?.method === 'PUT') {
-				return Promise.resolve({ ok: true });
+			if (path === 'data/auth/settings' && opts?.method === 'PUT') {
+				return Promise.resolve(updated);
 			}
-
+			if (path === 'data/auth/settings' && opts?.method === 'DELETE') {
+				return Promise.resolve({ ok: true, settings: initial });
+			}
 			return Promise.reject(new Error(`Unexpected call: ${path}`));
 		});
 
 		render(AuthSettingsPage);
 
-		expect(await screen.findByDisplayValue('did')).toBeInTheDocument();
+		expect(await screen.findByDisplayValue('gid')).toBeInTheDocument();
+		expect(mocks.apiFetch).toHaveBeenCalledWith('data/auth/settings');
+		expect(screen.getByText('Config default')).toBeInTheDocument();
 
-		const discordToggle = screen.getByRole('switch', { name: 'Enable Discord' });
-		expect(discordToggle).toHaveAttribute('aria-checked', 'false');
+		const save = screen.getByRole('button', { name: 'Save Changes' });
+		expect(save).toBeDisabled();
 
-		await fireEvent.click(discordToggle);
+		// Enable Phone Auth, MFA TOTP, Discord OAuth (preserving existing secret), and WeChat Mini Program
+		await fireEvent.click(screen.getByRole('switch', { name: 'Phone Auth (SMS OTP)' }));
+		await fireEvent.click(screen.getByRole('switch', { name: 'MFA (TOTP Authenticator)' }));
+		await fireEvent.click(screen.getByRole('switch', { name: 'Enable Discord' }));
+		await fireEvent.click(screen.getByRole('switch', { name: 'Enable WeChat Mini Program' }));
+		await fireEvent.input(screen.getByLabelText('WeChat AppID'), { target: { value: 'wx123' } });
+
+		// Missing WeChat secret should trigger validation before request
+		await fireEvent.click(save);
+		expect(mocks.toastError).toHaveBeenCalledWith('WeChat Mini Program requires both an AppID and AppSecret when enabled.');
+		expect(mocks.apiFetch).toHaveBeenCalledTimes(1);
+
+		await fireEvent.input(screen.getByLabelText('WeChat AppSecret'), { target: { value: 'wxsecret' } });
+		await fireEvent.click(save);
 
 		await waitFor(() => {
-			expect(discordToggle).toHaveAttribute('aria-checked', 'true');
-			expect(screen.getByRole('button', { name: 'Save Changes' })).toBeEnabled();
+			expect(mocks.apiFetch).toHaveBeenCalledWith('data/auth/settings', {
+				method: 'PUT',
+				body: expect.objectContaining({
+					phoneAuth: true,
+					mfa: { totp: true },
+					allowedOAuthProviders: ['google', 'discord'],
+					oauth: expect.objectContaining({
+						google: { clientId: 'gid' },
+						discord: { clientId: 'did' },
+					}),
+					miniPrograms: {
+						wechat: {
+							enabled: true,
+							appId: 'wx123',
+							appSecret: 'wxsecret',
+						},
+					},
+				}),
+			});
 		});
 
+		// Ensure session.cookie is never included (z.strictObject compatibility)
+		const putCall = mocks.apiFetch.mock.calls.find((c) => c[1]?.method === 'PUT');
+		expect(putCall?.[1]?.body?.session).not.toHaveProperty('cookie');
+		expect(mocks.addToast).toHaveBeenCalledWith({
+			type: 'success',
+			message: 'Runtime auth settings saved.',
+		});
+
+		// Reset to config defaults becomes available once source === 'runtime'
+		const resetBtn = await screen.findByRole('button', { name: 'Reset to Config Defaults' });
+		await fireEvent.click(resetBtn);
+		await waitFor(() => {
+			expect(mocks.apiFetch).toHaveBeenCalledWith('data/auth/settings', { method: 'DELETE' });
+		});
+		expect(await screen.findByText('Config default')).toBeInTheDocument();
+	});
+
+	it('sends clientSecret: null when clearing a configured OAuth secret', async () => {
+		const initial = buildSettings();
+		const cleared = buildSettings({
+			source: 'runtime',
+			providers: [],
+			oauth: {
+				google: { clientId: 'gid', hasClientSecret: false },
+				discord: { clientId: 'did', hasClientSecret: true },
+			},
+		});
+
+		mocks.apiFetch
+			.mockResolvedValueOnce(initial)
+			.mockResolvedValueOnce(cleared);
+
+		render(AuthSettingsPage);
+		await screen.findByDisplayValue('gid');
+
+		// Disable Google first so clearing its secret passes validation
+		await fireEvent.click(screen.getByRole('switch', { name: 'Enable Google' }));
+		const clearCheckboxes = screen.getAllByRole('checkbox', { name: 'Clear secret' });
+		await fireEvent.click(clearCheckboxes[0]);
 		await fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
 
 		await waitFor(() => {
-			expect(mocks.schemaMutation).toHaveBeenCalledWith('auth/settings', {
+			expect(mocks.apiFetch).toHaveBeenCalledWith('data/auth/settings', {
 				method: 'PUT',
 				body: expect.objectContaining({
-					allowedOAuthProviders: ['google', 'discord'],
+					allowedOAuthProviders: [],
+					oauth: expect.objectContaining({
+						google: { clientId: 'gid', clientSecret: null },
+					}),
 				}),
 			});
 		});
 	});
 
-	it('allows editing core auth without a file, but sends no OAuth configuration', async () => {
-		mocks.schemaMutation.mockResolvedValueOnce(buildSettings({ oauthEditable: false, oauth: undefined }))
-			.mockResolvedValueOnce({ ok: true });
-		render(AuthSettingsPage);
-		const toggle = await screen.findByRole('switch', { name: 'Enable Google' });
-		expect(toggle).toBeDisabled();
-		expect(screen.queryByPlaceholderText('Google client secret')).not.toBeInTheDocument();
-		await fireEvent.click(screen.getByRole('switch', { name: 'Anonymous Sign-In' }));
-		await fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
-		const body = mocks.schemaMutation.mock.calls[1][1].body;
-		expect(body.anonymousAuth).toBe(true);
-		expect(body).not.toHaveProperty('allowedOAuthProviders');
-		expect(body).not.toHaveProperty('oauth');
-	});
-
-	it('falls back to read-only worker data outside dev mode', async () => {
-		mocks.setDevMode(false);
-		mocks.apiFetch.mockResolvedValue(buildSettings({
-			providers: ['google', 'github'],
-			anonymousAuth: true,
-			allowedRedirectUrls: [],
-			session: {
-				accessTokenTTL: '15m',
-				refreshTokenTTL: '7d',
-				maxActiveSessions: null,
-			},
-			magicLink: {
-				enabled: false,
-				autoCreate: true,
-				tokenTTL: null,
-			},
-			emailOtp: {
-				enabled: false,
-				autoCreate: true,
-			},
-			passkeys: {
-				enabled: false,
-				rpName: null,
-				rpID: null,
-				origin: [],
-			},
-			oauth: {},
-		}));
-
-		render(AuthSettingsPage);
-
-		expect(await screen.findByText(/runtime auth configuration only/i)).toBeInTheDocument();
-		expect(mocks.apiFetch).toHaveBeenCalledWith('data/auth/settings');
-		expect(screen.queryByRole('button', { name: 'Save Changes' })).not.toBeInTheDocument();
-		expect(mocks.schemaMutation).not.toHaveBeenCalled();
-		expect(screen.getByRole('switch', { name: 'Enable Google' })).toHaveAttribute('aria-checked', 'true');
-		expect(screen.queryByPlaceholderText('Google client secret')).not.toBeInTheDocument();
-	});
-
-	it('falls back to read-only data when the dev sidecar is stale', async () => {
-		mocks.schemaMutation.mockRejectedValue(new mocks.ApiError(404, 'UNKNOWN', 'missing route'));
-		mocks.apiFetch.mockResolvedValue(buildSettings({
-			allowedRedirectUrls: [],
-			session: {
-				accessTokenTTL: '15m',
-				refreshTokenTTL: '7d',
-				maxActiveSessions: null,
-			},
-			magicLink: {
-				enabled: false,
-				autoCreate: true,
-				tokenTTL: null,
-			},
-			emailOtp: {
-				enabled: false,
-				autoCreate: true,
-			},
-			passkeys: {
-				enabled: false,
-				rpName: null,
-				rpID: null,
-				origin: [],
-			},
-			oauth: {},
-		}));
-
-		render(AuthSettingsPage);
-
-		expect(await screen.findByText(/older dev sidecar/i)).toBeInTheDocument();
-		expect(mocks.apiFetch).toHaveBeenCalledWith('data/auth/settings');
-		expect(mocks.addToast).toHaveBeenCalledWith({
-			type: 'warning',
-			message: 'Dev sidecar is outdated. Showing read-only auth settings until you restart `pnpm dev`.',
-		});
-		expect(screen.queryByRole('button', { name: 'Save Changes' })).not.toBeInTheDocument();
-	});
-
 	it('shows an error state when auth settings cannot be loaded', async () => {
-		mocks.schemaMutation.mockRejectedValue(new Error('settings down'));
+		mocks.apiFetch.mockRejectedValue(new Error('settings down'));
 
 		render(AuthSettingsPage);
 

@@ -1,19 +1,16 @@
 /**
- * Two-mode API client for the FlareBase admin dashboard.
+ * API client for the FlareBase admin dashboard.
  *
- * 1. api.fetch<T>(path, opts) — calls the Worker server at {apiOrigin}/admin/api/{path}
- * 2. api.schemaMutation<T>(path, opts) — calls local configuration routes on the main admin origin
+ * Calls the Worker server at {apiOrigin}/admin/api/{path}
  *
  * Features:
  * - JWT auto-attach from auth store
  * - Auto-refresh on 401 within the original admin session
- * - Development mode discovery via GET {apiOrigin}/admin/api/data/dev-info
  * - Structured error parsing: server returns { code, message }
  */
 
 import { get } from 'svelte/store';
 import { authStore } from '$lib/stores/auth';
-import { devInfoStore, loadDevInfo } from '$lib/stores/devInfo';
 import { addToast } from '$lib/stores/toast.svelte';
 import { getAdminApiUrl } from '$lib/runtime-config';
 import { describeActionError } from '$lib/error-messages';
@@ -122,39 +119,6 @@ async function apiFetch<T = unknown>(path: string, opts: RequestOpts = {}): Prom
 }
 
 /**
- * Call the dev sidecar for schema mutations.
- * Uses the main admin origin; the browser never connects to the sidecar port.
- * Throws if not in dev mode or sidecar is unavailable.
- */
-async function schemaMutation<T = unknown>(path: string, opts: RequestOpts = {}): Promise<T> {
-	let info = get(devInfoStore);
-
-	// Auto-discover sidecar port if not loaded yet
-	if (!info.loaded) {
-		await loadDevInfo();
-		info = get(devInfoStore);
-	}
-
-	if (!info.devMode) {
-		throw new ApiError(0, 'NOT_DEV_MODE', 'Schema mutations require dev mode with sidecar');
-	}
-
-	const url = getAdminApiUrl(`data/dev-sidecar/${path}`);
-	try {
-		return await rawFetch<T>(url, opts);
-	} catch (err) {
-		if (err instanceof ApiError && err.status === 404) {
-			throw new ApiError(
-				404,
-				err.code,
-				'This dashboard action is not available on the current dev sidecar yet. Restart `pnpm dev` and try again.',
-			);
-		}
-		throw err;
-	}
-}
-
-/**
  * Convenience wrapper that catches ApiError and shows a toast.
  * Returns `null` on failure instead of throwing.
  */
@@ -175,6 +139,5 @@ async function safeFetch<T = unknown>(
 
 export const api = {
 	fetch: apiFetch,
-	schemaMutation,
 	safeFetch
 } as const;

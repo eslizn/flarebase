@@ -8,7 +8,6 @@
 	import { authStore } from '$lib/stores/auth';
 	import { buildLoginPath, consumeManualLogout } from '$lib/login-redirect';
 	import { fetchSetupStatus } from '$lib/setup-status';
-	import { loadDevInfo } from '$lib/stores/devInfo';
 	import { initTheme } from '$lib/stores/theme';
 	import Sidebar from '$lib/components/layout/Sidebar.svelte';
 	import Header from '$lib/components/layout/Header.svelte';
@@ -92,13 +91,6 @@
 		if (authReady && !isLoginPage && !$authStore.accessToken) {
 			const loginPath = consumeManualLogout() ? `${base}/login` : buildLoginPath($page.url);
 			goto(loginPath, { replaceState: true });
-		}
-	});
-
-	// Load dev info on mount (one-shot)
-	$effect(() => {
-		if (authReady && $authStore.accessToken && setupChecked) {
-			loadDevInfo();
 		}
 	});
 </script>

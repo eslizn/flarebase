@@ -4,9 +4,9 @@
 	import { api } from '$lib/api';
 	import { describeActionError } from '$lib/error-messages';
 	import { toastError, addToast } from '$lib/stores/toast.svelte';
-	import { devInfoStore } from '$lib/stores/devInfo';
 	import PageShell from '$lib/components/layout/PageShell.svelte';
 	import { emailDocs } from '$lib/docs-links';
+	import Badge from '$lib/components/ui/Badge.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Tabs from '$lib/components/ui/Tabs.svelte';
 	import Input from '$lib/components/ui/Input.svelte';
@@ -14,8 +14,6 @@
 	import {
 		EMAIL_TYPES,
 		SUPPORTED_LOCALES,
-		DEFAULT_SUBJECTS,
-		DEFAULT_TEMPLATES,
 		VARIABLE_REFERENCE,
 		renderPreview,
 		getDefaultSubjectForLocale,
@@ -26,7 +24,9 @@
 	} from '$lib/email-defaults';
 
 	interface EmailTemplateConfig {
+		source?: 'runtime' | 'config';
 		appName: string;
+		defaultLocale?: string;
 		configured: boolean;
 		subjects: Record<string, LocalizedString | null>;
 		templates: Record<string, LocalizedString | null>;
@@ -34,6 +34,7 @@
 
 	let loading = $state(true);
 	let saving = $state(false);
+	let resettingAll = $state(false);
 	let config = $state<EmailTemplateConfig | null>(null);
 	let loadError = $state('');
 
@@ -50,34 +51,28 @@
 
 	const tabs = EMAIL_TYPES.map((t) => ({ id: t.id, label: t.label }));
 
-	/** Get the editing key for current type + locale */
 	function editKey(type: EmailType, locale: string): string {
 		return `${type}:${locale}`;
 	}
 
-	/** Get the default subject for a type + locale */
 	function defaultSubject(type: EmailType, locale: string): string {
 		return getDefaultSubjectForLocale(type, locale);
 	}
 
-	/** Get the default template for a type + locale */
 	function defaultTemplate(type: EmailType, locale: string): string {
 		return getDefaultTemplateForLocale(type, locale);
 	}
 
-	/** Resolve the effective subject from config for a given type + locale */
 	function resolveConfigSubject(type: EmailType, locale: string): string | undefined {
 		if (!config) return undefined;
 		return resolveLocalizedValue(config.subjects[type], locale);
 	}
 
-	/** Resolve the effective template from config for a given type + locale */
 	function resolveConfigTemplate(type: EmailType, locale: string): string | undefined {
 		if (!config) return undefined;
 		return resolveLocalizedValue(config.templates[type], locale);
 	}
 
-	/** Initialize editing state for a type + locale (loads from config or default) */
 	function initEditState(type: EmailType, locale: string) {
 		const key = editKey(type, locale);
 		if (editSubjects[key] === undefined) {
@@ -88,10 +83,18 @@
 		}
 	}
 
+	function resetAllEditBuffers(nextConfig: EmailTemplateConfig) {
+		config = nextConfig;
+		editSubjects = {};
+		editTemplates = {};
+		for (const type of EMAIL_TYPES) {
+			initEditState(type.id, selectedLocale);
+		}
+	}
+
 	onMount(async () => {
 		try {
 			config = await api.fetch<EmailTemplateConfig>('data/email/templates');
-			// Initialize editing state for all types + English
 			for (const type of EMAIL_TYPES) {
 				initEditState(type.id, 'en');
 			}
@@ -103,7 +106,6 @@
 		}
 	});
 
-	// Ensure edit state is initialized when locale changes
 	$effect(() => {
 		if (config) {
 			for (const type of EMAIL_TYPES) {
@@ -132,14 +134,16 @@
 	});
 
 	async function handleSave() {
-		if (!$devInfoStore.devMode) return;
 		saving = true;
 		try {
-			const body: Record<string, unknown> = { type: currentType, locale: selectedLocale };
+			const body: {
+				type: EmailType;
+				locale: string;
+				subject?: string | null;
+				template?: string | null;
+			} = { type: currentType, locale: selectedLocale };
 
-			// Determine what to send for subject
 			if (currentSubject === currentDefaultSubject) {
-				// Reset to built-in default: send null to remove override
 				const existingOverride = resolveConfigSubject(currentType, selectedLocale);
 				if (existingOverride) {
 					body.subject = null;
@@ -148,9 +152,7 @@
 				body.subject = currentSubject;
 			}
 
-			// Determine what to send for template
 			if (currentTemplate === currentDefaultTemplate) {
-				// Reset to built-in default: send null to remove override
 				const existingOverride = resolveConfigTemplate(currentType, selectedLocale);
 				if (existingOverride) {
 					body.template = null;
@@ -159,48 +161,11 @@
 				body.template = currentTemplate;
 			}
 
-			await api.schemaMutation('email/templates', {
+			const updated = await api.fetch<EmailTemplateConfig>('data/email/templates', {
 				method: 'PUT',
 				body,
 			});
-
-			// Update local config state (approximate — full refresh on next load)
-			if (config) {
-				const updateLocalized = (
-					existing: LocalizedString | null | undefined,
-					locale: string,
-					value: string | null,
-				): LocalizedString | null => {
-					if (locale === 'en' && (typeof existing === 'string' || !existing)) {
-						// Simple string mode
-						return value;
-					}
-					// Object mode
-					const obj: Record<string, string> = typeof existing === 'object' && existing !== null ? { ...existing } : {};
-					if (value === null) {
-						delete obj[locale];
-						// If only 'en' left and it exists, could simplify — but keep object for consistency
-						return Object.keys(obj).length === 0 ? null : obj;
-					}
-					obj[locale] = value;
-					return obj;
-				};
-
-				if (body.subject !== undefined) {
-					config.subjects[currentType] = updateLocalized(
-						config.subjects[currentType],
-						selectedLocale,
-						currentSubject === currentDefaultSubject ? null : currentSubject,
-					);
-				}
-				if (body.template !== undefined) {
-					config.templates[currentType] = updateLocalized(
-						config.templates[currentType],
-						selectedLocale,
-						currentTemplate === currentDefaultTemplate ? null : currentTemplate,
-					);
-				}
-			}
+			resetAllEditBuffers(updated);
 
 			const localeName = SUPPORTED_LOCALES.find((l) => l.code === selectedLocale)?.label ?? selectedLocale;
 			addToast({
@@ -219,6 +184,32 @@
 		editSubjects[key] = currentDefaultSubject;
 		editTemplates[key] = currentDefaultTemplate;
 	}
+
+	async function handleResetAllToConfigDefaults() {
+		if (saving || resettingAll) return;
+		resettingAll = true;
+		try {
+			const res = await api.fetch<{ ok?: boolean } & EmailTemplateConfig>('data/email/templates', {
+				method: 'DELETE',
+			});
+			resetAllEditBuffers({
+				source: res.source ?? 'config',
+				appName: res.appName,
+				defaultLocale: res.defaultLocale,
+				configured: res.configured,
+				subjects: res.subjects,
+				templates: res.templates,
+			});
+			addToast({
+				type: 'success',
+				message: 'All email templates reset to flarebase.config.ts defaults.',
+			});
+		} catch (err) {
+			toastError(describeActionError(err, 'Failed to reset email templates.'));
+		} finally {
+			resettingAll = false;
+		}
+	}
 </script>
 
 <PageShell title="Email Templates" description="Customize authentication email templates and subjects" docsHref={emailDocs}>
@@ -226,6 +217,23 @@
 		<a href="{base}/auth/settings">
 			<Button variant="ghost" size="sm">Auth Settings</Button>
 		</a>
+		{#if config}
+			<Badge
+				variant={config.source === 'runtime' ? 'primary' : 'default'}
+				text={config.source === 'runtime' ? 'Runtime override' : 'Config default'}
+			/>
+			{#if config.source === 'runtime'}
+				<Button
+					variant="secondary"
+					size="sm"
+					onclick={handleResetAllToConfigDefaults}
+					disabled={saving || resettingAll}
+					loading={resettingAll}
+				>
+					Reset All to Config Defaults
+				</Button>
+			{/if}
+		{/if}
 	{/snippet}
 
 	{#if loading}
@@ -266,7 +274,6 @@
 						value={currentSubject}
 						oninput={(e) => { editSubjects[currentKey] = e.currentTarget.value; }}
 						placeholder={currentDefaultSubject}
-						disabled={!$devInfoStore.devMode}
 					/>
 					<p class="hint">Use <code>{'{{appName}}'}</code> to insert the application name.</p>
 				</div>
@@ -288,20 +295,10 @@
 							</button>
 						</div>
 					</div>
-					{#if !$devInfoStore.devMode}
-						<div class="readonly-editor">
-							<HtmlEditor
-								value={currentTemplate}
-								onchange={() => {}}
-								readonly={true}
-							/>
-						</div>
-					{:else}
-						<HtmlEditor
-							value={currentTemplate}
-							onchange={(v) => (editTemplates[currentKey] = v)}
-						/>
-					{/if}
+					<HtmlEditor
+						value={currentTemplate}
+						onchange={(v) => (editTemplates[currentKey] = v)}
+					/>
 				</div>
 
 				<!-- Live Preview -->
@@ -337,28 +334,20 @@
 				</div>
 
 				<!-- Actions -->
-				{#if $devInfoStore.devMode}
-					<div class="editor-actions">
-						<Button variant="primary" size="sm" onclick={handleSave} disabled={saving}>
-							{saving ? 'Saving...' : 'Save Changes'}
-						</Button>
-						<Button variant="ghost" size="sm" onclick={handleReset}>
-							Reset to Default
-						</Button>
-					</div>
-				{/if}
+				<div class="editor-actions">
+					<Button variant="primary" size="sm" onclick={handleSave} disabled={saving || !hasChanges()} loading={saving}>
+						Save Changes
+					</Button>
+					<Button variant="ghost" size="sm" onclick={handleReset} disabled={saving}>
+						Reset Current to Built-in Default
+					</Button>
+				</div>
 			</div>
 		</Tabs>
 
-		{#if !$devInfoStore.devMode}
-			<div class="readonly-notice">
-				Email templates are configured in your <code>flarebase.config.ts</code>. Editing is only available in dev mode.
-			</div>
-		{:else}
-			<div class="dev-notice">
-				Changes are saved to <code>flarebase.config.ts</code>. The dev server will auto-restart to apply changes.
-			</div>
-		{/if}
+		<div class="runtime-notice">
+			Templates are saved at runtime in D1 (<code>_runtime_settings</code>) and override defaults from <code>flarebase.config.ts</code>.
+		</div>
 	{/if}
 </PageShell>
 
@@ -583,7 +572,7 @@
 		padding-top: var(--space-2);
 	}
 
-	.readonly-notice {
+	.runtime-notice {
 		margin-top: var(--space-5);
 		padding: var(--space-3) var(--space-4);
 		background: var(--color-bg-secondary);
@@ -593,26 +582,10 @@
 		color: var(--color-text-secondary);
 	}
 
-	.dev-notice {
-		margin-top: var(--space-5);
-		padding: var(--space-3) var(--space-4);
-		background: color-mix(in srgb, var(--color-primary) 5%, transparent);
-		border: 1px solid color-mix(in srgb, var(--color-primary) 20%, transparent);
-		border-radius: var(--radius-md);
-		font-size: 0.8125rem;
-		color: var(--color-text-secondary);
-	}
-
-	.readonly-notice code,
-	.dev-notice code {
+	.runtime-notice code {
 		font-size: 0.8125rem;
 		padding: 1px 4px;
-		background: var(--color-bg-secondary);
+		background: var(--color-bg);
 		border-radius: var(--radius-sm);
-	}
-
-	.readonly-editor {
-		opacity: 0.7;
-		pointer-events: none;
 	}
 </style>

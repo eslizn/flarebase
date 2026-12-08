@@ -331,6 +331,19 @@ export interface OAuthProvidersConfig {
     | undefined;
 }
 
+export interface WeChatMiniProgramConfig {
+  /** Enable WeChat Mini Program login (`POST /api/auth/wechat-miniprogram`). */
+  enabled?: boolean;
+  /** WeChat Mini Program AppID. */
+  appId?: string;
+  /** WeChat Mini Program AppSecret (prefer configuring via runtime encrypted settings). */
+  appSecret?: string;
+}
+
+export interface AuthMiniProgramsConfig {
+  wechat?: WeChatMiniProgramConfig;
+}
+
 export interface AuthConfig {
   emailAuth?: boolean;
   anonymousAuth?: boolean;
@@ -343,6 +356,8 @@ export interface AuthConfig {
    * - OIDC: auth.oauth.oidc.{name}.clientId / clientSecret / issuer
    */
   oauth?: OAuthProvidersConfig;
+  /** Mini Program authentication providers (e.g. WeChat Mini Program). */
+  miniPrograms?: AuthMiniProgramsConfig;
   /**
    * Client redirect URL allowlist for OAuth and email-based auth actions.
    * Release mode requires a non-empty HTTPS allowlist and fails closed when it
@@ -975,6 +990,10 @@ export interface AdminAuthContext {
     accessToken: string;
     refreshToken: string;
     sessionId: string;
+  }>;
+  exchangeWeChatMiniProgramCode(code: string): Promise<{
+    openid: string;
+    unionid?: string;
   }>;
 }
 

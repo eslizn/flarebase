@@ -14,6 +14,7 @@
         { "op": "authVerifyPhone", "name": "verifyPhone" },
         { "op": "authSigninEmailOtp", "name": "signInWithEmailOtp" },
         { "op": "authVerifyEmailOtp", "name": "verifyEmailOtp" },
+        { "op": "authSigninWeChatMiniProgram", "name": "signInWithWeChatMiniProgram" },
         { "op": "authLinkPhone", "name": "linkWithPhone" },
         { "op": "authVerifyLinkPhone", "name": "verifyLinkPhone" },
         { "op": "authLinkEmail", "name": "linkWithEmail" },

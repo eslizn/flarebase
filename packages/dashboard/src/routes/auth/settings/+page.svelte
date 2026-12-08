@@ -1,11 +1,9 @@
 <script lang="ts">
 	import { base } from '$app/paths';
 	import { onMount } from 'svelte';
-	import { get } from 'svelte/store';
-	import { ApiError, api } from '$lib/api';
+	import { api } from '$lib/api';
 	import { describeActionError } from '$lib/error-messages';
 	import { addToast, toastError } from '$lib/stores/toast.svelte';
-	import { devInfoStore, loadDevInfo } from '$lib/stores/devInfo';
 	import PageShell from '$lib/components/layout/PageShell.svelte';
 	import { authDocs } from '$lib/docs-links';
 	import Button from '$lib/components/ui/Button.svelte';
@@ -33,10 +31,11 @@
 	type OAuthProviderId = (typeof OAUTH_PROVIDERS)[number]['id'];
 
 	interface AuthSettings {
-		oauthEditable?: boolean;
+		source?: 'runtime' | 'config';
 		providers: string[];
 		emailAuth: boolean;
 		anonymousAuth: boolean;
+		phoneAuth?: boolean;
 		allowedRedirectUrls: string[];
 		session: {
 			accessTokenTTL: string | null;
@@ -51,6 +50,17 @@
 		emailOtp: {
 			enabled: boolean;
 			autoCreate: boolean;
+		};
+		mfa?: {
+			totp: boolean;
+		};
+		passwordPolicy?: {
+			minLength: number | null;
+			requireUppercase: boolean;
+			requireLowercase: boolean;
+			requireNumber: boolean;
+			requireSpecial: boolean;
+			checkLeaked: boolean;
 		};
 		passkeys: {
 			enabled: boolean;
@@ -60,13 +70,22 @@
 		};
 		oauth?: Partial<Record<string, {
 			clientId: string | null;
-			clientSecret: string | null;
+			hasClientSecret?: boolean;
 		}>>;
+		miniPrograms?: {
+			wechat?: {
+				enabled: boolean;
+				appId: string | null;
+				hasAppSecret?: boolean;
+			};
+		};
 	}
 
 	interface SharedAuthSettingsForm {
 		emailAuth: boolean;
 		anonymousAuth: boolean;
+		phoneAuth: boolean;
+		mfaTotp: boolean;
 		allowedRedirectUrlsText: string;
 		sessionAccessTokenTTL: string;
 		sessionRefreshTokenTTL: string;
@@ -76,22 +95,36 @@
 		magicLinkTokenTTL: string;
 		emailOtpEnabled: boolean;
 		emailOtpAutoCreate: boolean;
+		passwordMinLength: string;
+		passwordRequireUppercase: boolean;
+		passwordRequireLowercase: boolean;
+		passwordRequireNumber: boolean;
+		passwordRequireSpecial: boolean;
+		passwordCheckLeaked: boolean;
 		passkeysEnabled: boolean;
 		passkeysRpName: string;
 		passkeysRpID: string;
 		passkeysOriginText: string;
+		wechatEnabled: boolean;
+		wechatAppId: string;
+		wechatAppSecret: string;
+		wechatHasAppSecret: boolean;
+		wechatClearAppSecret: boolean;
 	}
 
 	type OAuthSettingsForm = Record<OAuthProviderId, {
 		enabled: boolean;
 		clientId: string;
 		clientSecret: string;
+		hasClientSecret: boolean;
+		clearClientSecret: boolean;
 	}>;
 
 	type SavePayload = {
 		emailAuth: boolean;
 		anonymousAuth: boolean;
-		allowedOAuthProviders?: OAuthProviderId[];
+		phoneAuth: boolean;
+		allowedOAuthProviders: OAuthProviderId[];
 		allowedRedirectUrls: string[];
 		session: {
 			accessTokenTTL: string | null;
@@ -107,24 +140,41 @@
 			enabled: boolean;
 			autoCreate: boolean;
 		};
+		mfa: {
+			totp: boolean;
+		};
+		passwordPolicy: {
+			minLength: number | null;
+			requireUppercase: boolean;
+			requireLowercase: boolean;
+			requireNumber: boolean;
+			requireSpecial: boolean;
+			checkLeaked: boolean;
+		};
 		passkeys: {
 			enabled: boolean;
 			rpName: string | null;
 			rpID: string | null;
 			origin: string[];
 		};
-		oauth?: Record<OAuthProviderId, {
+		oauth: Record<OAuthProviderId, {
 			clientId: string | null;
-			clientSecret: string | null;
+			clientSecret?: string | null;
 		}>;
+		miniPrograms: {
+			wechat: {
+				enabled: boolean;
+				appId: string | null;
+				appSecret?: string | null;
+			};
+		};
 	};
 
 	let loading = $state(true);
 	let saving = $state(false);
-	let editable = $state(false);
-	let oauthEditable = $state(false);
-	let staleSidecar = $state(false);
+	let resettingDefaults = $state(false);
 	let loadError = $state('');
+	let source = $state<'runtime' | 'config'>('config');
 	let sharedForm = $state<SharedAuthSettingsForm | null>(null);
 	let savedSharedForm = $state<SharedAuthSettingsForm | null>(null);
 	let oauthForm = $state<OAuthSettingsForm | null>(null);
@@ -142,11 +192,11 @@
 		return trimmed ? trimmed : null;
 	}
 
-	function normalizeOptionalNumber(value: string): number | null {
+	function normalizeOptionalInt(value: string): number | null {
 		const trimmed = value.trim();
 		if (!trimmed) return null;
 		const parsed = Number(trimmed);
-		return Number.isFinite(parsed) ? parsed : null;
+		return Number.isInteger(parsed) ? parsed : null;
 	}
 
 	function cloneSharedForm(form: SharedAuthSettingsForm): SharedAuthSettingsForm {
@@ -157,6 +207,8 @@
 		return {
 			emailAuth: data.emailAuth !== false,
 			anonymousAuth: !!data.anonymousAuth,
+			phoneAuth: !!data.phoneAuth,
+			mfaTotp: !!data.mfa?.totp,
 			allowedRedirectUrlsText: (data.allowedRedirectUrls ?? []).join('\n'),
 			sessionAccessTokenTTL: data.session?.accessTokenTTL ?? '',
 			sessionRefreshTokenTTL: data.session?.refreshTokenTTL ?? '',
@@ -169,10 +221,24 @@
 			magicLinkTokenTTL: data.magicLink?.tokenTTL ?? '',
 			emailOtpEnabled: !!data.emailOtp?.enabled,
 			emailOtpAutoCreate: data.emailOtp?.autoCreate !== false,
+			passwordMinLength:
+				typeof data.passwordPolicy?.minLength === 'number'
+					? String(data.passwordPolicy.minLength)
+					: '',
+			passwordRequireUppercase: !!data.passwordPolicy?.requireUppercase,
+			passwordRequireLowercase: !!data.passwordPolicy?.requireLowercase,
+			passwordRequireNumber: !!data.passwordPolicy?.requireNumber,
+			passwordRequireSpecial: !!data.passwordPolicy?.requireSpecial,
+			passwordCheckLeaked: !!data.passwordPolicy?.checkLeaked,
 			passkeysEnabled: !!data.passkeys?.enabled,
 			passkeysRpName: data.passkeys?.rpName ?? '',
 			passkeysRpID: data.passkeys?.rpID ?? '',
-			passkeysOriginText: (data.passkeys?.origin ?? []).join('\n')
+			passkeysOriginText: (data.passkeys?.origin ?? []).join('\n'),
+			wechatEnabled: !!data.miniPrograms?.wechat?.enabled,
+			wechatAppId: data.miniPrograms?.wechat?.appId ?? '',
+			wechatAppSecret: '',
+			wechatHasAppSecret: !!data.miniPrograms?.wechat?.hasAppSecret,
+			wechatClearAppSecret: false,
 		};
 	}
 
@@ -183,7 +249,9 @@
 			oauth[provider.id] = {
 				enabled: data.providers.includes(provider.id),
 				clientId: config?.clientId ?? '',
-				clientSecret: config?.clientSecret ?? ''
+				clientSecret: '',
+				hasClientSecret: !!config?.hasClientSecret,
+				clearClientSecret: false,
 			};
 		}
 		return oauth;
@@ -205,39 +273,69 @@
 			.filter((provider) => currentOAuthForm[provider.id].enabled)
 			.map((provider) => provider.id);
 
-		const oauth = {} as NonNullable<SavePayload['oauth']>;
+		const oauth = {} as SavePayload['oauth'];
 		for (const provider of OAUTH_PROVIDERS) {
+			const entry = currentOAuthForm[provider.id];
+			const nextSecret = entry.clearClientSecret
+				? null
+				: normalizeOptionalString(entry.clientSecret);
 			oauth[provider.id] = {
-				clientId: normalizeOptionalString(currentOAuthForm[provider.id].clientId),
-				clientSecret: normalizeOptionalString(currentOAuthForm[provider.id].clientSecret)
+				clientId: normalizeOptionalString(entry.clientId),
+				...(nextSecret !== null || entry.clearClientSecret ? { clientSecret: nextSecret } : {}),
 			};
 		}
+
+		const nextWeChatSecret = currentSharedForm.wechatClearAppSecret
+			? null
+			: normalizeOptionalString(currentSharedForm.wechatAppSecret);
 
 		return {
 			emailAuth: currentSharedForm.emailAuth,
 			anonymousAuth: currentSharedForm.anonymousAuth,
+			phoneAuth: currentSharedForm.phoneAuth,
+			allowedOAuthProviders,
 			allowedRedirectUrls: normalizeLines(currentSharedForm.allowedRedirectUrlsText),
 			session: {
 				accessTokenTTL: normalizeOptionalString(currentSharedForm.sessionAccessTokenTTL),
 				refreshTokenTTL: normalizeOptionalString(currentSharedForm.sessionRefreshTokenTTL),
-				maxActiveSessions: normalizeOptionalNumber(currentSharedForm.sessionMaxActiveSessions)
+				maxActiveSessions: normalizeOptionalInt(currentSharedForm.sessionMaxActiveSessions),
 			},
 			magicLink: {
 				enabled: currentSharedForm.magicLinkEnabled,
 				autoCreate: currentSharedForm.magicLinkAutoCreate,
-				tokenTTL: normalizeOptionalString(currentSharedForm.magicLinkTokenTTL)
+				tokenTTL: normalizeOptionalString(currentSharedForm.magicLinkTokenTTL),
 			},
 			emailOtp: {
 				enabled: currentSharedForm.emailOtpEnabled,
-				autoCreate: currentSharedForm.emailOtpAutoCreate
+				autoCreate: currentSharedForm.emailOtpAutoCreate,
+			},
+			mfa: {
+				totp: currentSharedForm.mfaTotp,
+			},
+			passwordPolicy: {
+				minLength: normalizeOptionalInt(currentSharedForm.passwordMinLength),
+				requireUppercase: currentSharedForm.passwordRequireUppercase,
+				requireLowercase: currentSharedForm.passwordRequireLowercase,
+				requireNumber: currentSharedForm.passwordRequireNumber,
+				requireSpecial: currentSharedForm.passwordRequireSpecial,
+				checkLeaked: currentSharedForm.passwordCheckLeaked,
 			},
 			passkeys: {
 				enabled: currentSharedForm.passkeysEnabled,
 				rpName: normalizeOptionalString(currentSharedForm.passkeysRpName),
 				rpID: normalizeOptionalString(currentSharedForm.passkeysRpID),
-				origin: normalizeLines(currentSharedForm.passkeysOriginText)
+				origin: normalizeLines(currentSharedForm.passkeysOriginText),
 			},
-			...(oauthEditable ? { allowedOAuthProviders, oauth } : {})
+			oauth,
+			miniPrograms: {
+				wechat: {
+					enabled: currentSharedForm.wechatEnabled,
+					appId: normalizeOptionalString(currentSharedForm.wechatAppId),
+					...(nextWeChatSecret !== null || currentSharedForm.wechatClearAppSecret
+						? { appSecret: nextWeChatSecret }
+						: {}),
+				},
+			},
 		};
 	}
 
@@ -247,9 +345,21 @@
 	): string | null {
 		for (const provider of OAUTH_PROVIDERS) {
 			const config = currentOAuthForm[provider.id];
-			if (!oauthEditable || !config.enabled) continue;
-			if (!config.clientId.trim() || !config.clientSecret.trim()) {
+			if (!config.enabled) continue;
+			const hasEffectiveSecret =
+				Boolean(config.clientSecret.trim())
+				|| (config.hasClientSecret && !config.clearClientSecret);
+			if (!config.clientId.trim() || !hasEffectiveSecret) {
 				return `${provider.label} requires both a client ID and client secret.`;
+			}
+		}
+
+		if (currentSharedForm.wechatEnabled) {
+			const hasEffectiveWeChatSecret =
+				Boolean(currentSharedForm.wechatAppSecret.trim())
+				|| (currentSharedForm.wechatHasAppSecret && !currentSharedForm.wechatClearAppSecret);
+			if (!currentSharedForm.wechatAppId.trim() || !hasEffectiveWeChatSecret) {
+				return 'WeChat Mini Program requires both an AppID and AppSecret when enabled.';
 			}
 		}
 
@@ -262,18 +372,25 @@
 			}
 		}
 
-		if (
-			currentSharedForm.sessionMaxActiveSessions.trim()
-			&& normalizeOptionalNumber(currentSharedForm.sessionMaxActiveSessions) === null
-		) {
-			return 'Max active sessions must be a valid number.';
+		if (currentSharedForm.sessionMaxActiveSessions.trim()) {
+			const parsed = normalizeOptionalInt(currentSharedForm.sessionMaxActiveSessions);
+			if (parsed === null || parsed < 0 || parsed > 1000) {
+				return 'Max active sessions must be an integer between 0 and 1000.';
+			}
+		}
+
+		if (currentSharedForm.passwordMinLength.trim()) {
+			const parsed = normalizeOptionalInt(currentSharedForm.passwordMinLength);
+			if (parsed === null || parsed < 1 || parsed > 256) {
+				return 'Password minimum length must be an integer between 1 and 256.';
+			}
 		}
 
 		return null;
 	}
 
 	function applySettings(settings: AuthSettings): void {
-		oauthEditable = editable && settings.oauthEditable === true;
+		source = settings.source === 'runtime' ? 'runtime' : 'config';
 		savedSharedForm = toSharedForm(settings);
 		savedOAuthForm = toOAuthForm(settings);
 		resetForm();
@@ -296,7 +413,7 @@
 	);
 
 	async function saveSettings() {
-		if (!editable || saving || !sharedForm || !oauthForm) return;
+		if (saving || resettingDefaults || !sharedForm || !oauthForm) return;
 
 		const validationError = validateForm(sharedForm, oauthForm);
 		if (validationError) {
@@ -306,18 +423,14 @@
 
 		saving = true;
 		try {
-			const submittedSharedForm = cloneSharedForm(sharedForm);
-			const submittedOAuthForm = cloneOAuthForm(oauthForm);
-			await api.schemaMutation('auth/settings', {
+			const updated = await api.fetch<AuthSettings>('data/auth/settings', {
 				method: 'PUT',
-				body: buildPayload(submittedSharedForm, submittedOAuthForm)
+				body: buildPayload(sharedForm, oauthForm),
 			});
-
-			savedSharedForm = submittedSharedForm;
-			savedOAuthForm = submittedOAuthForm;
+			applySettings(updated);
 			addToast({
 				type: 'success',
-				message: 'Local auth settings saved.'
+				message: 'Runtime auth settings saved.',
 			});
 		} catch (err) {
 			toastError(describeActionError(err, 'Failed to save auth settings.'));
@@ -326,31 +439,29 @@
 		}
 	}
 
+	async function resetToConfigDefaults() {
+		if (saving || resettingDefaults) return;
+		resettingDefaults = true;
+		try {
+			const res = await api.fetch<{ ok?: boolean; settings: AuthSettings }>('data/auth/settings', {
+				method: 'DELETE',
+			});
+			applySettings(res.settings);
+			addToast({
+				type: 'success',
+				message: 'Auth settings reset to flarebase.config.ts defaults.',
+			});
+		} catch (err) {
+			toastError(describeActionError(err, 'Failed to reset auth settings.'));
+		} finally {
+			resettingDefaults = false;
+		}
+	}
+
 	onMount(async () => {
 		try {
-			await loadDevInfo();
-			editable = get(devInfoStore).devMode;
-			if (editable) {
-				try {
-					applySettings(await api.schemaMutation<AuthSettings>('auth/settings'));
-				} catch (err) {
-					if (err instanceof ApiError && err.status === 404) {
-						staleSidecar = true;
-						editable = false;
-						addToast({
-							type: 'warning',
-							message: 'Dev sidecar is outdated. Showing read-only auth settings until you restart `pnpm dev`.'
-						});
-						const runtimeSettings = await api.fetch<AuthSettings>('data/auth/settings');
-						applySettings(runtimeSettings);
-					} else {
-						throw err;
-					}
-				}
-			} else {
-				const runtimeSettings = await api.fetch<AuthSettings>('data/auth/settings');
-				applySettings(runtimeSettings);
-			}
+			const runtimeSettings = await api.fetch<AuthSettings>('data/auth/settings');
+			applySettings(runtimeSettings);
 		} catch (err) {
 			loadError = describeActionError(err, 'Failed to load auth settings.');
 			toastError(loadError);
@@ -360,16 +471,31 @@
 	});
 </script>
 
-<PageShell title="Auth Settings" description="Manage authentication methods and OAuth providers" docsHref={authDocs}>
+<PageShell title="Auth Settings" description="Manage runtime authentication methods, OAuth providers, and mini programs" docsHref={authDocs}>
 	{#snippet actions()}
 		<a href="{base}/auth">
 			<Button variant="ghost" size="sm">Back to Users</Button>
 		</a>
-		{#if editable && sharedForm}
-			<Button variant="secondary" size="sm" onclick={resetForm} disabled={!hasChanges || saving}>
-				Reset
+		{#if sharedForm}
+			<Badge
+				variant={source === 'runtime' ? 'primary' : 'default'}
+				text={source === 'runtime' ? 'Runtime override' : 'Config default'}
+			/>
+			{#if source === 'runtime'}
+				<Button
+					variant="secondary"
+					size="sm"
+					onclick={resetToConfigDefaults}
+					disabled={saving || resettingDefaults}
+					loading={resettingDefaults}
+				>
+					Reset to Config Defaults
+				</Button>
+			{/if}
+			<Button variant="secondary" size="sm" onclick={resetForm} disabled={!hasChanges || saving || resettingDefaults}>
+				Discard
 			</Button>
-			<Button size="sm" onclick={saveSettings} disabled={!hasChanges} loading={saving}>
+			<Button size="sm" onclick={saveSettings} disabled={!hasChanges || resettingDefaults} loading={saving}>
 				Save Changes
 			</Button>
 		{/if}
@@ -390,29 +516,36 @@
 				</div>
 				<div class="card__body card__body--stack">
 					<div class="toggle-row">
-						<Toggle label="Email / Password" bind:checked={sharedForm.emailAuth} disabled={!editable} />
+						<Toggle label="Email / Password" bind:checked={sharedForm.emailAuth} />
 						<Badge variant={sharedForm.emailAuth ? 'success' : 'default'} text={sharedForm.emailAuth ? 'Enabled' : 'Disabled'} />
 					</div>
 					<div class="toggle-row">
-						<Toggle label="Anonymous Sign-In" bind:checked={sharedForm.anonymousAuth} disabled={!editable} />
+						<Toggle label="Anonymous Sign-In" bind:checked={sharedForm.anonymousAuth} />
 						<Badge variant={sharedForm.anonymousAuth ? 'success' : 'default'} text={sharedForm.anonymousAuth ? 'Enabled' : 'Disabled'} />
+					</div>
+					<div class="toggle-row">
+						<Toggle label="Phone Auth (SMS OTP)" bind:checked={sharedForm.phoneAuth} />
+						<Badge variant={sharedForm.phoneAuth ? 'success' : 'default'} text={sharedForm.phoneAuth ? 'Enabled' : 'Disabled'} />
+					</div>
+					<div class="toggle-row">
+						<Toggle label="MFA (TOTP Authenticator)" bind:checked={sharedForm.mfaTotp} />
+						<Badge variant={sharedForm.mfaTotp ? 'success' : 'default'} text={sharedForm.mfaTotp ? 'Enabled' : 'Disabled'} />
 					</div>
 					<div class="subsection">
 						<div class="subsection__row">
-							<Toggle label="Magic Link" bind:checked={sharedForm.magicLinkEnabled} disabled={!editable} />
-							<Toggle label="Auto-create User" bind:checked={sharedForm.magicLinkAutoCreate} disabled={!editable} />
+							<Toggle label="Magic Link" bind:checked={sharedForm.magicLinkEnabled} />
+							<Toggle label="Auto-create User" bind:checked={sharedForm.magicLinkAutoCreate} />
 						</div>
 						<Input
 							label="Magic Link Token TTL"
 							bind:value={sharedForm.magicLinkTokenTTL}
 							placeholder="15m"
-							disabled={!editable}
 						/>
 					</div>
 					<div class="subsection">
 						<div class="subsection__row">
-							<Toggle label="Email OTP" bind:checked={sharedForm.emailOtpEnabled} disabled={!editable} />
-							<Toggle label="Auto-create User" bind:checked={sharedForm.emailOtpAutoCreate} disabled={!editable} />
+							<Toggle label="Email OTP" bind:checked={sharedForm.emailOtpEnabled} />
+							<Toggle label="Auto-create User" bind:checked={sharedForm.emailOtpAutoCreate} />
 						</div>
 					</div>
 				</div>
@@ -420,28 +553,40 @@
 
 			<div class="card">
 				<div class="card__header">
-					<h3 class="card__title">Session</h3>
+					<h3 class="card__title">Session &amp; Password Policy</h3>
 				</div>
 				<div class="card__body card__body--stack">
 					<Input
 						label="Access Token TTL"
 						bind:value={sharedForm.sessionAccessTokenTTL}
 						placeholder="15m"
-						disabled={!editable}
 					/>
 					<Input
 						label="Refresh Token TTL"
 						bind:value={sharedForm.sessionRefreshTokenTTL}
 						placeholder="7d"
-						disabled={!editable}
 					/>
 					<Input
 						label="Max Active Sessions"
 						type="number"
 						bind:value={sharedForm.sessionMaxActiveSessions}
 						placeholder="Blank = unlimited"
-						disabled={!editable}
 					/>
+					<div class="subsection">
+						<Input
+							label="Minimum Password Length"
+							type="number"
+							bind:value={sharedForm.passwordMinLength}
+							placeholder="8"
+						/>
+						<div class="policy-grid">
+							<Toggle label="Require Uppercase" bind:checked={sharedForm.passwordRequireUppercase} />
+							<Toggle label="Require Lowercase" bind:checked={sharedForm.passwordRequireLowercase} />
+							<Toggle label="Require Number" bind:checked={sharedForm.passwordRequireNumber} />
+							<Toggle label="Require Special" bind:checked={sharedForm.passwordRequireSpecial} />
+							<Toggle label="Check Leaked Passwords" bind:checked={sharedForm.passwordCheckLeaked} />
+						</div>
+					</div>
 				</div>
 			</div>
 
@@ -451,9 +596,9 @@
 					<Badge variant={sharedForm.passkeysEnabled ? 'success' : 'default'} text={sharedForm.passkeysEnabled ? 'Enabled' : 'Disabled'} />
 				</div>
 				<div class="card__body card__body--stack">
-					<Toggle label="Enable Passkeys" bind:checked={sharedForm.passkeysEnabled} disabled={!editable} />
-					<Input label="RP Name" bind:value={sharedForm.passkeysRpName} placeholder="My App" disabled={!editable} />
-					<Input label="RP ID" bind:value={sharedForm.passkeysRpID} placeholder="example.com" disabled={!editable} />
+					<Toggle label="Enable Passkeys" bind:checked={sharedForm.passkeysEnabled} />
+					<Input label="RP Name" bind:value={sharedForm.passkeysRpName} placeholder="My App" />
+					<Input label="RP ID" bind:value={sharedForm.passkeysRpID} placeholder="example.com" />
 					<label class="textarea-field">
 						<span class="textarea-field__label">Allowed Origins</span>
 						<textarea
@@ -461,9 +606,57 @@
 							bind:value={sharedForm.passkeysOriginText}
 							rows="4"
 							placeholder="https://example.com"
-							disabled={!editable}
 						></textarea>
 					</label>
+				</div>
+			</div>
+
+			<div class="card">
+				<div class="card__header">
+					<div>
+						<h3 class="card__title">WeChat Mini Program</h3>
+						<p class="card__subtitle">First-class mini program authentication (`POST /api/auth/wechat-miniprogram`).</p>
+					</div>
+					<Badge variant={sharedForm.wechatEnabled ? 'success' : 'default'} text={sharedForm.wechatEnabled ? 'Enabled' : 'Disabled'} />
+				</div>
+				<div class="card__body card__body--stack">
+					<Toggle label="Enable WeChat Mini Program" bind:checked={sharedForm.wechatEnabled} />
+					<Input
+						label="WeChat AppID"
+						bind:value={sharedForm.wechatAppId}
+						placeholder="wx1234567890abcdef"
+					/>
+					<div class="secret-field">
+						<div class="secret-field__header">
+							<span class="secret-field__label">WeChat AppSecret</span>
+							<div class="secret-field__meta">
+								{#if sharedForm.wechatHasAppSecret && !sharedForm.wechatClearAppSecret}
+									<Badge variant="success" text="Configured" />
+								{/if}
+								{#if sharedForm.wechatHasAppSecret}
+									<label class="clear-toggle">
+										<input
+											type="checkbox"
+											bind:checked={sharedForm.wechatClearAppSecret}
+											onchange={() => {
+												if (sharedForm?.wechatClearAppSecret) {
+													sharedForm.wechatAppSecret = '';
+												}
+											}}
+										/>
+										<span>Clear secret</span>
+									</label>
+								{/if}
+							</div>
+						</div>
+						<Input
+							aria-label="WeChat AppSecret"
+							type="password"
+							bind:value={sharedForm.wechatAppSecret}
+							placeholder={sharedForm.wechatHasAppSecret ? 'Leave blank to keep existing secret' : 'Enter WeChat AppSecret'}
+							disabled={sharedForm.wechatClearAppSecret}
+						/>
+					</div>
 				</div>
 			</div>
 
@@ -477,9 +670,8 @@
 						<textarea
 							class="textarea-field__input"
 							bind:value={sharedForm.allowedRedirectUrlsText}
-							rows="5"
+							rows="4"
 							placeholder="https://app.example.com/auth/*"
-							disabled={!editable}
 						></textarea>
 					</label>
 				</div>
@@ -489,7 +681,7 @@
 				<div class="card__header card__header--wrap">
 					<div>
 						<h3 class="card__title">OAuth Providers</h3>
-						<p class="card__subtitle">{oauthEditable ? 'Configure OAuth for this local workspace.' : 'OAuth providers configured for this instance.'}</p>
+						<p class="card__subtitle">Configure OAuth providers and write-only credentials stored encrypted in D1.</p>
 					</div>
 					<Badge variant={enabledProviderCount > 0 ? 'primary' : 'default'} text={`${enabledProviderCount} enabled`} />
 				</div>
@@ -506,25 +698,47 @@
 									<Toggle
 										label={`Enable ${provider.label}`}
 										bind:checked={oauthForm[provider.id].enabled}
-										disabled={!oauthEditable}
 									/>
 								</div>
 							</div>
-							{#if oauthEditable}
-								<div class="provider-card__fields">
+							<div class="provider-card__fields">
+								<Input
+									label={`${provider.label} Client ID`}
+									bind:value={oauthForm[provider.id].clientId}
+									placeholder={`${provider.label} client ID`}
+								/>
+								<div class="secret-field">
+									<div class="secret-field__header">
+										<span class="secret-field__label">{provider.label} Client Secret</span>
+										<div class="secret-field__meta">
+											{#if oauthForm[provider.id].hasClientSecret && !oauthForm[provider.id].clearClientSecret}
+												<Badge variant="success" text="Configured" />
+											{/if}
+											{#if oauthForm[provider.id].hasClientSecret}
+												<label class="clear-toggle">
+													<input
+														type="checkbox"
+														bind:checked={oauthForm[provider.id].clearClientSecret}
+														onchange={() => {
+															if (oauthForm?.[provider.id].clearClientSecret) {
+																oauthForm[provider.id].clientSecret = '';
+															}
+														}}
+													/>
+													<span>Clear secret</span>
+												</label>
+											{/if}
+										</div>
+									</div>
 									<Input
-										label="Client ID"
-										bind:value={oauthForm[provider.id].clientId}
-										placeholder={`${provider.label} client ID`}
-									/>
-									<Input
-										label="Client Secret"
+										aria-label={`${provider.label} Client Secret`}
 										type="password"
 										bind:value={oauthForm[provider.id].clientSecret}
-										placeholder={`${provider.label} client secret`}
+										placeholder={oauthForm[provider.id].hasClientSecret ? 'Leave blank to keep existing secret' : `${provider.label} client secret`}
+										disabled={oauthForm[provider.id].clearClientSecret}
 									/>
 								</div>
-							{/if}
+							</div>
 						</div>
 					{/each}
 				</div>
@@ -532,18 +746,7 @@
 		</div>
 
 		<div class="notice">
-			{#if editable}
-				Core auth settings are saved to <code>flarebase.config.ts</code>.
-				{#if oauthEditable}
-					OAuth settings are saved to the file selected at startup.
-				{:else}
-					To edit OAuth settings, start dev with <code>--env-file</code> pointing to a private file.
-				{/if}
-			{:else if staleSidecar}
-				The dashboard detected an older dev sidecar that does not support auth editing yet. Restart <code>pnpm dev</code> to enable edits.
-			{:else}
-				This dashboard is showing runtime auth configuration only. Editing remains disabled outside local dev mode.
-			{/if}
+			Auth settings and secrets are persisted at runtime in D1 (<code>_runtime_settings</code>, AES-GCM encrypted) and override defaults in <code>flarebase.config.ts</code>.
 		</div>
 	{/if}
 </PageShell>
@@ -660,6 +863,47 @@
 		gap: var(--space-4);
 	}
 
+	.policy-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+		gap: var(--space-2);
+	}
+
+	.secret-field {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+	}
+
+	.secret-field__header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-2);
+		flex-wrap: wrap;
+	}
+
+	.secret-field__label {
+		font-size: 0.8125rem;
+		font-weight: 500;
+		color: var(--color-text);
+	}
+
+	.secret-field__meta {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+	}
+
+	.clear-toggle {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		font-size: 0.75rem;
+		color: var(--color-text-secondary);
+		cursor: pointer;
+	}
+
 	.textarea-field {
 		display: flex;
 		flex-direction: column;
@@ -684,11 +928,6 @@
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-md);
 		resize: vertical;
-	}
-
-	.textarea-field__input:disabled {
-		opacity: 0.55;
-		cursor: not-allowed;
 	}
 
 	.provider-grid {
@@ -741,6 +980,11 @@
 		border-radius: var(--radius-md);
 		font-size: 0.8125rem;
 		color: var(--color-text-secondary);
+	}
+
+	.notice code {
+		font-family: var(--font-mono);
+		font-size: 0.8125rem;
 	}
 
 	@media (min-width: 720px) {

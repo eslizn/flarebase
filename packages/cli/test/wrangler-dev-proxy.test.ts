@@ -107,30 +107,40 @@ describe('FlareBase-owned Wrangler development proxy', () => {
       headers: { 'Content-Type': 'application/json', 'Set-Cookie': 'not-forwarded=1' },
     }));
     const base = 'http://localhost:64892/admin/api/data/dev-sidecar/';
-    const headers = { Authorization: 'Bearer test-admin' };
-    const get = (path: string) => new Request(base + path, { headers });
+    const headers = { Authorization: 'Bearer test-admin', 'Content-Type': 'application/json' };
+    const post = (path: string, body: unknown = { name: 'notes' }) => new Request(base + path, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+    });
 
-    expect((await disabledProxy.fetch(get('auth/settings'))).status).toBe(404);
-    expect((await proxy.fetch(new Request(base + 'auth/settings'))).status).toBe(401);
-    expect((await proxy.fetch(get('dev/status'))).status).toBe(404);
-    expect((await proxy.fetch(get('auth/settings?target=development&target=release'))).status).toBe(400);
-    expect((await proxy.fetch(new Request(base + 'auth/settings', {
-      method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' },
+    expect((await disabledProxy.fetch(post('schema/tables'))).status).toBe(404);
+    expect((await proxy.fetch(new Request(base + 'schema/tables', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }))).status).toBe(401);
+    expect((await proxy.fetch(new Request(base + 'dev/status', { headers }))).status).toBe(404);
+    expect((await proxy.fetch(new Request(base + 'auth/settings', { headers }))).status).toBe(404);
+    expect((await proxy.fetch(new Request(base + 'email/templates', { headers }))).status).toBe(404);
+    expect((await proxy.fetch(post('schema/tables?target=release'))).status).toBe(400);
+    expect((await proxy.fetch(new Request(base + 'schema/tables', {
+      method: 'POST',
+      headers,
       body: 'x'.repeat(1024 * 1024 + 1),
     }))).status).toBe(413);
     expect(fetch).not.toHaveBeenCalled();
 
-    const response = await proxy.fetch(get('auth/settings?target=release'));
+    const response = await proxy.fetch(post('schema/tables'));
     expect(await response.json()).toEqual({ ok: true });
     expect(response.headers.get('cache-control')).toBe('no-store');
     expect(response.headers.has('set-cookie')).toBe(false);
     const [url, init] = fetch.mock.calls[0]!;
-    expect(String(url)).toBe('http://127.0.0.1:8788/auth/settings?target=release');
+    expect(String(url)).toBe('http://127.0.0.1:8788/schema/tables');
     expect(init?.redirect).toBe('manual');
-    expect([...new Headers(init?.headers)]).toEqual([['authorization', 'Bearer test-admin']]);
+    expect([...new Headers(init?.headers)]).toEqual([
+      ['authorization', 'Bearer test-admin'],
+      ['content-type', 'application/json'],
+    ]);
 
     fetch.mockResolvedValueOnce(new Response(null, { status: 302, headers: { Location: '/dev/status' } }));
-    expect((await proxy.fetch(get('auth/settings'))).status).toBe(502);
+    expect((await proxy.fetch(post('schema/tables'))).status).toBe(502);
   });
 
   it('leaves ordinary Wrangler command resolution unchanged', () => {

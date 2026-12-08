@@ -13,6 +13,7 @@ import type { WorkerBackground } from './cloudflare/runtime-types.js';
 import type { VectorIndex } from './cloudflare/vector-types.js';
 import { FlareBaseError, type EmailConfig, type FlareBaseConfig, type PushConfig } from '@flarebase/shared';
 import type { Env } from '../types.js';
+import { getCachedRuntimeSettings } from './runtime-settings.js';
 
 const ceilingBindings = {
   global: 'GLOBAL_RATE_LIMITER',
@@ -74,7 +75,8 @@ export function getEmailSender(config: EmailConfig | undefined, env?: Env): Emai
 }
 
 export function getPushSender(config: PushConfig | undefined, env: Env): PushSender | null {
-  return cloudflarePush(config, env);
+  const hasRuntimeServiceAccount = Boolean(getCachedRuntimeSettings(env)?.push?.fcm?.serviceAccount);
+  return cloudflarePush(config, env, { preferConfigServiceAccount: hasRuntimeServiceAccount });
 }
 
 export function getOAuthStateCoordinator(env: Pick<Env, 'AUTH'>): OAuthStateCoordinator {

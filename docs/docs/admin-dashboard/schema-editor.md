@@ -2,124 +2,31 @@
 sidebar_position: 1
 ---
 
-# Schema Editor
+# Schema Inspection & Code-First Schemas
 
-The local Schema Editor modifies application tables under `database.tables` in `flarebase.config.ts`. Plugin tables appear in the catalog, but their definitions are read-only here; edit them in the plugin source.
+FlareBase follows a **code-first topology** model for database schemas and storage buckets:
 
-:::warning Dev Mode Only
-The schema editor is available only under the CLI's local `dev` runtime. Deployed instances require you to edit `flarebase.config.ts` and redeploy, regardless of the `release` setting.
-:::
+- **Tables, columns, indexes, and full-text search (FTS5)** are defined in `flarebase.config.ts` and deployed via `flarebase dev` / `flarebase deploy`.
+- **Admin Dashboard Schema tab** (`/admin/database/tables/[table]`) and **ERD** (`/admin/database/erd`) provide a clean read-only inspection view across every environment.
 
-## How It Works
+## Inspecting Schemas in the Dashboard
 
-The schema editor uses a **CLI sidecar** architecture. Since the Cloudflare Workers runtime (`workerd`) cannot access `node:fs` or AST manipulation libraries, the CLI process starts a separate HTTP server alongside `wrangler dev` to handle file system operations.
+Open any table from **Database → Tables** and select the **Schema** tab to inspect:
 
-```
-Dashboard UI ── POST /admin/api/data/dev-sidecar/schema/tables ──> local dev proxy ──> CLI Sidecar (loopback)
-                                              │  ts-morph AST manipulation
-                                              v
-                                        flarebase.config.ts modified
-                                              │  fs.watch detects change
-                                              v
-                                        wrangler auto-restarts
-```
+- **Columns**: Field names, data types, auto-managed fields (`id`, `createdAt`, `updatedAt`), and column attributes (`required`, `unique`, `default`, `FK` foreign key references).
+- **Indexes**: Single and composite index definitions and uniqueness flags.
+- **FTS**: Fields indexed with SQLite FTS5 full-text search.
 
-### Architecture Components
+Plugin-managed tables display the owning plugin name alongside their read-only schema definition.
 
-| Component | Location | Role |
-|-----------|----------|------|
-| **Config Editor** | `packages/cli/src/lib/config-editor.ts` | Uses `ts-morph` to modify `flarebase.config.ts` via AST manipulation. Preserves comments, formatting, and function code (rules, hooks). |
-| **Sidecar Server** | `packages/cli/src/lib/dev-sidecar.ts` | Loopback-only HTTP server. Requires a valid Admin JWT and an active Worker session. |
-| **Dev Info Endpoint** | `GET /admin/api/data/dev-info` | Returns `devMode` to enable editing and a diagnostic `sidecarPort`. The browser does not connect to that port. |
+## Modifying Tables and Columns
 
-## Enabling the Schema Editor
+To add, modify, rename, or remove tables, columns, indexes, or FTS fields:
 
-The sidecar starts automatically when all of these conditions are met:
+1. Edit `database.tables` in `flarebase.config.ts` (see [Defining Tables](/docs/database/defining-tables)).
+2. For breaking column changes or data backfills on existing D1 tables, add a table migration (see [Migrations](/docs/database/migrations/)).
+3. Run `npm run flarebase -- dev` locally (the watcher reloads your schema automatically) or `npm run flarebase -- deploy` to roll out changes to Cloudflare.
 
-1. You are running `npm run flarebase -- dev --env-file .env.local`, or running `dev` with signing keys supplied through the process.
-2. The local admin signing secret is available. The CLI fills a missing key only in an explicitly selected existing private file.
-3. A loopback sidecar port is available. The CLI reserves it; the browser never needs the port.
+## Runtime Settings vs Code-First Schemas
 
-The CLI passes `FLAREBASE_DEV_SIDECAR_PORT` via `wrangler --var` and injects a
-compile-time local-dev marker, so a release-configured app can reach only the
-CLI-owned loopback sidecar during `flarebase dev`. Do not set
-`FLAREBASE_LOCAL_DEV_BUILD` in an env file, shell, secret, or Wrangler config;
-those user-controlled forms are rejected.
-
-## What You Can Do
-
-The schema editor provides a visual interface for all schema operations:
-
-### Tables
-
-- **Add a new table** -- Adds a table definition to the project configuration
-- **Edit a table** -- Modify table settings (FTS fields, index configuration)
-- **Remove a table** -- Removes the table definition, not its stored data
-- **Rename a table** -- Moves the local D1 table, its configured indexes, FTS data, and migration metadata. Rename of a table referenced by a configured foreign key requires a coordinated schema migration.
-
-The Worker only accepts a short-lived signed rename command from the local sidecar. If writing the config fails after renaming the backing table, the sidecar requests a physical rollback. It does not expose arbitrary SQL.
-
-### Fields
-
-- **Add a field** -- Add a new column with type, default, constraints (required, unique, min, max, pattern)
-- **Edit a field** -- Change field properties
-- **Remove a field** -- Remove the field definition (this does not drop the physical column)
-
-### Indexes
-
-- **Add an index** -- Create single or composite indexes on table fields
-- **Remove an index** -- Remove an existing index definition
-
-### Full-Text Search
-
-- **Enable FTS** -- Specify which fields to include in FTS5 search
-- **Disable FTS** -- Remove FTS configuration from a table
-
-## How Changes Are Applied
-
-When you make a change in the schema editor:
-
-1. The dashboard sends a configuration request to the main dev origin. The local dev proxy forwards it to the loopback CLI sidecar.
-2. The sidecar uses `ts-morph` to parse `flarebase.config.ts` as an AST
-3. The editor locates the project's `database.tables.<tableName>.schema` definition.
-4. The targeted node is modified while preserving all surrounding code (comments, rules, hooks)
-5. The modified AST is written back to `flarebase.config.ts`
-6. `fs.watch` detects the file change
-7. `wrangler dev` auto-restarts with the new config
-8. The Lazy Schema Init process applies the schema changes on the next request
-
-The CLI reloads the local Worker after a save. Wait for it to become ready before issuing another request that depends on the changed schema.
-
-## Sidecar Security
-
-The sidecar server enforces security:
-
-- **Admin JWT verification**: Every request to the sidecar is authenticated using the same Admin JWT (HS256) as the main Admin Dashboard. The sidecar uses the same explicit runtime variable source as the Worker.
-- **Single browser origin**: The dashboard never contacts the sidecar directly. The local dev proxy forwards only approved configuration routes to the CLI-owned loopback port.
-- **Dev mode only**: The sidecar is never started in production (`flarebase deploy`). It only runs during `flarebase dev`.
-
-## Dev Info Discovery
-
-The dashboard checks whether local configuration editing is available by calling:
-
-```
-GET /admin/api/data/dev-info
-```
-
-Response:
-
-```json
-{
-  "devMode": true,
-  "sidecarPort": 8788
-}
-```
-
-When `devMode` is false, the dashboard does not offer local schema editing. This flag reports editor availability, not the deployment stage. For a forwarded preview, forward only the Worker port.
-
-## Limitations
-
-- **Dev mode only** -- Not available in production. Schema changes in production require editing `flarebase.config.ts` and redeploying with `npm run flarebase -- deploy`.
-- **Single developer** -- The sidecar runs on the local machine. Concurrent edits from multiple developers on the same dev server are not supported.
-- **AST preservation** -- While `ts-morph` preserves comments and formatting, extremely complex TypeScript expressions in the config file may occasionally require manual review after editing.
-- **No destructive migration generation** -- The schema editor changes the config but does not generate SQL migrations. When you need to change or remove a physical column, write a [table-level migration](/docs/database/migrations/) and test it on disposable local data before deployment.
+While table schemas and storage buckets are code-first (`flarebase.config.ts`), runtime authentication toggles, OAuth/mini-program credentials, email templates, and integration settings (Email, Push FCM, SMS, CAPTCHA) are editable directly in the Dashboard and via `flarebase settings` across all environments without redeploying.

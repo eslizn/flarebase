@@ -1,6 +1,7 @@
 import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
 import { resolveCaptchaConfig } from '../middleware/captcha-verify.js';
 import { parseConfig } from '../lib/runtime-config.js';
+import { runtimeSettingsMiddleware } from '../lib/runtime-settings.js';
 import { getTrustedClientIp } from '../lib/client-ip.js';
 
 const ALLOWED_ACTIONS = new Set([
@@ -126,6 +127,7 @@ export function buildCaptchaChallengeHtml(input: {
 }
 
 export const captchaChallengeRoute = new OpenAPIHono<HonoEnv>();
+captchaChallengeRoute.use('*', runtimeSettingsMiddleware);
 
 const getCaptchaChallenge = createRoute({
   operationId: 'getCaptchaChallenge',

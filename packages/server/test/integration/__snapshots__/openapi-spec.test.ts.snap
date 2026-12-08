@@ -1,10 +1,13 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`OpenAPI spec stability > operation list matches snapshot 1`] = `162`;
+exports[`OpenAPI spec stability > operation list matches snapshot 1`] = `168`;
 
 exports[`OpenAPI spec stability > operation list matches snapshot 2`] = `
 [
   "DELETE /admin/api/data/admins/{id}",
+  "DELETE /admin/api/data/auth/settings",
+  "DELETE /admin/api/data/email/templates",
+  "DELETE /admin/api/data/settings/integrations",
   "DELETE /admin/api/data/storage/buckets/{name}/objects/{key}",
   "DELETE /admin/api/data/tables/{name}/records/{id}",
   "DELETE /admin/api/data/users/{id}",
@@ -23,7 +26,6 @@ exports[`OpenAPI spec stability > operation list matches snapshot 2`] = `
   "GET /admin/api/data/analytics/events",
   "GET /admin/api/data/auth/settings",
   "GET /admin/api/data/config-info",
-  "GET /admin/api/data/dev-info",
   "GET /admin/api/data/email/templates",
   "GET /admin/api/data/functions",
   "GET /admin/api/data/logs",
@@ -33,6 +35,7 @@ exports[`OpenAPI spec stability > operation list matches snapshot 2`] = `
   "GET /admin/api/data/push/logs",
   "GET /admin/api/data/push/tokens",
   "GET /admin/api/data/schema",
+  "GET /admin/api/data/settings/integrations",
   "GET /admin/api/data/storage/buckets",
   "GET /admin/api/data/storage/buckets/{name}/objects",
   "GET /admin/api/data/storage/buckets/{name}/objects/{key}",
@@ -135,6 +138,7 @@ exports[`OpenAPI spec stability > operation list matches snapshot 2`] = `
   "POST /api/auth/verify-link-phone",
   "POST /api/auth/verify-magic-link",
   "POST /api/auth/verify-phone",
+  "POST /api/auth/wechat-miniprogram",
   "POST /api/db/broadcast",
   "POST /api/db/tables/{table}",
   "POST /api/db/tables/{table}/batch",
@@ -161,6 +165,9 @@ exports[`OpenAPI spec stability > operation list matches snapshot 2`] = `
   "POST /api/storage/{bucket}/upload",
   "POST /api/vectorize/{index}",
   "PUT /admin/api/data/admins/{id}/password",
+  "PUT /admin/api/data/auth/settings",
+  "PUT /admin/api/data/email/templates",
+  "PUT /admin/api/data/settings/integrations",
   "PUT /admin/api/data/tables/{name}/records/{id}",
   "PUT /admin/api/data/users/{id}",
   "PUT /api/auth/admin/users/{id}/claims",

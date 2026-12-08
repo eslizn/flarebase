@@ -804,13 +804,6 @@ describe('Smoke: admin', () => {
     expect(status).toBeLessThan(500);
   });
 
-  it('adminGetDevInfo: GET /admin/api/data/dev-info → not 5xx', async () => {
-    const { status, data } = await api('GET', '/admin/api/data/dev-info', {
-      headers: { 'X-FlareBase-Service-Key': SK },
-    });
-    expect(status).toBeLessThan(500);
-  });
-
   it('adminImportTable: POST /admin/api/data/tables/{name}/import → not 5xx', async () => {
     const { status, data } = await api('POST', '/admin/api/data/tables/posts/import', {
       headers: { 'X-FlareBase-Service-Key': SK },
@@ -873,8 +866,87 @@ describe('Smoke: admin', () => {
     expect(status).toBeLessThan(500);
   });
 
+  it('adminUpdateAuthSettings: PUT /admin/api/data/auth/settings → not 5xx', async () => {
+    const { status, data } = await api('PUT', '/admin/api/data/auth/settings', {
+      headers: { 'X-FlareBase-Service-Key': SK },
+      body: {},
+    });
+    expect(status).toBeLessThan(500);
+  });
+
+  it('adminUpdateAuthSettings: bad input → 400', async () => {
+    const { status } = await api('PUT', '/admin/api/data/auth/settings', {
+      headers: { 'X-FlareBase-Service-Key': SK },
+      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+    });
+    expect(status).toBeGreaterThanOrEqual(400);
+    expect(status).toBeLessThan(500);
+  });
+
+  it('adminResetAuthSettings: DELETE /admin/api/data/auth/settings → not 5xx', async () => {
+    const { status, data } = await api('DELETE', '/admin/api/data/auth/settings', {
+      headers: { 'X-FlareBase-Service-Key': SK },
+    });
+    expect(status).toBeLessThan(500);
+  });
+
   it('adminGetEmailTemplates: GET /admin/api/data/email/templates → not 5xx', async () => {
     const { status, data } = await api('GET', '/admin/api/data/email/templates', {
+      headers: { 'X-FlareBase-Service-Key': SK },
+    });
+    expect(status).toBeLessThan(500);
+  });
+
+  it('adminUpdateEmailTemplates: PUT /admin/api/data/email/templates → not 5xx', async () => {
+    const { status, data } = await api('PUT', '/admin/api/data/email/templates', {
+      headers: { 'X-FlareBase-Service-Key': SK },
+      body: {},
+    });
+    expect(status).toBeLessThan(500);
+  });
+
+  it('adminUpdateEmailTemplates: bad input → 400', async () => {
+    const { status } = await api('PUT', '/admin/api/data/email/templates', {
+      headers: { 'X-FlareBase-Service-Key': SK },
+      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+    });
+    expect(status).toBeGreaterThanOrEqual(400);
+    expect(status).toBeLessThan(500);
+  });
+
+  it('adminResetEmailTemplates: DELETE /admin/api/data/email/templates → not 5xx', async () => {
+    const { status, data } = await api('DELETE', '/admin/api/data/email/templates', {
+      headers: { 'X-FlareBase-Service-Key': SK },
+    });
+    expect(status).toBeLessThan(500);
+  });
+
+  it('adminGetIntegrationsSettings: GET /admin/api/data/settings/integrations → not 5xx', async () => {
+    const { status, data } = await api('GET', '/admin/api/data/settings/integrations', {
+      headers: { 'X-FlareBase-Service-Key': SK },
+    });
+    expect(status).toBeLessThan(500);
+  });
+
+  it('adminUpdateIntegrationsSettings: PUT /admin/api/data/settings/integrations → not 5xx', async () => {
+    const { status, data } = await api('PUT', '/admin/api/data/settings/integrations', {
+      headers: { 'X-FlareBase-Service-Key': SK },
+      body: {},
+    });
+    expect(status).toBeLessThan(500);
+  });
+
+  it('adminUpdateIntegrationsSettings: bad input → 400', async () => {
+    const { status } = await api('PUT', '/admin/api/data/settings/integrations', {
+      headers: { 'X-FlareBase-Service-Key': SK },
+      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+    });
+    expect(status).toBeGreaterThanOrEqual(400);
+    expect(status).toBeLessThan(500);
+  });
+
+  it('adminResetIntegrationsSettings: DELETE /admin/api/data/settings/integrations → not 5xx', async () => {
+    const { status, data } = await api('DELETE', '/admin/api/data/settings/integrations', {
       headers: { 'X-FlareBase-Service-Key': SK },
     });
     expect(status).toBeLessThan(500);
@@ -994,9 +1066,6 @@ describe('Smoke: admin', () => {
       headers: { 'X-FlareBase-Service-Key': SK },
       body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
     });
-    expect(status).toBeGreaterThanOrEqual(400);
-    expect(status).toBeLessThan(500);
-  });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
   });

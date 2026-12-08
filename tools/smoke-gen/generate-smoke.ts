@@ -267,6 +267,12 @@ function sampleBody(operationId: string): string {
 
     // Admin upload
     adminUploadFile: '{}',
+
+    // Runtime settings & WeChat Mini Program
+    authSigninWeChatMiniProgram: '{ code: "smoke-wx-code" }',
+    adminUpdateAuthSettings: '{}',
+    adminUpdateEmailTemplates: '{}',
+    adminUpdateIntegrationsSettings: '{}',
   };
   return bodies[operationId] ?? '{}';
 }
@@ -322,6 +328,7 @@ const AUTH_EXEMPT_PREFIXES = [
   '/api/room/connect-check',       // Public room preflight endpoint
   '/api/auth/signup',              // Auth endpoint itself
   '/api/auth/signin',              // Auth endpoint itself
+  '/api/auth/wechat-miniprogram',  // Mini program auth endpoint itself
   '/api/auth/refresh',             // Uses refresh token in body, not header
   '/api/auth/forgot',              // Public by design
   '/api/auth/reset',               // Public by design

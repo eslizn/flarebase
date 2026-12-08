@@ -22,7 +22,6 @@
 			authProviders: string[];
 			liveConnections: number;
 			liveChannels: number;
-			devMode: boolean;
 		};
 		traffic: {
 			appliedRange?: '1h' | '6h' | '24h';
@@ -207,12 +206,6 @@
 							<span class="overview-info__label">Service Keys</span>
 							<span class="overview-info__value">{data.project.serviceKeyCount}</span>
 						</div>
-						<div class="overview-info__row">
-							<span class="overview-info__label">Local configuration editing</span>
-							<span class="overview-info__value overview-info__badge" class:overview-info__badge--dev={data.project.devMode}>
-								{data.project.devMode ? 'Available' : 'Unavailable'}
-							</span>
-						</div>
 					</div>
 				{/if}
 			</div>
@@ -354,21 +347,6 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-	}
-
-	.overview-info__badge {
-		display: inline-flex;
-		padding: 1px 8px;
-		border-radius: 9999px;
-		font-size: 0.6875rem;
-		font-weight: 600;
-		background: #dcfce7;
-		color: #166534;
-	}
-
-	.overview-info__badge--dev {
-		background: #fef3c7;
-		color: #92400e;
 	}
 
 	/* Quick Actions */

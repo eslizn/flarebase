@@ -12,9 +12,11 @@
 import { OpenAPIHono, createRoute, type HonoEnv } from '../lib/hono.js';
 import { zodDefaultHook, jsonResponseSchema } from '../lib/schemas.js';
 import { resolveCaptchaConfig } from '../middleware/captcha-verify.js';
+import { runtimeSettingsMiddleware } from '../lib/runtime-settings.js';
 
 
 export const configRoute = new OpenAPIHono<HonoEnv>({ defaultHook: zodDefaultHook });
+configRoute.use('*', runtimeSettingsMiddleware);
 
 const getConfig = createRoute({
   operationId: 'getConfig',

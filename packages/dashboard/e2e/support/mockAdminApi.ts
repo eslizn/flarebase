@@ -161,7 +161,6 @@ function buildOverview(state: MockAdminState) {
 			authProviders: ['google'],
 			liveConnections: 3,
 			liveChannels: 2,
-			devMode: true,
 		},
 		traffic: {
 			summary: {
@@ -184,7 +183,6 @@ function buildOverview(state: MockAdminState) {
 
 function buildConfigInfo(state: MockAdminState) {
 	return {
-		devMode: true,
 		release: false,
 		database: { tableCount: Object.keys(state.schema).length },
 		storageBuckets: Object.keys(state.buckets),
@@ -192,6 +190,7 @@ function buildConfigInfo(state: MockAdminState) {
 		serviceKeys: ['admin-key'],
 		bindings: { kv: ['KV_MAIN'], vectorize: [] },
 		auth: { providers: ['google'], anonymousAuth: true },
+		miniPrograms: { wechat: false },
 		rateLimiting: [],
 	};
 }
@@ -404,11 +403,6 @@ export async function installMockAdminApi(
 			return;
 		}
 
-		if (path === 'data/dev-info' && method === 'GET') {
-			await route.fulfill(jsonResponse(200, { devMode: true, sidecarPort: 4312 }));
-			return;
-		}
-
 		if (path === 'data/overview' && method === 'GET') {
 			await route.fulfill(jsonResponse(200, buildOverview(state)));
 			return;
@@ -427,6 +421,89 @@ export async function installMockAdminApi(
 
 		if (path === 'data/config-info' && method === 'GET') {
 			await route.fulfill(jsonResponse(200, buildConfigInfo(state)));
+			return;
+		}
+
+		if (path === 'data/settings/integrations') {
+			const integrationsPayload = {
+				email: {
+					source: method === 'PUT' ? 'runtime' : 'config',
+					provider: 'resend',
+					from: 'no-reply@example.com',
+					appName: 'FlareBase',
+					domain: null,
+					region: null,
+					accountId: null,
+					binding: null,
+					hasApiKey: true,
+				},
+				push: { source: 'none', fcm: { projectId: null, hasServiceAccount: false } },
+				sms: {
+					source: 'none',
+					provider: null,
+					from: null,
+					hasAccountSid: false,
+					hasAuthToken: false,
+					hasApiKey: false,
+					hasApiSecret: false,
+				},
+				captcha: {
+					source: 'none',
+					enabled: false,
+					siteKey: null,
+					hostnames: [],
+					siteverifyTimeout: null,
+					hasSecretKey: false,
+				},
+			};
+			await route.fulfill(jsonResponse(200, method === 'DELETE' ? { ok: true, ...integrationsPayload } : integrationsPayload));
+			return;
+		}
+
+		if (path === 'data/auth/settings') {
+			const authSettingsPayload = {
+				source: method === 'PUT' ? 'runtime' : 'config',
+				providers: ['google'],
+				emailAuth: true,
+				anonymousAuth: false,
+				phoneAuth: false,
+				allowedRedirectUrls: ['https://app.example.com/auth/*'],
+				session: { accessTokenTTL: '15m', refreshTokenTTL: '7d', maxActiveSessions: null },
+				magicLink: { enabled: false, autoCreate: true, tokenTTL: '15m' },
+				emailOtp: { enabled: false, autoCreate: true },
+				mfa: { totp: false },
+				passwordPolicy: {
+					minLength: 8,
+					requireUppercase: false,
+					requireLowercase: false,
+					requireNumber: false,
+					requireSpecial: false,
+					checkLeaked: false,
+				},
+				passkeys: { enabled: false, rpName: null, rpID: null, origin: [] },
+				oauth: { google: { clientId: 'gid', hasClientSecret: true } },
+				miniPrograms: { wechat: { enabled: false, appId: null, hasAppSecret: false } },
+			};
+			await route.fulfill(jsonResponse(
+				200,
+				method === 'DELETE' ? { ok: true, settings: authSettingsPayload } : authSettingsPayload,
+			));
+			return;
+		}
+
+		if (path === 'data/email/templates') {
+			const emailTemplatesPayload = {
+				source: method === 'PUT' ? 'runtime' : 'config',
+				appName: 'FlareBase',
+				defaultLocale: 'en',
+				configured: false,
+				subjects: { verification: null, passwordReset: null, magicLink: null, emailOtp: null, emailChange: null },
+				templates: { verification: null, passwordReset: null, magicLink: null, emailOtp: null, emailChange: null },
+			};
+			await route.fulfill(jsonResponse(
+				200,
+				method === 'DELETE' ? { ok: true, ...emailTemplatesPayload } : emailTemplatesPayload,
+			));
 			return;
 		}
 

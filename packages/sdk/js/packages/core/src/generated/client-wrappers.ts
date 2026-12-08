@@ -64,6 +64,11 @@ export class GeneratedAuthMethods {
     return this.core.authVerifyEmailOtp(body);
   }
 
+  /** Sign in with WeChat Mini Program code */
+  async signInWithWeChatMiniProgram(body: unknown): Promise<unknown> {
+    return this.core.authSigninWeChatMiniProgram(body);
+  }
+
   /** Link phone number to existing account */
   async linkWithPhone(body: unknown): Promise<unknown> {
     return this.core.authLinkPhone(body);

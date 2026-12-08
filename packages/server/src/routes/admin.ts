@@ -19,6 +19,7 @@ import { getObjectStorage } from '../lib/worker-storage.js';
 import { createD1TableStorage } from '../lib/cloudflare/database/d1-database.js';
 import { FlareBaseError, getTableAccess, resolveDatabaseTables, type AuthContext } from '@flarebase/shared';
 import {
+  parseDuration as parseAuthDuration,
   signAdminAccessToken,
   signAdminRefreshToken,
   TokenExpiredError,
@@ -29,7 +30,19 @@ import { getRegisteredFunctions, getRegistryName } from '../lib/functions.js';
 import { hashPassword, verifyPassword } from '../lib/password.js';
 import { generateId } from '../lib/uuid.js';
 import { validateKey, buildConstraintCtx, extractBearerToken, resolveServiceKeyCandidate } from '../lib/service-key.js';
-import { parseConfig } from '../lib/runtime-config.js';
+import { parseBaseConfig, parseConfig } from '../lib/runtime-config.js';
+import {
+  deleteRuntimeSettings,
+  getCachedRuntimeSettings,
+  runtimeSettingsMiddleware,
+  saveRuntimeSetting,
+  type RuntimeCaptchaSettingsData,
+  type RuntimeEmailProviderSettingsData,
+  type RuntimeEmailTemplatesSettingsData,
+  type RuntimeOAuthSettingsData,
+  type RuntimePushSettingsData,
+  type RuntimeSmsSettingsData,
+} from '../lib/runtime-settings.js';
 import {
   handlePrimaryD1Table,
   importPrimaryD1Records,
@@ -797,6 +810,7 @@ adminRoute.openapi(adminResetPassword, async (c) => {
 
 // Sub-app for JWT-protected routes
 const api = new OpenAPIHono<HonoEnv>({ defaultHook: zodDefaultHook });
+api.use('*', runtimeSettingsMiddleware);
 
 // Admin JWT or Service Key middleware — verifies Admin JWT with separate signing key,
 // OR accepts service key for programmatic/server admin access
@@ -1595,14 +1609,15 @@ api.openapi(adminGetOverview, async (c) => {
       const storageConfig = config.storage ?? {} as Record<string, unknown>;
       const buckets = Object.keys((storageConfig as Record<string, unknown>).buckets ?? {});
       const serviceKeyCount = config.serviceKeys?.keys.length ?? 0;
-      const authProviders = config.auth?.allowedOAuthProviders ?? [];
-      const sidecarPort = c.env.FLAREBASE_DEV_SIDECAR_PORT;
+      const providers = [...(config.auth?.allowedOAuthProviders ?? [])];
+      if (config.auth?.miniPrograms?.wechat?.enabled && !providers.includes('wechat-mp')) {
+        providers.push('wechat-mp');
+      }
       return {
         totalTables,
         storageBuckets: buckets,
         serviceKeyCount,
-        authProviders,
-        devMode: !!sidecarPort,
+        authProviders: providers,
       };
     })(),
     // Analytics summary
@@ -1612,7 +1627,7 @@ api.openapi(adminGetOverview, async (c) => {
 
   const totalUsers = userCountResult.status === 'fulfilled' ? userCountResult.value : 0;
   const config = configResult.status === 'fulfilled' ? configResult.value : {
-    totalTables: 0, storageBuckets: [], serviceKeyCount: 0, authProviders: [], devMode: false,
+    totalTables: 0, storageBuckets: [], serviceKeyCount: 0, authProviders: [],
   };
   const analytics = analyticsResult.status === 'fulfilled' ? analyticsResult.value : {
     summary: { totalRequests: 0, totalErrors: 0, avgLatency: 0, uniqueUsers: 0 },
@@ -1633,7 +1648,6 @@ api.openapi(adminGetOverview, async (c) => {
       authProviders: config.authProviders,
       liveConnections: live.activeConnections,
       liveChannels: live.channels,
-      devMode: config.devMode,
     },
     traffic: {
       appliedRange: effectiveRange,
@@ -1642,28 +1656,6 @@ api.openapi(adminGetOverview, async (c) => {
       breakdown: analytics.breakdown,
       topItems: analytics.topItems,
     },
-  });
-});
-
-// ─── Dev Info API ───
-
-// GET /admin/api/data/dev-info — returns dev mode status and sidecar port
-const adminGetDevInfo = createRoute({
-  operationId: 'adminGetDevInfo',
-  method: 'get',
-  path: '/dev-info',
-  tags: ['admin'],
-  summary: 'Get dev mode status and sidecar port',
-  responses: {
-    200: { description: 'Dev info', content: { 'application/json': { schema: jsonResponseSchema } } },
-  },
-});
-
-api.openapi(adminGetDevInfo, (c) => {
-  const sidecarPort = c.env.FLAREBASE_DEV_SIDECAR_PORT;
-  return c.json({
-    devMode: !!sidecarPort,
-    sidecarPort: sidecarPort ? parseInt(sidecarPort, 10) : null,
   });
 });
 
@@ -1909,8 +1901,6 @@ const adminGetConfigInfo = createRoute({
 api.openapi(adminGetConfigInfo, (c) => {
   try {
     const config = parseConfig(c.env);
-    const sidecarPort = c.env.FLAREBASE_DEV_SIDECAR_PORT;
-    const devMode = !!sidecarPort;
 
     const database = { tableCount: Object.keys(resolveDatabaseTables(config)).length };
 
@@ -1927,7 +1917,6 @@ api.openapi(adminGetConfigInfo, (c) => {
     const rateLimiting = buildRateLimitSummary(config);
 
     return c.json({
-      devMode,
       release: config.release ?? false,
       database,
       storageBuckets: buckets,
@@ -1941,17 +1930,20 @@ api.openapi(adminGetConfigInfo, (c) => {
         providers: config.auth?.allowedOAuthProviders ?? [],
         anonymousAuth: config.auth?.anonymousAuth ?? false,
       },
+      miniPrograms: {
+        wechat: Boolean(config.auth?.miniPrograms?.wechat?.enabled),
+      },
       rateLimiting,
     });
   } catch {
     return c.json({
-      devMode: false,
       release: false,
       database: { tableCount: 0 },
       storageBuckets: [],
       serviceKeyCount: 0,
       bindings: { kv: [], vectorize: [] },
       auth: { providers: [], anonymousAuth: false },
+      miniPrograms: { wechat: false },
       rateLimiting: [],
     });
   }
@@ -2015,13 +2007,291 @@ api.openapi(adminGetRecentLogs, async (c) => {
 
 // ─── Auth Settings API ───
 
-// GET /admin/api/data/auth/settings — OAuth provider config
+const BUILTIN_OAUTH_PROVIDERS = [
+  'google', 'github', 'apple', 'discord', 'microsoft', 'facebook',
+  'kakao', 'naver', 'x', 'reddit', 'line', 'slack', 'spotify', 'twitch',
+] as const;
+
+const EMAIL_TEMPLATE_TYPES = [
+  'verification',
+  'passwordReset',
+  'magicLink',
+  'emailOtp',
+  'emailChange',
+] as const;
+
+type EmailTemplateType = (typeof EMAIL_TEMPLATE_TYPES)[number];
+
+function assertOptionalAuthDuration(value: string | null | undefined, label: string): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  try {
+    parseAuthDuration(trimmed);
+  } catch {
+    throw new FlareBaseError(
+      400,
+      `${label} must be a duration such as 15m, 2h, or 7d.`,
+      undefined,
+      'validation-failed',
+    );
+  }
+  return trimmed;
+}
+
+function assertValidRedirectUrlEntry(entry: string, release: boolean): string {
+  const trimmed = entry.trim();
+  if (!trimmed) {
+    throw new FlareBaseError(400, 'Redirect URL entries cannot be empty.', undefined, 'validation-failed');
+  }
+  const probe = trimmed.endsWith('/*') ? `${trimmed.slice(0, -1)}` : trimmed;
+  let parsed: URL;
+  try {
+    parsed = new URL(probe);
+  } catch {
+    throw new FlareBaseError(400, `Invalid redirect URL '${entry}'.`, undefined, 'validation-failed');
+  }
+  if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password) {
+    throw new FlareBaseError(400, `Invalid redirect URL '${entry}'.`, undefined, 'validation-failed');
+  }
+  if (parsed.hostname.includes('*')) {
+    throw new FlareBaseError(400, `Wildcard hostnames are not allowed in redirect URL '${entry}'.`, undefined, 'validation-failed');
+  }
+  if (release && parsed.protocol !== 'https:') {
+    throw new FlareBaseError(
+      400,
+      `Redirect URL '${entry}' must use https:// in release mode.`,
+      undefined,
+      'validation-failed',
+    );
+  }
+  return trimmed;
+}
+
+function assertValidPasskeyOrigin(entry: string, release: boolean): string {
+  const trimmed = entry.trim();
+  if (!trimmed) {
+    throw new FlareBaseError(400, 'Passkey origin entries cannot be empty.', undefined, 'validation-failed');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new FlareBaseError(400, `Invalid passkey origin '${entry}'.`, undefined, 'validation-failed');
+  }
+  if (
+    (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')
+    || parsed.username
+    || parsed.password
+    || parsed.hostname.includes('*')
+    || (parsed.pathname !== '' && parsed.pathname !== '/')
+    || parsed.search
+    || parsed.hash
+  ) {
+    throw new FlareBaseError(400, `Invalid passkey origin '${entry}'.`, undefined, 'validation-failed');
+  }
+  if (release && parsed.protocol !== 'https:') {
+    throw new FlareBaseError(
+      400,
+      `Passkey origin '${entry}' must use https:// in release mode.`,
+      undefined,
+      'validation-failed',
+    );
+  }
+  return parsed.origin;
+}
+
+function normalizeCaptchaHostnameInput(entry: string): string {
+  const trimmed = entry.trim();
+  if (!trimmed || trimmed.includes('*')) {
+    throw new FlareBaseError(
+      400,
+      `Invalid CAPTCHA hostname '${entry}'. Provide an exact hostname without wildcards, schemes, ports, or paths.`,
+      undefined,
+      'validation-failed',
+    );
+  }
+  try {
+    const parsed = new URL(`https://${trimmed}`);
+    if (
+      parsed.username
+      || parsed.password
+      || parsed.port
+      || parsed.pathname !== '/'
+      || parsed.search
+      || parsed.hash
+    ) {
+      throw new Error('invalid');
+    }
+    return parsed.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
+  } catch {
+    throw new FlareBaseError(
+      400,
+      `Invalid CAPTCHA hostname '${entry}'. Provide an exact hostname without wildcards, schemes, ports, or paths.`,
+      undefined,
+      'validation-failed',
+    );
+  }
+}
+
+function normalizeNullableStringField(value: string | null | undefined): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function buildAuthSettingsResponse(env: Env) {
+  const config = parseConfig(env);
+  const snapshot = getCachedRuntimeSettings(env);
+  const authConfig = config.auth ?? {};
+  const passkeysOrigin = Array.isArray(authConfig.passkeys?.origin)
+    ? authConfig.passkeys.origin
+    : authConfig.passkeys?.origin
+      ? [authConfig.passkeys.origin]
+      : [];
+
+  const oauth: Record<string, { clientId: string | null; hasClientSecret: boolean }> = {};
+  for (const provider of BUILTIN_OAUTH_PROVIDERS) {
+    const entry = authConfig.oauth?.[provider] as { clientId?: unknown; clientSecret?: unknown } | undefined;
+    const clientId = typeof entry?.clientId === 'string' && entry.clientId.trim().length > 0
+      ? entry.clientId.trim()
+      : null;
+    const hasClientSecret = typeof entry?.clientSecret === 'string' && entry.clientSecret.trim().length > 0;
+    oauth[provider] = { clientId, hasClientSecret };
+  }
+
+  const wechat = authConfig.miniPrograms?.wechat;
+  const wechatAppId = typeof wechat?.appId === 'string' && wechat.appId.trim().length > 0
+    ? wechat.appId.trim()
+    : null;
+  const wechatHasAppSecret = typeof wechat?.appSecret === 'string' && wechat.appSecret.trim().length > 0;
+
+  return {
+    source: snapshot?.auth || snapshot?.authOAuth ? ('runtime' as const) : ('config' as const),
+    providers: Array.isArray(authConfig.allowedOAuthProviders) ? authConfig.allowedOAuthProviders : [],
+    emailAuth: authConfig.emailAuth !== false,
+    anonymousAuth: Boolean(authConfig.anonymousAuth),
+    phoneAuth: Boolean(authConfig.phoneAuth),
+    allowedRedirectUrls: Array.isArray(authConfig.allowedRedirectUrls) ? authConfig.allowedRedirectUrls : [],
+    session: {
+      accessTokenTTL: authConfig.session?.accessTokenTTL ?? null,
+      refreshTokenTTL: authConfig.session?.refreshTokenTTL ?? null,
+      maxActiveSessions: typeof authConfig.session?.maxActiveSessions === 'number'
+        ? authConfig.session.maxActiveSessions
+        : null,
+      cookie: {
+        enabled: authConfig.session?.cookie?.enabled === true,
+        name: authConfig.session?.cookie?.name ?? null,
+        sameSite: authConfig.session?.cookie?.sameSite ?? 'strict',
+      },
+    },
+    magicLink: {
+      enabled: Boolean(authConfig.magicLink?.enabled),
+      autoCreate: authConfig.magicLink?.autoCreate !== false,
+      tokenTTL: authConfig.magicLink?.tokenTTL ?? null,
+    },
+    emailOtp: {
+      enabled: Boolean(authConfig.emailOtp?.enabled),
+      autoCreate: authConfig.emailOtp?.autoCreate !== false,
+    },
+    mfa: {
+      totp: Boolean(authConfig.mfa?.totp),
+    },
+    passwordPolicy: {
+      minLength: typeof authConfig.passwordPolicy?.minLength === 'number'
+        ? authConfig.passwordPolicy.minLength
+        : null,
+      requireUppercase: Boolean(authConfig.passwordPolicy?.requireUppercase),
+      requireLowercase: Boolean(authConfig.passwordPolicy?.requireLowercase),
+      requireNumber: Boolean(authConfig.passwordPolicy?.requireNumber),
+      requireSpecial: Boolean(authConfig.passwordPolicy?.requireSpecial),
+      checkLeaked: Boolean(authConfig.passwordPolicy?.checkLeaked),
+    },
+    passkeys: {
+      enabled: Boolean(authConfig.passkeys?.enabled),
+      rpName: authConfig.passkeys?.rpName ?? null,
+      rpID: authConfig.passkeys?.rpID ?? null,
+      origin: passkeysOrigin,
+    },
+    oauth,
+    miniPrograms: {
+      wechat: {
+        enabled: Boolean(wechat?.enabled),
+        appId: wechatAppId,
+        hasAppSecret: wechatHasAppSecret,
+      },
+    },
+  };
+}
+
+function emptyAuthSettingsResponse() {
+  const oauth: Record<string, { clientId: string | null; hasClientSecret: boolean }> = {};
+  for (const provider of BUILTIN_OAUTH_PROVIDERS) {
+    oauth[provider] = { clientId: null, hasClientSecret: false };
+  }
+  return {
+    source: 'config' as const,
+    providers: [],
+    emailAuth: true,
+    anonymousAuth: false,
+    phoneAuth: false,
+    allowedRedirectUrls: [],
+    session: {
+      accessTokenTTL: null,
+      refreshTokenTTL: null,
+      maxActiveSessions: null,
+      cookie: {
+        enabled: false,
+        name: null,
+        sameSite: 'strict',
+      },
+    },
+    magicLink: {
+      enabled: false,
+      autoCreate: true,
+      tokenTTL: null,
+    },
+    emailOtp: {
+      enabled: false,
+      autoCreate: true,
+    },
+    mfa: {
+      totp: false,
+    },
+    passwordPolicy: {
+      minLength: null,
+      requireUppercase: false,
+      requireLowercase: false,
+      requireNumber: false,
+      requireSpecial: false,
+      checkLeaked: false,
+    },
+    passkeys: {
+      enabled: false,
+      rpName: null,
+      rpID: null,
+      origin: [],
+    },
+    oauth,
+    miniPrograms: {
+      wechat: {
+        enabled: false,
+        appId: null,
+        hasAppSecret: false,
+      },
+    },
+  };
+}
+
+// GET /admin/api/data/auth/settings — auth & provider settings
 const adminGetAuthSettings = createRoute({
   operationId: 'adminGetAuthSettings',
   method: 'get',
   path: '/auth/settings',
   tags: ['admin'],
-  summary: 'Get OAuth provider config',
+  summary: 'Get auth and provider settings',
   responses: {
     200: { description: 'Auth settings', content: { 'application/json': { schema: jsonResponseSchema } } },
   },
@@ -2029,80 +2299,384 @@ const adminGetAuthSettings = createRoute({
 
 api.openapi(adminGetAuthSettings, (c) => {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const config = parseConfig(c.env) as any;
-    const authConfig = config?.auth || {};
-    return c.json({
-      providers: Array.isArray(authConfig.allowedOAuthProviders) ? authConfig.allowedOAuthProviders : [],
-      emailAuth: authConfig.emailAuth !== false,
-      anonymousAuth: !!authConfig.anonymousAuth,
-      allowedRedirectUrls: Array.isArray(authConfig.allowedRedirectUrls) ? authConfig.allowedRedirectUrls : [],
-      session: {
-        accessTokenTTL: authConfig.session?.accessTokenTTL ?? null,
-        refreshTokenTTL: authConfig.session?.refreshTokenTTL ?? null,
-        maxActiveSessions: typeof authConfig.session?.maxActiveSessions === 'number'
-          ? authConfig.session.maxActiveSessions
-          : null,
-        cookie: {
-          enabled: authConfig.session?.cookie?.enabled === true,
-          name: authConfig.session?.cookie?.name ?? null,
-          sameSite: authConfig.session?.cookie?.sameSite ?? 'strict',
-        },
-      },
-      magicLink: {
-        enabled: !!authConfig.magicLink?.enabled,
-        autoCreate: authConfig.magicLink?.autoCreate !== false,
-        tokenTTL: authConfig.magicLink?.tokenTTL ?? null,
-      },
-      emailOtp: {
-        enabled: !!authConfig.emailOtp?.enabled,
-        autoCreate: authConfig.emailOtp?.autoCreate !== false,
-      },
-      passkeys: {
-        enabled: !!authConfig.passkeys?.enabled,
-        rpName: authConfig.passkeys?.rpName ?? null,
-        rpID: authConfig.passkeys?.rpID ?? null,
-        origin: Array.isArray(authConfig.passkeys?.origin)
-          ? authConfig.passkeys.origin
-          : authConfig.passkeys?.origin
-            ? [authConfig.passkeys.origin]
-            : [],
-      },
-    });
+    return c.json(buildAuthSettingsResponse(c.env));
   } catch {
-    return c.json({
-      providers: [],
-      emailAuth: true,
-      anonymousAuth: false,
-      allowedRedirectUrls: [],
-      session: {
-        accessTokenTTL: null,
-        refreshTokenTTL: null,
-        maxActiveSessions: null,
-        cookie: {
-          enabled: false,
-          name: null,
-          sameSite: 'strict',
-        },
-      },
-      magicLink: {
-        enabled: false,
-        autoCreate: true,
-        tokenTTL: null,
-      },
-      emailOtp: {
-        enabled: false,
-        autoCreate: true,
-      },
-      passkeys: {
-        enabled: false,
-        rpName: null,
-        rpID: null,
-        origin: [],
-      },
-    });
+    return c.json(emptyAuthSettingsResponse());
   }
 });
+
+const authSettingsUpdateSchema = z.strictObject({
+  emailAuth: z.boolean().optional(),
+  anonymousAuth: z.boolean().optional(),
+  phoneAuth: z.boolean().optional(),
+  allowedOAuthProviders: z.array(z.string()).optional(),
+  allowedRedirectUrls: z.array(z.string()).optional(),
+  session: z.strictObject({
+    accessTokenTTL: z.string().nullable().optional(),
+    refreshTokenTTL: z.string().nullable().optional(),
+    maxActiveSessions: z.number().int().min(0).max(1000).nullable().optional(),
+  }).optional(),
+  magicLink: z.strictObject({
+    enabled: z.boolean().optional(),
+    autoCreate: z.boolean().optional(),
+    tokenTTL: z.string().nullable().optional(),
+  }).optional(),
+  emailOtp: z.strictObject({
+    enabled: z.boolean().optional(),
+    autoCreate: z.boolean().optional(),
+  }).optional(),
+  mfa: z.strictObject({
+    totp: z.boolean().optional(),
+  }).optional(),
+  passwordPolicy: z.strictObject({
+    minLength: z.number().int().min(1).max(256).nullable().optional(),
+    requireUppercase: z.boolean().optional(),
+    requireLowercase: z.boolean().optional(),
+    requireNumber: z.boolean().optional(),
+    requireSpecial: z.boolean().optional(),
+    checkLeaked: z.boolean().optional(),
+  }).optional(),
+  passkeys: z.strictObject({
+    enabled: z.boolean().optional(),
+    rpName: z.string().nullable().optional(),
+    rpID: z.string().nullable().optional(),
+    origin: z.array(z.string()).optional(),
+  }).optional(),
+  oauth: z.record(z.string(), z.strictObject({
+    clientId: z.string().nullable().optional(),
+    clientSecret: z.string().nullable().optional(),
+  })).optional(),
+  miniPrograms: z.strictObject({
+    wechat: z.strictObject({
+      enabled: z.boolean().optional(),
+      appId: z.string().nullable().optional(),
+      appSecret: z.string().nullable().optional(),
+    }).optional(),
+  }).optional(),
+});
+
+type AuthSettingsUpdateInput = z.infer<typeof authSettingsUpdateSchema>;
+
+// PUT /admin/api/data/auth/settings — save runtime auth settings to D1
+const adminUpdateAuthSettings = createRoute({
+  operationId: 'adminUpdateAuthSettings',
+  method: 'put',
+  path: '/auth/settings',
+  tags: ['admin'],
+  summary: 'Update runtime auth settings',
+  request: {
+    body: {
+      content: { 'application/json': { schema: authSettingsUpdateSchema } },
+      required: true,
+    },
+  },
+  responses: {
+    200: { description: 'Updated auth settings', content: { 'application/json': { schema: jsonResponseSchema } } },
+    400: { description: 'Validation error', content: { 'application/json': { schema: errorResponseSchema } } },
+  },
+});
+
+api.openapi(adminUpdateAuthSettings, async (c) => {
+  const body = await c.req.json<AuthSettingsUpdateInput>();
+  const currentConfig = parseConfig(c.env);
+  const release = currentConfig.release === true;
+  const snapshot = getCachedRuntimeSettings(c.env);
+  const existingAuth = snapshot?.auth ?? {};
+  const existingOAuth = snapshot?.authOAuth ?? {};
+
+  const nextAuth: NonNullable<typeof snapshot>['auth'] = {
+    ...existingAuth,
+  };
+
+  if (body.emailAuth !== undefined) nextAuth.emailAuth = body.emailAuth;
+  if (body.anonymousAuth !== undefined) nextAuth.anonymousAuth = body.anonymousAuth;
+  if (body.phoneAuth !== undefined) nextAuth.phoneAuth = body.phoneAuth;
+
+  if (body.allowedOAuthProviders !== undefined) {
+    const normalizedProviders: string[] = [];
+    for (const provider of body.allowedOAuthProviders) {
+      const trimmed = provider.trim();
+      const isBuiltin = (BUILTIN_OAUTH_PROVIDERS as readonly string[]).includes(trimmed);
+      const isOidc = /^oidc:[A-Za-z0-9._-]+$/.test(trimmed);
+      if (!isBuiltin && !isOidc) {
+        throw new FlareBaseError(400, `Unsupported OAuth provider '${provider}'.`, undefined, 'validation-failed');
+      }
+      if (!normalizedProviders.includes(trimmed)) {
+        normalizedProviders.push(trimmed);
+      }
+    }
+    nextAuth.allowedOAuthProviders = normalizedProviders;
+  }
+
+  if (body.allowedRedirectUrls !== undefined) {
+    nextAuth.allowedRedirectUrls = body.allowedRedirectUrls.map((entry) =>
+      assertValidRedirectUrlEntry(entry, release),
+    );
+  }
+
+  if (body.session) {
+    const accessTokenTTL = assertOptionalAuthDuration(body.session.accessTokenTTL, 'session.accessTokenTTL');
+    const refreshTokenTTL = assertOptionalAuthDuration(body.session.refreshTokenTTL, 'session.refreshTokenTTL');
+    nextAuth.session = {
+      ...(existingAuth.session ?? {}),
+      ...(accessTokenTTL !== undefined ? { accessTokenTTL } : {}),
+      ...(refreshTokenTTL !== undefined ? { refreshTokenTTL } : {}),
+      ...(body.session.maxActiveSessions !== undefined
+        ? { maxActiveSessions: body.session.maxActiveSessions }
+        : {}),
+    };
+  }
+
+  if (body.magicLink) {
+    const tokenTTL = assertOptionalAuthDuration(body.magicLink.tokenTTL, 'magicLink.tokenTTL');
+    nextAuth.magicLink = {
+      ...(existingAuth.magicLink ?? {}),
+      ...(body.magicLink.enabled !== undefined ? { enabled: body.magicLink.enabled } : {}),
+      ...(body.magicLink.autoCreate !== undefined ? { autoCreate: body.magicLink.autoCreate } : {}),
+      ...(tokenTTL !== undefined ? { tokenTTL } : {}),
+    };
+  }
+
+  if (body.emailOtp) {
+    nextAuth.emailOtp = {
+      ...(existingAuth.emailOtp ?? {}),
+      ...(body.emailOtp.enabled !== undefined ? { enabled: body.emailOtp.enabled } : {}),
+      ...(body.emailOtp.autoCreate !== undefined ? { autoCreate: body.emailOtp.autoCreate } : {}),
+    };
+  }
+
+  if (body.mfa) {
+    nextAuth.mfa = {
+      ...(existingAuth.mfa ?? {}),
+      ...(body.mfa.totp !== undefined ? { totp: body.mfa.totp } : {}),
+    };
+  }
+
+  if (body.passwordPolicy) {
+    nextAuth.passwordPolicy = {
+      ...(existingAuth.passwordPolicy ?? {}),
+      ...(body.passwordPolicy.minLength !== undefined ? { minLength: body.passwordPolicy.minLength } : {}),
+      ...(body.passwordPolicy.requireUppercase !== undefined
+        ? { requireUppercase: body.passwordPolicy.requireUppercase }
+        : {}),
+      ...(body.passwordPolicy.requireLowercase !== undefined
+        ? { requireLowercase: body.passwordPolicy.requireLowercase }
+        : {}),
+      ...(body.passwordPolicy.requireNumber !== undefined
+        ? { requireNumber: body.passwordPolicy.requireNumber }
+        : {}),
+      ...(body.passwordPolicy.requireSpecial !== undefined
+        ? { requireSpecial: body.passwordPolicy.requireSpecial }
+        : {}),
+      ...(body.passwordPolicy.checkLeaked !== undefined
+        ? { checkLeaked: body.passwordPolicy.checkLeaked }
+        : {}),
+    };
+  }
+
+  if (body.passkeys) {
+    nextAuth.passkeys = {
+      ...(existingAuth.passkeys ?? {}),
+      ...(body.passkeys.enabled !== undefined ? { enabled: body.passkeys.enabled } : {}),
+      ...(body.passkeys.rpName !== undefined
+        ? { rpName: normalizeNullableStringField(body.passkeys.rpName) }
+        : {}),
+      ...(body.passkeys.rpID !== undefined
+        ? { rpID: normalizeNullableStringField(body.passkeys.rpID) }
+        : {}),
+      ...(body.passkeys.origin !== undefined
+        ? { origin: body.passkeys.origin.map((entry) => assertValidPasskeyOrigin(entry, release)) }
+        : {}),
+    };
+  }
+
+  const basePasskeys = currentConfig.auth?.passkeys;
+  const effectivePasskeysEnabled = nextAuth.passkeys?.enabled ?? Boolean(basePasskeys?.enabled);
+  if (effectivePasskeysEnabled) {
+    const rpName = (nextAuth.passkeys?.rpName !== undefined ? nextAuth.passkeys.rpName : basePasskeys?.rpName) ?? '';
+    const rpID = (nextAuth.passkeys?.rpID !== undefined ? nextAuth.passkeys.rpID : basePasskeys?.rpID) ?? '';
+    const origins = nextAuth.passkeys?.origin
+      ?? (Array.isArray(basePasskeys?.origin) ? basePasskeys.origin : basePasskeys?.origin ? [basePasskeys.origin] : []);
+    if (!rpName.trim() || !rpID.trim() || origins.length === 0) {
+      throw new FlareBaseError(
+        400,
+        'Passkeys require RP Name, RP ID, and at least one allowed origin.',
+        undefined,
+        'validation-failed',
+      );
+    }
+    if (release) {
+      for (const origin of origins) {
+        assertValidPasskeyOrigin(origin, true);
+      }
+    }
+  }
+
+  const nextOAuth: RuntimeOAuthSettingsData = {
+    ...(existingOAuth.oauth ? { oauth: { ...existingOAuth.oauth } } : {}),
+    ...(existingOAuth.oidc ? { oidc: { ...existingOAuth.oidc } } : {}),
+    ...(existingOAuth.miniPrograms ? { miniPrograms: { ...existingOAuth.miniPrograms } } : {}),
+  };
+
+  let oauthTouched = false;
+
+  if (body.oauth) {
+    const oauthMap = { ...(nextOAuth.oauth ?? {}) };
+    for (const [provider, creds] of Object.entries(body.oauth)) {
+      if (!(BUILTIN_OAUTH_PROVIDERS as readonly string[]).includes(provider)) {
+        throw new FlareBaseError(400, `Unknown OAuth provider '${provider}'.`, undefined, 'validation-failed');
+      }
+      const existingEffective = currentConfig.auth?.oauth?.[provider] as
+        | { clientId?: string; clientSecret?: string }
+        | undefined;
+      const prevEntry = oauthMap[provider] ?? {
+        ...(existingEffective?.clientId ? { clientId: existingEffective.clientId } : {}),
+        ...(existingEffective?.clientSecret ? { clientSecret: existingEffective.clientSecret } : {}),
+      };
+      const nextEntry: { clientId?: string | null; clientSecret?: string | null } = { ...prevEntry };
+      if (creds.clientId !== undefined) {
+        nextEntry.clientId = normalizeNullableStringField(creds.clientId) ?? null;
+      }
+      if (creds.clientSecret !== undefined) {
+        nextEntry.clientSecret = normalizeNullableStringField(creds.clientSecret) ?? null;
+      }
+      oauthMap[provider] = nextEntry;
+    }
+    nextOAuth.oauth = oauthMap;
+    oauthTouched = true;
+  }
+
+  if (body.miniPrograms?.wechat) {
+    const wc = body.miniPrograms.wechat;
+    const prevWeChat = existingAuth.miniPrograms?.wechat ?? {};
+    const nextPublicWeChat: { enabled?: boolean; appId?: string | null } = { ...prevWeChat };
+    if (wc.enabled !== undefined) nextPublicWeChat.enabled = wc.enabled;
+    if (wc.appId !== undefined) nextPublicWeChat.appId = normalizeNullableStringField(wc.appId) ?? null;
+    nextAuth.miniPrograms = {
+      ...(existingAuth.miniPrograms ?? {}),
+      wechat: nextPublicWeChat,
+    };
+
+    if (wc.appSecret !== undefined) {
+      nextOAuth.miniPrograms = {
+        ...(nextOAuth.miniPrograms ?? {}),
+        wechat: {
+          ...(nextOAuth.miniPrograms?.wechat ?? {}),
+          appSecret: normalizeNullableStringField(wc.appSecret) ?? null,
+        },
+      };
+      oauthTouched = true;
+    }
+  }
+
+  // Validate enabled OAuth providers against resulting credentials
+  const resultingProviders = nextAuth.allowedOAuthProviders ?? currentConfig.auth?.allowedOAuthProviders ?? [];
+  for (const provider of resultingProviders) {
+    if (provider.startsWith('oidc:')) {
+      const oidcSlug = provider.slice(5);
+      const oidcEntry = nextOAuth.oidc?.[oidcSlug] ?? currentConfig.auth?.oauth?.oidc?.[oidcSlug];
+      if (!oidcEntry?.clientId || !oidcEntry?.clientSecret || !oidcEntry?.issuer) {
+        throw new FlareBaseError(
+          400,
+          `OIDC provider '${provider}' requires clientId, clientSecret, and issuer.`,
+          undefined,
+          'validation-failed',
+        );
+      }
+      continue;
+    }
+    const baseCreds = currentConfig.auth?.oauth?.[provider] as
+      | { clientId?: string; clientSecret?: string }
+      | undefined;
+    const runtimeCreds = nextOAuth.oauth?.[provider];
+    const effectiveClientId = runtimeCreds && Object.hasOwn(runtimeCreds, 'clientId')
+      ? runtimeCreds.clientId
+      : baseCreds?.clientId;
+    const effectiveClientSecret = runtimeCreds && Object.hasOwn(runtimeCreds, 'clientSecret')
+      ? runtimeCreds.clientSecret
+      : baseCreds?.clientSecret;
+    if (!effectiveClientId?.trim() || !effectiveClientSecret?.trim()) {
+      throw new FlareBaseError(
+        400,
+        `OAuth provider '${provider}' requires both Client ID and Client Secret when enabled.`,
+        undefined,
+        'validation-failed',
+      );
+    }
+  }
+
+  // Validate enabled WeChat Mini Program against resulting credentials
+  const baseWeChat = currentConfig.auth?.miniPrograms?.wechat;
+  const effectiveWeChatEnabled = nextAuth.miniPrograms?.wechat?.enabled ?? Boolean(baseWeChat?.enabled);
+  if (effectiveWeChatEnabled) {
+    const effectiveWeChatAppId = nextAuth.miniPrograms?.wechat && Object.hasOwn(nextAuth.miniPrograms.wechat, 'appId')
+      ? nextAuth.miniPrograms.wechat.appId
+      : baseWeChat?.appId;
+    const effectiveWeChatSecret = nextOAuth.miniPrograms?.wechat && Object.hasOwn(nextOAuth.miniPrograms.wechat, 'appSecret')
+      ? nextOAuth.miniPrograms.wechat.appSecret
+      : baseWeChat?.appSecret;
+    if (!effectiveWeChatAppId?.trim() || !effectiveWeChatSecret?.trim()) {
+      throw new FlareBaseError(
+        400,
+        'WeChat Mini Program requires both AppID and AppSecret when enabled.',
+        undefined,
+        'validation-failed',
+      );
+    }
+  }
+
+  await saveRuntimeSetting(c.env, 'auth', nextAuth, false);
+  if (oauthTouched || snapshot?.authOAuth !== undefined) {
+    await saveRuntimeSetting(c.env, 'auth.oauth', nextOAuth, true);
+  }
+
+  return c.json(buildAuthSettingsResponse(c.env));
+});
+
+// DELETE /admin/api/data/auth/settings — reset runtime auth settings to config defaults
+const adminResetAuthSettings = createRoute({
+  operationId: 'adminResetAuthSettings',
+  method: 'delete',
+  path: '/auth/settings',
+  tags: ['admin'],
+  summary: 'Reset runtime auth settings to config defaults',
+  responses: {
+    200: { description: 'Reset auth settings', content: { 'application/json': { schema: jsonResponseSchema } } },
+  },
+});
+
+api.openapi(adminResetAuthSettings, async (c) => {
+  await deleteRuntimeSettings(c.env, ['auth', 'auth.oauth']);
+  return c.json({ ok: true, settings: buildAuthSettingsResponse(c.env) });
+});
+
+// ─── Email Templates API ───
+
+function buildEmailTemplatesResponse(env: Env) {
+  const config = parseConfig(env);
+  const snapshot = getCachedRuntimeSettings(env);
+  const emailConfig = config.email;
+  return {
+    source: snapshot?.emailTemplates ? ('runtime' as const) : ('config' as const),
+    appName: emailConfig?.appName || 'FlareBase',
+    defaultLocale: emailConfig?.defaultLocale || 'en',
+    configured: Boolean(emailConfig?.provider),
+    subjects: {
+      verification: emailConfig?.subjects?.verification || null,
+      passwordReset: emailConfig?.subjects?.passwordReset || null,
+      magicLink: emailConfig?.subjects?.magicLink || null,
+      emailOtp: emailConfig?.subjects?.emailOtp || null,
+      emailChange: emailConfig?.subjects?.emailChange || null,
+    },
+    templates: {
+      verification: emailConfig?.templates?.verification || null,
+      passwordReset: emailConfig?.templates?.passwordReset || null,
+      magicLink: emailConfig?.templates?.magicLink || null,
+      emailOtp: emailConfig?.templates?.emailOtp || null,
+      emailChange: emailConfig?.templates?.emailChange || null,
+    },
+  };
+}
 
 // GET /admin/api/data/email/templates — read email template/subject config
 const adminGetEmailTemplates = createRoute({
@@ -2118,35 +2692,526 @@ const adminGetEmailTemplates = createRoute({
 
 api.openapi(adminGetEmailTemplates, (c) => {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const config = parseConfig(c.env) as any;
-    const emailConfig = config?.email || {};
-    return c.json({
-      appName: emailConfig.appName || 'FlareBase',
-      configured: !!emailConfig.provider,
-      subjects: {
-        verification: emailConfig.subjects?.verification || null,
-        passwordReset: emailConfig.subjects?.passwordReset || null,
-        magicLink: emailConfig.subjects?.magicLink || null,
-        emailOtp: emailConfig.subjects?.emailOtp || null,
-        emailChange: emailConfig.subjects?.emailChange || null,
-      },
-      templates: {
-        verification: emailConfig.templates?.verification || null,
-        passwordReset: emailConfig.templates?.passwordReset || null,
-        magicLink: emailConfig.templates?.magicLink || null,
-        emailOtp: emailConfig.templates?.emailOtp || null,
-        emailChange: emailConfig.templates?.emailChange || null,
-      },
-    });
+    return c.json(buildEmailTemplatesResponse(c.env));
   } catch {
     return c.json({
+      source: 'config' as const,
       appName: 'FlareBase',
+      defaultLocale: 'en',
       configured: false,
       subjects: { verification: null, passwordReset: null, magicLink: null, emailOtp: null, emailChange: null },
       templates: { verification: null, passwordReset: null, magicLink: null, emailOtp: null, emailChange: null },
     });
   }
+});
+
+const emailTemplatesUpdateSchema = z.strictObject({
+  type: z.enum(EMAIL_TEMPLATE_TYPES).optional(),
+  locale: z.string().regex(/^[A-Za-z0-9_-]{2,16}$/).optional(),
+  subject: z.string().nullable().optional(),
+  template: z.string().nullable().optional(),
+  appName: z.string().nullable().optional(),
+  defaultLocale: z.string().regex(/^[A-Za-z0-9_-]{2,16}$/).nullable().optional(),
+  verifyUrl: z.string().nullable().optional(),
+  resetUrl: z.string().nullable().optional(),
+  magicLinkUrl: z.string().nullable().optional(),
+  emailChangeUrl: z.string().nullable().optional(),
+});
+
+type EmailTemplatesUpdateInput = z.infer<typeof emailTemplatesUpdateSchema>;
+
+function mergeLocalizedTemplateOverride(
+  existing: string | Record<string, string> | null | undefined,
+  locale: string,
+  nextValue: string | null,
+): string | Record<string, string> | null {
+  if (locale === 'en' && (typeof existing === 'string' || existing === undefined || existing === null)) {
+    return nextValue;
+  }
+  const map: Record<string, string> = typeof existing === 'object' && existing !== null
+    ? { ...existing }
+    : typeof existing === 'string'
+      ? { en: existing }
+      : {};
+  if (nextValue === null) {
+    delete map[locale];
+    return Object.keys(map).length === 0 ? null : map;
+  }
+  map[locale] = nextValue;
+  return map;
+}
+
+// PUT /admin/api/data/email/templates — save runtime email template overrides to D1
+const adminUpdateEmailTemplates = createRoute({
+  operationId: 'adminUpdateEmailTemplates',
+  method: 'put',
+  path: '/email/templates',
+  tags: ['admin'],
+  summary: 'Update runtime email templates',
+  request: {
+    body: {
+      content: { 'application/json': { schema: emailTemplatesUpdateSchema } },
+      required: true,
+    },
+  },
+  responses: {
+    200: { description: 'Updated email templates', content: { 'application/json': { schema: jsonResponseSchema } } },
+    400: { description: 'Validation error', content: { 'application/json': { schema: errorResponseSchema } } },
+  },
+});
+
+api.openapi(adminUpdateEmailTemplates, async (c) => {
+  const body = await c.req.json<EmailTemplatesUpdateInput>();
+  const baseConfig = parseBaseConfig(c.env);
+  const snapshot = getCachedRuntimeSettings(c.env);
+  const prevTpl: RuntimeEmailTemplatesSettingsData = snapshot?.emailTemplates
+    ? {
+        ...snapshot.emailTemplates,
+        subjects: snapshot.emailTemplates.subjects ? { ...snapshot.emailTemplates.subjects } : undefined,
+        templates: snapshot.emailTemplates.templates ? { ...snapshot.emailTemplates.templates } : undefined,
+      }
+    : {};
+
+  if (body.appName !== undefined) prevTpl.appName = normalizeNullableStringField(body.appName) ?? null;
+  if (body.defaultLocale !== undefined) {
+    prevTpl.defaultLocale = normalizeNullableStringField(body.defaultLocale) ?? null;
+  }
+  if (body.verifyUrl !== undefined) prevTpl.verifyUrl = normalizeNullableStringField(body.verifyUrl) ?? null;
+  if (body.resetUrl !== undefined) prevTpl.resetUrl = normalizeNullableStringField(body.resetUrl) ?? null;
+  if (body.magicLinkUrl !== undefined) {
+    prevTpl.magicLinkUrl = normalizeNullableStringField(body.magicLinkUrl) ?? null;
+  }
+  if (body.emailChangeUrl !== undefined) {
+    prevTpl.emailChangeUrl = normalizeNullableStringField(body.emailChangeUrl) ?? null;
+  }
+
+  if (body.type) {
+    const type: EmailTemplateType = body.type;
+    const locale = body.locale?.trim() || 'en';
+    if (body.subject !== undefined) {
+      const nextSubjects = { ...(prevTpl.subjects ?? {}) };
+      const existingSubject = Object.hasOwn(nextSubjects, type)
+        ? nextSubjects[type]
+        : baseConfig.email?.subjects?.[type];
+      const nextSubjectVal = body.subject === null ? null : body.subject;
+      nextSubjects[type] = mergeLocalizedTemplateOverride(existingSubject, locale, nextSubjectVal);
+      prevTpl.subjects = nextSubjects;
+    }
+    if (body.template !== undefined) {
+      const nextTemplates = { ...(prevTpl.templates ?? {}) };
+      const existingTemplate = Object.hasOwn(nextTemplates, type)
+        ? nextTemplates[type]
+        : baseConfig.email?.templates?.[type];
+      const nextTemplateVal = body.template === null ? null : body.template;
+      nextTemplates[type] = mergeLocalizedTemplateOverride(existingTemplate, locale, nextTemplateVal);
+      prevTpl.templates = nextTemplates;
+    }
+  }
+
+  await saveRuntimeSetting(c.env, 'email.templates', prevTpl, false);
+  return c.json(buildEmailTemplatesResponse(c.env));
+});
+
+// DELETE /admin/api/data/email/templates — reset runtime email templates to config defaults
+const adminResetEmailTemplates = createRoute({
+  operationId: 'adminResetEmailTemplates',
+  method: 'delete',
+  path: '/email/templates',
+  tags: ['admin'],
+  summary: 'Reset runtime email templates to config defaults',
+  responses: {
+    200: { description: 'Reset email templates', content: { 'application/json': { schema: jsonResponseSchema } } },
+  },
+});
+
+api.openapi(adminResetEmailTemplates, async (c) => {
+  await deleteRuntimeSettings(c.env, ['email.templates']);
+  return c.json({ ok: true, ...buildEmailTemplatesResponse(c.env) });
+});
+
+// ─── Runtime Integrations Settings API (Email, Push, SMS, Captcha) ───
+
+function buildIntegrationsResponse(env: Env) {
+  const effectiveConfig = parseConfig(env);
+  const baseConfig = parseBaseConfig(env);
+  const snapshot = getCachedRuntimeSettings(env);
+
+  // Email
+  const emailRt = snapshot?.emailProvider;
+  const emailSource: 'runtime' | 'config' | 'env' | 'none' = emailRt
+    ? 'runtime'
+    : baseConfig.email?.provider
+      ? 'config'
+      : (env.FLAREBASE_EMAIL_API_URL || env.FLAREBASE_EMAIL_CLOUDFLARE_API_TOKEN || env.FLAREBASE_EMAIL_CLOUDFLARE_ACCOUNT_ID)
+        ? 'env'
+        : 'none';
+  const emailCfg = effectiveConfig.email;
+  const effectiveEmailApiKey = emailCfg?.apiKey
+    ?? env.FLAREBASE_EMAIL_API_KEY
+    ?? env.FLAREBASE_EMAIL_CLOUDFLARE_API_TOKEN;
+
+  // Push
+  const pushRt = snapshot?.push?.fcm;
+  const pushSource: 'runtime' | 'config' | 'env' | 'none' = pushRt
+    ? 'runtime'
+    : baseConfig.push?.fcm
+      ? 'config'
+      : env.PUSH_FCM_SERVICE_ACCOUNT
+        ? 'env'
+        : 'none';
+  const pushCfg = effectiveConfig.push?.fcm;
+  const hasPushServiceAccount = Boolean(
+    pushRt?.serviceAccount
+    || env.PUSH_FCM_SERVICE_ACCOUNT
+    || pushCfg?.serviceAccount,
+  );
+
+  // SMS
+  const smsRt = snapshot?.sms;
+  const smsSource: 'runtime' | 'config' | 'env' | 'none' = smsRt
+    ? 'runtime'
+    : baseConfig.sms?.provider
+      ? 'config'
+      : env.FLAREBASE_SMS_API_URL
+        ? 'env'
+        : 'none';
+  const smsCfg = effectiveConfig.sms;
+
+  // Captcha
+  const captchaRt = snapshot?.captcha;
+  const captchaSource: 'runtime' | 'config' | 'env' | 'none' = captchaRt
+    ? 'runtime'
+    : baseConfig.captcha
+      ? 'config'
+      : (env.CAPTCHA_SITE_KEY || env.TURNSTILE_SECRET || env.CAPTCHA_HOSTNAMES)
+        ? 'env'
+        : 'none';
+  const baseOrMergedCaptcha = typeof effectiveConfig.captcha === 'object' && effectiveConfig.captcha !== null
+    ? effectiveConfig.captcha
+    : undefined;
+  const captchaEnabled = captchaRt?.enabled !== undefined
+    ? captchaRt.enabled
+    : Boolean(effectiveConfig.captcha);
+  const captchaSiteKey = captchaRt?.siteKey
+    ?? env.CAPTCHA_SITE_KEY
+    ?? baseOrMergedCaptcha?.siteKey
+    ?? null;
+  const captchaHostnames = captchaRt?.hostnames
+    ?? baseOrMergedCaptcha?.hostnames
+    ?? (env.CAPTCHA_HOSTNAMES ? env.CAPTCHA_HOSTNAMES.split(',').map((h) => h.trim()).filter(Boolean) : []);
+  const captchaTimeout = captchaRt?.siteverifyTimeout
+    ?? baseOrMergedCaptcha?.siteverifyTimeout
+    ?? null;
+  const hasCaptchaSecret = Boolean(
+    captchaRt?.secretKey
+    || env.TURNSTILE_SECRET
+    || (effectiveConfig.release !== true && baseOrMergedCaptcha?.secretKey),
+  );
+
+  return {
+    email: {
+      source: emailSource,
+      provider: emailCfg?.provider ?? null,
+      from: emailCfg?.from ?? null,
+      appName: emailCfg?.appName ?? null,
+      domain: emailCfg?.domain ?? null,
+      region: emailCfg?.region ?? null,
+      accountId: emailCfg?.accountId ?? env.FLAREBASE_EMAIL_CLOUDFLARE_ACCOUNT_ID ?? null,
+      binding: emailCfg?.binding ?? env.FLAREBASE_EMAIL_CLOUDFLARE_BINDING ?? null,
+      hasApiKey: Boolean(effectiveEmailApiKey),
+    },
+    push: {
+      source: pushSource,
+      fcm: {
+        projectId: pushCfg?.projectId ?? null,
+        hasServiceAccount: hasPushServiceAccount,
+      },
+    },
+    sms: {
+      source: smsSource,
+      provider: smsCfg?.provider ?? null,
+      from: smsCfg?.from ?? null,
+      hasAccountSid: Boolean(smsCfg?.accountSid),
+      hasAuthToken: Boolean(smsCfg?.authToken),
+      hasApiKey: Boolean(smsCfg?.apiKey),
+      hasApiSecret: Boolean(smsCfg?.apiSecret),
+    },
+    captcha: {
+      source: captchaSource,
+      enabled: captchaEnabled,
+      siteKey: captchaSiteKey,
+      hostnames: captchaHostnames,
+      siteverifyTimeout: captchaTimeout,
+      hasSecretKey: hasCaptchaSecret,
+    },
+  };
+}
+
+// GET /admin/api/data/settings/integrations — read masked integration settings
+const adminGetIntegrationsSettings = createRoute({
+  operationId: 'adminGetIntegrationsSettings',
+  method: 'get',
+  path: '/settings/integrations',
+  tags: ['admin'],
+  summary: 'Get runtime integration settings (email, push, sms, captcha)',
+  responses: {
+    200: { description: 'Integration settings', content: { 'application/json': { schema: jsonResponseSchema } } },
+  },
+});
+
+api.openapi(adminGetIntegrationsSettings, (c) => {
+  return c.json(buildIntegrationsResponse(c.env));
+});
+
+const integrationsUpdateSchema = z.strictObject({
+  email: z.strictObject({
+    provider: z.enum(['resend', 'sendgrid', 'mailgun', 'ses', 'cloudflare']).nullable().optional(),
+    from: z.string().nullable().optional(),
+    appName: z.string().nullable().optional(),
+    apiKey: z.string().nullable().optional(),
+    domain: z.string().nullable().optional(),
+    region: z.string().nullable().optional(),
+    accountId: z.string().nullable().optional(),
+    binding: z.string().nullable().optional(),
+  }).optional(),
+  push: z.strictObject({
+    fcm: z.strictObject({
+      projectId: z.string().nullable().optional(),
+      serviceAccount: z.string().nullable().optional(),
+    }).optional(),
+  }).optional(),
+  sms: z.strictObject({
+    provider: z.enum(['twilio', 'messagebird', 'vonage']).nullable().optional(),
+    from: z.string().nullable().optional(),
+    accountSid: z.string().nullable().optional(),
+    authToken: z.string().nullable().optional(),
+    apiKey: z.string().nullable().optional(),
+    apiSecret: z.string().nullable().optional(),
+  }).optional(),
+  captcha: z.strictObject({
+    enabled: z.boolean().optional(),
+    siteKey: z.string().nullable().optional(),
+    secretKey: z.string().nullable().optional(),
+    hostnames: z.array(z.string()).max(10).optional(),
+    siteverifyTimeout: z.number().int().min(250).max(30_000).nullable().optional(),
+  }).optional(),
+});
+
+type IntegrationsUpdateInput = z.infer<typeof integrationsUpdateSchema>;
+
+// PUT /admin/api/data/settings/integrations — update encrypted integration settings in D1
+const adminUpdateIntegrationsSettings = createRoute({
+  operationId: 'adminUpdateIntegrationsSettings',
+  method: 'put',
+  path: '/settings/integrations',
+  tags: ['admin'],
+  summary: 'Update runtime integration settings',
+  request: {
+    body: {
+      content: { 'application/json': { schema: integrationsUpdateSchema } },
+      required: true,
+    },
+  },
+  responses: {
+    200: { description: 'Updated integration settings', content: { 'application/json': { schema: jsonResponseSchema } } },
+    400: { description: 'Validation error', content: { 'application/json': { schema: errorResponseSchema } } },
+  },
+});
+
+api.openapi(adminUpdateIntegrationsSettings, async (c) => {
+  const body = await c.req.json<IntegrationsUpdateInput>();
+  const effectiveConfig = parseConfig(c.env);
+  const snapshot = getCachedRuntimeSettings(c.env);
+
+  let nextEmailProvider: RuntimeEmailProviderSettingsData | null = null;
+  if (body.email) {
+    const prev = snapshot?.emailProvider ?? {};
+    const next: RuntimeEmailProviderSettingsData = { ...prev };
+    if (body.email.provider !== undefined) next.provider = body.email.provider;
+    if (body.email.from !== undefined) next.from = normalizeNullableStringField(body.email.from) ?? null;
+    if (body.email.appName !== undefined) next.appName = normalizeNullableStringField(body.email.appName) ?? null;
+    if (body.email.apiKey !== undefined) next.apiKey = normalizeNullableStringField(body.email.apiKey) ?? null;
+    if (body.email.domain !== undefined) next.domain = normalizeNullableStringField(body.email.domain) ?? null;
+    if (body.email.region !== undefined) next.region = normalizeNullableStringField(body.email.region) ?? null;
+    if (body.email.accountId !== undefined) next.accountId = normalizeNullableStringField(body.email.accountId) ?? null;
+    if (body.email.binding !== undefined) next.binding = normalizeNullableStringField(body.email.binding) ?? null;
+
+    const effectiveProvider = Object.hasOwn(next, 'provider') ? next.provider : effectiveConfig.email?.provider;
+    const effectiveFrom = Object.hasOwn(next, 'from') ? next.from : effectiveConfig.email?.from;
+    const effectiveApiKey = Object.hasOwn(next, 'apiKey') ? next.apiKey : effectiveConfig.email?.apiKey;
+    const effectiveDomain = Object.hasOwn(next, 'domain') ? next.domain : effectiveConfig.email?.domain;
+    const effectiveRegion = Object.hasOwn(next, 'region') ? next.region : effectiveConfig.email?.region;
+
+    if (effectiveProvider) {
+      if (!effectiveFrom?.trim()) {
+        throw new FlareBaseError(400, 'Email provider requires a "from" sender address.', undefined, 'validation-failed');
+      }
+      if (effectiveProvider !== 'cloudflare' && !effectiveApiKey?.trim()) {
+        throw new FlareBaseError(400, `Email provider '${effectiveProvider}' requires an API key.`, undefined, 'validation-failed');
+      }
+      if (effectiveProvider === 'mailgun' && !effectiveDomain?.trim()) {
+        throw new FlareBaseError(400, 'Mailgun email provider requires a domain.', undefined, 'validation-failed');
+      }
+      if (effectiveProvider === 'ses' && !effectiveRegion?.trim()) {
+        throw new FlareBaseError(400, 'SES email provider requires a region.', undefined, 'validation-failed');
+      }
+    }
+    nextEmailProvider = next;
+  }
+
+  let nextPush: RuntimePushSettingsData | null = null;
+  if (body.push?.fcm) {
+    const prev = snapshot?.push?.fcm ?? {};
+    const nextFcm: NonNullable<RuntimePushSettingsData['fcm']> = { ...prev };
+    if (body.push.fcm.projectId !== undefined) {
+      nextFcm.projectId = normalizeNullableStringField(body.push.fcm.projectId) ?? null;
+    }
+    if (body.push.fcm.serviceAccount !== undefined) {
+      const normalizedSa = normalizeNullableStringField(body.push.fcm.serviceAccount) ?? null;
+      if (normalizedSa !== null) {
+        let parsedSa: unknown;
+        try {
+          parsedSa = JSON.parse(normalizedSa);
+        } catch {
+          throw new FlareBaseError(400, 'FCM service account must be valid JSON.', undefined, 'validation-failed');
+        }
+        const saObj = parsedSa as Record<string, unknown> | null;
+        if (
+          !saObj
+          || typeof saObj !== 'object'
+          || Array.isArray(saObj)
+          || typeof saObj.client_email !== 'string'
+          || !saObj.client_email.trim()
+          || typeof saObj.private_key !== 'string'
+          || !saObj.private_key.trim()
+        ) {
+          throw new FlareBaseError(
+            400,
+            'FCM service account JSON must include non-empty client_email and private_key strings.',
+            undefined,
+            'validation-failed',
+          );
+        }
+      }
+      nextFcm.serviceAccount = normalizedSa;
+    }
+    nextPush = { fcm: nextFcm };
+  }
+
+  let nextSms: RuntimeSmsSettingsData | null = null;
+  if (body.sms) {
+    const prev = snapshot?.sms ?? {};
+    const next: RuntimeSmsSettingsData = { ...prev };
+    if (body.sms.provider !== undefined) next.provider = body.sms.provider;
+    if (body.sms.from !== undefined) next.from = normalizeNullableStringField(body.sms.from) ?? null;
+    if (body.sms.accountSid !== undefined) next.accountSid = normalizeNullableStringField(body.sms.accountSid) ?? null;
+    if (body.sms.authToken !== undefined) next.authToken = normalizeNullableStringField(body.sms.authToken) ?? null;
+    if (body.sms.apiKey !== undefined) next.apiKey = normalizeNullableStringField(body.sms.apiKey) ?? null;
+    if (body.sms.apiSecret !== undefined) next.apiSecret = normalizeNullableStringField(body.sms.apiSecret) ?? null;
+
+    const effectiveProvider = Object.hasOwn(next, 'provider') ? next.provider : effectiveConfig.sms?.provider;
+    const effectiveFrom = Object.hasOwn(next, 'from') ? next.from : effectiveConfig.sms?.from;
+    const effectiveSid = Object.hasOwn(next, 'accountSid') ? next.accountSid : effectiveConfig.sms?.accountSid;
+    const effectiveToken = Object.hasOwn(next, 'authToken') ? next.authToken : effectiveConfig.sms?.authToken;
+    const effectiveApiKey = Object.hasOwn(next, 'apiKey') ? next.apiKey : effectiveConfig.sms?.apiKey;
+    const effectiveApiSecret = Object.hasOwn(next, 'apiSecret') ? next.apiSecret : effectiveConfig.sms?.apiSecret;
+
+    if (effectiveProvider) {
+      if (!effectiveFrom?.trim()) {
+        throw new FlareBaseError(400, 'SMS provider requires a "from" phone number.', undefined, 'validation-failed');
+      }
+      if (effectiveProvider === 'twilio' && (!effectiveSid?.trim() || !effectiveToken?.trim())) {
+        throw new FlareBaseError(400, 'Twilio requires both Account SID and Auth Token.', undefined, 'validation-failed');
+      }
+      if (effectiveProvider === 'messagebird' && !effectiveApiKey?.trim()) {
+        throw new FlareBaseError(400, 'MessageBird requires an API key.', undefined, 'validation-failed');
+      }
+      if (effectiveProvider === 'vonage' && (!effectiveApiKey?.trim() || !effectiveApiSecret?.trim())) {
+        throw new FlareBaseError(400, 'Vonage requires both API key and API secret.', undefined, 'validation-failed');
+      }
+    }
+    nextSms = next;
+  }
+
+  let nextCaptcha: RuntimeCaptchaSettingsData | null = null;
+  if (body.captcha) {
+    const prev = snapshot?.captcha ?? {};
+    const next: RuntimeCaptchaSettingsData = { ...prev };
+    if (body.captcha.enabled !== undefined) next.enabled = body.captcha.enabled;
+    if (body.captcha.siteKey !== undefined) {
+      next.siteKey = normalizeNullableStringField(body.captcha.siteKey) ?? null;
+    }
+    if (body.captcha.secretKey !== undefined) {
+      next.secretKey = normalizeNullableStringField(body.captcha.secretKey) ?? null;
+    }
+    if (body.captcha.hostnames !== undefined) {
+      next.hostnames = body.captcha.hostnames.map(normalizeCaptchaHostnameInput);
+    }
+    if (body.captcha.siteverifyTimeout !== undefined) {
+      next.siteverifyTimeout = body.captcha.siteverifyTimeout;
+    }
+
+    const baseCaptchaObj = typeof effectiveConfig.captcha === 'object' && effectiveConfig.captcha !== null
+      ? effectiveConfig.captcha
+      : undefined;
+    const effectiveEnabled = next.enabled !== undefined ? next.enabled : Boolean(effectiveConfig.captcha);
+    if (effectiveEnabled) {
+      const effectiveSiteKey = Object.hasOwn(next, 'siteKey')
+        ? next.siteKey
+        : (c.env.CAPTCHA_SITE_KEY ?? baseCaptchaObj?.siteKey);
+      const effectiveSecretKey = Object.hasOwn(next, 'secretKey')
+        ? next.secretKey
+        : (c.env.TURNSTILE_SECRET ?? (effectiveConfig.release !== true ? baseCaptchaObj?.secretKey : undefined));
+      if (!effectiveSiteKey?.trim() || !effectiveSecretKey?.trim()) {
+        throw new FlareBaseError(
+          400,
+          'CAPTCHA requires both Site Key and Secret Key when enabled.',
+          undefined,
+          'validation-failed',
+        );
+      }
+    }
+    nextCaptcha = next;
+  }
+
+  if (nextEmailProvider) await saveRuntimeSetting(c.env, 'email.provider', nextEmailProvider, true);
+  if (nextPush) await saveRuntimeSetting(c.env, 'push', nextPush, true);
+  if (nextSms) await saveRuntimeSetting(c.env, 'sms', nextSms, true);
+  if (nextCaptcha) await saveRuntimeSetting(c.env, 'captcha', nextCaptcha, true);
+
+  return c.json(buildIntegrationsResponse(c.env));
+});
+
+// DELETE /admin/api/data/settings/integrations — reset integration runtime overrides
+const adminResetIntegrationsSettings = createRoute({
+  operationId: 'adminResetIntegrationsSettings',
+  method: 'delete',
+  path: '/settings/integrations',
+  tags: ['admin'],
+  summary: 'Reset runtime integration settings to defaults',
+  request: {
+    query: z.object({
+      section: z.enum(['email', 'push', 'sms', 'captcha']).optional(),
+    }),
+  },
+  responses: {
+    200: { description: 'Reset integration settings', content: { 'application/json': { schema: jsonResponseSchema } } },
+  },
+});
+
+api.openapi(adminResetIntegrationsSettings, async (c) => {
+  const section = c.req.query('section');
+  const keysToDelete = section === 'email'
+    ? (['email.provider'] as const)
+    : section === 'push'
+      ? (['push'] as const)
+      : section === 'sms'
+        ? (['sms'] as const)
+        : section === 'captcha'
+          ? (['captcha'] as const)
+          : (['email.provider', 'push', 'sms', 'captcha'] as const);
+  await deleteRuntimeSettings(c.env, keysToDelete);
+  return c.json({ ok: true, ...buildIntegrationsResponse(c.env) });
 });
 
 // ─── User Create / Delete / MFA (Admin JWT proxied from admin-auth) ───

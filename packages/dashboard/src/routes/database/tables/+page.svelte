@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { base } from '$app/paths';
-	import { devInfoStore } from '$lib/stores/devInfo';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import { databaseDocs } from '$lib/docs-links';
 </script>
@@ -12,19 +11,6 @@
 	/>
 
 	<div class="tables-hint">
-		{#if $devInfoStore.devMode}
-			<a href="{base}/database/tables/new" class="hint-link hint-link--primary">
-				<svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-					<path d="M8 3V13M3 8H13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-				</svg>
-				Create Table
-			</a>
-		{:else}
-			<span class="hint-note">
-				Table creation and schema edits require dev mode. Start <code>pnpm dev</code>.
-			</span>
-		{/if}
-
 		<a href="{base}/database/erd" class="hint-link">
 			<svg width="16" height="16" viewBox="0 0 16 16" fill="none">
 				<rect x="1" y="2" width="5" height="4" rx="1" stroke="currentColor" stroke-width="1.5"/>
@@ -74,26 +60,5 @@
 
 	.hint-link:hover {
 		background: var(--color-bg-secondary);
-	}
-
-	.hint-link--primary {
-		background: color-mix(in srgb, var(--color-primary) 10%, transparent);
-		border-color: color-mix(in srgb, var(--color-primary) 25%, transparent);
-		color: var(--color-primary);
-	}
-
-	.hint-note {
-		display: inline-flex;
-		align-items: center;
-		padding: var(--space-2) var(--space-3);
-		font-size: 13px;
-		color: var(--color-text-tertiary);
-		border: 1px dashed var(--color-border);
-		border-radius: var(--radius-md);
-	}
-
-	.hint-note code {
-		margin-left: 4px;
-		font-family: var(--font-mono);
 	}
 </style>

@@ -69,6 +69,8 @@ export type {
   MigrationConfig,
   // ─── Auth Config ───
   AuthConfig,
+  AuthMiniProgramsConfig,
+  WeChatMiniProgramConfig,
   AuthAccess,
   AuthAccessCtx,
   AuthAccessRule,

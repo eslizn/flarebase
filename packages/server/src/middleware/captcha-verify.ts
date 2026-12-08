@@ -11,6 +11,7 @@ import type { Context, Next } from 'hono';
 import type { Env } from '../types.js';
 import { cloudflareCaptcha } from '../lib/cloudflare/captcha.js';
 import { parseConfig } from '../lib/runtime-config.js';
+import { getCachedRuntimeSettings } from '../lib/runtime-settings.js';
 import { resolveServiceKeyCandidate, validateKey, buildConstraintCtx } from '../lib/service-key.js';
 import { getTrustedClientIp } from '../lib/client-ip.js';
 import { FlareBaseError, resolveCaptchaHostnames } from '@flarebase/shared';
@@ -74,17 +75,38 @@ function parseEnvHostnames(value: string | undefined): string[] {
  */
 export function resolveCaptchaConfig(env: Env | undefined, request?: Request): CaptchaConfig | null {
   const config = parseConfig(env);
+  const runtimeCaptcha = getCachedRuntimeSettings(env)?.captcha;
+  if (runtimeCaptcha?.enabled === false) return null;
   const captcha = config?.captcha;
-  if (!captcha) return null;
+  if (!captcha && !runtimeCaptcha?.enabled) return null;
 
   const configured = typeof captcha === 'object' && !Array.isArray(captcha)
     ? captcha
     : null;
-  const siteKey = env?.CAPTCHA_SITE_KEY?.trim() || configured?.siteKey?.trim();
-  const secretKey = env?.TURNSTILE_SECRET?.trim()
+  const siteKey = runtimeCaptcha?.siteKey?.trim()
+    || env?.CAPTCHA_SITE_KEY?.trim()
+    || configured?.siteKey?.trim();
+  const secretKey = runtimeCaptcha?.secretKey?.trim()
+    || env?.TURNSTILE_SECRET?.trim()
     || (config.release === true ? undefined : configured?.secretKey?.trim());
+  const runtimeHostnames: string[] = [];
+  if (Array.isArray(runtimeCaptcha?.hostnames)) {
+    for (const entry of runtimeCaptcha.hostnames) {
+      const normalized = typeof entry === 'string' ? normalizeHostname(entry) : null;
+      if (!normalized) {
+        throw new FlareBaseError(
+          500,
+          'Runtime CAPTCHA hostname allowlist contains an invalid hostname.',
+          undefined,
+          'invalid-config',
+        );
+      }
+      runtimeHostnames.push(normalized);
+    }
+  }
   const hostnames = new Set<string>([
     ...resolveCaptchaHostnames(config),
+    ...runtimeHostnames,
     ...parseEnvHostnames(env?.CAPTCHA_HOSTNAMES),
   ]);
   if (hostnames.size > 10) {

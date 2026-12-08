@@ -26,8 +26,9 @@ export default defineConfig({
 });
 ```
 
-Start `flarebase dev` to use a project-owned local database. The local Admin
-Dashboard’s Schema Editor can add tables to the same catalog. See
+Start `flarebase dev` to use a project-owned local database. Table schemas are
+defined in `flarebase.config.ts` and can be inspected read-only in the Admin
+Dashboard (**Database → Tables → Schema** and **ERD**). See
 [Defining Tables](./defining-tables.md) and [Migrations](./migrations.md).
 
 ## Deploy

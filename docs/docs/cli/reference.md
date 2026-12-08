@@ -384,6 +384,24 @@ npm run flarebase -- admin reset-password --email admin@example.com --password n
 
 Bootstrap the first admin account, then recover or rotate admin access credentials.
 
+### `settings`
+
+```bash
+npm run flarebase -- settings get auth --url https://my-worker.workers.dev --service-key <service-key>
+npm run flarebase -- settings set auth --set phoneAuth=true --set miniPrograms.wechat.enabled=true --set miniPrograms.wechat.appId=wx123 --set miniPrograms.wechat.appSecret=secret
+npm run flarebase -- settings set email-templates --file ./email-override.json
+npm run flarebase -- settings set integrations --data '{"captcha":{"enabled":true,"siteKey":"0x...","secretKey":"0x..."}}'
+npm run flarebase -- settings reset auth
+npm run flarebase -- settings reset integrations --integration push
+```
+
+Read, update, and reset Layer A runtime settings stored encrypted in D1 (`_runtime_settings`).
+
+- Valid `<section>` values: `auth`, `email-templates`, `integrations`
+- Updates (`set`) accept `--data <json>`, `--file <path>`, and repeatable `--set <dot.path=value>` assignments
+- Secrets sent via `settings set` are AES-GCM encrypted at rest and never returned in `settings get` output (masked with `has*` booleans)
+- Use `settings reset <section>` (with optional `--integration <email|push|sms|captcha>` for `integrations`) to clear D1 runtime overrides back to `flarebase.config.ts` / environment defaults
+
 ## Plugins And Tooling
 
 ### `describe`
