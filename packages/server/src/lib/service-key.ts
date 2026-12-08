@@ -475,7 +475,11 @@ export function resolveValidatedServiceKey(
     key: {
       kid: matchedEntry.entry.kid,
       tier: matchedEntry.entry.tier,
-      scopes: [...matchedEntry.entry.scopes],
+      scopes: Array.isArray(matchedEntry.entry.scopes)
+        ? [...matchedEntry.entry.scopes]
+        : matchedEntry.entry.tier === 'root'
+          ? ['*']
+          : [],
     },
   };
 }

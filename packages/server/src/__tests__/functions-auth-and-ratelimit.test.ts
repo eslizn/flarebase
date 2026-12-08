@@ -12,6 +12,7 @@ import {
 import { setConfig } from '../lib/runtime-config.js';
 import { counter } from '../middleware/rate-limit.js';
 import { authMiddleware } from '../middleware/auth.js';
+import { resolveValidatedServiceKey } from '../lib/service-key.js';
 import type { Env } from '../types.js';
 
 function createApp(mockAuth: { id: string; role: string } | null = null) {
@@ -223,5 +224,36 @@ describe('HTTP App Functions: declarative auth, serviceKey, and per-function rat
       execCtx,
     );
     expect(rBypass.status).toBe(200);
+  });
+
+  it('resolves root Service Keys even when scopes array is omitted', () => {
+    const configWithoutRootScopes = {
+      serviceKeys: {
+        keys: [
+          {
+            kid: 'root',
+            tier: 'root' as const,
+            secretSource: 'dashboard' as const,
+            secretRef: 'SERVICE_KEY',
+          } as never,
+        ],
+      },
+    };
+    const res = resolveValidatedServiceKey(
+      'root-secret-key-0123456789abcdef',
+      'functions:function:ops:execute',
+      configWithoutRootScopes,
+      baseEnv,
+    );
+    expect(res).toEqual({
+      status: 'valid',
+      key: { kid: 'root', tier: 'root', scopes: ['*'] },
+    });
+    expect(
+      resolveValidatedServiceKey(null, 'functions:function:ops:execute', configWithoutRootScopes, baseEnv),
+    ).toEqual({ status: 'missing' });
+    expect(
+      resolveValidatedServiceKey('wrong', 'functions:function:ops:execute', configWithoutRootScopes, baseEnv),
+    ).toEqual({ status: 'invalid' });
   });
 });
