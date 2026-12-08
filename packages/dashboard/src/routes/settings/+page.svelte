@@ -658,7 +658,7 @@
 		<section class="integrations-section">
 			<div class="integrations-section__header">
 				<div>
-					<h2 class="integrations-section__title">Runtime Integrations</h2>
+					<h3 class="integrations-section__title">Runtime Integrations</h3>
 					<p class="integrations-section__desc">
 						Configure third-party service credentials at runtime. Secrets are AES-GCM encrypted in D1 and override environment variables and <code>flarebase.config.ts</code> defaults.
 					</p>
@@ -671,12 +671,12 @@
 				<div class="settings-grid">
 					<!-- Email Provider -->
 					<div class="settings-card">
-						<h3 class="settings-card__title">
+						<h4 class="settings-card__title">
 							<span>Email Provider</span>
 							<Badge variant={sourceBadgeVariant(integrations.email.source)}>
 								{sourceBadgeLabel(integrations.email.source)}
 							</Badge>
-						</h3>
+						</h4>
 						<div class="integration-form">
 							<Select
 								label="Provider"
@@ -749,12 +749,12 @@
 
 					<!-- Push FCM -->
 					<div class="settings-card">
-						<h3 class="settings-card__title">
+						<h4 class="settings-card__title">
 							<span>Push Notifications (FCM)</span>
 							<Badge variant={sourceBadgeVariant(integrations.push.source)}>
 								{sourceBadgeLabel(integrations.push.source)}
 							</Badge>
-						</h3>
+						</h4>
 						<div class="integration-form">
 							<Input label="Firebase Project ID" bind:value={pushProjectId} placeholder="my-firebase-project" />
 							<div class="secret-field">
@@ -812,12 +812,12 @@
 
 					<!-- SMS Provider -->
 					<div class="settings-card">
-						<h3 class="settings-card__title">
+						<h4 class="settings-card__title">
 							<span>SMS Provider</span>
 							<Badge variant={sourceBadgeVariant(integrations.sms.source)}>
 								{sourceBadgeLabel(integrations.sms.source)}
 							</Badge>
-						</h3>
+						</h4>
 						<div class="integration-form">
 							<Select
 								label="Provider"
@@ -966,12 +966,12 @@
 
 					<!-- CAPTCHA (Turnstile) -->
 					<div class="settings-card">
-						<h3 class="settings-card__title">
+						<h4 class="settings-card__title">
 							<span>CAPTCHA (Turnstile)</span>
 							<Badge variant={sourceBadgeVariant(integrations.captcha.source)}>
 								{sourceBadgeLabel(integrations.captcha.source)}
 							</Badge>
-						</h3>
+						</h4>
 						<div class="integration-form">
 							<Toggle label="Enable CAPTCHA Verification" bind:checked={captchaEnabled} />
 							<Input label="Turnstile Site Key" bind:value={captchaSiteKey} placeholder="0x4AAAAAAA..." />

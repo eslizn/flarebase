@@ -38,7 +38,7 @@ Install the pinned GitHub dependency and initialize the project scripts using th
 | --- | --- | --- |
 | Project lifecycle | `init`, `dev`, `deploy`, `destroy`, `logs`, `upgrade` | Bootstrap, local runtime, Cloudflare deploy/cleanup, runtime logs, and package upgrades |
 | Data workflow | `migration`, `seed`, `typegen` | Schema changes, fixture data, generated TS types |
-| Security and admin | `secret`, `keys`, `admin` | Workers Secrets, Service Key and JWT rotation, admin password recovery |
+| Security and admin | `secret`, `keys`, `admin`, `settings` | Workers Secrets, Service Key and JWT rotation, admin password recovery, and D1 runtime settings |
 | Plugins and tooling | `plugins`, `create-plugin`, `webhook-test`, `describe`, `telemetry` | Plugin inspection, plugin scaffolding, webhook simulation, machine-readable CLI introspection, and telemetry preferences |
 
 ## Fast Start
@@ -153,7 +153,7 @@ This returns the current command tree, options, aliases, and arguments directly 
 
 | Variable | Used by |
 | --- | --- |
-| `FLAREBASE_URL` | Remote commands such as `admin` and `seed` |
+| `FLAREBASE_URL` | Remote commands such as `admin`, `settings`, and `seed` |
 | `FLAREBASE_SERVICE_KEY` | Remote admin commands that authenticate with the root Service Key |
 | `CLOUDFLARE_API_TOKEN` | Non-interactive Cloudflare deploy/destroy and operations that touch account-level resources |
 | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare operations that need account scoping |

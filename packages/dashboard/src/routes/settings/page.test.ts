@@ -112,6 +112,9 @@ describe('settings page', () => {
 		expect(screen.getByText('service-for-admin')).toBeInTheDocument();
 		expect(screen.getByText('Primary D1')).toBeInTheDocument();
 		expect(screen.queryByText('Local configuration editing')).not.toBeInTheDocument();
+		const level2Headings = screen.getAllByRole('heading', { level: 2 });
+		expect(level2Headings).toHaveLength(1);
+		expect(level2Headings[0]).toHaveTextContent('Project Info');
 
 		await fireEvent.click(screen.getByTitle('Copy key ID'));
 		await waitFor(() => {
