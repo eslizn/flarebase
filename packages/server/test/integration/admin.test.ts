@@ -199,8 +199,8 @@ async function resetAdminState() {
   await (globalThis as any).env.DB.exec('DELETE FROM _admin_sessions; DELETE FROM _admins;');
 }
 
-describe('1-21 admin — root metadata', () => {
-  it('GET / → API metadata with an admin link when admin assets are present', async () => {
+describe('1-21 admin — root endpoint & disable toggle', () => {
+  it('GET / → returns 404 by default even when admin assets are present', async () => {
     const res = await fetchWithEnv('/', {
       ASSETS: {
         fetch() {
@@ -209,16 +209,12 @@ describe('1-21 admin — root metadata', () => {
       },
     });
 
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(404);
     expect(res.headers.has('location')).toBe(false);
-    await expect(res.json()).resolves.toMatchObject({
-      name: 'FlareBase API',
-      docs: '/openapi.json',
-      admin: '/admin',
-    });
+    expect(await res.text()).not.toContain('FlareBase API');
   });
 
-  it('GET / → API metadata when admin assets are not deployed', async () => {
+  it('GET / → returns 404 by default when admin assets are not deployed', async () => {
     const res = await worker.fetch(
       new Request(`${BASE}/`, {
         method: 'GET',
@@ -231,12 +227,36 @@ describe('1-21 admin — root metadata', () => {
       } as unknown as ExecutionContext,
     );
 
-    expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toMatchObject({
-      name: 'FlareBase API',
-      docs: '/openapi.json',
-      admin: null,
-    });
+    expect(res.status).toBe(404);
+    expect(await res.text()).not.toContain('/openapi.json');
+  });
+
+  it('FLAREBASE_ADMIN_ENABLED=false disables /admin, /admin/api/*, and admin asset fallbacks', async () => {
+    const disabledEnv = {
+      FLAREBASE_ADMIN_ENABLED: 'false',
+      ASSETS: {
+        fetch() {
+          return new Response('admin-asset', { status: 200 });
+        },
+      },
+    };
+
+    const [adminRes, apiRes, appAssetRes, faviconRes, openApiRes] = await Promise.all([
+      fetchWithEnv('/admin', disabledEnv),
+      fetchWithEnv('/admin/api/setup/status', disabledEnv),
+      fetchWithEnv('/_app/immutable/entry/start.test.js', disabledEnv),
+      fetchWithEnv('/favicon.svg', disabledEnv),
+      fetchWithEnv('/openapi.json', disabledEnv),
+    ]);
+
+    expect(adminRes.status).toBe(404);
+    expect(apiRes.status).toBe(404);
+    expect(appAssetRes.status).toBe(404);
+    expect(faviconRes.status).toBe(404);
+    expect(openApiRes.status).toBe(200);
+    const openApiDoc = await openApiRes.json() as { paths?: Record<string, unknown> };
+    const adminPaths = Object.keys(openApiDoc.paths ?? {}).filter((p) => p.startsWith('/admin'));
+    expect(adminPaths).toEqual([]);
   });
 });
 

@@ -44,8 +44,12 @@ export {
 export type { CronSchedule, ParsedScheduleFunction } from './cron.js';
 export type {
   // ─── Core Config ───
+  AdminConfig,
   FlareBaseConfig,
   FrontendConfig,
+  HomepageConfig,
+  HomepageContext,
+  HomepageHandler,
   // ─── Database-first (§1,) ───
   TableConfig,
   DatabaseConfig,

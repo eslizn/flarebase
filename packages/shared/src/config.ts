@@ -1389,6 +1389,37 @@ export interface RoomHandlers {
   timers?: RoomTimerHandlers;
 }
 
+export interface HomepageContext {
+  request: Request;
+  env: Record<string, unknown>;
+}
+
+export type HomepageHandler = (
+  ctx: HomepageContext,
+) => Response | string | Record<string, unknown> | Promise<Response | string | Record<string, unknown>>;
+
+export interface HomepageConfig {
+  /** HTML body served at `/`. */
+  html?: string;
+  /** Plain-text body served at `/`. */
+  text?: string;
+  /** JSON body served at `/`. */
+  json?: Record<string, unknown>;
+  /** Redirect target path or URL for `/`. */
+  redirect?: string;
+  /** HTTP status code override (default: 200, or 302 with redirect). */
+  status?: number;
+  /** Extra headers applied to the `/` response. */
+  headers?: Record<string, string>;
+  /** Custom handler function for `/`. */
+  handler?: HomepageHandler;
+}
+
+export interface AdminConfig {
+  /** Enable or disable built-in Admin Dashboard routes (/admin and /admin/api/*). Default: true. */
+  enabled?: boolean;
+}
+
 export interface FrontendConfig {
   /** Directory containing a prebuilt static frontend bundle. */
   directory: string;
@@ -1422,6 +1453,10 @@ export interface FlareBaseConfig {
   sms?: SmsConfig;
   /** Optional built static frontend bundle served by the FlareBase runtime. */
   frontend?: FrontendConfig;
+  /** Optional custom handler or static response for GET/HEAD /. Default: 404. */
+  homepage?: HomepageConfig | HomepageHandler;
+  /** Admin Dashboard route configuration (/admin and /admin/api/*). */
+  admin?: AdminConfig;
   storage?: StorageConfig;
   cors?: CorsConfig;
   databaseLive?: DatabaseLiveConfig;
@@ -2472,6 +2507,77 @@ export function defineConfig(config: FlareBaseConfig): FlareBaseConfig {
           new Headers([[name, value]]);
         } catch {
           throw new Error(`frontend.headers contains an invalid header: ${name}.`);
+        }
+      }
+    }
+  }
+
+  if (config.admin !== undefined) {
+    if (!config.admin || typeof config.admin !== 'object' || Array.isArray(config.admin)) {
+      throw new Error('admin must be an object.');
+    }
+    if (config.admin.enabled !== undefined && typeof config.admin.enabled !== 'boolean') {
+      throw new Error('admin.enabled must be a boolean.');
+    }
+  }
+
+  if (config.homepage !== undefined && typeof config.homepage !== 'function') {
+    if (!config.homepage || typeof config.homepage !== 'object' || Array.isArray(config.homepage)) {
+      throw new Error('homepage must be an object or handler function.');
+    }
+    const modes = ['html', 'text', 'json', 'redirect', 'handler'].filter(
+      (key) => (config.homepage as Record<string, unknown>)[key] !== undefined,
+    );
+    if (modes.length !== 1) {
+      throw new Error('homepage must specify exactly one of html, text, json, redirect, or handler.');
+    }
+    if (config.homepage.html !== undefined && typeof config.homepage.html !== 'string') {
+      throw new Error('homepage.html must be a string.');
+    }
+    if (config.homepage.text !== undefined && typeof config.homepage.text !== 'string') {
+      throw new Error('homepage.text must be a string.');
+    }
+    if (
+      config.homepage.json !== undefined
+      && (!config.homepage.json || typeof config.homepage.json !== 'object' || Array.isArray(config.homepage.json))
+    ) {
+      throw new Error('homepage.json must be an object.');
+    }
+    if (
+      config.homepage.redirect !== undefined
+      && (typeof config.homepage.redirect !== 'string' || config.homepage.redirect.trim().length === 0)
+    ) {
+      throw new Error('homepage.redirect must be a non-empty string.');
+    }
+    if (config.homepage.handler !== undefined && typeof config.homepage.handler !== 'function') {
+      throw new Error('homepage.handler must be a function.');
+    }
+    if (config.homepage.status !== undefined) {
+      const status = config.homepage.status;
+      if (config.homepage.redirect !== undefined) {
+        if (!Number.isInteger(status) || status < 300 || status > 399) {
+          throw new Error('homepage.status must be a 3xx integer when redirect is set.');
+        }
+      } else if (!Number.isInteger(status) || status < 100 || status > 599) {
+        throw new Error('homepage.status must be an integer between 100 and 599.');
+      }
+    }
+    if (config.homepage.headers !== undefined) {
+      if (!config.homepage.headers || typeof config.homepage.headers !== 'object' || Array.isArray(config.homepage.headers)) {
+        throw new Error('homepage.headers must be an object of string values.');
+      }
+      const forbiddenHeaders = new Set(['content-length', 'transfer-encoding']);
+      for (const [name, value] of Object.entries(config.homepage.headers)) {
+        if (!name.trim() || typeof value !== 'string') {
+          throw new Error('homepage.headers must contain non-empty names and string values.');
+        }
+        if (forbiddenHeaders.has(name.toLowerCase())) {
+          throw new Error(`homepage.headers cannot override ${name}.`);
+        }
+        try {
+          new Headers([[name, value]]);
+        } catch {
+          throw new Error(`homepage.headers contains an invalid header: ${name}.`);
         }
       }
     }

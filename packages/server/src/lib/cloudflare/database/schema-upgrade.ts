@@ -52,7 +52,8 @@ export function planConfiguredIndexes(
     const name = configuredIndexName(table, index);
     const [create] = generateIndexDDL(table, [index]);
     const actual = stored.get(name);
-    if (actual === undefined || actual === canonical(create)) return [create];
+    if (actual === canonical(create)) return [];
+    if (actual === undefined) return [create];
     const [opposite] = generateIndexDDL(table, [{ ...index, unique: !index.unique }]);
     if (actual !== canonical(opposite)) {
       throw new Error(`Cannot reconcile index '${name}': existing SQL differs from the framework definition.`);

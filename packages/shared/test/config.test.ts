@@ -1313,3 +1313,31 @@ describe('createErrorResponse', () => {
     expect(response.data?.name.code).toBe('required');
   });
 });
+
+describe('homepage and admin config', () => {
+  it('accepts valid homepage modes and admin toggle', () => {
+    expect(defineConfig({ homepage: { html: '<h1>Hello</h1>' } }).homepage).toEqual({
+      html: '<h1>Hello</h1>',
+    });
+    expect(defineConfig({ homepage: { text: 'ok', status: 200, headers: { 'x-app': '1' } } }).homepage).toBeDefined();
+    expect(defineConfig({ homepage: { json: { service: 'api' } } }).homepage).toBeDefined();
+    expect(defineConfig({ homepage: { redirect: 'https://example.com', status: 301 } }).homepage).toBeDefined();
+    expect(typeof defineConfig({ homepage: () => 'hi' }).homepage).toBe('function');
+    expect(typeof defineConfig({ homepage: { handler: async () => ({ ok: true }) } }).homepage).toBe('object');
+    expect(defineConfig({ admin: { enabled: false } }).admin).toEqual({ enabled: false });
+  });
+
+  it('rejects invalid homepage or admin configuration', () => {
+    expect(() => defineConfig({ admin: { enabled: 'false' as never } })).toThrow(/admin\.enabled/);
+    expect(() => defineConfig({ admin: [] as never })).toThrow(/admin must be an object/);
+    expect(() => defineConfig({ homepage: {} })).toThrow(/exactly one/);
+    expect(() => defineConfig({ homepage: { html: '<h1>Hi</h1>', text: 'Hi' } })).toThrow(/exactly one/);
+    expect(() => defineConfig({ homepage: { json: ['nope'] as never } })).toThrow(/homepage\.json/);
+    expect(() => defineConfig({ homepage: { redirect: '   ' } })).toThrow(/homepage\.redirect/);
+    expect(() => defineConfig({ homepage: { redirect: '/home', status: 200 } })).toThrow(/3xx/);
+    expect(() => defineConfig({ homepage: { html: 'ok', status: 99 } })).toThrow(/between 100 and 599/);
+    expect(() => defineConfig({
+      homepage: { text: 'ok', headers: { 'content-length': '2' } },
+    })).toThrow(/cannot override content-length/);
+  });
+});

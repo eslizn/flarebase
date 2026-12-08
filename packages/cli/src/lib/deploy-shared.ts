@@ -51,6 +51,10 @@ interface GenerateTempWranglerBaseOptions {
   sendEmailBinding?: string;
   /** CLI-owned trust boundary for request forwarding headers. */
   runtimeMode?: FlareBaseRuntimeMode;
+  /** Additional plain-text [vars] injected into the staged wrangler.toml. */
+  extraVars?: Record<string, string>;
+  /** Set false to strip FlareBase-managed [assets] when neither admin nor frontend uses them. */
+  includeManagedAssets?: boolean;
   /** Compatibility flags required by the generated runtime only. */
   requiredCompatibilityFlags?: string[];
   /** Only a locally managed primary DB is allowed in the flat runtime. */
@@ -131,51 +135,57 @@ function ensureRequiredCompatibilityFlags(
   };
 }
 
-function ensureRuntimeModeVar(
+function ensureWranglerVars(
   wranglerToml: string,
-  runtimeMode: FlareBaseRuntimeMode | undefined,
+  vars: Record<string, string | undefined>,
 ): { normalized: string; changed: boolean } {
-  if (!runtimeMode) return { normalized: wranglerToml, changed: false };
+  const entries = Object.entries(vars).filter((entry): entry is [string, string] => entry[1] !== undefined);
+  if (entries.length === 0) return { normalized: wranglerToml, changed: false };
 
   const lines = wranglerToml.split(/\r?\n/);
   const rootVarsIndex = lines.findIndex((line) => line.trim() === '[vars]');
-  const assignment = `FLAREBASE_RUNTIME_MODE = "${runtimeMode}"`;
+  let changed = false;
 
   if (rootVarsIndex === -1) {
+    const assignments = entries.map(([key, value]) => `${key} = ${JSON.stringify(value)}`).join('\n');
     const normalized = wranglerToml.replace(/\s*$/, '');
     return {
-      normalized: `${normalized}\n\n[vars]\n${assignment}\n`,
+      normalized: `${normalized}\n\n[vars]\n${assignments}\n`,
       changed: true,
     };
   }
 
-  let blockEnd = lines.length;
-  for (let index = rootVarsIndex + 1; index < lines.length; index += 1) {
-    if (/^\s*\[/.test(lines[index])) {
-      blockEnd = index;
-      break;
+  for (const [key, value] of entries) {
+    const assignment = `${key} = ${JSON.stringify(value)}`;
+    let blockEnd = lines.length;
+    for (let index = rootVarsIndex + 1; index < lines.length; index += 1) {
+      if (/^\s*\[/.test(lines[index])) {
+        blockEnd = index;
+        break;
+      }
+    }
+
+    const keyPattern = new RegExp(`^\\s*${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*=`);
+    let existingIndex = -1;
+    for (let index = rootVarsIndex + 1; index < blockEnd; index += 1) {
+      if (keyPattern.test(lines[index])) {
+        existingIndex = index;
+        break;
+      }
+    }
+
+    if (existingIndex !== -1) {
+      if (lines[existingIndex].trim() !== assignment) {
+        lines[existingIndex] = assignment;
+        changed = true;
+      }
+    } else {
+      lines.splice(rootVarsIndex + 1, 0, assignment);
+      changed = true;
     }
   }
 
-  let existingIndex = -1;
-  for (let index = rootVarsIndex + 1; index < blockEnd; index += 1) {
-    if (/^\s*FLAREBASE_RUNTIME_MODE\s*=/.test(lines[index])) {
-      existingIndex = index;
-      break;
-    }
-  }
-
-  if (existingIndex !== -1 && lines[existingIndex].trim() === assignment) {
-    return { normalized: wranglerToml, changed: false };
-  }
-
-  if (existingIndex !== -1) {
-    lines[existingIndex] = assignment;
-  } else {
-    lines.splice(rootVarsIndex + 1, 0, assignment);
-  }
-
-  return { normalized: lines.join('\n'), changed: true };
+  return { normalized: changed ? lines.join('\n') : wranglerToml, changed };
 }
 
 function stripTomlComment(line: string): string {
@@ -443,6 +453,15 @@ export function normalizeLegacyFlareBaseAssetsDirectory(
   return { normalized, changed };
 }
 
+function isFlareBaseAssetsBlock(block: string): boolean {
+  const normalizedDirectory = normalizeAssetsDirectory(readAssetsDirectory(block));
+  return (
+    /^\s*binding\s*=\s*"ASSETS"\s*$/m.test(block)
+    || normalizedDirectory === FLAREBASE_ASSETS_DIRECTORY
+    || normalizedDirectory === LEGACY_FLAREBASE_ASSETS_DIRECTORY
+  );
+}
+
 function normalizeAssetsRunWorkerFirst(
   wranglerToml: string,
 ): { normalized: string; changed: boolean } {
@@ -455,13 +474,7 @@ function normalizeAssetsRunWorkerFirst(
   const normalized = normalizedLegacyAssets.replace(
     /\n?\[assets\][\s\S]*?(?=\n\[\[|\n\[|$)/g,
     (block) => {
-      const normalizedDirectory = normalizeAssetsDirectory(readAssetsDirectory(block));
-      const isFlareBaseAssetsBlock =
-        /^\s*binding\s*=\s*"ASSETS"\s*$/m.test(block) ||
-        normalizedDirectory === FLAREBASE_ASSETS_DIRECTORY ||
-        normalizedDirectory === LEGACY_FLAREBASE_ASSETS_DIRECTORY;
-
-      if (!isFlareBaseAssetsBlock) return block;
+      if (!isFlareBaseAssetsBlock(block)) return block;
       const rewritten = block;
       if (/^\s*run_worker_first\s*=\s*true\s*$/m.test(rewritten)) return rewritten;
 
@@ -480,7 +493,21 @@ function normalizeAssetsRunWorkerFirst(
 
 function ensureManagedAssetsBlock(
   wranglerToml: string,
+  includeManagedAssets = true,
 ): { normalized: string; changed: boolean } {
+  if (!includeManagedAssets) {
+    let changed = false;
+    const stripped = wranglerToml.replace(
+      /\n?\[assets\][\s\S]*?(?=\n\[\[|\n\[|$)/g,
+      (block) => {
+        if (!isFlareBaseAssetsBlock(block)) return block;
+        changed = true;
+        return '';
+      },
+    );
+    return { normalized: stripped, changed };
+  }
+
   const { normalized, changed } = normalizeAssetsRunWorkerFirst(wranglerToml);
 
   if (hasAssetsBlock(normalized)) {
@@ -875,14 +902,17 @@ export function generateTempWranglerToml(
     }
   }
   const { normalized: runtimeNormalized, changed: normalizedRuntimeMode } =
-    ensureRuntimeModeVar(original, options.runtimeMode);
+    ensureWranglerVars(original, {
+      ...options.extraVars,
+      ...(options.runtimeMode ? { FLAREBASE_RUNTIME_MODE: options.runtimeMode } : {}),
+    });
   const { normalized: compatibilityNormalized, changed: normalizedCompatibilityFlags } =
     ensureRequiredCompatibilityFlags(
       runtimeNormalized,
       options.requiredCompatibilityFlags,
     );
   const { normalized: normalizedOriginal, changed: normalizedAssetsRouting } =
-    ensureManagedAssetsBlock(compatibilityNormalized);
+    ensureManagedAssetsBlock(compatibilityNormalized, options.includeManagedAssets ?? true);
   const workerName = extractWranglerWorkerName(original) || 'flarebase';
   if (
     bindings.length === 0 &&

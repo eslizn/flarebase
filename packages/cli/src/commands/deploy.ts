@@ -277,6 +277,7 @@ function createDeployAppBundle(
   outputDir: string,
   configEvaluationEnv?: NodeJS.ProcessEnv,
   tableStorageMigrationOrder?: readonly string[],
+  includeAdminAssets = true,
 ) {
   // Release values are runtime secrets, not build-time source. In particular,
   // never pass the runtime variables through injectedEnv because
@@ -285,6 +286,7 @@ function createDeployAppBundle(
   return syncAppBundle(projectDir, outputDir, {
     configEvaluationEnv,
     tableStorageMigrationOrder,
+    includeAdminAssets,
   });
 }
 
@@ -431,32 +433,79 @@ export async function resolveAdminUrlFromRuntime(workerUrl: string): Promise<str
     return null;
   }
 
+  let adminProbeUrl: string;
   try {
-    const response = await fetch(workerUrl, {
+    adminProbeUrl = new URL('/admin', workerUrl).toString();
+  } catch {
+    return null;
+  }
+
+  try {
+    const response = await fetch(adminProbeUrl, {
       redirect: 'manual',
       signal: AbortSignal.timeout(5_000),
-      headers: { accept: 'application/json' },
+      headers: { accept: 'text/html,application/json' },
     });
 
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get('location');
-      return location ? new URL(location, workerUrl).toString() : null;
+      return location ? new URL(location, adminProbeUrl).toString() : null;
     }
 
-    const contentType = response.headers.get('content-type') ?? '';
-    if (!contentType.includes('application/json')) {
-      return null;
-    }
-
-    const payload = await response.json() as { admin?: unknown } | null;
-    if (typeof payload?.admin !== 'string' || payload.admin.length === 0) {
-      return null;
-    }
-
-    return new URL(payload.admin, workerUrl).toString();
+    return response.status === 200 ? adminProbeUrl : null;
   } catch {
     return null;
   }
+}
+
+function parseDeployAdminBoolean(value: string, source: string): boolean {
+  const normalized = value.trim().toLowerCase();
+  if (normalized === 'true' || normalized === '1' || normalized === 'on' || normalized === 'yes') {
+    return true;
+  }
+  if (normalized === 'false' || normalized === '0' || normalized === 'off' || normalized === 'no') {
+    return false;
+  }
+  throw new Error(
+    `Invalid FLAREBASE_ADMIN_ENABLED value '${value}' from ${source}. Expected true or false.`,
+  );
+}
+
+export function resolveDeployAdminEnabled(
+  options: { disableAdmin?: boolean; enableAdmin?: boolean },
+  processEnv: Record<string, string | undefined>,
+  releaseVars: Record<string, string>,
+  config?: Record<string, unknown> | null,
+): { enabled: boolean; explicitVarValue: 'true' | 'false' | undefined } {
+  if (options.disableAdmin && options.enableAdmin) {
+    raiseCliError({
+      code: 'deploy_conflicting_admin_flags',
+      message: 'Cannot specify both --disable-admin and --enable-admin.',
+      hint: 'Pass only one flag (or rely on FLAREBASE_ADMIN_ENABLED / config.admin.enabled).',
+    });
+  }
+  if (options.disableAdmin) {
+    return { enabled: false, explicitVarValue: 'false' };
+  }
+  if (options.enableAdmin) {
+    return { enabled: true, explicitVarValue: 'true' };
+  }
+  if (releaseVars.FLAREBASE_ADMIN_ENABLED !== undefined && releaseVars.FLAREBASE_ADMIN_ENABLED.trim() !== '') {
+    const enabled = parseDeployAdminBoolean(releaseVars.FLAREBASE_ADMIN_ENABLED, 'env file');
+    return { enabled, explicitVarValue: enabled ? 'true' : 'false' };
+  }
+  if (processEnv.FLAREBASE_ADMIN_ENABLED !== undefined && processEnv.FLAREBASE_ADMIN_ENABLED.trim() !== '') {
+    const enabled = parseDeployAdminBoolean(processEnv.FLAREBASE_ADMIN_ENABLED, 'process environment');
+    return { enabled, explicitVarValue: enabled ? 'true' : 'false' };
+  }
+  const adminConfig = config?.admin as { enabled?: unknown } | undefined;
+  if (typeof adminConfig?.enabled === 'boolean') {
+    return {
+      enabled: adminConfig.enabled,
+      explicitVarValue: adminConfig.enabled ? undefined : 'false',
+    };
+  }
+  return { enabled: true, explicitVarValue: undefined };
 }
 
 /**
@@ -611,6 +660,88 @@ export function validateConfig(
     }
   }
 
+  const adminConfig = config.admin;
+  if (adminConfig !== undefined) {
+    if (!adminConfig || typeof adminConfig !== 'object' || Array.isArray(adminConfig)) {
+      errors.push('admin must be an object.');
+    } else if (
+      (adminConfig as { enabled?: unknown }).enabled !== undefined
+      && typeof (adminConfig as { enabled?: unknown }).enabled !== 'boolean'
+    ) {
+      errors.push('admin.enabled must be a boolean.');
+    }
+  }
+
+  const homepage = config.homepage;
+  const isFunctionLike = (value: unknown): boolean =>
+    typeof value === 'function' || value === '__FLAREBASE_FUNCTION__';
+  if (homepage !== undefined && !isFunctionLike(homepage)) {
+    if (!homepage || typeof homepage !== 'object' || Array.isArray(homepage)) {
+      errors.push('homepage must be an object or handler function.');
+    } else {
+      const hp = homepage as Record<string, unknown>;
+      const modes = ['html', 'text', 'json', 'redirect', 'handler'].filter(
+        (key) => hp[key] !== undefined,
+      );
+      if (modes.length !== 1) {
+        errors.push('homepage must specify exactly one of html, text, json, redirect, or handler.');
+      }
+      if (hp.html !== undefined && typeof hp.html !== 'string') {
+        errors.push('homepage.html must be a string.');
+      }
+      if (hp.text !== undefined && typeof hp.text !== 'string') {
+        errors.push('homepage.text must be a string.');
+      }
+      if (
+        hp.json !== undefined
+        && (!hp.json || typeof hp.json !== 'object' || Array.isArray(hp.json))
+      ) {
+        errors.push('homepage.json must be an object.');
+      }
+      if (
+        hp.redirect !== undefined
+        && (typeof hp.redirect !== 'string' || hp.redirect.trim().length === 0)
+      ) {
+        errors.push('homepage.redirect must be a non-empty string.');
+      }
+      if (hp.handler !== undefined && !isFunctionLike(hp.handler)) {
+        errors.push('homepage.handler must be a function.');
+      }
+      if (hp.status !== undefined) {
+        const status = hp.status;
+        if (hp.redirect !== undefined) {
+          if (typeof status !== 'number' || !Number.isInteger(status) || status < 300 || status > 399) {
+            errors.push('homepage.status must be a 3xx integer when redirect is set.');
+          }
+        } else if (typeof status !== 'number' || !Number.isInteger(status) || status < 100 || status > 599) {
+          errors.push('homepage.status must be an integer between 100 and 599.');
+        }
+      }
+      if (hp.headers !== undefined) {
+        if (!hp.headers || typeof hp.headers !== 'object' || Array.isArray(hp.headers)) {
+          errors.push('homepage.headers must be an object of string values.');
+        } else {
+          const forbiddenHeaders = new Set(['content-length', 'transfer-encoding']);
+          for (const [name, value] of Object.entries(hp.headers as Record<string, unknown>)) {
+            if (!name.trim() || typeof value !== 'string') {
+              errors.push('homepage.headers must contain non-empty names and string values.');
+              continue;
+            }
+            if (forbiddenHeaders.has(name.toLowerCase())) {
+              errors.push(`homepage.headers cannot override ${name}.`);
+              continue;
+            }
+            try {
+              new Headers([[name, value]]);
+            } catch {
+              errors.push(`homepage.headers contains an invalid header: ${name}.`);
+            }
+          }
+        }
+      }
+    }
+  }
+
   try {
     resolveDatabaseTables(config as FlareBaseConfig);
   } catch (error) {
@@ -650,6 +781,7 @@ export const _internals = {
   provisionTurnstile,
   injectCaptchaSiteKey,
   resolveAdminUrlFromRuntime,
+  resolveDeployAdminEnabled,
   resolveReleaseSecretVars,
   collectAuthEnvWarnings,
   scavengeStaleDeploySecrets,
@@ -885,6 +1017,8 @@ export const deployCommand = new Command('deploy')
   .description('Deploy to Cloudflare')
   .option('--env-file <path>', 'Read application variables and secrets from this explicit file')
   .option('--dry-run', 'Validate config without deploying')
+  .option('--disable-admin', 'Disable the Admin Dashboard (/admin and /admin/api/*) for this deployment')
+  .option('--enable-admin', 'Explicitly enable the Admin Dashboard, overriding config or environment defaults')
   .option('--bootstrap-admin-email <email>', 'Bootstrap admin email to ensure for release deployments')
   .option('--bootstrap-admin-url <https-origin>', 'Verified Cloudflare Custom Domain for post-deploy checks')
   .option('--bootstrap-admin-password-file <path>', 'Read the bootstrap admin password from a file')
@@ -897,12 +1031,21 @@ export const deployCommand = new Command('deploy')
   .action(async (options: {
     dryRun?: boolean;
     envFile?: string;
+    disableAdmin?: boolean;
+    enableAdmin?: boolean;
     ifDestructive?: string;
     bootstrapAdminEmail?: string;
     bootstrapAdminUrl?: string;
     bootstrapAdminPasswordFile?: string;
     bootstrapAdminPasswordStdin?: boolean;
   }) => {
+    if (options.disableAdmin && options.enableAdmin) {
+      raiseCliError({
+        code: 'deploy_conflicting_admin_flags',
+        message: 'Cannot specify both --disable-admin and --enable-admin.',
+        hint: 'Pass only one flag (or rely on FLAREBASE_ADMIN_ENABLED / config.admin.enabled).',
+      });
+    }
     if (options.ifDestructive !== undefined && options.ifDestructive !== 'reject') {
       raiseCliError({
         code: options.ifDestructive === 'reset' ? 'deploy_reset_local_only' : 'deploy_invalid_schema_action',
@@ -1019,7 +1162,20 @@ export const deployCommand = new Command('deploy')
       }
     }
 
-    warnings.push(...collectAuthEnvWarnings(releaseVars));
+    let adminResolution: { enabled: boolean; explicitVarValue: 'true' | 'false' | undefined };
+    try {
+      adminResolution = resolveDeployAdminEnabled(options, process.env, releaseVars, configJson);
+    } catch (err) {
+      if (isCliStructuredError(err)) throw err;
+      raiseCliError({
+        code: 'deploy_invalid_admin_flag',
+        message: err instanceof Error ? err.message : String(err),
+        hint: 'Set FLAREBASE_ADMIN_ENABLED to true/false or use --disable-admin / --enable-admin.',
+      });
+    }
+    const { FLAREBASE_ADMIN_ENABLED: _strippedAdminVar, ...secretReleaseVars } = releaseVars;
+
+    warnings.push(...collectAuthEnvWarnings(secretReleaseVars));
 
     for (const w of warnings) {
       if (isJson()) console.error(chalk.yellow('⚠'), w);
@@ -1077,6 +1233,7 @@ export const deployCommand = new Command('deploy')
 
     if (
       !isDryRun
+      && adminResolution.enabled
       && configJson?.release === true
       && !bootstrapAdminEmail
     ) {
@@ -1110,6 +1267,7 @@ export const deployCommand = new Command('deploy')
         join('.flarebase', 'targets', 'deploy-app-dry-run'),
         configEvaluationEnv,
         tableStorageMigrationOrder?.tags,
+        adminResolution.enabled,
       );
       const functionsCount = dryRunBundle.functions.length;
       if (!isQuiet() && existsSync(functionsDir) && functionsCount === 0) {
@@ -1125,6 +1283,7 @@ export const deployCommand = new Command('deploy')
           errors: 0,
           bundleDir: dryRunBundle.outputDir,
           frontend: dryRunBundle.frontend,
+          admin: { enabled: adminResolution.enabled },
         };
         if (hasSchemaSnapshot || currentSnapshot) result.schemaSnapshot = true;
         console.log(JSON.stringify(result));
@@ -1145,6 +1304,12 @@ export const deployCommand = new Command('deploy')
           ? `Frontend bundle: enabled at ${dryRunBundle.frontend.mountPath ?? '/'}`
           : 'Frontend bundle: disabled',
       );
+      console.log(
+        chalk.green('✓'),
+        adminResolution.enabled
+          ? 'Admin dashboard: enabled'
+          : 'Admin dashboard: disabled',
+      );
       if (warnings.length > 0) {
         console.log(chalk.yellow('⚠'), `Warnings: ${warnings.length}`);
       }
@@ -1154,8 +1319,8 @@ export const deployCommand = new Command('deploy')
         console.log(chalk.green('✓'), 'Schema snapshot: would be created on first deploy');
       }
 
-      if (Object.keys(releaseVars).length > 0) {
-        console.log(chalk.green('✓'), `Explicit runtime values: ${Object.keys(releaseVars).length}`);
+      if (Object.keys(secretReleaseVars).length > 0) {
+        console.log(chalk.green('✓'), `Explicit runtime values: ${Object.keys(secretReleaseVars).length}`);
       }
 
       console.log();
@@ -1180,6 +1345,7 @@ export const deployCommand = new Command('deploy')
       join('.flarebase', 'targets', 'deploy-app'),
       configEvaluationEnv,
       tableStorageMigrationOrder?.tags,
+      adminResolution.enabled,
     );
     const functions = deployBundle.functions;
     if (existsSync(functionsDir) && functions.length === 0) {
@@ -1322,7 +1488,13 @@ export const deployCommand = new Command('deploy')
       // Generate temp wrangler.toml with bindings + cron triggers
       if (
         existsSync(wranglerPath) &&
-        (provisionedBindings.length > 0 || cronSchedules.length > 0 || rateLimitBindings.length > 0)
+        (
+          provisionedBindings.length > 0
+          || cronSchedules.length > 0
+          || rateLimitBindings.length > 0
+          || adminResolution.explicitVarValue !== undefined
+          || !adminResolution.enabled
+        )
       ) {
         tempWranglerPath = generateTempWranglerToml(
           wranglerPath,
@@ -1333,6 +1505,10 @@ export const deployCommand = new Command('deploy')
             rateLimitBindings,
             sendEmailBinding: cloudflareEmailBinding,
             runtimeMode: 'cloudflare',
+            ...(adminResolution.explicitVarValue
+              ? { extraVars: { FLAREBASE_ADMIN_ENABLED: adminResolution.explicitVarValue } }
+              : {}),
+            includeManagedAssets: adminResolution.enabled || Boolean(configJson?.frontend),
             requiredCompatibilityFlags: RUNTIME_PROCESS_ENV_COMPATIBILITY_FLAGS,
           },
         );
@@ -1389,7 +1565,7 @@ export const deployCommand = new Command('deploy')
             configJson,
             turnstileOwnership,
             renewManagedTurnstileLease,
-            releaseVars.TURNSTILE_SECRET,
+            secretReleaseVars.TURNSTILE_SECRET,
           );
           if (!turnstileProvision) {
             throw new Error('CAPTCHA runtime configuration could not be provisioned.');
@@ -1442,7 +1618,7 @@ export const deployCommand = new Command('deploy')
         projectDir,
         cfAuth.accountId,
         workerAlreadyDeployed,
-        { storeCfCredentials, turnstileSecret, envVars: releaseVars, remoteSecretNames: workerAlreadyDeployed ? listOwnedWorkerSecrets() : undefined },
+        { storeCfCredentials, turnstileSecret, envVars: secretReleaseVars, remoteSecretNames: workerAlreadyDeployed ? listOwnedWorkerSecrets() : undefined },
       );
       if (tempDeploySecretsPath) {
         disposeTempDeploySecretCleanup = registerDeploySecretCleanup(tempDeploySecretsPath);
@@ -1620,10 +1796,12 @@ export const deployCommand = new Command('deploy')
     const postDeployUrl = bootstrapAdminOrigin
       ? await verifyBootstrapAdminDomain(bootstrapAdminOrigin, cfAuth.accountId, currentWorkerName, resolveApiToken().token)
       : deployedWorkerUrl;
-    assertReleasePostDeployWorkerUrl(configJson, postDeployUrl);
+    if (adminResolution.enabled) {
+      assertReleasePostDeployWorkerUrl(configJson, postDeployUrl);
+    }
 
     let bootstrapAdminResult: EnsureBootstrapAdminResult | null = null;
-    if (configJson?.release === true && postDeployUrl) {
+    if (adminResolution.enabled && configJson?.release === true && postDeployUrl) {
       const serviceKey = resolveOptionalServiceKey({});
       if (!serviceKey) {
         raiseCliError({
@@ -1650,7 +1828,7 @@ export const deployCommand = new Command('deploy')
       });
     }
 
-    const deployedAdminUrl = postDeployUrl
+    const deployedAdminUrl = adminResolution.enabled && postDeployUrl
       ? await resolveAdminUrlFromRuntime(postDeployUrl)
       : null;
 
@@ -1659,6 +1837,7 @@ export const deployCommand = new Command('deploy')
       console.log(JSON.stringify({
         status: 'success',
         url: postDeployUrl,
+        admin: { enabled: adminResolution.enabled },
         adminUrl: deployedAdminUrl,
         ...(bootstrapAdminResult ? { bootstrapAdmin: bootstrapAdminResult.status } : {}),
       }));
@@ -1670,11 +1849,16 @@ export const deployCommand = new Command('deploy')
       if (postDeployUrl) {
         console.log();
         console.log(chalk.dim(`  API:   ${postDeployUrl}/api/...`));
-        if (deployedAdminUrl) {
+        if (!adminResolution.enabled) {
+          console.log(chalk.dim('  Admin: disabled'));
+        } else if (deployedAdminUrl) {
           console.log(chalk.dim(`  Admin: ${deployedAdminUrl}`));
         } else {
           console.log(chalk.dim('  Admin: not deployed'));
         }
+      } else if (!adminResolution.enabled) {
+        console.log();
+        console.log(chalk.dim('  Admin: disabled'));
       }
 
       if (bootstrapAdminResult?.status === 'created') {

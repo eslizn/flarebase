@@ -15,7 +15,13 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { validateConfig, verifyBootstrapAdminDomain, _internals } from '../src/commands/deploy.js';
+import {
+  validateConfig,
+  verifyBootstrapAdminDomain,
+  resolveDeployAdminEnabled,
+  _internals,
+} from '../src/commands/deploy.js';
+import { generateTempWranglerToml as generateWranglerToml } from '../src/lib/deploy-shared.js';
 import { resolveRateLimitBindings } from '../src/lib/rate-limit-bindings.js';
 import {
   readCloudflareDeployManifest,
@@ -914,29 +920,35 @@ describe('resolveAdminUrlFromRuntime', () => {
     globalThis.fetch = originalFetch;
   });
 
-  it('returns null when runtime reports no admin dashboard', async () => {
-    globalThis.fetch = vi.fn(async () =>
-      new Response(JSON.stringify({ name: 'FlareBase API', docs: '/openapi.json', admin: null }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      })) as typeof fetch;
+  it('returns null when /admin returns 404', async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 404 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     await expect(resolveAdminUrlFromRuntime('https://example.workers.dev')).resolves.toBeNull();
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://example.workers.dev/admin',
+      expect.objectContaining({ redirect: 'manual' }),
+    );
   });
 
-  it('resolves relative admin URL from runtime payload', async () => {
-    globalThis.fetch = vi.fn(async () =>
-      new Response(JSON.stringify({ admin: '/admin' }), {
+  it('resolves /admin URL when /admin responds with 200', async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response('<!doctype html><html></html>', {
         status: 200,
-        headers: { 'content-type': 'application/json' },
-      })) as typeof fetch;
+        headers: { 'content-type': 'text/html' },
+      }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     await expect(resolveAdminUrlFromRuntime('https://example.workers.dev')).resolves.toBe(
       'https://example.workers.dev/admin',
     );
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://example.workers.dev/admin',
+      expect.objectContaining({ redirect: 'manual' }),
+    );
   });
 
-  it('uses redirect location when runtime sends one', async () => {
+  it('uses redirect location when /admin sends a redirect', async () => {
     globalThis.fetch = vi.fn(async () =>
       new Response(null, {
         status: 302,
@@ -2348,3 +2360,150 @@ describe('resolveRateLimitBindings', () => {
     expect(bindings.find((binding) => binding.group === 'db')).toBeDefined();
   });
 });
+
+describe('resolveDeployAdminEnabled', () => {
+  it('defaults to true when neither config, env vars, nor CLI flags specify admin state', () => {
+    expect(resolveDeployAdminEnabled({}, {}, {}, undefined)).toEqual({
+      enabled: true,
+      explicitVarValue: undefined,
+    });
+    expect(resolveDeployAdminEnabled({}, {}, {}, {})).toEqual({
+      enabled: true,
+      explicitVarValue: undefined,
+    });
+  });
+
+  it('respects config.admin.enabled = false, releaseVars, and processEnv precedence', () => {
+    expect(resolveDeployAdminEnabled({}, {}, {}, { admin: { enabled: false } })).toEqual({
+      enabled: false,
+      explicitVarValue: 'false',
+    });
+    expect(
+      resolveDeployAdminEnabled({}, { FLAREBASE_ADMIN_ENABLED: 'false' }, {}, { admin: { enabled: true } }),
+    ).toEqual({
+      enabled: false,
+      explicitVarValue: 'false',
+    });
+    expect(
+      resolveDeployAdminEnabled(
+        {},
+        { FLAREBASE_ADMIN_ENABLED: 'true' },
+        { FLAREBASE_ADMIN_ENABLED: 'false' },
+        { admin: { enabled: true } },
+      ),
+    ).toEqual({
+      enabled: false,
+      explicitVarValue: 'false',
+    });
+  });
+
+  it('allows --disable-admin to disable admin when config enables it', () => {
+    expect(
+      resolveDeployAdminEnabled({ disableAdmin: true }, {}, {}, { admin: { enabled: true } }),
+    ).toEqual({
+      enabled: false,
+      explicitVarValue: 'false',
+    });
+  });
+
+  it('allows --enable-admin to override config.admin.enabled = false and env vars', () => {
+    expect(
+      resolveDeployAdminEnabled(
+        { enableAdmin: true },
+        { FLAREBASE_ADMIN_ENABLED: 'false' },
+        { FLAREBASE_ADMIN_ENABLED: 'false' },
+        { admin: { enabled: false } },
+      ),
+    ).toEqual({
+      enabled: true,
+      explicitVarValue: 'true',
+    });
+  });
+
+  it('throws on conflicting --disable-admin and --enable-admin flags', () => {
+    expect(() =>
+      resolveDeployAdminEnabled({ disableAdmin: true, enableAdmin: true }, {}, {}, {}),
+    ).toThrow(/--disable-admin.*--enable-admin|Cannot use both/);
+  });
+});
+
+describe('validateConfig — homepage and admin options', () => {
+  it('accepts function markers, homepage response configs, and admin.enabled', () => {
+    for (const cfg of [
+      { release: true, homepage: '__FLAREBASE_FUNCTION__', admin: { enabled: false } },
+      {
+        release: true,
+        homepage: {
+          html: '<h1>Hello</h1>',
+          status: 200,
+          headers: { 'x-app': 'clicker' },
+        },
+        admin: { enabled: true },
+      },
+      { release: true, homepage: { redirect: 'https://example.com', status: 302 } },
+    ]) {
+      const warnings: string[] = [];
+      const errors: string[] = [];
+      validateConfig(cfg, warnings, errors);
+      expect(errors).toEqual([]);
+    }
+  });
+
+  it('rejects invalid homepage and admin.enabled values', () => {
+    const warnings: string[] = [];
+    const homepageErrors: string[] = [];
+    validateConfig({ homepage: 123 }, warnings, homepageErrors);
+    expect(homepageErrors.some((msg) => /homepage/i.test(msg))).toBe(true);
+
+    const adminErrors: string[] = [];
+    validateConfig({ admin: { enabled: 'false' } }, warnings, adminErrors);
+    expect(adminErrors.some((msg) => /admin\.enabled/i.test(msg))).toBe(true);
+  });
+});
+
+describe('generateTempWranglerToml — admin toggle & extraVars', () => {
+  it('strips FlareBase-managed [assets] and sets FLAREBASE_ADMIN_ENABLED when includeManagedAssets is false', () => {
+    const wranglerPath = join(tmpDir, 'wrangler.toml');
+    writeFileSync(
+      wranglerPath,
+      [
+        'name = "clicker"',
+        '',
+        '[assets]',
+        'directory = ".flarebase/runtime/server/app-assets"',
+        'binding = "ASSETS"',
+        'run_worker_first = true',
+      ].join('\n'),
+    );
+
+    const result = generateWranglerToml(wranglerPath, {
+      bindings: [],
+      includeManagedAssets: false,
+      extraVars: {
+        FLAREBASE_ADMIN_ENABLED: 'false',
+      },
+    });
+
+    expect(result).not.toBeNull();
+    const content = readFileSync(result!, 'utf-8');
+    expect(content).not.toContain('.flarebase/runtime/server/app-assets');
+    expect(content).not.toContain('binding = "ASSETS"');
+    expect(content).toContain('FLAREBASE_ADMIN_ENABLED = "false"');
+  });
+
+  it('preserves FlareBase-managed [assets] and omits FLAREBASE_ADMIN_ENABLED override when enabled', () => {
+    const wranglerPath = join(tmpDir, 'wrangler.toml');
+    writeFileSync(wranglerPath, 'name = "clicker"\n');
+
+    const result = generateWranglerToml(wranglerPath, {
+      bindings: [],
+      includeManagedAssets: true,
+    });
+
+    expect(result).not.toBeNull();
+    const content = readFileSync(result!, 'utf-8');
+    expect(content).toContain('directory = ".flarebase/runtime/server/app-assets"');
+    expect(content).not.toContain('FLAREBASE_ADMIN_ENABLED');
+  });
+});
+

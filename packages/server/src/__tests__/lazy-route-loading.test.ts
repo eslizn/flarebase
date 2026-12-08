@@ -127,7 +127,15 @@ describe('lazy route loading', () => {
       createEnv() as never,
       createExecutionContext(),
     );
-    expect(rootRes.status).toBe(200);
+    expect(rootRes.status).toBe(404);
+    expect(loaded).toEqual([]);
+
+    const disabledAdminRes = await worker.fetch(
+      new Request('http://localhost:8787/admin/api/setup/status'),
+      createEnv({ FLAREBASE_ADMIN_ENABLED: 'false' }) as never,
+      createExecutionContext(),
+    );
+    expect(disabledAdminRes.status).toBe(404);
     expect(loaded).toEqual([]);
 
     const healthRes = await worker.fetch(
