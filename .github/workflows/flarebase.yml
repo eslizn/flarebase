@@ -339,7 +339,7 @@ jobs:
           ' <<< "$CHECKS" > /dev/null
 
   publish-package:
-    if: ${{ needs.verify.result == 'success' && needs.plan.outputs.should_publish == 'true' }}
+    if: ${{ always() && !cancelled() && needs.plan.result == 'success' && needs.verify.result == 'success' && needs.plan.outputs.should_publish == 'true' }}
     needs: [plan, verify]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -378,7 +378,7 @@ jobs:
 
   verify-package-install:
     needs: [verify, publish-package]
-    if: ${{ needs.publish-package.result == 'success' }}
+    if: ${{ always() && !cancelled() && needs.verify.result == 'success' && needs.publish-package.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
