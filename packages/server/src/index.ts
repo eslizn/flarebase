@@ -8,6 +8,7 @@ import type { FrontendConfigLike } from './lib/frontend-config.js';
 import { ensureServerStartup } from './lib/runtime-startup.js';
 import { parseConfig } from './lib/runtime-config.js';
 import { SERVER_VERSION } from './lib/version.js';
+import { resolveRouteDomain, routeDomains, type RouteDomain } from './lib/route-domains.js';
 import { corsMiddleware } from './middleware/cors.js';
 import { rateLimitMiddleware } from './middleware/rate-limit.js';
 import { errorHandlerMiddleware } from './middleware/error-handler.js';
@@ -28,45 +29,6 @@ export { ActorDO } from './durable-objects/actor-do.js';
 
 const FRONTEND_ASSET_REDIRECT_STATUSES = new Set([301, 302, 307, 308]);
 const FRONTEND_ASSET_REDIRECT_LIMIT = 4;
-
-type RouteDomain =
-  | 'health'
-  | 'auth'
-  | 'auth-admin'
-  | 'auth-oauth'
-  | 'db-tables'
-  | 'db-live'
-  | 'schema'
-  | 'storage'
-  | 'functions'
-  | 'kv'
-  | 'vectorize'
-  | 'config'
-  | 'captcha'
-  | 'push'
-  | 'room'
-  | 'analytics'
-  | 'admin';
-
-const routeLoaders = {
-  health: () => import('./routes/health.js'),
-  tables: () => import('./routes/tables.js'),
-  schema: () => import('./routes/schema-endpoint.js'),
-  auth: () => import('./routes/auth.js'),
-  adminAuth: () => import('./routes/admin-auth.js'),
-  oauth: () => import('./routes/oauth.js'),
-  databaseLive: () => import('./routes/database-live.js'),
-  storage: () => import('./routes/storage.js'),
-  functions: () => import('./routes/functions.js'),
-  admin: () => import('./routes/admin.js'),
-  kv: () => import('./routes/kv.js'),
-  vectorize: () => import('./routes/vectorize.js'),
-  config: () => import('./routes/config.js'),
-  captcha: () => import('./routes/captcha.js'),
-  push: () => import('./routes/push.js'),
-  room: () => import('./routes/room.js'),
-  analytics: () => import('./routes/analytics-api.js'),
-} as const;
 
 const domainAppPromises = new Map<RouteDomain, Promise<Hono<HonoEnv>>>();
 let openApiSpecBuilderPromise: Promise<(origin: string) => OpenApiSpec> | null = null;
@@ -223,72 +185,14 @@ function finalizeApp(app: Hono<HonoEnv>): Hono<HonoEnv> {
 }
 
 async function buildOpenApiSpecBuilder(): Promise<(origin: string) => OpenApiSpec> {
-  const [
-    honoModule,
-    schemasModule,
-    openApiModule,
-    healthRouteModule,
-    tablesRouteModule,
-    schemaRouteModule,
-    authRouteModule,
-    adminAuthRouteModule,
-    oauthRouteModule,
-    databaseLiveRouteModule,
-    storageRouteModule,
-    functionsRouteModule,
-    adminRouteModule,
-    kvRouteModule,
-    vectorizeRouteModule,
-    configRouteModule,
-    captchaChallengeRouteModule,
-    pushRouteModule,
-    roomRouteModule,
-    analyticsRouteModule,
-  ] = await Promise.all([
+  const [{ OpenAPIHono }, { zodDefaultHook }, { normalizeOpenApiDocument }, routers] = await Promise.all([
     import('./lib/hono.js'),
     import('./lib/schemas.js'),
     import('./lib/openapi.js'),
-    routeLoaders.health(),
-    routeLoaders.tables(),
-    routeLoaders.schema(),
-    routeLoaders.auth(),
-    routeLoaders.adminAuth(),
-    routeLoaders.oauth(),
-    routeLoaders.databaseLive(),
-    routeLoaders.storage(),
-    routeLoaders.functions(),
-    routeLoaders.admin(),
-    routeLoaders.kv(),
-    routeLoaders.vectorize(),
-    routeLoaders.config(),
-    routeLoaders.captcha(),
-    routeLoaders.push(),
-    routeLoaders.room(),
-    routeLoaders.analytics(),
+    Promise.all(routeDomains.map(async ({ mount, load }) => [mount, await load()] as const)),
   ]);
-
-  const { OpenAPIHono } = honoModule;
-  const { zodDefaultHook } = schemasModule;
-  const { normalizeOpenApiDocument } = openApiModule;
   const app = new OpenAPIHono<HonoEnv>({ defaultHook: zodDefaultHook });
-
-  app.route('/api', healthRouteModule.healthRoute);
-  app.route('/api/auth', authRouteModule.authRoute);
-  app.route('/api/auth/admin', adminAuthRouteModule.adminAuthRoute);
-  app.route('/api/auth/oauth', oauthRouteModule.oauthRoute);
-  app.route('/api/db', tablesRouteModule.tablesRoute);
-  app.route('/api/db', databaseLiveRouteModule.databaseLiveRoute);
-  app.route('/api/schema', schemaRouteModule.schemaRoute);
-  app.route('/api/storage', storageRouteModule.storageRoute);
-  app.route('/api/functions', functionsRouteModule.functionsRoute);
-  app.route('/api/kv', kvRouteModule.kvRoute);
-  app.route('/api/vectorize', vectorizeRouteModule.vectorizeRoute);
-  app.route('/api/config', configRouteModule.configRoute);
-  app.route('/api/captcha', captchaChallengeRouteModule.captchaChallengeRoute);
-  app.route('/api/push', pushRouteModule.pushRoute);
-  app.route('/api/room', roomRouteModule.roomRoute);
-  app.route('/api/analytics', analyticsRouteModule.analyticsApi);
-  app.route('/admin/api', adminRouteModule.adminRoute);
+  for (const [mount, router] of routers) app.route(mount, router);
 
   return (origin: string) => {
     const spec = app.getOpenAPI31Document({
@@ -437,92 +341,12 @@ function buildCoreApp(): Hono<HonoEnv> {
 
 const coreApp = buildCoreApp();
 
-function matchesPrefix(pathname: string, prefix: string): boolean {
-  return pathname === prefix || pathname.startsWith(`${prefix}/`);
-}
-
-function resolveRouteDomain(pathname: string): RouteDomain | null {
-  if (pathname === '/api/health') return 'health';
-  if (matchesPrefix(pathname, '/api/functions')) return 'functions';
-  if (matchesPrefix(pathname, '/api/db/tables')) return 'db-tables';
-  if (matchesPrefix(pathname, '/api/db')) return 'db-live';
-  if (matchesPrefix(pathname, '/api/auth/admin')) return 'auth-admin';
-  if (matchesPrefix(pathname, '/api/auth/oauth')) return 'auth-oauth';
-  if (matchesPrefix(pathname, '/api/auth')) return 'auth';
-  if (matchesPrefix(pathname, '/api/storage')) return 'storage';
-  if (matchesPrefix(pathname, '/api/room')) return 'room';
-  if (matchesPrefix(pathname, '/api/kv')) return 'kv';
-  if (matchesPrefix(pathname, '/api/vectorize')) return 'vectorize';
-  if (matchesPrefix(pathname, '/api/push')) return 'push';
-  if (matchesPrefix(pathname, '/api/analytics')) return 'analytics';
-  if (matchesPrefix(pathname, '/api/schema')) return 'schema';
-  if (matchesPrefix(pathname, '/api/config')) return 'config';
-  if (matchesPrefix(pathname, '/api/captcha')) return 'captcha';
-  if (matchesPrefix(pathname, '/admin/api')) return 'admin';
-  return null;
-}
-
 async function buildDomainApp(domain: RouteDomain): Promise<Hono<HonoEnv>> {
-  const domainApp = createBaseApp();
-  const mount = (prefix: string, subApp: unknown) => {
-    domainApp.route(prefix, subApp as Hono<HonoEnv>);
-  };
-
-  switch (domain) {
-    case 'health':
-      mount('/api', (await routeLoaders.health()).healthRoute);
-      break;
-    case 'functions':
-      mount('/api/functions', (await routeLoaders.functions()).functionsRoute);
-      break;
-    case 'db-tables':
-      mount('/api/db', (await routeLoaders.tables()).tablesRoute);
-      break;
-    case 'db-live':
-      mount('/api/db', (await routeLoaders.databaseLive()).databaseLiveRoute);
-      break;
-    case 'auth-admin':
-      mount('/api/auth/admin', (await routeLoaders.adminAuth()).adminAuthRoute);
-      break;
-    case 'auth-oauth':
-      mount('/api/auth/oauth', (await routeLoaders.oauth()).oauthRoute);
-      break;
-    case 'auth':
-      mount('/api/auth', (await routeLoaders.auth()).authRoute);
-      break;
-    case 'storage':
-      mount('/api/storage', (await routeLoaders.storage()).storageRoute);
-      break;
-    case 'room':
-      mount('/api/room', (await routeLoaders.room()).roomRoute);
-      break;
-    case 'kv':
-      mount('/api/kv', (await routeLoaders.kv()).kvRoute);
-      break;
-    case 'vectorize':
-      mount('/api/vectorize', (await routeLoaders.vectorize()).vectorizeRoute);
-      break;
-    case 'push':
-      mount('/api/push', (await routeLoaders.push()).pushRoute);
-      break;
-    case 'analytics':
-      mount('/api/analytics', (await routeLoaders.analytics()).analyticsApi);
-      break;
-    case 'schema':
-      mount('/api/schema', (await routeLoaders.schema()).schemaRoute);
-      break;
-    case 'config':
-      mount('/api/config', (await routeLoaders.config()).configRoute);
-      break;
-    case 'captcha':
-      mount('/api/captcha', (await routeLoaders.captcha()).captchaChallengeRoute);
-      break;
-    case 'admin':
-      mount('/admin/api', (await routeLoaders.admin()).adminRoute);
-      break;
-  }
-
-  return finalizeApp(domainApp);
+  const app = createBaseApp();
+  // The relaxed OpenAPI wrapper omits Hono's private types, not its runtime base class.
+  const router = await domain.load();
+  app.route(domain.mount, router as unknown as Hono<HonoEnv>);
+  return finalizeApp(app);
 }
 
 function getDomainApp(domain: RouteDomain): Promise<Hono<HonoEnv>> {
