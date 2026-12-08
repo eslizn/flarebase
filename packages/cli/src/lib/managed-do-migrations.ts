@@ -70,6 +70,12 @@ export function planMigrationOrderCleanup(projectDir: string, target: Target): (
   };
 }
 
+export function hasStagedManagedDoMigrations(wranglerPath: string): boolean {
+  const { rawConfig } = readLocalWranglerConfig(wranglerPath);
+  const tags = rawConfig.migrations?.map((migration: { tag: string }) => migration.tag) ?? [];
+  return hasManagedDoTag(tags);
+}
+
 export function verifyStagedMigrationBase(wranglerPath: string, publishedTag: string): void {
   const { rawConfig } = readLocalWranglerConfig(wranglerPath);
   const tags = rawConfig.migrations?.map((migration: { tag: string }) => migration.tag) ?? [];

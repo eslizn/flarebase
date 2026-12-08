@@ -1,7 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { normalizeCronExpression } from '@flarebase/shared';
+import {
+  normalizeCronExpression,
+  resolveDatabaseTables,
+  type FlareBaseConfig,
+} from '@flarebase/shared';
 import {
   buildManagedD1DatabaseName,
   extractWranglerWorkerName,
@@ -558,33 +562,71 @@ function arrayTableBlocks(maskedToml: string, tableName: string): string[] {
   return blocks;
 }
 
+export const AUTH_MIGRATION_TAG = 'flarebase-auth-v1';
+export const DATABASE_LIVE_MIGRATION_TAG = 'flarebase-database-live-v1';
+export const ROOMS_MIGRATION_TAG = 'flarebase-rooms-v1';
+export const LOGS_MIGRATION_TAG = 'flarebase-logs-v1';
 export const TABLE_STORAGE_MIGRATION_TAG = 'flarebase-table-storage-v1';
 export const ACTORS_MIGRATION_TAG = 'flarebase-actors-v1';
 
-const TABLE_STORAGE_BINDING = 'TABLE_STORAGE';
-const TABLE_STORAGE_CLASS = 'TableStorageDO';
-const ACTORS_BINDING = 'ACTORS';
-const ACTORS_CLASS = 'ActorDO';
+export type ManagedDoKey = 'auth' | 'databaseLive' | 'rooms' | 'logs' | 'tableStorage' | 'actors';
 
 export interface ManagedDoSpec {
-  readonly key: 'tableStorage' | 'actors';
+  readonly key: ManagedDoKey;
   readonly tag: string;
   readonly binding: string;
   readonly className: string;
+  /**
+   * When true, any existing Wrangler binding/migration referencing this binding
+   * or class name is rejected as a framework-owned conflict. When false
+   * (legacy-scaffolded built-in DOs), an exact `{ name, class_name }` binding
+   * already declared in wrangler.toml is respected and skipped.
+   */
+  readonly strictFrameworkOwned: boolean;
 }
 
 export const MANAGED_DO_SPECS: readonly ManagedDoSpec[] = [
   {
+    key: 'auth',
+    tag: AUTH_MIGRATION_TAG,
+    binding: 'AUTH',
+    className: 'AuthDO',
+    strictFrameworkOwned: false,
+  },
+  {
+    key: 'databaseLive',
+    tag: DATABASE_LIVE_MIGRATION_TAG,
+    binding: 'DATABASE_LIVE',
+    className: 'DatabaseLiveDO',
+    strictFrameworkOwned: false,
+  },
+  {
+    key: 'rooms',
+    tag: ROOMS_MIGRATION_TAG,
+    binding: 'ROOMS',
+    className: 'RoomsDO',
+    strictFrameworkOwned: false,
+  },
+  {
+    key: 'logs',
+    tag: LOGS_MIGRATION_TAG,
+    binding: 'LOGS',
+    className: 'LogsDO',
+    strictFrameworkOwned: false,
+  },
+  {
     key: 'tableStorage',
     tag: TABLE_STORAGE_MIGRATION_TAG,
-    binding: TABLE_STORAGE_BINDING,
-    className: TABLE_STORAGE_CLASS,
+    binding: 'TABLE_STORAGE',
+    className: 'TableStorageDO',
+    strictFrameworkOwned: true,
   },
   {
     key: 'actors',
     tag: ACTORS_MIGRATION_TAG,
-    binding: ACTORS_BINDING,
-    className: ACTORS_CLASS,
+    binding: 'ACTORS',
+    className: 'ActorDO',
+    strictFrameworkOwned: true,
   },
 ] as const;
 
@@ -593,24 +635,67 @@ export const MANAGED_DO_MIGRATION_TAGS: ReadonlySet<string> = new Set(
 );
 
 export interface ManagedDoWranglerSelection {
+  auth?: boolean;
+  databaseLive?: boolean;
+  rooms?: boolean;
+  logs?: boolean;
   tableStorage?: boolean;
   actors?: boolean;
 }
 
+function hasConfiguredOAuthProviders(auth: FlareBaseConfig['auth']): boolean {
+  if (!auth || typeof auth !== 'object') return false;
+  if (Array.isArray(auth.allowedOAuthProviders) && auth.allowedOAuthProviders.length > 0) {
+    return true;
+  }
+  const oauth = auth.oauth;
+  if (!oauth || typeof oauth !== 'object') return false;
+  for (const [key, value] of Object.entries(oauth)) {
+    if (key === 'oidc') {
+      if (value && typeof value === 'object' && Object.keys(value).length > 0) return true;
+    } else if (value !== undefined) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Determine which framework-managed SQLite Durable Objects are required by a
+ * materialized `FlareBaseConfig`.
+ */
+export function resolveManagedDoSelection(config: FlareBaseConfig): ManagedDoWranglerSelection {
+  const hasDoTables = Object.values(resolveDatabaseTables(config)).some(
+    (table) => table.storage === 'do',
+  );
+  return {
+    auth: hasConfiguredOAuthProviders(config.auth),
+    databaseLive: config.databaseLive !== undefined && config.databaseLive.enabled !== false,
+    rooms: Boolean(config.room && typeof config.room === 'object'),
+    logs: config.analytics?.logs === 'do',
+    tableStorage: hasDoTables,
+    actors: Object.keys(config.actors ?? {}).length > 0,
+  };
+}
+
+export function hasAnyManagedDoSelection(selection: ManagedDoWranglerSelection): boolean {
+  return MANAGED_DO_SPECS.some((spec) => Boolean(selection[spec.key]));
+}
+
 /**
  * Augment the staged Wrangler file with framework-managed SQLite Durable Objects
- * (`TableStorageDO` and/or `ActorDO`), keeping user migration blocks and any
- * previously published migration prefix ordering intact.
+ * required by `selection`, keeping user migration blocks, legacy built-in DO
+ * declarations, and any previously published migration prefix ordering intact.
  */
 export function configureManagedDoWrangler(
   path: string,
   selection: ManagedDoWranglerSelection,
   priorTags: readonly string[] = [],
 ): string[] {
-  const activeSpecs = MANAGED_DO_SPECS.filter(
+  const requestedSpecs = MANAGED_DO_SPECS.filter(
     (spec) => Boolean(selection[spec.key]) || priorTags.includes(spec.tag),
   );
-  if (activeSpecs.length === 0) {
+  if (requestedSpecs.length === 0) {
     return [...priorTags];
   }
 
@@ -624,6 +709,19 @@ export function configureManagedDoWrangler(
   const bindings = rawConfig.durable_objects?.bindings ?? [];
   if (!Array.isArray(bindings)) {
     throw new Error('Managed Durable Objects require a top-level [durable_objects] bindings array.');
+  }
+
+  const activeSpecs = requestedSpecs.filter((spec) => {
+    if (spec.strictFrameworkOwned || priorTags.includes(spec.tag)) {
+      return true;
+    }
+    const alreadyDeclared = bindings.some(
+      (binding) => binding.name === spec.binding && binding.class_name === spec.className,
+    );
+    return !alreadyDeclared;
+  });
+  if (activeSpecs.length === 0) {
+    return [...priorTags];
   }
 
   for (const spec of activeSpecs) {

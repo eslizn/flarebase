@@ -277,6 +277,8 @@ describe('runtime scaffold path utilities', () => {
 
     expect(withStorage).toContain('[[r2_buckets]]');
     expect(withStorage).toContain('binding = "STORAGE"');
+    expect(withStorage).not.toContain('[durable_objects]');
+    expect(withStorage).not.toContain('[[migrations]]');
     expect(withoutStorage).not.toContain('[[r2_buckets]]');
     expect(withoutStorage).not.toContain('binding = "STORAGE"');
     expect(withoutStorage).toContain('[[kv_namespaces]]');

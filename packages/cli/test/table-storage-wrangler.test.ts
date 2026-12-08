@@ -153,3 +153,119 @@ it('manages ActorDO alone and preserves migration prefix ordering when combining
   expect(() => configureManagedDoWrangler(file, { actors: true })).toThrow(/framework-owned/);
   expect(readFileSync(file, 'utf8')).toBe(badActors);
 });
+
+it('provisions built-in DOs on demand and preserves legacy v1/v2 wrangler.toml declarations', async () => {
+  const {
+    AUTH_MIGRATION_TAG,
+    DATABASE_LIVE_MIGRATION_TAG,
+    ROOMS_MIGRATION_TAG,
+    LOGS_MIGRATION_TAG,
+    ACTORS_MIGRATION_TAG,
+    configureManagedDoWrangler,
+    resolveManagedDoSelection,
+  } = await import('../src/lib/deploy-shared.js');
+
+  // Minimal config needs zero Durable Objects
+  expect(resolveManagedDoSelection({ auth: { emailAuth: true } })).toEqual({
+    auth: false,
+    databaseLive: false,
+    rooms: false,
+    logs: false,
+    tableStorage: false,
+    actors: false,
+  });
+
+  // Explicit databaseLive: { enabled: false } and analytics: { logs: 'console' } opt out
+  expect(resolveManagedDoSelection({
+    databaseLive: { enabled: false },
+    analytics: { logs: 'console' },
+    auth: { oauth: { oidc: {} } },
+  })).toEqual({
+    auth: false,
+    databaseLive: false,
+    rooms: false,
+    logs: false,
+    tableStorage: false,
+    actors: false,
+  });
+
+  // Feature-specific configs activate exact matching DOs
+  expect(resolveManagedDoSelection({
+    auth: { allowedOAuthProviders: ['google'] },
+    databaseLive: {},
+    room: { maxPlayers: 4 },
+    analytics: { logs: 'do' },
+    database: { tables: { items: { storage: 'do' } } },
+    actors: { job: { onCall: () => 'ok' } },
+  })).toEqual({
+    auth: true,
+    databaseLive: true,
+    rooms: true,
+    logs: true,
+    tableStorage: true,
+    actors: true,
+  });
+
+  // Clean wrangler.toml with no [durable_objects] receives only selected DOs
+  const cleanWrangler = `name = "${target.workerName}"\nmain = "worker.ts"\n`;
+  writeFileSync(file, cleanWrangler);
+  expect(configureManagedDoWrangler(file, { auth: true, rooms: true }))
+    .toEqual([AUTH_MIGRATION_TAG, ROOMS_MIGRATION_TAG]);
+  const cleanConfig = readLocalWranglerConfig(file).rawConfig;
+  expect(cleanConfig.durable_objects.bindings).toEqual([
+    { name: 'AUTH', class_name: 'AuthDO' },
+    { name: 'ROOMS', class_name: 'RoomsDO' },
+  ]);
+  expect(cleanConfig.migrations).toEqual([
+    { tag: AUTH_MIGRATION_TAG, new_sqlite_classes: ['AuthDO'] },
+    { tag: ROOMS_MIGRATION_TAG, new_sqlite_classes: ['RoomsDO'] },
+  ]);
+
+  // Legacy wrangler.toml already declaring AuthDO/DatabaseLiveDO/RoomsDO/LogsDO is untouched
+  const legacyWrangler = `name = "${target.workerName}"
+main = "worker.ts"
+
+[durable_objects]
+bindings = [
+  { name = "AUTH", class_name = "AuthDO" },
+  { name = "DATABASE_LIVE", class_name = "DatabaseLiveDO" },
+  { name = "ROOMS", class_name = "RoomsDO" },
+  { name = "LOGS", class_name = "LogsDO" },
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AuthDO", "DatabaseLiveDO", "RoomsDO"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["LogsDO"]
+`;
+  writeFileSync(file, legacyWrangler);
+  expect(configureManagedDoWrangler(file, { auth: true, databaseLive: true, rooms: true, logs: true }))
+    .toEqual([]);
+  expect(readFileSync(file, 'utf8')).toBe(legacyWrangler);
+
+  // Legacy wrangler.toml + new ActorDO skips already-declared DOs and appends only ActorDO
+  writeFileSync(file, legacyWrangler);
+  expect(configureManagedDoWrangler(file, { rooms: true, actors: true }))
+    .toEqual(['v1', 'v2', ACTORS_MIGRATION_TAG]);
+  const legacyPlusActors = readLocalWranglerConfig(file).rawConfig;
+  expect(legacyPlusActors.durable_objects.bindings.map((b: { name: string }) => b.name)).toEqual([
+    'AUTH', 'DATABASE_LIVE', 'ROOMS', 'LOGS', 'ACTORS',
+  ]);
+  expect(legacyPlusActors.migrations.map((m: { tag: string }) => m.tag)).toEqual([
+    'v1', 'v2', ACTORS_MIGRATION_TAG,
+  ]);
+
+  // Conflicting binding name with a different class is still rejected
+  const conflictingRooms = original.replace('name = "CUSTOM"', 'name = "ROOMS"');
+  writeFileSync(file, conflictingRooms);
+  expect(() => configureManagedDoWrangler(file, { rooms: true })).toThrow(/framework-owned/);
+  expect(readFileSync(file, 'utf8')).toBe(conflictingRooms);
+
+  // DATABASE_LIVE and LOGS can be injected independently as well
+  writeFileSync(file, cleanWrangler);
+  expect(configureManagedDoWrangler(file, { databaseLive: true, logs: true }))
+    .toEqual([DATABASE_LIVE_MIGRATION_TAG, LOGS_MIGRATION_TAG]);
+});

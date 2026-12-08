@@ -147,21 +147,8 @@ ${accountLine}main = ".flarebase/runtime/server/src/index.ts"
 compatibility_date = "2025-02-10"
 compatibility_flags = ["nodejs_compat"]
 
-[durable_objects]
-bindings = [
-  { name = "AUTH", class_name = "AuthDO" },
-  { name = "DATABASE_LIVE", class_name = "DatabaseLiveDO" },
-  { name = "ROOMS", class_name = "RoomsDO" },
-  { name = "LOGS", class_name = "LogsDO" },
-]
-
-[[migrations]]
-tag = "v1"
-new_sqlite_classes = ["AuthDO", "DatabaseLiveDO", "RoomsDO"]
-
-[[migrations]]
-tag = "v2"
-new_sqlite_classes = ["LogsDO"]
+# Durable Objects (AUTH, DATABASE_LIVE, ROOMS, LOGS, TABLE_STORAGE, ACTORS)
+# are provisioned on demand from flarebase.config.ts during dev and deploy.
 
 ${storageBlock}[[kv_namespaces]]
 binding = "KV"

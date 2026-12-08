@@ -444,7 +444,7 @@ export class RoomRuntimeBase {
     const id = url.searchParams.get('id');
     if (!isRoomId(id)) return false;
     if (this.roomId !== null) return this.roomId === id;
-    if (this.actor.id.toString() !== this.env.ROOMS.idFromName(roomActorName(id)).toString()) return false;
+    if (!this.env.ROOMS || this.actor.id.toString() !== this.env.ROOMS.idFromName(roomActorName(id)).toString()) return false;
     this.roomId = id;
     return true;
   }

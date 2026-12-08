@@ -76,14 +76,18 @@ This means:
 - No mapping table is needed to find a DO — the name alone determines its identity and storage location
 - Restarting the server or redeploying does not change which DO handles which data
 
-### DO Bindings
+### DO Bindings (Provisioned On Demand)
 
-| Binding Name | Class        | Role                                                          |
-| ------------ | ------------ | ------------------------------------------------------------- |
-| `AUTH`       | `AuthDO`     | Key-sharded, atomically consumed OAuth state and link continuations |
-| `DATABASE_LIVE` | `DatabaseLiveDO` | DB subscription streaming and server broadcast                |
-| `ROOMS`      | `RoomsDO`    | Room state, presence, broadcast channels                      |
-| `LOGS`       | `LogsDO`     | Request log aggregation and custom events                |
+Built-in SQLite Durable Objects are injected into the staged `wrangler.toml` only when the corresponding feature is enabled in `flarebase.config.ts` (existing projects with manual `v1`/`v2` declarations remain supported):
+
+| Binding Name | Class | Trigger in `flarebase.config.ts` | Role |
+| ------------ | ----- | -------------------------------- | ---- |
+| `AUTH` | `AuthDO` | `auth.allowedOAuthProviders` / `auth.oauth` | Key-sharded, atomically consumed OAuth state and link continuations |
+| `DATABASE_LIVE` | `DatabaseLiveDO` | `databaseLive` (unless `enabled: false`) | DB subscription streaming and server broadcast |
+| `ROOMS` | `RoomsDO` | `room` | Room state, presence, broadcast channels |
+| `LOGS` | `LogsDO` | `analytics.logs: 'do'` | Request log aggregation and custom events |
+| `TABLE_STORAGE` | `TableStorageDO` | Any table with `storage: 'do'` | Per-table SQLite Durable Object storage |
+| `ACTORS` | `ActorDO` | `actors` | Keyed stateful actors with SQLite storage and alarms |
 
 ## Cloudflare Edge Deployment
 

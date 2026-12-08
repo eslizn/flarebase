@@ -308,10 +308,9 @@ describe('CLI: init command', () => {
     expect(wranglerToml).toContain(`name = "${basename(testDir)}"`);
     expect(wranglerToml).toContain('main = ".flarebase/runtime/server/src/index.ts"');
     expect(wranglerToml).toContain('directory = ".flarebase/runtime/server/app-assets"');
-    expect(wranglerToml).toContain('{ name = "ROOMS", class_name = "RoomsDO" }');
-    expect(wranglerToml).toContain('{ name = "LOGS", class_name = "LogsDO" }');
-    expect(wranglerToml).toContain('new_sqlite_classes = ["AuthDO", "DatabaseLiveDO", "RoomsDO"]');
-    expect(wranglerToml).toContain('new_sqlite_classes = ["LogsDO"]');
+    expect(wranglerToml).not.toContain('[durable_objects]');
+    expect(wranglerToml).not.toContain('[[migrations]]');
+    expect(wranglerToml).not.toContain('new_sqlite_classes');
     expect(runtimeConfigShim).toContain("import config from '../../../../flarebase.config.ts'");
     expect(runtimeTestConfigShim).toContain("import config from './src/generated-config.ts'");
     expect(runtimeAdminIndex).toContain('href="/admin/_app/');

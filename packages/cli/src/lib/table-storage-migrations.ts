@@ -1,4 +1,5 @@
 export {
+  hasStagedManagedDoMigrations,
   loadManagedDoMigrationOrder,
   loadTableStorageMigrationOrder,
   persistManagedDoMigrationOrder,
