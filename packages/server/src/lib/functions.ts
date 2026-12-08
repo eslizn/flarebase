@@ -305,6 +305,8 @@ export interface FunctionContext {
   waitUntil(promise: Promise<unknown>): void;
   request: Request;
   auth: AuthContext | null;
+  /** Validated Service Key metadata when request passed config.serviceKeys validation. */
+  serviceKey?: { kid: string; tier: 'root' | 'scoped'; scopes: string[] } | null;
   /** Trusted operations through the configured project resources. */
   admin: FunctionAdminContext;
   /**
@@ -752,6 +754,8 @@ export function wrapMethodExport(
     | FunctionDefinition
     | {
         handler?: (ctx: unknown) => Promise<unknown>;
+        auth?: FunctionDefinition['auth'];
+        rateLimit?: FunctionDefinition['rateLimit'];
         captcha?: boolean;
         customBearerAuth?: boolean;
         maxRequestBodyBytes?: number;
@@ -774,8 +778,10 @@ export function wrapMethodExport(
     return handler as FunctionDefinition;
   }
 
-  // handler can be: raw function, or { handler, captcha? } from defineFunction()
+  // handler can be: raw function, or { handler, auth?, rateLimit?, captcha? } from defineFunction()
   let fn: (ctx: unknown) => Promise<unknown>;
+  let auth: FunctionDefinition['auth'] | undefined;
+  let rateLimit: FunctionDefinition['rateLimit'] | undefined;
   let captcha: boolean | undefined;
   let customBearerAuth: boolean | undefined;
   let maxRequestBodyBytes: number | undefined;
@@ -785,6 +791,8 @@ export function wrapMethodExport(
     fn = handler;
   } else if (handler && typeof handler === 'object') {
     fn = (handler.handler ?? handler) as unknown as (ctx: unknown) => Promise<unknown>;
+    auth = handler.auth;
+    rateLimit = handler.rateLimit;
     captcha = handler.captcha;
     customBearerAuth = handler.customBearerAuth;
     maxRequestBodyBytes = handler.maxRequestBodyBytes;
@@ -807,6 +815,8 @@ export function wrapMethodExport(
       method: method as 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
       ...(runtimeTrigger?.path ? { path: runtimeTrigger.path } : path ? { path } : {}),
     },
+    ...(auth !== undefined ? { auth } : {}),
+    ...(rateLimit !== undefined ? { rateLimit } : {}),
     captcha,
     customBearerAuth,
     maxRequestBodyBytes,
@@ -1254,6 +1264,8 @@ export interface BuildFunctionContextOptions {
   authRecords?: AuthDb;
   config: FlareBaseConfig;
   serviceKey?: string;
+  /** Validated Service Key metadata for the incoming HTTP request, if any. */
+  serviceKeyInfo?: { kid: string; tier: 'root' | 'scoped'; scopes: string[] } | null;
   storage?: unknown;
   analytics?: unknown;
   data?: { before?: Record<string, unknown>; after?: Record<string, unknown> };
@@ -1491,6 +1503,7 @@ export function buildFunctionContext(options: BuildFunctionContextOptions): Func
     },
     request: options.request,
     auth: options.auth,
+    serviceKey: options.serviceKeyInfo ?? null,
     admin,
     ...(options.env ? { env: options.env as unknown as Record<string, unknown> } : {}),
     ...(email ? { email } : {}),

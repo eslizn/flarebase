@@ -2160,6 +2160,19 @@ export interface FunctionStorageProxy {
   abortMultipartUpload(key: string, uploadId: string): Promise<void>;
 }
 
+export interface FunctionServiceKeyContext {
+  kid: string;
+  tier: 'root' | 'scoped';
+  scopes: string[];
+}
+
+export type FunctionAuthMode = 'public' | 'user' | 'serviceKey';
+
+export interface FunctionRateLimitConfig {
+  requests: number;
+  window: string | number;
+}
+
 export interface FunctionContext {
   /**
    * Keep background work alive after an HTTP App Function returns. Delegates to
@@ -2180,6 +2193,8 @@ export interface FunctionContext {
     custom?: Record<string, unknown>;
     meta?: Record<string, unknown>;
   } | null;
+  /** Validated Service Key metadata when request passed FlareBase config.serviceKeys validation. */
+  serviceKey?: FunctionServiceKeyContext | null;
   /** Environment variables and secrets. */
   env?: Record<string, unknown>;
   /** Admin client surface available in FlareBase runtime. */
@@ -2215,6 +2230,15 @@ export interface FunctionContext {
 
 export interface FunctionDefinition {
   trigger: FunctionTrigger;
+  /**
+   * Declarative HTTP access guard:
+   * - `'public'` (default): no automatic auth check
+   * - `'user'`: requires verified FlareBase user session (`ctx.auth !== null`), returns 401 otherwise
+   * - `'serviceKey'`: requires valid `config.serviceKeys` key with `functions:function:<name>:execute` (or root), returns 401/403 otherwise
+   */
+  auth?: FunctionAuthMode;
+  /** Optional per-function rate limit override (bypassed by valid Service Keys). */
+  rateLimit?: FunctionRateLimitConfig;
   captcha?: boolean;
   /**
    * Maximum HTTP request-body bytes this function may consume. Defaults to
@@ -2656,13 +2680,22 @@ export function defineActor<
  * export const POST = defineFunction(async ({ params, auth, admin }) => { ... });
  */
 export function defineFunction(definition: FunctionDefinition): FunctionDefinition;
+export function defineFunction(
+  definition: Omit<FunctionDefinition, 'trigger'> & { trigger?: FunctionTrigger },
+): FunctionDefinition;
 export function defineFunction(handler: (context: unknown) => Promise<unknown>): FunctionDefinition;
 export function defineFunction(
-  defOrHandler: FunctionDefinition | ((context: unknown) => Promise<unknown>),
+  defOrHandler:
+    | FunctionDefinition
+    | (Omit<FunctionDefinition, 'trigger'> & { trigger?: FunctionTrigger })
+    | ((context: unknown) => Promise<unknown>),
 ): FunctionDefinition {
   if (typeof defOrHandler === 'function') {
     // Method-export form: trigger filled by CLI registry generator (wrapMethodExport)
     return { trigger: { type: 'http' } as HttpTrigger, handler: defOrHandler };
   }
-  return defOrHandler;
+  if (!defOrHandler.trigger) {
+    return { ...defOrHandler, trigger: { type: 'http' } as HttpTrigger };
+  }
+  return defOrHandler as FunctionDefinition;
 }

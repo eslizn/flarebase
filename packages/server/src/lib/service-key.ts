@@ -421,3 +421,62 @@ export function validateKey(
   }
   return { result: 'missing', keymap: null };
 }
+
+export type ResolvedServiceKeyResult =
+  | {
+      status: 'valid';
+      key: { kid: string; tier: 'root' | 'scoped'; scopes: string[] };
+    }
+  | { status: 'missing' | 'invalid' | 'forbidden' };
+
+/**
+ * Validate a Service Key against `config.serviceKeys` and return structured metadata
+ * (`kid`, `tier`, `scopes`) for HTTP App Functions. Distinguishes authentication
+ * failure (`missing`/`invalid` -> 401) from authorization failure (`forbidden` -> 403).
+ */
+export function resolveValidatedServiceKey(
+  provided: string | null | undefined,
+  requiredScope: ScopeString,
+  config: FlareBaseConfig,
+  env: Env,
+  ctx?: ConstraintContext,
+): ResolvedServiceKeyResult {
+  if (provided == null) return { status: 'missing' };
+  if (provided === '') return { status: 'invalid' };
+  const keymap = buildKeymap(config, env);
+  if (!keymap || keymap.size === 0) return { status: 'missing' };
+
+  let matchedEntry: ResolvedKeyEntry | null = null;
+  if (provided.startsWith('jb_')) {
+    const secondUnderscore = provided.indexOf('_', 3);
+    if (secondUnderscore > 3) {
+      const kid = provided.substring(3, secondUnderscore);
+      const candidate = keymap.get(kid);
+      if (candidate && timingSafeEqual(provided, candidate.secret)) {
+        matchedEntry = candidate;
+      }
+    }
+  } else {
+    for (const [, resolved] of keymap) {
+      if (resolved.entry.tier !== 'root') continue;
+      if (timingSafeEqual(provided, resolved.secret)) {
+        matchedEntry = resolved;
+        break;
+      }
+    }
+  }
+
+  if (!matchedEntry) return { status: 'invalid' };
+  if (!checkConstraints(matchedEntry.entry, ctx)) return { status: 'forbidden' };
+  if (!matchesScope(requiredScope, matchedEntry.entry)) return { status: 'forbidden' };
+
+  return {
+    status: 'valid',
+    key: {
+      kid: matchedEntry.entry.kid,
+      tier: matchedEntry.entry.tier,
+      scopes: [...matchedEntry.entry.scopes],
+    },
+  };
+}
+
