@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      full_ci:
+        description: Run the full CI suite (all integration shards, E2E suites, docs build, load & workerd smoke)
+        type: boolean
+        default: true
       publish:
         description: Publish from the default branch after CI and the candidate dependency audit pass
         type: boolean
@@ -19,24 +23,106 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  plan:
+    name: Plan CI scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      reason: ${{ steps.plan.outputs.reason }}
+      run_unit: ${{ steps.plan.outputs.run_unit }}
+      unit_scope: ${{ steps.plan.outputs.unit_scope }}
+      unit_filters: ${{ steps.plan.outputs.unit_filters }}
+      run_sdk_unit: ${{ steps.plan.outputs.run_sdk_unit }}
+      run_integration_full: ${{ steps.plan.outputs.run_integration_full }}
+      run_integration_targeted: ${{ steps.plan.outputs.run_integration_targeted }}
+      integration_files: ${{ steps.plan.outputs.integration_files }}
+      run_sdk_e2e: ${{ steps.plan.outputs.run_sdk_e2e }}
+      run_dashboard_e2e: ${{ steps.plan.outputs.run_dashboard_e2e }}
+      run_docs: ${{ steps.plan.outputs.run_docs }}
+      run_docs_build: ${{ steps.plan.outputs.run_docs_build }}
+      run_release_smoke: ${{ steps.plan.outputs.run_release_smoke }}
+      release_smoke_full: ${{ steps.plan.outputs.release_smoke_full }}
+      should_publish: ${{ steps.plan.outputs.should_publish }}
+    steps:
+      - name: Reject publication from a non-default branch
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
+        run: |
+          echo 'Publish a release from the default branch. Clear publish to verify another branch.'
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - name: Compute path-aware CI plan
+        id: plan
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch || 'master' }}
+          INPUT_PUBLISH: ${{ format('{0}', github.event_name == 'workflow_dispatch' && inputs.publish) }}
+          INPUT_FULL_CI: ${{ format('{0}', github.event_name == 'workflow_dispatch' && inputs.full_ci) }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_LABELS_JSON: ${{ github.event_name == 'pull_request' && toJSON(github.event.pull_request.labels.*.name) || '[]' }}
+        run: node scripts/ci-plan.mjs
+
   unit:
+    needs: plan
+    if: ${{ needs.plan.outputs.run_unit == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: ${{ needs.plan.outputs.unit_scope == 'scripts-only' }}
+        with:
+          node-version-file: .node-version
       - uses: ./.github/actions/setup-workspace
-      - run: pnpm build
-      - name: Lint the workspace
-        run: pnpm lint
-      - name: Test the security audit parser offline
-        run: node --test scripts/security-audit.test.mjs
-      - name: Run workspace tests
-        run: pnpm test:unit
+        if: ${{ needs.plan.outputs.unit_scope != 'scripts-only' }}
+      - name: Test CI planner and security audit parser offline
+        run: node --test scripts/ci-plan.test.mjs scripts/security-audit.test.mjs
+      - name: Build, lint, and test workspace
+        if: ${{ needs.plan.outputs.unit_scope == 'all' }}
+        run: |
+          pnpm build
+          pnpm lint
+          pnpm test:unit
+      - name: Build, lint, and test affected packages
+        if: ${{ needs.plan.outputs.unit_scope == 'targeted' }}
+        env:
+          UNIT_FILTERS_JSON: ${{ needs.plan.outputs.unit_filters }}
+          RUN_SDK_UNIT: ${{ needs.plan.outputs.run_sdk_unit }}
+        run: |
+          set -euo pipefail
+          mapfile -t packages < <(jq -r '.[]' <<< "$UNIT_FILTERS_JSON")
+          if [ "${#packages[@]}" -eq 0 ]; then
+            echo "Expected non-empty unit_filters for targeted scope" >&2
+            exit 1
+          fi
+          build_args=()
+          pkg_args=()
+          for pkg in "${packages[@]}"; do
+            build_args+=(--filter "${pkg}...")
+            pkg_args+=(--filter "$pkg")
+          done
+          pnpm "${build_args[@]}" --if-present run build
+          pnpm "${pkg_args[@]}" --if-present run lint
+          pnpm "${pkg_args[@]}" --if-present run test
+          if [ "$RUN_SDK_UNIT" = "true" ]; then
+            pnpm run test:sdk:unit
+          fi
 
   integration:
     name: Server integration (${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: plan
+    if: ${{ needs.plan.outputs.run_integration_full == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -69,7 +155,33 @@ jobs:
           path: ${{ runner.temp }}/flarebase-integration/*.log
           retention-days: 7
 
+  integration-targeted:
+    name: Server integration (targeted)
+    needs: plan
+    if: ${{ needs.plan.outputs.run_integration_targeted == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - run: pnpm --filter @flarebase/server... run build
+      - name: Run affected server integration tests
+        env:
+          INTEGRATION_FILES_JSON: ${{ needs.plan.outputs.integration_files }}
+        run: |
+          set -euo pipefail
+          mapfile -t test_files < <(jq -r '.[]' <<< "$INTEGRATION_FILES_JSON")
+          if [ "${#test_files[@]}" -eq 0 ]; then
+            echo "Expected non-empty integration_files" >&2
+            exit 1
+          fi
+          pnpm --dir packages/server exec vitest run --config vitest.integration.config.ts "${test_files[@]}"
+
   sdk-e2e:
+    needs: plan
+    if: ${{ needs.plan.outputs.run_sdk_e2e == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -92,6 +204,8 @@ jobs:
           pnpm --dir packages/server run test:e2e
 
   dashboard-e2e:
+    needs: plan
+    if: ${{ needs.plan.outputs.run_dashboard_e2e == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -110,6 +224,8 @@ jobs:
         run: pnpm --dir packages/dashboard run test:e2e:live
 
   docs:
+    needs: plan
+    if: ${{ needs.plan.outputs.run_docs == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -118,9 +234,12 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-workspace
       - run: pnpm --dir docs verify
-      - run: pnpm --dir docs build
+      - if: ${{ needs.plan.outputs.run_docs_build == 'true' }}
+        run: pnpm --dir docs build
 
   release-smoke:
+    needs: plan
+    if: ${{ needs.plan.outputs.run_release_smoke == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
@@ -129,11 +248,6 @@ jobs:
       tarball_name: ${{ steps.release.outputs.tarball_name }}
       tarball_sha256: ${{ steps.release.outputs.tarball_sha256 }}
     steps:
-      - name: Reject publication from a non-default branch
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
-        run: |
-          echo 'Publish a release from the default branch. Clear publish to verify another branch.'
-          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -142,12 +256,14 @@ jobs:
         env:
           FLAREBASE_DASHBOARD_BUILD_VERSION: ${{ github.sha }}
       - name: Verify primary D1 under mixed login and table load
+        if: ${{ needs.plan.outputs.release_smoke_full == 'true' }}
         run: node scripts/smoke-primary-dev.mjs --load
       - name: Build, pack, and smoke-test candidate @eslizn/flarebase package
         id: release
         env:
-          AUDIT_CANDIDATE: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
-          INPUT_PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+          AUDIT_CANDIDATE: ${{ format('{0}', github.event_name == 'workflow_dispatch' && inputs.publish) }}
+          INPUT_PUBLISH: ${{ format('{0}', github.event_name == 'workflow_dispatch' && inputs.publish) }}
+          RELEASE_SMOKE_FULL: ${{ needs.plan.outputs.release_smoke_full }}
         run: |
           set -euo pipefail
           release_dir="$RUNNER_TEMP/flarebase-release"
@@ -163,7 +279,10 @@ jobs:
           node scripts/package-release.mjs "$release_dir" --version "$pkg_version"
           tarball_name="$(npm pack "$release_dir" --pack-destination "$RUNNER_TEMP" --quiet | tail -n 1)"
           tarball="$RUNNER_TEMP/$tarball_name"
-          smoke_args=(--workerd)
+          smoke_args=()
+          if [[ "$RELEASE_SMOKE_FULL" == 'true' ]]; then
+            smoke_args+=(--workerd)
+          fi
           if [[ "$AUDIT_CANDIDATE" == 'true' ]]; then
             smoke_args+=(--audit)
           fi
@@ -176,7 +295,7 @@ jobs:
             printf 'tarball_sha256=%s\n' "$tarball_sha256"
           } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) }}
+        if: ${{ needs.plan.outputs.should_publish == 'true' }}
         with:
           name: flarebase-package
           path: ${{ runner.temp }}/${{ steps.release.outputs.tarball_name }}
@@ -185,7 +304,7 @@ jobs:
 
   verify:
     if: ${{ always() }}
-    needs: [unit, integration, sdk-e2e, dashboard-e2e, docs, release-smoke]
+    needs: [plan, unit, integration, integration-targeted, sdk-e2e, dashboard-e2e, docs, release-smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
@@ -195,16 +314,33 @@ jobs:
       tarball_name: ${{ needs.release-smoke.outputs.tarball_name }}
       tarball_sha256: ${{ needs.release-smoke.outputs.tarball_sha256 }}
     steps:
-      - name: Require every verification job to pass
+      - name: Require every planned verification job to pass
         env:
           CHECKS: ${{ toJSON(needs) }}
+          RUN_UNIT: ${{ needs.plan.outputs.run_unit }}
+          RUN_INTEGRATION_FULL: ${{ needs.plan.outputs.run_integration_full }}
+          RUN_INTEGRATION_TARGETED: ${{ needs.plan.outputs.run_integration_targeted }}
+          RUN_SDK_E2E: ${{ needs.plan.outputs.run_sdk_e2e }}
+          RUN_DASHBOARD_E2E: ${{ needs.plan.outputs.run_dashboard_e2e }}
+          RUN_DOCS: ${{ needs.plan.outputs.run_docs }}
+          RUN_RELEASE_SMOKE: ${{ needs.plan.outputs.run_release_smoke }}
         run: |
+          set -euo pipefail
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$CHECKS"
-          jq -e 'all(.[]; .result == "success")' <<< "$CHECKS" > /dev/null
+          jq -e '
+            .plan.result == "success" and
+            .unit.result == (if env.RUN_UNIT == "true" then "success" else "skipped" end) and
+            .integration.result == (if env.RUN_INTEGRATION_FULL == "true" then "success" else "skipped" end) and
+            ."integration-targeted".result == (if env.RUN_INTEGRATION_TARGETED == "true" then "success" else "skipped" end) and
+            ."sdk-e2e".result == (if env.RUN_SDK_E2E == "true" then "success" else "skipped" end) and
+            ."dashboard-e2e".result == (if env.RUN_DASHBOARD_E2E == "true" then "success" else "skipped" end) and
+            .docs.result == (if env.RUN_DOCS == "true" then "success" else "skipped" end) and
+            ."release-smoke".result == (if env.RUN_RELEASE_SMOKE == "true" then "success" else "skipped" end)
+          ' <<< "$CHECKS" > /dev/null
 
   publish-package:
-    if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) }}
-    needs: verify
+    if: ${{ needs.verify.result == 'success' && needs.plan.outputs.should_publish == 'true' }}
+    needs: [plan, verify]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:
@@ -242,6 +378,7 @@ jobs:
 
   verify-package-install:
     needs: [verify, publish-package]
+    if: ${{ needs.publish-package.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
