@@ -7,7 +7,8 @@
  * 전체 push 흐름을 테스트한다.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { env, fetchMock } from 'cloudflare:test';
+import { env } from 'cloudflare:test';
+import { fetchMock } from './fetch-mock.js';
 import { createD1AuthPersistence } from '../../src/lib/cloudflare/database/auth-storage.js';
 import { ensureAuthSchema } from '../../src/lib/cloudflare/database/auth-indexes.js';
 import {

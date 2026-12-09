@@ -11,7 +11,7 @@
  * without making real HTTP calls.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { fetchMock } from 'cloudflare:test';
+import { fetchMock } from './fetch-mock.js';
 
 // ─── Email Provider Adapters ──────────────────────────────────────────────────
 

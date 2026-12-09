@@ -8,7 +8,7 @@
  * Mock origin은 flarebase.test.config.js의 endpoints와 일치 (localhost:9099).
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { fetchMock } from 'cloudflare:test';
+import { fetchMock } from './fetch-mock.js';
 
 const BASE = 'http://localhost';
 const SK = 'test-service-key-for-admin';

@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * admin.e2e.test.ts — JS SDK @flarebase/admin E2E 테스트
  *

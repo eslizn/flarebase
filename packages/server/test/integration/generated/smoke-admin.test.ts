@@ -3,7 +3,7 @@
  * DO NOT EDIT — regenerate with: npx tsx tools/smoke-gen/generate-smoke.ts
  */
 import { describe, it, expect } from 'vitest';
-import { fetchMock } from 'cloudflare:test';
+import { fetchMock } from '../fetch-mock.js';
 
 const BASE = 'http://localhost';
 const SK = 'test-service-key-for-admin';

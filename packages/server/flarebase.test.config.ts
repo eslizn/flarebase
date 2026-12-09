@@ -242,8 +242,9 @@ const signUpGatePlugin = definePlugin<Record<string, never>>({
 });
 
 const gatedSignOutUserIds = new Set<string>();
+const gatedSignOutWaiting = new Set<string>();
+const gatedSignOutReleased = new Set<string>();
 const gatedSignOutRefreshCounts = new Map<string, number>();
-const gatedSignOutReleases = new Map<string, () => void>();
 const signOutRotationGatePlugin = definePlugin<Record<string, never>>({
     name: 'test-signout-rotation-gate',
     hooks: {
@@ -256,20 +257,17 @@ const signOutRotationGatePlugin = definePlugin<Record<string, never>>({
         async beforeSignOut(ctx) {
             const userId = String(((ctx.data?.after ?? {}) as { userId?: string }).userId ?? '');
             if (!gatedSignOutUserIds.has(userId)) return;
-            await new Promise<void>((resolve) => {
-                let settled = false;
-                const finish = () => {
-                    if (settled) return;
-                    settled = true;
-                    clearTimeout(timeout);
-                    gatedSignOutReleases.delete(userId);
-                    gatedSignOutRefreshCounts.delete(userId);
-                    gatedSignOutUserIds.delete(userId);
-                    resolve();
-                };
-                const timeout = setTimeout(finish, 5_000);
-                gatedSignOutReleases.set(userId, finish);
-            });
+            // Poll shared state. Resolving this request's promise from the refresh
+            // request is cross-request I/O and never completes on current workerd.
+            gatedSignOutWaiting.add(userId);
+            const deadline = Date.now() + 5_000;
+            while (!gatedSignOutReleased.has(userId) && Date.now() < deadline) {
+                await new Promise((resolve) => setTimeout(resolve, 5));
+            }
+            gatedSignOutWaiting.delete(userId);
+            gatedSignOutReleased.delete(userId);
+            gatedSignOutRefreshCounts.delete(userId);
+            gatedSignOutUserIds.delete(userId);
         },
         async onTokenRefresh(ctx) {
             const userId = String(((ctx.data?.after ?? {}) as { id?: string }).id ?? '');
@@ -278,13 +276,11 @@ const signOutRotationGatePlugin = definePlugin<Record<string, never>>({
             gatedSignOutRefreshCounts.set(userId, refreshCount);
             if (refreshCount === 1) {
                 const deadline = Date.now() + 2_000;
-                while (!gatedSignOutReleases.has(userId) && Date.now() < deadline) {
+                while (!gatedSignOutWaiting.has(userId) && Date.now() < deadline) {
                     await new Promise((resolve) => setTimeout(resolve, 5));
                 }
             }
-            if (refreshCount >= 2) {
-                gatedSignOutReleases.get(userId)?.();
-            }
+            if (refreshCount >= 2) gatedSignOutReleased.add(userId);
         },
     },
 });

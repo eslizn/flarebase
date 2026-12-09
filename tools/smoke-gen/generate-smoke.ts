@@ -457,7 +457,7 @@ function generateTestFile(tag: string, routes: RouteEntry[]): string {
   lines.push(` */`);
   lines.push(`import { describe, it, expect } from 'vitest';`);
   if (usesPushProvider) {
-    lines.push(`import { fetchMock } from 'cloudflare:test';`);
+    lines.push(`import { fetchMock } from '../fetch-mock.js';`);
   }
   lines.push(``);
   lines.push(`const BASE = 'http://localhost';`);

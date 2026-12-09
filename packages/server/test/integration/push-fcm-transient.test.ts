@@ -9,7 +9,7 @@
  *   - 401/403 → "authentication error" (토큰 미삭제, access token 캐시 무효화)
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { fetchMock } from 'cloudflare:test';
+import { fetchMock } from './fetch-mock.js';
 
 const BASE = 'http://localhost';
 const SK = 'test-service-key-for-admin';

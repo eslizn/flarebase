@@ -10,7 +10,7 @@
  *   6. OIDC provider not configured → 500
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { fetchMock } from 'cloudflare:test';
+import { fetchMock } from './fetch-mock.js';
 import {
   isSupportedProvider,
   getOAuthProviderConfig,

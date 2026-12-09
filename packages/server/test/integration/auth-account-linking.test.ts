@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { fetchMock } from 'cloudflare:test';
+import { fetchMock } from './fetch-mock.js';
 import { setConfig } from '../../src/lib/runtime-config.js';
 import testConfig from '../../flarebase.test.config.ts';
 import { getRedirectFragmentParams } from './redirect-fragment.js';
