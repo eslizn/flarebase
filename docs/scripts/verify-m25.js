@@ -205,7 +205,7 @@ function verifyReadmeDocsLink() {
   const englishReadme = read(englishReadmePath);
   assert(fs.existsSync(entry) && readme.includes(`](${relativeEntry})`), 'README must link to the in-repository docs index');
   assert(englishReadme.includes(`](${relativeEntry})`), 'English README must link to the in-repository docs index');
-  assert(readme.includes('](README.en.md)') && englishReadme.includes('](README.md)'), 'README language switcher must link both files');
+  assert(readme.includes('<a href="README.en.md">English</a>') && englishReadme.includes('<a href="README.md">中文</a>'), 'README language switcher must link both files');
   assert(readme.includes('"wrangler": "4.172.1"') && englishReadme.includes('"wrangler": "4.172.1"'), 'README install examples must pin the current Wrangler peer');
 }
 

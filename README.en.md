@@ -1,4 +1,4 @@
-<p align="center">[中文](README.md) · <strong>English</strong></p>
+<p align="center"><a href="README.md">中文</a> · <strong>English</strong></p>
 
 <p align="center">
   <img src="docs/static/img/logo-icon.svg" width="80" height="80" alt="FlareBase logo">
