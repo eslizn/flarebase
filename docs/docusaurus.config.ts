@@ -6,6 +6,13 @@ const siteMetadata = require('./site-metadata.json') as {
   searchContexts: Array<{ label: string; path: string }>;
 };
 
+function siteBaseUrl(): string {
+  const configured = process.env.FLAREBASE_DOCS_BASE_URL?.trim();
+  if (!configured || configured === '/') return '/';
+  const withLeading = configured.startsWith('/') ? configured : `/${configured}`;
+  return withLeading.endsWith('/') ? withLeading : `${withLeading}/`;
+}
+
 const config: Config = {
   title: 'FlareBase',
   tagline: 'TypeScript backend for Cloudflare Workers',
@@ -41,7 +48,7 @@ const config: Config = {
   ],
 
   url: process.env.FLAREBASE_DOCS_URL ?? 'http://localhost:3000',
-  baseUrl: '/',
+  baseUrl: siteBaseUrl(),
 
   organizationName: 'eslizn',
   projectName: 'flarebase',

@@ -137,7 +137,7 @@ test('README.md only runs docs verify without full docs build or publish', () =>
 });
 
 test('passive metadata changes like CHANGELOG.md skip all build, test, docs, and publish jobs', () => {
-  const result = plan({ changedFiles: ['CHANGELOG.md', 'specs/flarebase/plan.md', '.github/ISSUE_TEMPLATE/bug.yml'] });
+  const result = plan({ changedFiles: ['CHANGELOG.md', 'specs/flarebase/plan.md', '.github/ISSUE_TEMPLATE/bug.yml', '.github/workflows/docs-pages.yml'] });
   assert.equal(result.mode, 'smart');
   assert.equal(result.run_unit, false);
   assert.equal(result.run_integration_full, false);

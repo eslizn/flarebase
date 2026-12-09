@@ -35,6 +35,7 @@ const PASSIVE_EXACT = new Set([
   '.github/pull_request_template.md',
   '.github/dependabot.yml',
   '.github/workflows/dependency-audit.yml',
+  '.github/workflows/docs-pages.yml',
 ]);
 
 const PASSIVE_PREFIXES = [

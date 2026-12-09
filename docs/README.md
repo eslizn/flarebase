@@ -109,19 +109,18 @@ Checks:
 - every shipped admin dashboard page route is listed in the navigation map doc
 - sidebar labels and routes stay aligned with the admin dashboard navigation map
 
-## Cloudflare Pages Deployment
+## GitHub Pages Deployment
 
-FlareBase docs are designed for Cloudflare Pages (`flarebase.example`).
+`.github/workflows/docs-pages.yml` builds this site and publishes it to GitHub Pages. In the repository settings, set Pages → Build and deployment → Source to **GitHub Actions**.
 
-Recommended Pages settings:
+A project repository is published at `https://<owner>.github.io/<repo>/`. This repository is `https://eslizn.github.io/flarebase/`. The workflow sets `baseUrl` to `/<repo>/` for that build. A repository named `<owner>.github.io` is published at the domain root.
 
-- Framework preset: `None`
-- Build command: `pnpm install --frozen-lockfile && pnpm --filter docs build`
-- Build output directory: `docs/build`
-- Root directory: repository root
-- Node.js: use the root `.node-version` (26), or set `NODE_VERSION=26` if the Pages project overrides it
+Docs changes on `master`, and a manual run from `master`, deploy the production site. Pull requests build the same Pages shape and do not deploy.
 
-Preview URLs are provided automatically per PR in Cloudflare Pages.
+Optional repository variables:
+
+- `FLAREBASE_DOCS_URL`: canonical origin, default `https://<owner>.github.io`
+- `FLAREBASE_DOCS_BASE_URL`: site base path, default `/<repo>/`
 
 ## i18n
 
