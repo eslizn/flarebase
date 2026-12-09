@@ -18,7 +18,7 @@ If you need atomic updates, hot counters, or transactional state, use Durable Ob
 ## Config
 
 ```typescript title="flarebase.config.ts"
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 
 export default defineConfig({
   kv: {

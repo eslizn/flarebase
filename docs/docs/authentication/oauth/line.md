@@ -73,7 +73,7 @@ export default defineConfig({
 ## 5. Usage
 
 :::caution Native callback support
-Only `flarebase/web` and `flarebase/react-native` currently complete a bound
+Only `@eslizn/flarebase/web` and `@eslizn/flarebase/react-native` currently complete a bound
 app callback. Other native examples below construct the provider start URL
 only; do not treat them as a production end-to-end OAuth flow.
 :::

@@ -5,6 +5,8 @@ hide_table_of_contents: true
 unlisted: true
 ---
 
+import Link from '@docusaurus/Link';
+
 # FlareBase Documentation
 
 Start with Quickstart. If you are coming from FlareBase 0.5, read the [Lean Core migration guide](/docs/guides/migration) before creating a new deployment.
@@ -15,66 +17,66 @@ Start with Quickstart. If you are coming from FlareBase 0.5, read the [Lean Core
 
 <div className="docs-landing-grid">
 
-<a className="docs-landing-card" href="/docs/getting-started">
+<Link className="docs-landing-card" to="/docs/getting-started">
   <div className="docs-landing-card-title">Getting Started</div>
   <p className="docs-landing-card-desc">
     Install, configure, and deploy your first FlareBase project without sorting out infrastructure
     first.
   </p>
-</a>
+</Link>
 
-<a className="docs-landing-card" href="/docs/database">
+<Link className="docs-landing-card" to="/docs/database">
   <div className="docs-landing-card-title">Database</div>
   <p className="docs-landing-card-desc">
     One primary D1 database per deployment, with typed queries, full-text search,
     single-table atomic batches, and schema migrations.
   </p>
-</a>
+</Link>
 
-<a className="docs-landing-card" href="/docs/authentication">
+<Link className="docs-landing-card" to="/docs/authentication">
   <div className="docs-landing-card-title">Authentication</div>
   <p className="docs-landing-card-desc">
     Email/password, OAuth (14 providers), anonymous auth, and JWT sessions with refresh token
     rotation.
   </p>
-</a>
+</Link>
 
-<a className="docs-landing-card" href="/docs/room">
+<Link className="docs-landing-card" to="/docs/room">
   <div className="docs-landing-card-title">Room</div>
   <p className="docs-landing-card-desc">
     Server-authoritative state, members, metadata, and signals over WebSockets.
   </p>
-</a>
+</Link>
 
-<a className="docs-landing-card" href="/docs/storage">
+<Link className="docs-landing-card" to="/docs/storage">
   <div className="docs-landing-card-title">Storage</div>
   <p className="docs-landing-card-desc">
     R2-backed file storage. Signed URLs, multipart upload, metadata, and per-bucket
     rules.
   </p>
-</a>
+</Link>
 
-<a className="docs-landing-card" href="/docs/functions">
+<Link className="docs-landing-card" to="/docs/functions">
   <div className="docs-landing-card-title">App Functions</div>
   <p className="docs-landing-card-desc">
     Database triggers, authentication triggers, schedule triggers, and HTTP endpoints for
     server-side logic.
   </p>
-</a>
+</Link>
 
-<a className="docs-landing-card" href="/docs/push">
+<Link className="docs-landing-card" to="/docs/push">
   <div className="docs-landing-card-title">Push Notifications</div>
   <p className="docs-landing-card-desc">
     Send to users, topics, or devices through Firebase Cloud Messaging (FCM).
   </p>
-</a>
+</Link>
 
-<a className="docs-landing-card" href="/docs/analytics">
+<Link className="docs-landing-card" to="/docs/analytics">
   <div className="docs-landing-card-title">Analytics</div>
   <p className="docs-landing-card-desc">
     Track events, inspect request metrics, and query usage data from the dashboard or Admin SDK.
   </p>
-</a>
+</Link>
 
 </div>
 
@@ -84,19 +86,19 @@ Start with Quickstart. If you are coming from FlareBase 0.5, read the [Lean Core
 
 <div className="docs-landing-grid">
 
-<a className="docs-landing-card" href="/docs/sdks">
+<Link className="docs-landing-card" to="/docs/sdks">
   <div className="docs-landing-card-title">SDKs</div>
   <p className="docs-landing-card-desc">
     JavaScript and TypeScript SDKs for Web, Node.js, and React Native.
   </p>
-</a>
+</Link>
 
-<a className="docs-landing-card" href="/docs/cli">
+<Link className="docs-landing-card" to="/docs/cli">
   <div className="docs-landing-card-title">CLI</div>
   <p className="docs-landing-card-desc">
     Project init, local dev, deployment, type generation, table migrations, and admin workflows.
   </p>
-</a>
+</Link>
 
 </div>
 
@@ -106,26 +108,26 @@ Start with Quickstart. If you are coming from FlareBase 0.5, read the [Lean Core
 
 <div className="docs-landing-grid">
 
-<a className="docs-landing-card" href="/docs/admin-dashboard">
+<Link className="docs-landing-card" to="/docs/admin-dashboard">
   <div className="docs-landing-card-title">Admin Dashboard</div>
   <p className="docs-landing-card-desc">
     Built-in UI for browsing data, inspecting analytics, managing users, and editing schemas.
   </p>
-</a>
+</Link>
 
-<a className="docs-landing-card" href="/docs/server">
+<Link className="docs-landing-card" to="/docs/server">
   <div className="docs-landing-card-title">Server Configuration</div>
   <p className="docs-landing-card-desc">
     Access rules, service keys, rate limiting, email, plugins, and advanced server capabilities.
   </p>
-</a>
+</Link>
 
-<a className="docs-landing-card" href="/docs/plugins">
+<Link className="docs-landing-card" to="/docs/plugins">
   <div className="docs-landing-card-title">Plugins</div>
   <p className="docs-landing-card-desc">
     Install, configure, or author plugins with lifecycle hooks and runtime APIs.
   </p>
-</a>
+</Link>
 
 </div>
 
@@ -135,41 +137,41 @@ Start with Quickstart. If you are coming from FlareBase 0.5, read the [Lean Core
 
 <div className="docs-landing-grid">
 
-<a className="docs-landing-card" href="/docs/guides">
+<Link className="docs-landing-card" to="/docs/guides">
   <div className="docs-landing-card-title">Guides</div>
   <p className="docs-landing-card-desc">
     Data modeling, choosing live features, migration planning, and deployment recovery.
   </p>
-</a>
+</Link>
 
-<a className="docs-landing-card" href="/docs/architecture">
+<Link className="docs-landing-card" to="/docs/architecture">
   <div className="docs-landing-card-title">Architecture</div>
   <p className="docs-landing-card-desc">
     Study security boundaries, request routing, deployment internals, and control-plane behavior.
   </p>
-</a>
+</Link>
 
-<a className="docs-landing-card" href="/docs/api">
+<Link className="docs-landing-card" to="/docs/api">
   <div className="docs-landing-card-title">API Reference</div>
   <p className="docs-landing-card-desc">
     Complete REST endpoint reference for auth, database, storage, room, functions, and admin.
   </p>
-</a>
+</Link>
 
-<a className="docs-landing-card" href="/docs/why-flarebase">
+<Link className="docs-landing-card" to="/docs/why-flarebase">
   <div className="docs-landing-card-title">Why FlareBase</div>
   <p className="docs-landing-card-desc">
     Understand the cost model and the difference between logical row isolation
     and independent deployments.
   </p>
-</a>
+</Link>
 
-<a className="docs-landing-card" href="/docs/faq">
+<Link className="docs-landing-card" to="/docs/faq">
   <div className="docs-landing-card-title">FAQ</div>
   <p className="docs-landing-card-desc">
     Jump to short answers for common integration, deployment, and platform capability questions.
   </p>
-</a>
+</Link>
 
 </div>
 
@@ -183,7 +185,7 @@ Start with Quickstart. If you are coming from FlareBase 0.5, read the [Lean Core
   <div className="docs-landing-card-title">One Primary Database</div>
   <p className="docs-landing-card-desc">
     Business tables, authentication, and control state share a D1 binding.{' '}
-    <a href="/docs/architecture">Explore the architecture.</a>
+    <Link to="/docs/architecture">Explore the architecture.</Link>
   </p>
 </div>
 
@@ -192,7 +194,7 @@ Start with Quickstart. If you are coming from FlareBase 0.5, read the [Lean Core
   <p className="docs-landing-card-desc">
     Use a private env file or inject values through your platform. The CLI never
     chooses an env file by stage.{' '}
-    <a href="/docs/getting-started/configuration#runtime-variables-and-secrets">Configure a deployment.</a>
+    <Link to="/docs/getting-started/configuration#runtime-variables-and-secrets">Configure a deployment.</Link>
   </p>
 </div>
 
@@ -200,7 +202,7 @@ Start with Quickstart. If you are coming from FlareBase 0.5, read the [Lean Core
   <div className="docs-landing-card-title">Isolation by Deployment or Row Rules</div>
   <p className="docs-landing-card-desc">
     Isolate workspace rows with access rules or use separate deployments for separate resources.{' '}
-    <a href="/docs/why-flarebase/data-isolation">Learn more.</a>
+    <Link to="/docs/why-flarebase/data-isolation">Learn more.</Link>
   </p>
 </div>
 
@@ -212,14 +214,14 @@ Start with Quickstart. If you are coming from FlareBase 0.5, read the [Lean Core
   <div className="docs-landing-card-title">Built-in Multiplayer Room</div>
   <p className="docs-landing-card-desc">
     Server-authoritative state sync for games and collaboration.{' '}
-    <a href="/docs/room">Explore Room.</a>
+    <Link to="/docs/room">Explore Room.</Link>
   </p>
 </div>
 
 <div className="docs-landing-card docs-landing-card--static">
   <div className="docs-landing-card-title">JavaScript and TypeScript SDKs</div>
   <p className="docs-landing-card-desc">
-    The Git package includes browser, server, and React Native entry points. <a href="/docs/sdks">Browse SDKs.</a>
+    The `@eslizn/flarebase` package includes browser, server, and React Native entry points. <Link to="/docs/sdks">Browse SDKs.</Link>
   </p>
 </div>
 
@@ -227,7 +229,7 @@ Start with Quickstart. If you are coming from FlareBase 0.5, read the [Lean Core
   <div className="docs-landing-card-title">Auth + CRUD + Room + Storage</div>
   <p className="docs-landing-card-desc">
     Run the same application locally with Wrangler and on Cloudflare Workers.{' '}
-    <a href="/docs/getting-started/quickstart">Start locally.</a>
+    <Link to="/docs/getting-started/quickstart">Start locally.</Link>
   </p>
 </div>
 

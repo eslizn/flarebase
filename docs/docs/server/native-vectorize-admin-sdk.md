@@ -25,7 +25,7 @@ Vectorize mutations are asynchronous. After `insert`, `upsert`, or `delete`, all
 ## Example
 
 ```typescript
-import { createAdminClient } from 'flarebase/admin';
+import { createAdminClient } from '@eslizn/flarebase/admin';
 
 const admin = createAdminClient('https://your-app.example.com', {
   serviceKey: process.env.FLAREBASE_SERVICE_KEY!,

@@ -30,7 +30,7 @@ The dev server starts automatically. Open the Admin Dashboard at `http://localho
 Open `flarebase.config.ts` and replace the contents with:
 
 ```typescript
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 
 export default defineConfig({
   release: true,
@@ -108,7 +108,7 @@ In a separate terminal, create a frontend directory and install the JavaScript S
 mkdir -p frontend
 cd frontend
 npm init -y
-npm install # with the pinned FlareBase Git dependency in package.json
+npm install # with @eslizn/flarebase declared in package.json
 ```
 
 ## 4. Build the Frontend
@@ -179,7 +179,7 @@ Create `frontend/index.html`:
   </div>
 
   <script type="module">
-    import { createClient } from 'flarebase/web';
+    import { createClient } from '@eslizn/flarebase/web';
 
     const client = createClient('http://localhost:8787');
     const todos = client.table('todos');

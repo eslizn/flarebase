@@ -22,7 +22,7 @@ KV still keeps Cloudflare's eventual-consistency model and 1 write-per-second li
 ## Example
 
 ```typescript
-import { createAdminClient } from 'flarebase/admin';
+import { createAdminClient } from '@eslizn/flarebase/admin';
 
 const admin = createAdminClient('https://your-app.example.com', {
   serviceKey: process.env.FLAREBASE_SERVICE_KEY!,

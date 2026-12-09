@@ -18,7 +18,7 @@ The server-side database API is available in all Admin SDKs.
 ## Setup
 
 ```typescript
-import { createAdminClient } from 'flarebase/admin';
+import { createAdminClient } from '@eslizn/flarebase/admin';
 
 const admin = createAdminClient('https://my-app.flarebase.example', {
   serviceKey: process.env.FLAREBASE_SERVICE_KEY,
@@ -88,7 +88,7 @@ All SDK methods **throw on failure** — there is no `{ data, error }` return pa
 | 404 | Not Found | Record or table doesn't exist |
 
 ```typescript
-import { FlareBaseError } from 'flarebase/core';
+import { FlareBaseError } from '@eslizn/flarebase/core';
 
 try {
   await admin.table('posts').getOne('nonexistent');
@@ -200,7 +200,7 @@ await admin.table('posts').update('record-id', {
 ### Field Operators
 
 ```typescript
-import { increment, deleteField } from 'flarebase/core';
+import { increment, deleteField } from '@eslizn/flarebase/core';
 
 await admin.table('posts').update('record-id', {
   views: increment(1),           // Atomic increment

@@ -10,7 +10,7 @@ Cloudflare Vectorize is a vector search index for building semantic search, retr
 ## Config
 
 ```typescript title="flarebase.config.ts"
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 
 export default defineConfig({
   vectorize: {

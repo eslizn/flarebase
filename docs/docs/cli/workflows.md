@@ -292,10 +292,11 @@ npm run flarebase -- telemetry enable
 npm run flarebase -- telemetry disable
 ```
 
-Upgrade project packages:
+Upgrade the framework package:
 
 ```bash
-npm run flarebase -- upgrade --check
-npm run flarebase -- upgrade
-npm run flarebase -- upgrade --target 0.2.0 --force
+# GitHub Packages: set the version or dist-tag in package.json, then npm install.
+# git+ dependencies only:
+npm run flarebase -- upgrade v1.0.0 --check
+npm run flarebase -- upgrade v1.0.0
 ```

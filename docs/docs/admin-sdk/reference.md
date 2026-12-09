@@ -9,7 +9,7 @@ description: Unified reference for Admin SDK operations across all supported lan
 
 Admin SDKs run on your backend server and authenticate with a **Service Key**. They bypass all access rules and provide server-only capabilities.
 
-Use `flarebase/admin` from trusted JavaScript and TypeScript services. See the [SDK Overview](/docs/sdks) for Git installation instructions.
+Use `@eslizn/flarebase/admin` from trusted JavaScript and TypeScript services. See the [SDK Overview](/docs/sdks) for GitHub Packages installation instructions.
 
 :::warning
 Never expose the Service Key in client-side code. It grants full admin access to your backend.
@@ -20,7 +20,7 @@ Never expose the Service Key in client-side code. It grants full admin access to
 ## Initialization
 
 ```typescript
-import { createAdminClient } from 'flarebase/admin';
+import { createAdminClient } from '@eslizn/flarebase/admin';
 
 const admin = createAdminClient('https://your-project.flarebase.example', {
   serviceKey: process.env.FLAREBASE_SERVICE_KEY,

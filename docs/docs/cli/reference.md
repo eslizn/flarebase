@@ -299,12 +299,16 @@ Stream logs from the deployed Worker.
 
 ### `upgrade`
 
+For `@eslizn/flarebase` from GitHub Packages, change the version or dist-tag in `package.json` (`canary`, `latest`, or a semver) and run `npm install`.
+
+The `upgrade` command only rewrites an existing `git+` dependency to a release tag:
+
 ~~~bash
-npm run flarebase -- upgrade v0.5.0 --check
-npm run flarebase -- upgrade v0.5.0
+npm run flarebase -- upgrade v1.0.0 --check
+npm run flarebase -- upgrade v1.0.0
 ~~~
 
-Provide a Git release tag to update the dependency and npm lockfile. Use `--check` to inspect the chosen tag before installing.
+Use `--check` to print the selected tag without installing. The tag must look like `v1.0.0`. This command does not apply to registry versions.
 
 ### `migration`
 
@@ -434,7 +438,7 @@ Scaffold a plugin package with server and optional client SDK boilerplate.
 ## Static Frontend Config
 
 ```ts title="flarebase.config.ts"
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 
 export default defineConfig({
   frontend: {

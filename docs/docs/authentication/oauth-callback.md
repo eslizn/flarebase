@@ -221,8 +221,8 @@ only during the ticket exchange. The app callback receives no bearer token.
 
 | SDK | Start OAuth | Secure callback completion |
 | --- | --- | --- |
-| Web (`flarebase/web`) | Supported | Supported with `handleOAuthCallback()` |
-| React Native (`flarebase/react-native`) | Supported | Supported with `handleOAuthCallback()` |
+| Web (`@eslizn/flarebase/web`) | Supported | Supported with `handleOAuthCallback()` |
+| React Native (`@eslizn/flarebase/react-native`) | Supported | Supported with `handleOAuthCallback()` |
 
 ## React Native / Mobile
 

@@ -7,7 +7,7 @@ sidebar_position: 3
 
 Admin SDKs run on your **backend server** and authenticate with a **Service Key**. They bypass access rules and unlock server-only features like Admin Auth, Broadcast, Functions, Analytics, and Cloudflare native resources.
 
-Import the Admin SDK from `flarebase/admin` in Node.js.
+Import the Admin SDK from `@eslizn/flarebase/admin` in Node.js.
 
 For the repository verification commands, see [SDK Verification Matrix](/docs/sdks/verification-matrix).
 
@@ -96,9 +96,9 @@ KV works in local development via Miniflare emulation. Cloudflare does not provi
 
 ## Choosing the Right SDK
 
-- Use `flarebase/web` in Web apps and `flarebase/react-native` in React Native apps.
-- Use `flarebase/ssr` for server-side rendering with access rules and the current user's session.
-- Use `flarebase/admin` for trusted API handlers, background jobs, and maintenance scripts that require a Service Key.
+- Use `@eslizn/flarebase/web` in Web apps and `@eslizn/flarebase/react-native` in React Native apps.
+- Use `@eslizn/flarebase/ssr` for server-side rendering with access rules and the current user's session.
+- Use `@eslizn/flarebase/admin` for trusted API handlers, background jobs, and maintenance scripts that require a Service Key.
 
 ## Next Steps
 

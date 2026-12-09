@@ -46,7 +46,7 @@ pnpm --filter docs verify:m25
 
 Checks:
 
-- locale config (`en`)
+- locale config (`en`, `zh-Hans`) and the navbar locale dropdown
 - SDK tab blocks include 5 languages
 
 ## Full Docs Verification
@@ -123,18 +123,19 @@ Recommended Pages settings:
 
 Preview URLs are provided automatically per PR in Cloudflare Pages.
 
-## i18n Expansion Guide
+## i18n
 
 Current locales:
 
 - English (`en`, default)
+- Simplified Chinese (`zh-Hans`)
 
-`docs/i18n/` is prepared for future locales, but only `en` is currently enabled in `docusaurus.config.ts`.
+The navbar locale dropdown switches locales. Untranslated Markdown falls back to English. Chinese pages live under `docs/i18n/zh-Hans/docusaurus-plugin-content-docs/current/`. Navbar, footer, and sidebar labels live in the JSON files next to that tree.
 
-Add a locale:
+Add another locale:
 
-1. Edit `docs/docusaurus.config.ts` and append locale code.
-2. Run `pnpm --filter docs write-translations -- --locale <locale>`.
+1. Edit `docs/docusaurus.config.ts` and append the locale code.
+2. Run `pnpm --filter docs exec docusaurus write-translations --locale <locale>`.
 3. Add localized docs under:
    `docs/i18n/<locale>/docusaurus-plugin-content-docs/current/`
 4. Build and validate.
@@ -150,9 +151,9 @@ Add a locale:
 
 ## Versioning
 
-The unversioned docs describe the Lean Core implementation on `master`.
-A source merge is not a release: verify the prebuilt Git tag separately
-before changing installation examples.
+The unversioned docs describe the current implementation on `master`.
+A source merge is not a release: GitHub Packages `canary` updates after CI,
+and `latest` is published separately. Installation examples use `@eslizn/flarebase`.
 
 Do not create `versioned_docs/`, `versioned_sidebars/`, or `versions.json` until
 the project adopts an explicit documentation-versioning policy.

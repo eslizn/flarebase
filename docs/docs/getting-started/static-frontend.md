@@ -17,7 +17,7 @@ at `/admin` when deployed.
 ## What `frontend` Controls
 
 ```ts title="flarebase.config.ts"
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 
 export default defineConfig({
   frontend: {

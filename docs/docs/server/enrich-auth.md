@@ -17,7 +17,7 @@ This is the right place for data such as:
 ## Configuration
 
 ```typescript
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 
 export default defineConfig({
   auth: {

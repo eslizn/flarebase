@@ -22,7 +22,7 @@ All platforms follow the same pattern: **inject a token provider** → **registe
 ## Prerequisites
 
 1. Complete the [Firebase setup](configuration.md) — register a Web app and get your VAPID key.
-2. Install FlareBase using the [Git dependency](/docs/sdks), then install Firebase:
+2. Install FlareBase using the [`@eslizn/flarebase` package](/docs/sdks), then install Firebase:
 
 ```bash
 npm install firebase
@@ -94,7 +94,7 @@ self.addEventListener('notificationclick', (event) => {
 ### 3. Set Token Provider
 
 ```typescript
-import { createClient } from 'flarebase/web';
+import { createClient } from '@eslizn/flarebase/web';
 
 const client = createClient('https://my-app.flarebase.example');
 

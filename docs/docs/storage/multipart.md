@@ -41,7 +41,7 @@ passive media can render inline.
 If a multipart upload fails mid-way, the SDK throws a `ResumableUploadError` containing the `uploadId` and `key` needed to resume:
 
 ```typescript
-import { ResumableUploadError } from 'flarebase/web';
+import { ResumableUploadError } from '@eslizn/flarebase/web';
 
 try {
   await bucket.upload('large-video.mp4', file, {

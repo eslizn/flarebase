@@ -19,7 +19,7 @@ Use them to modify or block verification emails, password reset emails, magic li
 ## Email Hook
 
 ```typescript
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 
 export default defineConfig({
   email: {

@@ -9,7 +9,7 @@ FlareBase uses an external email provider to send transactional emails — verif
 ## Configuration
 
 ```typescript
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 
 export default defineConfig({
   email: {

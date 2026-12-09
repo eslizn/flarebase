@@ -37,7 +37,7 @@ This means config changes require a redeployment — there is no runtime config 
 
 ```typescript
 // flarebase.config.ts — evaluated at build time
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 
 export default defineConfig({
   database: {

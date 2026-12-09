@@ -422,7 +422,7 @@ The original HTTP `Request` object. Available for all trigger types, though most
 
 ```typescript
 // functions/webhook.ts
-import { defineFunction } from 'flarebase';
+import { defineFunction } from '@eslizn/flarebase';
 
 export const POST = defineFunction(async (context) => {
   const body = await context.request.json();
@@ -460,7 +460,7 @@ A complete function using multiple context APIs:
 
 ```typescript
 // functions/processOrder.ts
-import { defineFunction } from 'flarebase';
+import { defineFunction } from '@eslizn/flarebase';
 
 export default defineFunction({
   trigger: { type: 'db', table: 'orders', event: 'create' },

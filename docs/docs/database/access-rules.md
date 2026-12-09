@@ -272,7 +272,7 @@ within its scopes. For example, `db:table:posts:read` allows reads on posts, not
 writes or reads from another table:
 
 ```typescript
-import { createAdminClient } from 'flarebase/admin';
+import { createAdminClient } from '@eslizn/flarebase/admin';
 
 const admin = createAdminClient('https://api.example.com', {
   serviceKey: process.env.FLAREBASE_SERVICE_KEY,  // Server-side only!

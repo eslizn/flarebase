@@ -109,9 +109,15 @@ function verifyCountCopy(providerCount) {
       file: path.join(docsRoot, 'src', 'pages', 'index.tsx'),
       snippets: [
         'const oauthProviderCount = siteMetadata.oauthProviderCount;',
-        "label: 'OAuth Providers'",
         'value: String(oauthProviderCount)',
-        `siteMetadata.oauthProviderExamples.join(', ')} & more`,
+        "siteMetadata.oauthProviderExamples.join(', ')",
+      ],
+    },
+    {
+      file: path.join(docsRoot, 'src', 'lib', 'homeCopy.ts'),
+      snippets: [
+        "oauth: 'OAuth Providers'",
+        '{providers} & more',
       ],
     },
   ];

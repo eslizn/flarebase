@@ -21,13 +21,13 @@ Platform-specific delivery behavior differs by SDK.
 
 ## Supported Client SDKs
 
-- JavaScript (`flarebase/web`)
-- React Native (`flarebase/react-native`)
+- JavaScript (`@eslizn/flarebase/web`)
+- React Native (`@eslizn/flarebase/react-native`)
 
 ## Setup
 
 ```typescript
-import { createClient } from 'flarebase/web';
+import { createClient } from '@eslizn/flarebase/web';
 
 const client = createClient('https://my-app.flarebase.example');
 ```

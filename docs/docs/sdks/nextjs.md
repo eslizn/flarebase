@@ -9,7 +9,7 @@ Use FlareBase as the backend for your Next.js app with full SSR support.
 ## Installation
 
 ```bash
-npm install # with the pinned FlareBase Git dependency in package.json
+npm install # with @eslizn/flarebase declared in package.json
 ```
 
 ## Environment Variables
@@ -25,13 +25,13 @@ NEXT_PUBLIC_FLAREBASE_URL=https://your-project.flarebase.example
 
 ### Browser Client
 
-For client-side components (`'use client'`), use `flarebase/web`:
+For client-side components (`'use client'`), use `@eslizn/flarebase/web`:
 
 ```typescript
 // lib/flarebase-client.ts
 'use client';
 
-import { createClient } from 'flarebase/web';
+import { createClient } from '@eslizn/flarebase/web';
 
 export const client = createClient(process.env.NEXT_PUBLIC_FLAREBASE_URL!, {
   refreshTokenTransport: 'httpOnlyCookie',
@@ -45,11 +45,11 @@ topology; same-origin deployment is more reliable.
 
 ### SSR Client (App Router)
 
-For Server Components and Route Handlers, use `flarebase/ssr`:
+For Server Components and Route Handlers, use `@eslizn/flarebase/ssr`:
 
 ```typescript
 // lib/flarebase-server.ts
-import { createServerClient } from 'flarebase/ssr';
+import { createServerClient } from '@eslizn/flarebase/ssr';
 import { cookies } from 'next/headers';
 
 export async function createFlareBaseServer() {
@@ -85,7 +85,7 @@ The same `FLAREBASE_SERVICE_KEY` can be used from any Admin SDK.
 
 ```typescript
 // lib/flarebase-admin.ts
-import { createAdminClient } from 'flarebase/admin';
+import { createAdminClient } from '@eslizn/flarebase/admin';
 
 export const admin = createAdminClient(process.env.FLAREBASE_URL!, {
   serviceKey: process.env.FLAREBASE_SERVICE_KEY,
@@ -137,7 +137,7 @@ Interactive components use the browser client:
 'use client';
 
 import { client } from '@/lib/flarebase-client';
-import { increment } from 'flarebase/core';
+import { increment } from '@eslizn/flarebase/core';
 
 export function LikeButton({ postId }: { postId: string }) {
   const handleLike = async () => {
@@ -269,7 +269,7 @@ Protect routes and refresh tokens in Next.js middleware:
 // middleware.ts
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
-import { createServerClient } from 'flarebase/ssr';
+import { createServerClient } from '@eslizn/flarebase/ssr';
 
 export async function middleware(request: NextRequest) {
   const response = NextResponse.next();
@@ -375,7 +375,7 @@ For the Pages Router, create a cookie wrapper for `getServerSideProps`:
 
 ```typescript
 // lib/flarebase-pages.ts
-import { createServerClient } from 'flarebase/ssr';
+import { createServerClient } from '@eslizn/flarebase/ssr';
 import type { GetServerSidePropsContext } from 'next';
 import { serialize, parse } from 'cookie';
 

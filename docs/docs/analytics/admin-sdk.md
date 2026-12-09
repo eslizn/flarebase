@@ -20,7 +20,7 @@ Analytics querying and event tracking are available in all Admin SDKs.
 ## Setup
 
 ```typescript
-import { createAdminClient } from 'flarebase/admin';
+import { createAdminClient } from '@eslizn/flarebase/admin';
 
 const admin = createAdminClient('https://my-flarebase-server.com', {
   serviceKey: process.env.FLAREBASE_SERVICE_KEY,

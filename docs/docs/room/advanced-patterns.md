@@ -23,7 +23,7 @@ Games typically split data between shared state (the board, scores, turn order) 
 ### Server Configuration
 
 ```typescript
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 
 export default defineConfig({
   room: {

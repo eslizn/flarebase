@@ -201,8 +201,8 @@ navigation reports a CAPTCHA failure.
 
 | Runtime | CAPTCHA host |
 | --- | --- |
-| `flarebase/web` | browser DOM |
-| `flarebase/react-native` | `react-native-webview` and an app-owned HTTPS challenge URL |
+| `@eslizn/flarebase/web` | browser DOM |
+| `@eslizn/flarebase/react-native` | `react-native-webview` and an app-owned HTTPS challenge URL |
 
 For trusted backend operations, use a properly scoped Service Key.
 

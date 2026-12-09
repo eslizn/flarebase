@@ -19,11 +19,11 @@ import { OverviewHero, FeatureGrid } from '@site/src/components/OverviewPage';
 Plugins use an **Explicit Import** pattern. You install a plugin package, import its factory function in `flarebase.config.ts`, and call it with your configuration. At build time, the CLI merges plugin tables, functions, and hooks into the project — the server sees a regular FlareBase app with more stuff.
 
 ```
-npm install # with the pinned FlareBase Git dependency in package.json
+npm install # with @eslizn/flarebase declared in package.json
 ```
 
 ```typescript title="flarebase.config.ts"
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 import { stripePlugin } from '@flarebase/plugin-stripe';
 
 export default defineConfig({

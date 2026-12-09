@@ -12,7 +12,7 @@ create database blocks or choose a provider per namespace.
 ## Declare a table
 
 ```typescript
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 
 export default defineConfig({
   database: {

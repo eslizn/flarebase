@@ -17,7 +17,7 @@ than treating them as a quote for your app.
 The Worker runs application logic close to callers and uses D1 for business
 and identity records. End-to-end latency still depends on database placement,
 query shapes, indexes, and authorization. Measure the workload on the target
-deployment; local workerd measurements do not predict hosted latency.
+deployment; local Miniflare measurements do not predict hosted latency.
 
 ## Am I locked into Cloudflare?
 
@@ -47,7 +47,7 @@ Yes. FlareBase is MIT licensed. The server, the JavaScript and TypeScript SDKs, 
 
 ## Is it production-ready?
 
-FlareBase is under active development. Test the intended deployment, authorization rules, and recovery procedures with your workload. A merge to `master` is not an installable Git release tag.
+FlareBase is under active development. Test the intended deployment, authorization rules, and recovery procedures with your workload. A merge to `master` is not itself a release. GitHub Packages `canary` updates after CI passes; `latest` is published separately.
 
 ## What database does FlareBase use?
 
@@ -82,7 +82,7 @@ and MFA/TOTP. See [Authentication](/docs/authentication).
 
 ## What SDKs are available?
 
-FlareBase includes JavaScript and TypeScript SDKs for Web, Node.js, and React Native. Install the pinned Git dependency once and import the appropriate entry point. See the [SDK Overview](/docs/sdks).
+FlareBase includes JavaScript and TypeScript SDKs for Web, Node.js, and React Native. Install `@eslizn/flarebase` once and import the appropriate entry point. See the [SDK Overview](/docs/sdks).
 
 ## How do access rules work?
 
@@ -162,12 +162,14 @@ For higher limits, the Workers Paid plan ($5/mo) is **account-level** — one su
 
 ## Where is my data stored?
 
-- **Edge mode**: Cloudflare's global network. Durable Objects are automatically placed close to where they're most frequently accessed. R2 storage is globally distributed.
+- **Cloudflare Workers**: D1, R2, KV, and Durable Objects live in the Cloudflare account that owns the deployment. Durable Objects are placed near frequent access. R2 is distributed by Cloudflare.
+- **Local development**: Miniflare keeps state on the machine running `npm run dev`. It is not the deployed database.
+- **Self-host (experimental)**: The workerd container stores state on the Docker volume you mount. It does not share data with Cloudflare or Miniflare.
 
 ## Does FlareBase support GDPR compliance?
 
-The architecture makes GDPR significantly easier:
+FlareBase does not certify compliance. The deployment owner remains responsible for lawful basis, retention, and user requests.
 
-- **Data isolation**: Each user/tenant is a separate Durable Object. No single shared tenant database with scattered user data.
-- **Right to deletion**: Delete the user's DO — all their data is gone. No need to hunt through every table with `DELETE WHERE user_id = ?`.
-- **Data portability**: Applications must implement any required user-specific portability workflow.
+- **Where records live**: Business and auth records for one deployment share the primary D1 database. Durable Objects hold realtime state and opt-in table storage, not one database per user.
+- **Deletion and export**: Application code must delete or export a person's rows, files, and sessions. Deleting a Durable Object does not erase that person's D1 records.
+- **Separate deployments**: Use another deployment when a tenant needs an independent database and failure domain. See [Data Isolation](/docs/why-flarebase/data-isolation).

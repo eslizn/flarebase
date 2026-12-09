@@ -89,7 +89,7 @@ await client.analytics.track('purchase', { plan: 'pro', amount: 29.99 });
 
 ```typescript
 // Admin SDK — query metrics from your backend
-import { createAdminClient } from 'flarebase/admin';
+import { createAdminClient } from '@eslizn/flarebase/admin';
 const admin = createAdminClient('https://my-app.flarebase.example', {
   serviceKey: process.env.FLAREBASE_SERVICE_KEY,
 });

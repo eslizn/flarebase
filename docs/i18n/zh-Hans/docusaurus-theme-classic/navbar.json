@@ -1,0 +1,102 @@
+{
+  "title": {
+    "message": "FlareBase",
+    "description": "The title in the navbar"
+  },
+  "logo.alt": {
+    "message": "FlareBase 标志",
+    "description": "The alt text of navbar logo"
+  },
+  "item.label.Build": {
+    "message": "构建",
+    "description": "Navbar item with label Build"
+  },
+  "item.label.Getting Started": {
+    "message": "入门",
+    "description": "Navbar item with label Getting Started"
+  },
+  "item.label.Quickstart": {
+    "message": "快速开始",
+    "description": "Navbar item with label Quickstart"
+  },
+  "item.label.Database": {
+    "message": "数据库",
+    "description": "Navbar item with label Database"
+  },
+  "item.label.Authentication": {
+    "message": "认证",
+    "description": "Navbar item with label Authentication"
+  },
+  "item.label.Room": {
+    "message": "Room",
+    "description": "Navbar item with label Room"
+  },
+  "item.label.Storage": {
+    "message": "存储",
+    "description": "Navbar item with label Storage"
+  },
+  "item.label.App Functions": {
+    "message": "应用函数",
+    "description": "Navbar item with label App Functions"
+  },
+  "item.label.Push Notifications": {
+    "message": "推送通知",
+    "description": "Navbar item with label Push Notifications"
+  },
+  "item.label.Analytics": {
+    "message": "分析",
+    "description": "Navbar item with label Analytics"
+  },
+  "item.label.Tooling": {
+    "message": "工具",
+    "description": "Navbar item with label Tooling"
+  },
+  "item.label.SDKs": {
+    "message": "SDK",
+    "description": "Navbar item with label SDKs"
+  },
+  "item.label.CLI": {
+    "message": "CLI",
+    "description": "Navbar item with label CLI"
+  },
+  "item.label.Admin Dashboard": {
+    "message": "管理端",
+    "description": "Navbar item with label Admin Dashboard"
+  },
+  "item.label.Server": {
+    "message": "服务端",
+    "description": "Navbar item with label Server"
+  },
+  "item.label.Plugins": {
+    "message": "插件",
+    "description": "Navbar item with label Plugins"
+  },
+  "item.label.Learn": {
+    "message": "了解",
+    "description": "Navbar item with label Learn"
+  },
+  "item.label.Guides": {
+    "message": "指南",
+    "description": "Navbar item with label Guides"
+  },
+  "item.label.Why FlareBase": {
+    "message": "为什么选择 FlareBase",
+    "description": "Navbar item with label Why FlareBase"
+  },
+  "item.label.Architecture": {
+    "message": "架构",
+    "description": "Navbar item with label Architecture"
+  },
+  "item.label.FAQ": {
+    "message": "常见问题",
+    "description": "Navbar item with label FAQ"
+  },
+  "item.label.API": {
+    "message": "API",
+    "description": "Navbar item with label API"
+  },
+  "item.label.GitHub": {
+    "message": "GitHub",
+    "description": "Navbar item with label GitHub"
+  }
+}

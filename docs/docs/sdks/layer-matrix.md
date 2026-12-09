@@ -5,16 +5,16 @@ title: SDK Layer Matrix
 
 # SDK Layer Matrix
 
-Every public entry point is installed through the same [Git dependency](/docs/sdks).
+Every public entry point is installed through the same [`@eslizn/flarebase` package](/docs/sdks).
 
 | Entry point | Runtime | Role | Workspace source |
 | --- | --- | --- | --- |
-| `flarebase/core` | Web and Node.js | Low-level HTTP client and types | `packages/sdk/js/packages/core` |
-| `flarebase/web` | Browser | User sessions and access rules | `packages/sdk/js/packages/web` |
-| `flarebase/react-native` | React Native on Android and iOS | User sessions with native storage adapters | `packages/sdk/react-native` |
-| `flarebase/ssr` | Node.js | Cookie-backed user sessions for SSR | `packages/sdk/js/packages/ssr` |
-| `flarebase/admin` | Node.js | Privileged operations using a Service Key | `packages/sdk/js/packages/admin` |
-| `flarebase/auth-ui-react` | React | Web authentication components | `packages/sdk/js/packages/auth-ui-react` |
+| `@eslizn/flarebase/core` | Web and Node.js | Low-level HTTP client and types | `packages/sdk/js/packages/core` |
+| `@eslizn/flarebase/web` | Browser | User sessions and access rules | `packages/sdk/js/packages/web` |
+| `@eslizn/flarebase/react-native` | React Native on Android and iOS | User sessions with native storage adapters | `packages/sdk/react-native` |
+| `@eslizn/flarebase/ssr` | Node.js | Cookie-backed user sessions for SSR | `packages/sdk/js/packages/ssr` |
+| `@eslizn/flarebase/admin` | Node.js | Privileged operations using a Service Key | `packages/sdk/js/packages/admin` |
+| `@eslizn/flarebase/auth-ui-react` | React | Web authentication components | `packages/sdk/js/packages/auth-ui-react` |
 
 ## Captcha Runtime Support
 

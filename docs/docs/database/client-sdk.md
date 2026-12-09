@@ -19,7 +19,7 @@ Database operations from the client (browser, mobile, game engine). All operatio
 ## Setup
 
 ```typescript
-import { createClient } from 'flarebase/web';
+import { createClient } from '@eslizn/flarebase/web';
 
 const client = createClient('https://my-app.flarebase.example');
 ```
@@ -85,7 +85,7 @@ All SDK methods **throw on failure** — there is no `{ data, error }` return pa
 | 429 | Rate Limited | Too many requests (see [Quotas](#quotas--limits)) |
 
 ```typescript
-import { FlareBaseError } from 'flarebase/core';
+import { FlareBaseError } from '@eslizn/flarebase/core';
 
 try {
   await client.table('posts').getOne('nonexistent');
@@ -178,7 +178,7 @@ await client.table('posts').update('record-id', {
 ### Field Operators
 
 ```typescript
-import { increment, deleteField } from 'flarebase/core';
+import { increment, deleteField } from '@eslizn/flarebase/core';
 
 await client.table('posts').update('record-id', {
   views: increment(1),           // Atomic increment

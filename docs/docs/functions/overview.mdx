@@ -48,7 +48,7 @@ Export named constants (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`) to handle speci
 
 ```typescript
 // functions/users/[userId].ts
-import { defineFunction } from 'flarebase';
+import { defineFunction } from '@eslizn/flarebase';
 
 export const GET = defineFunction(async ({ params, admin }) => {
   const user = await admin.table('users').getOne(params.userId);
@@ -147,7 +147,7 @@ For HTTP endpoints, export named constants matching HTTP methods:
 
 ```typescript
 // functions/send-email.ts -> POST /api/functions/send-email
-import { defineFunction, FunctionError } from 'flarebase';
+import { defineFunction, FunctionError } from '@eslizn/flarebase';
 
 export const POST = defineFunction(async ({ auth, admin, request }) => {
   if (!auth) throw new FunctionError('unauthenticated', 'Login required');
@@ -169,7 +169,7 @@ For database triggers, schedule triggers, and authentication triggers, use the `
 
 ```typescript
 // functions/onPostCreated.ts
-import { defineFunction } from 'flarebase';
+import { defineFunction } from '@eslizn/flarebase';
 
 export default defineFunction({
   trigger: { type: 'db', table: 'posts', event: 'insert' },

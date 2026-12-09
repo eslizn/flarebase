@@ -39,13 +39,13 @@ Create a new directory and init:
 ```bash
 mkdir my-plugin && cd my-plugin
 npm init -y
-npm install # with the pinned FlareBase Git dependency in package.json
+npm install # with @eslizn/flarebase declared in package.json
 ```
 
 Now create `src/index.ts`:
 
 ```typescript title="src/index.ts"
-import { definePlugin } from 'flarebase/plugin';
+import { definePlugin } from '@eslizn/flarebase/plugin';
 
 export const myPlugin = definePlugin({
   name: 'my-plugin',
@@ -68,7 +68,7 @@ export const myPlugin = definePlugin({
 ### How Users Install Your Plugin
 
 ```typescript title="flarebase.config.ts (user's project)"
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 import { myPlugin } from 'my-plugin';
 
 export default defineConfig({
@@ -92,7 +92,7 @@ const items = await client.table('items').getList();
 Most plugins need configuration from the user (API keys, feature flags, etc.). Use a TypeScript generic to get type safety:
 
 ```typescript title="src/index.ts"
-import { definePlugin } from 'flarebase/plugin';
+import { definePlugin } from '@eslizn/flarebase/plugin';
 
 // highlight-start
 // 1. Define what config your plugin needs
@@ -512,7 +512,7 @@ await ctx.admin.push.broadcast({ title: 'Announcement' });
 `@flarebase/plugin-core` provides `createMockContext()` for unit testing — no server needed:
 
 ```typescript
-import { createMockContext } from 'flarebase/plugin';
+import { createMockContext } from '@eslizn/flarebase/plugin';
 import { myPlugin } from '../src/index.js';
 
 describe('my-plugin', () => {
@@ -561,7 +561,7 @@ describe('my-plugin', () => {
 If your plugin has HTTP functions, you can provide a typed client wrapper:
 
 ```typescript title="client/js/src/index.ts"
-import type { PluginClientFactory } from 'flarebase/plugin';
+import type { PluginClientFactory } from '@eslizn/flarebase/plugin';
 
 // Define the client interface
 interface MyPluginClient {
@@ -583,7 +583,7 @@ export const createMyPlugin: PluginClientFactory<MyPluginClient> = (client) => (
 Users get a clean, typed API:
 
 ```typescript
-import { createClient } from 'flarebase/web';
+import { createClient } from '@eslizn/flarebase/web';
 import { createMyPlugin } from 'my-plugin/client';
 
 const client = createClient({ baseUrl: '...' });
@@ -641,7 +641,7 @@ That's it — official and community plugins use the same workflow. No special r
 Here's everything together — a real-world payment plugin with tables, functions, authentication hooks, and storage hooks:
 
 ```typescript title="server/src/index.ts"
-import { definePlugin } from 'flarebase/plugin';
+import { definePlugin } from '@eslizn/flarebase/plugin';
 
 interface PaymentConfig {
   secretKey: string;

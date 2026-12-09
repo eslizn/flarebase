@@ -11,7 +11,7 @@ All types are exported from `@flarebase/plugin-core`.
 Creates a plugin factory function. The factory captures user-provided config via closure and injects it into all handlers as `ctx.pluginConfig`.
 
 ```typescript
-import { definePlugin, FLAREBASE_PLUGIN_API_VERSION } from 'flarebase/plugin';
+import { definePlugin, FLAREBASE_PLUGIN_API_VERSION } from '@eslizn/flarebase/plugin';
 
 const myPlugin = definePlugin<MyConfig>(definition);
 // Returns: (userConfig: MyConfig) => PluginInstance

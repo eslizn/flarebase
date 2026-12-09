@@ -30,7 +30,7 @@ If you are trying to understand **which command to use when**, start with [CLI W
 
 ## Install
 
-Install the pinned GitHub dependency and initialize the project scripts using the [Quickstart](/docs/getting-started/quickstart). Run the commands through the project scripts.
+Install `@eslizn/flarebase` from GitHub Packages and initialize the project scripts using the [Quickstart](/docs/getting-started/quickstart). Run the commands through the project scripts.
 
 ## What The CLI Owns
 

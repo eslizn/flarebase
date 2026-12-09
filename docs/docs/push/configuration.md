@@ -144,7 +144,7 @@ For web push notifications via Firebase, you need a VAPID key pair (Firebase cal
 After completing the steps above, test with a quick Admin SDK call:
 
 ```typescript
-import { createAdminClient } from 'flarebase/admin';
+import { createAdminClient } from '@eslizn/flarebase/admin';
 
 const admin = createAdminClient('https://my-flarebase-server.com', {
   serviceKey: process.env.FLAREBASE_SERVICE_KEY,

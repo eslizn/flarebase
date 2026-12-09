@@ -1,0 +1,82 @@
+{
+  "link.title.Docs": {
+    "message": "文档",
+    "description": "The title of the footer links column with title=Docs in the footer"
+  },
+  "link.title.Platform": {
+    "message": "平台",
+    "description": "The title of the footer links column with title=Platform in the footer"
+  },
+  "link.title.Learn": {
+    "message": "了解",
+    "description": "The title of the footer links column with title=Learn in the footer"
+  },
+  "link.title.Community": {
+    "message": "社区",
+    "description": "The title of the footer links column with title=Community in the footer"
+  },
+  "link.title.More": {
+    "message": "更多",
+    "description": "The title of the footer links column with title=More in the footer"
+  },
+  "link.item.label.Getting Started": {
+    "message": "入门",
+    "description": "The label of footer link with label=Getting Started linking to /docs/getting-started"
+  },
+  "link.item.label.SDKs": {
+    "message": "SDK",
+    "description": "The label of footer link with label=SDKs linking to /docs/sdks"
+  },
+  "link.item.label.CLI": {
+    "message": "CLI",
+    "description": "The label of footer link with label=CLI linking to /docs/cli"
+  },
+  "link.item.label.Database": {
+    "message": "数据库",
+    "description": "The label of footer link with label=Database linking to /docs/database"
+  },
+  "link.item.label.Authentication": {
+    "message": "认证",
+    "description": "The label of footer link with label=Authentication linking to /docs/authentication"
+  },
+  "link.item.label.App Functions": {
+    "message": "应用函数",
+    "description": "The label of footer link with label=App Functions linking to /docs/functions"
+  },
+  "link.item.label.Guides": {
+    "message": "指南",
+    "description": "The label of footer link with label=Guides linking to /docs/guides"
+  },
+  "link.item.label.Why FlareBase": {
+    "message": "为什么选择 FlareBase",
+    "description": "The label of footer link with label=Why FlareBase linking to /docs/why-flarebase"
+  },
+  "link.item.label.Architecture": {
+    "message": "架构",
+    "description": "The label of footer link with label=Architecture linking to /docs/architecture"
+  },
+  "link.item.label.GitHub": {
+    "message": "GitHub",
+    "description": "The label of footer link with label=GitHub linking to https://github.com/eslizn/flarebase"
+  },
+  "link.item.label.Reddit": {
+    "message": "Reddit",
+    "description": "The label of footer link with label=Reddit linking to https://www.reddit.com/r/flarebase/"
+  },
+  "link.item.label.Issues": {
+    "message": "议题",
+    "description": "The label of footer link with label=Issues linking to https://github.com/eslizn/flarebase/issues"
+  },
+  "link.item.label.API Reference": {
+    "message": "API 参考",
+    "description": "The label of footer link with label=API Reference linking to /docs/api"
+  },
+  "link.item.label.FAQ": {
+    "message": "常见问题",
+    "description": "The label of footer link with label=FAQ linking to /docs/faq"
+  },
+  "link.item.label.Contributing": {
+    "message": "参与贡献",
+    "description": "The label of footer link with label=Contributing linking to https://github.com/eslizn/flarebase/blob/master/CONTRIBUTING.md"
+  }
+}

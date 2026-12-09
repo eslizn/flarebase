@@ -17,7 +17,7 @@ Use `FunctionError` for application-level failures that should become an HTTP re
 Throw `FunctionError` in your function handlers to return structured error responses:
 
 ```typescript
-import { FunctionError } from 'flarebase';
+import { FunctionError } from '@eslizn/flarebase';
 
 export const POST = defineFunction(async ({ auth, admin }) => {
   if (!auth) {
@@ -111,7 +111,7 @@ Response:
 Errors thrown by functions are caught as `FlareBaseError` in the client SDK:
 
 ```typescript
-import { FlareBaseError } from 'flarebase/web';
+import { FlareBaseError } from '@eslizn/flarebase/web';
 
 try {
   await client.functions.post('create-order', { items: [] });

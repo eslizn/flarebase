@@ -23,7 +23,7 @@ Install `@eslizn/flarebase` from [GitHub Packages](https://github.com/eslizn/fla
     "@eslizn/flarebase": "canary"
   },
   "devDependencies": {
-    "wrangler": "4.114.0"
+    "wrangler": "4.172.1"
   }
 }
 ```
@@ -109,7 +109,7 @@ You can also add a table from the local Admin Dashboard's schema editor. It writ
 <TabItem value="js" label="JavaScript" default>
 
 ```typescript
-import { createClient } from 'flarebase/web';
+import { createClient } from '@eslizn/flarebase/web';
 
 const client = createClient('http://localhost:8787');
 
@@ -134,7 +134,7 @@ const posts = await client.table('posts')
 <TabItem value="react-native" label="React Native">
 
 ```typescript
-import { createClient } from 'flarebase/react-native';
+import { createClient } from '@eslizn/flarebase/react-native';
 
 const client = createClient('http://localhost:8787');
 

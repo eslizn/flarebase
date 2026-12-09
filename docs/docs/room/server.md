@@ -20,7 +20,7 @@ The `ctx.admin` examples in this guide map to the same server-side capabilities 
 ## Room Configuration
 
 ```typescript
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 
 export default defineConfig({
   room: {
@@ -542,7 +542,7 @@ Metadata is accessible without authentication. Never include tokens, emails, or 
 ## Full Example
 
 ```typescript
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 
 export default defineConfig({
   room: {

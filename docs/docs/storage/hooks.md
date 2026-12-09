@@ -29,7 +29,7 @@ Access rules always run **before** hooks. If a rule rejects the operation, hooks
 
 ```typescript
 // flarebase.config.ts
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 
 export default defineConfig({
   storage: {

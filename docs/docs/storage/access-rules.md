@@ -184,7 +184,7 @@ For [multipart uploads](/docs/storage/multipart), the `write` rule is re-evaluat
 Requests authenticated with a Service Key bypass all storage access rules:
 
 ```typescript
-import { createAdminClient } from 'flarebase/admin';
+import { createAdminClient } from '@eslizn/flarebase/admin';
 
 const admin = createAdminClient('https://api.example.com', {
   serviceKey: process.env.FLAREBASE_SERVICE_KEY,

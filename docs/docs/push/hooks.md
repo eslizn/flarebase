@@ -33,7 +33,7 @@ Client token registration and unregistration do **not** trigger push hooks.
 ## Configuration
 
 ```typescript
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 
 export default defineConfig({
   push: {

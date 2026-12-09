@@ -88,7 +88,7 @@ and checked-in evidence.
 
 ## JavaScript and TypeScript SDKs
 
-FlareBase includes JavaScript and TypeScript SDKs for Web, Node.js, and React Native. Install the pinned Git dependency once and import the appropriate entry point. See the [SDK Overview](/docs/sdks).
+FlareBase includes JavaScript and TypeScript SDKs for Web, Node.js, and React Native. Install `@eslizn/flarebase` once and import the appropriate entry point. See the [SDK Overview](/docs/sdks).
 
 ---
 

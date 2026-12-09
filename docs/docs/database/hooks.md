@@ -34,7 +34,7 @@ Non-blocking hooks are fire-and-forget — if they throw, the error is logged bu
 
 ```typescript
 // flarebase.config.ts
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 
 export default defineConfig({
   database: {

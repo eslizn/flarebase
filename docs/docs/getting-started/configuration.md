@@ -112,7 +112,7 @@ Cloudflare deployment records so future deploys preserve migration order.
 Declare table schemas, indexes and access rules under `database.tables`.
 
 ```typescript
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 
 export default defineConfig({
   database: {

@@ -22,7 +22,7 @@ If you need exact project-wide counting for hard quotas, billing, or guaranteed 
 ## Configuration
 
 ```typescript
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 
 export default defineConfig({
   rateLimiting: {

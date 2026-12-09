@@ -1,3 +1,5 @@
+<p align="center"><strong>中文</strong> · [English](README.en.md)</p>
+
 <p align="center">
   <img src="docs/static/img/logo-icon.svg" width="80" height="80" alt="FlareBase 标志">
 </p>
@@ -8,7 +10,7 @@
 
 **[快速开始](#快速开始)** · [用户文档](docs/docs/index.mdx) · [部署指南](docs/docs/getting-started/deployment.md) · [自托管](examples/workerd-self-host/README.md)
 
-把数据模型、访问权限和服务端逻辑写进项目代码，用 SDK 接入 Web 或移动端。FlareBase 将 Worker、CLI、SDK 和 `/admin` 管理端放在同一个 Git 发布包里，让同一套业务代码可以本地调试，也可以部署到托管 Workers 或自管的 workerd 容器。
+把数据模型、访问权限和服务端逻辑写进项目代码，用 SDK 接入 Web 或移动端。FlareBase 将 Worker、CLI、SDK 和 `/admin` 管理端放在同一个 `@eslizn/flarebase` 安装包里，让同一套业务代码可以本地调试，也可以部署到托管 Workers 或自管的 workerd 容器。
 
 ## 核心能力
 
@@ -32,7 +34,7 @@
     "@eslizn/flarebase": "canary"
   },
   "devDependencies": {
-    "wrangler": "4.114.0"
+    "wrangler": "4.172.1"
   }
 }
 ```

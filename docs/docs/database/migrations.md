@@ -31,7 +31,7 @@ Renames, drops, and type changes require migration SQL. The `schema` field
 describes the desired final state:
 
 ```typescript
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 
 export default defineConfig({
   database: {

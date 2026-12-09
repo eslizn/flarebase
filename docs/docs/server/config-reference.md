@@ -85,7 +85,7 @@ export default defineConfig({
 ## Full Example
 
 ```typescript
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 
 export default defineConfig({
   // ─── Release Mode ──────────────────────────────────────

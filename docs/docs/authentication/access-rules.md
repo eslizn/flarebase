@@ -21,7 +21,7 @@ This is different from database, storage, database subscription, room, or push a
 ## Configuration
 
 ```typescript
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 
 export default defineConfig({
   auth: {

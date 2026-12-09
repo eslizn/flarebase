@@ -18,7 +18,7 @@ Admin Auth is available in all Admin SDKs. See [Admin SDK](../sdks/client-vs-ser
 ## Setup
 
 ```typescript
-import { createAdminClient } from 'flarebase/admin';
+import { createAdminClient } from '@eslizn/flarebase/admin';
 
 const admin = createAdminClient('https://my-app.flarebase.example', {
   serviceKey: process.env.FLAREBASE_SERVICE_KEY,

@@ -17,7 +17,7 @@ user. The server sets the owner on insert and preserves it on update; a client
 cannot choose ownership by sending an ID in the request body.
 
 ```typescript
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 
 export default defineConfig({
   release: true,

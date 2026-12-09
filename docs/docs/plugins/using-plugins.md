@@ -9,7 +9,7 @@ sidebar_position: 1
 Plugins are standard npm packages. Install them like any other dependency:
 
 ```bash
-npm install # with the pinned FlareBase Git dependency in package.json
+npm install # with @eslizn/flarebase declared in package.json
 ```
 
 ## Configuration
@@ -17,7 +17,7 @@ npm install # with the pinned FlareBase Git dependency in package.json
 Import the plugin's factory function and add it to the `plugins` array in `flarebase.config.ts`:
 
 ```typescript title="flarebase.config.ts"
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 import { stripePlugin } from '@flarebase/plugin-stripe';
 
 export default defineConfig({
@@ -46,7 +46,7 @@ Store sensitive values (API keys, secrets) in an explicitly selected private env
 Add multiple plugins to the array. They are processed in order:
 
 ```typescript title="flarebase.config.ts"
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 import { stripePlugin } from '@flarebase/plugin-stripe';
 import { analyticsPlugin } from '@flarebase/plugin-analytics';
 import { emailPlugin } from '@flarebase/plugin-email';
@@ -120,7 +120,7 @@ Some plugins provide optional client SDK wrappers for typed frontend access:
 
 ```typescript
 // Client-side (e.g. in a React app)
-import { createClient } from 'flarebase/web';
+import { createClient } from '@eslizn/flarebase/web';
 import { createStripePlugin } from '@flarebase/plugin-stripe/client';
 
 const client = createClient({ baseUrl: 'https://your-project.flarebase.app' });

@@ -224,7 +224,7 @@ POST /api/db/broadcast
 Inside App Functions, use `context.admin.broadcast()`:
 
 ```typescript
-import { defineFunction } from 'flarebase';
+import { defineFunction } from '@eslizn/flarebase';
 
 export default defineFunction({
   trigger: { type: 'db', table: 'public_news', event: 'insert' },

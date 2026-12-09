@@ -34,9 +34,9 @@ Legacy flat methods still exist as compatibility fallbacks, so older examples an
 ## Installation
 
 ```bash
-npm install # with the pinned FlareBase Git dependency in package.json
+npm install # with @eslizn/flarebase declared in package.json
 # React Native:
-npm install # with the pinned FlareBase Git dependency in package.json
+npm install # with @eslizn/flarebase declared in package.json
 ```
 
 ---
@@ -46,8 +46,8 @@ npm install # with the pinned FlareBase Git dependency in package.json
 Each room is identified by its **room ID**. Ensure the user is authenticated before connecting.
 
 ```typescript
-import { createClient } from 'flarebase/web';
-// React Native: import { createClient } from 'flarebase/react-native';
+import { createClient } from '@eslizn/flarebase/web';
+// React Native: import { createClient } from '@eslizn/flarebase/react-native';
 
 const client = createClient('https://your-project.flarebase.example');
 // ... authenticate first ...

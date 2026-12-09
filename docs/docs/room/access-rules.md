@@ -13,7 +13,7 @@ Rooms use explicit room-level access checks under `room.access`.
 ## Configuration
 
 ```typescript
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 
 export default defineConfig({
   room: {

@@ -62,7 +62,7 @@ Provide ordinary async storage for non-secret caches and secure storage backed b
 
 ```typescript
 import 'react-native-get-random-values';
-import { createClient } from 'flarebase/react-native';
+import { createClient } from '@eslizn/flarebase/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Keychain from 'react-native-keychain';
 

@@ -31,7 +31,7 @@ const { user, accessToken, refreshToken } = await client.auth.signUp({
 ## Sign In
 
 ```typescript
-import { isAuthResult, isMfaRequired } from 'flarebase/web';
+import { isAuthResult, isMfaRequired } from '@eslizn/flarebase/web';
 
 const signInResult = await client.auth.signIn({
   email: 'user@example.com',

@@ -8,7 +8,7 @@ const siteMetadata = require('./site-metadata.json') as {
 
 const config: Config = {
   title: 'FlareBase',
-  tagline: 'The Open-Source Backend That Runs Everywhere',
+  tagline: 'TypeScript backend for Cloudflare Workers',
   favicon: 'img/logo-icon.svg',
 
   future: {
@@ -50,9 +50,10 @@ const config: Config = {
 
   i18n: {
     defaultLocale: 'en',
-    locales: ['en'],
+    locales: ['en', 'zh-Hans'],
     localeConfigs: {
-      en: { label: 'English' },
+      en: { label: 'English', htmlLang: 'en' },
+      'zh-Hans': { label: '简体中文', htmlLang: 'zh-CN' },
     },
   },
 
@@ -91,7 +92,7 @@ const config: Config = {
         indexDocs: true,
         indexPages: true,
         indexBlog: false,
-        language: ['en'],
+        language: ['en', 'zh'],
         docsRouteBasePath: ['docs'],
         hashed: true,
         highlightSearchTermsOnTargetPage: true,
@@ -172,6 +173,10 @@ const config: Config = {
           position: 'right',
         },
         {
+          type: 'localeDropdown',
+          position: 'right',
+        },
+        {
           href: 'https://github.com/eslizn/flarebase',
           label: 'GitHub',
           position: 'right',
@@ -220,7 +225,7 @@ const config: Config = {
             { label: 'FAQ', to: '/docs/faq' },
             {
               label: 'Contributing',
-              href: 'https://github.com/eslizn/flarebase/blob/main/CONTRIBUTING.md',
+              href: 'https://github.com/eslizn/flarebase/blob/master/CONTRIBUTING.md',
             },
           ],
         },

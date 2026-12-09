@@ -36,7 +36,9 @@ function walkMarkdownFiles(dir, files = []) {
 function verifyLocales() {
   const config = read(configPath);
   assert(config.includes("defaultLocale: 'en'"), 'defaultLocale must be en');
-  assert(config.includes("locales: ['en']"), "locales must match the current Docusaurus config");
+  assert(config.includes("locales: ['en', 'zh-Hans']"), "locales must match the current Docusaurus config");
+  assert(config.includes("type: 'localeDropdown'"), 'navbar must include the locale dropdown');
+  assert(config.includes("language: ['en', 'zh']"), 'local search must index English and Chinese');
 }
 
 function verifySdkTabs() {
@@ -196,10 +198,15 @@ function verifyNoLegacyTriggerSyntax(baseDir) {
 }
 
 function verifyReadmeDocsLink() {
-  const readme = read(readmePath);
   const entry = path.join(docsDir, 'index.mdx');
   const relativeEntry = path.relative(workspaceRoot, entry).split(path.sep).join('/');
+  const englishReadmePath = path.join(workspaceRoot, 'README.en.md');
+  const readme = read(readmePath);
+  const englishReadme = read(englishReadmePath);
   assert(fs.existsSync(entry) && readme.includes(`](${relativeEntry})`), 'README must link to the in-repository docs index');
+  assert(englishReadme.includes(`](${relativeEntry})`), 'English README must link to the in-repository docs index');
+  assert(readme.includes('](README.en.md)') && englishReadme.includes('](README.md)'), 'README language switcher must link both files');
+  assert(readme.includes('"wrangler": "4.172.1"') && englishReadme.includes('"wrangler": "4.172.1"'), 'README install examples must pin the current Wrangler peer');
 }
 
 function verifyContractSync() {

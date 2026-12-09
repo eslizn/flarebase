@@ -18,7 +18,7 @@ A Service Key is **any string you choose** (e.g. `my-super-secret-key-123`). The
 ### 1. Define Keys in Config
 
 ```typescript title="flarebase.config.ts"
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 
 export default defineConfig({
   serviceKeys: {
@@ -52,7 +52,7 @@ To upload application secrets use `npm run flarebase -- deploy --env-file <path>
 Service Keys authenticate the [Admin SDK](/docs/sdks/client-vs-server). Pass the same string you stored as a secret:
 
 ```typescript
-import { createAdminClient } from 'flarebase/admin';
+import { createAdminClient } from '@eslizn/flarebase/admin';
 
 const admin = createAdminClient('https://your-worker.workers.dev', {
   serviceKey: process.env.SERVICE_KEY_BACKEND, // The string you chose

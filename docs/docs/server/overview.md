@@ -17,7 +17,7 @@ All service-key-backed server features described in this section are available a
 All server behavior is defined in `flarebase.config.ts`:
 
 ```typescript
-import { defineConfig } from 'flarebase';
+import { defineConfig } from '@eslizn/flarebase';
 
 export default defineConfig({
   release: false,           // Set true for production (deny-by-default)

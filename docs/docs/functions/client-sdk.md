@@ -15,13 +15,13 @@ Call App Functions from the client SDK with auth headers injected automatically.
 
 ## Supported Client SDKs
 
-- JavaScript (`flarebase/web`)
-- React Native (`flarebase/react-native`)
+- JavaScript (`@eslizn/flarebase/web`)
+- React Native (`@eslizn/flarebase/react-native`)
 
 ## Setup
 
 ```typescript
-import { createClient } from 'flarebase/web';
+import { createClient } from '@eslizn/flarebase/web';
 
 const client = createClient('https://my-app.flarebase.example');
 ```
@@ -159,7 +159,7 @@ export const GET = defineFunction(async ({ auth, admin }) => {
 App Function failures are surfaced through the SDK as `FlareBaseError`.
 
 ```typescript
-import { FlareBaseError } from 'flarebase/web';
+import { FlareBaseError } from '@eslizn/flarebase/web';
 
 try {
   await client.functions.post('orders', { items: [] });
