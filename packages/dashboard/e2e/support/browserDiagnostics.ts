@@ -5,9 +5,8 @@ const ignoredConsolePatterns = [
 ];
 
 const ignoredPageErrorPatterns = [
-	// Scalar is intentionally isolated in an opaque-origin iframe. Its optional
-	// preference storage probe is denied by the sandbox and cannot reach admin
-	// credentials or the parent origin.
+	// The docs iframe stays on an opaque origin. Its prelude substitutes memory
+	// storage, but a denied storage probe still cannot reach admin credentials.
 	/^Failed to read the 'localStorage' property from 'Window': The document is sandboxed/i,
 ];
 

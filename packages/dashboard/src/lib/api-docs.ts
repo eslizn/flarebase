@@ -14,6 +14,120 @@ export const SCALAR_API_REFERENCE_SRC =
 	`https://cdn.jsdelivr.net/npm/@scalar/api-reference@${SCALAR_API_REFERENCE_VERSION}`;
 
 /**
+ * Boot prelude for the sandboxed docs iframe.
+ *
+ * Scalar 1.25.0 reads `localStorage` while its root component is setting up, and
+ * its vue-router history builds the next URL from `location.protocol`, `host`,
+ * and `pathname`. An opaque blob document denies storage, and Chrome reports that
+ * blob pathname without the inner scheme colon, so the router asks
+ * `history.replaceState` for `blob://https//…`. The call throws, and the router
+ * then assigns that malformed URL, which unloads the iframe.
+ *
+ * This prelude keeps the opaque origin. Storage that the sandbox rejects is
+ * replaced with an in-memory view, and history or location updates that the
+ * opaque origin rejects are ignored instead of navigating the frame away.
+ */
+const DOCS_SANDBOX_COMPAT_SCRIPT = `/* flarebase-docs-sandbox */
+(function () {
+	function isSecurityError(error) {
+		return !!error && (error.name === 'SecurityError' || error.code === 18);
+	}
+
+	function createMemoryStorage() {
+		var items = Object.create(null);
+		return {
+			get length() {
+				return Object.keys(items).length;
+			},
+			key: function (index) {
+				var keys = Object.keys(items);
+				return index >= 0 && index < keys.length ? keys[index] : null;
+			},
+			getItem: function (key) {
+				var name = String(key);
+				return Object.prototype.hasOwnProperty.call(items, name) ? items[name] : null;
+			},
+			setItem: function (key, value) {
+				items[String(key)] = String(value);
+			},
+			removeItem: function (key) {
+				delete items[String(key)];
+			},
+			clear: function () {
+				items = Object.create(null);
+			},
+		};
+	}
+
+	function storageDenied(name) {
+		try {
+			return window[name] == null;
+		} catch (error) {
+			return isSecurityError(error);
+		}
+	}
+
+	function installMemoryStorage(name) {
+		if (!storageDenied(name)) return;
+		var storage = createMemoryStorage();
+		try {
+			Object.defineProperty(window, name, {
+				configurable: true,
+				enumerable: true,
+				get: function () { return storage; },
+			});
+		} catch (error) {
+			// The native accessor is not configurable. Scalar will still fail closed.
+		}
+	}
+
+	installMemoryStorage('localStorage');
+	installMemoryStorage('sessionStorage');
+
+	function guardHistory(name) {
+		var original = history[name];
+		if (typeof original !== 'function') return;
+		history[name] = function (state, title, url) {
+			try {
+				return original.call(history, state, title, url);
+			} catch (error) {
+				if (!isSecurityError(error)) throw error;
+			}
+		};
+	}
+
+	guardHistory('pushState');
+	guardHistory('replaceState');
+
+	function isMalformedBlobUrl(url) {
+		if (url == null) return false;
+		var value = typeof url === 'string' ? url : String(url);
+		return value.indexOf('blob://') === 0;
+	}
+
+	function guardLocation(name) {
+		var original = location[name];
+		if (typeof original !== 'function') return;
+		try {
+			location[name] = function (url) {
+				if (isMalformedBlobUrl(url)) return;
+				try {
+					return original.call(location, url);
+				} catch (error) {
+					if (!isSecurityError(error)) throw error;
+				}
+			};
+		} catch (error) {
+			// Location methods are not writable in every browser. The history guard
+			// still stops the router from reaching this fallback.
+		}
+	}
+
+	guardLocation('assign');
+	guardLocation('replace');
+})();`;
+
+/**
  * Build the standalone HTML document rendered inside the docs iframe.
  *
  * Security model:
@@ -33,6 +147,9 @@ export function buildScalarHtml(specJson: string, origin: string): string {
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <style>body { margin: 0; }</style>
+<script>
+${DOCS_SANDBOX_COMPAT_SCRIPT}
+</script>
 </head>
 <body>
 <script>

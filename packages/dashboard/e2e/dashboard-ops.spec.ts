@@ -37,7 +37,26 @@ test('walks database tools and ops pages while exercising core controls', async 
 		await route.fulfill({
 			status: 200,
 			contentType: 'application/javascript',
-			body: 'window.Scalar = window.Scalar || {};',
+			body: `(() => {
+				let storageReady = false;
+				try {
+					localStorage.setItem('isDark', 'false');
+					storageReady = localStorage.getItem('isDark') === 'false';
+				} catch {
+					storageReady = false;
+				}
+				let historyReady = false;
+				try {
+					history.replaceState({}, '', 'blob://https//clicker.eslizn.com/probe');
+					historyReady = true;
+				} catch {
+					historyReady = false;
+				}
+				parent.postMessage({
+					type: 'flarebase-docs-frame-probe',
+					status: storageReady && historyReady ? 'ready' : 'blocked',
+				}, '*');
+			})();`,
 		});
 	});
 
@@ -115,9 +134,16 @@ test('walks database tools and ops pages while exercising core controls', async 
 	await page.locator('.timeline-item').first().click();
 	await expect(page.getByText(/127\.0\.0\.1/)).toBeVisible();
 
+	await page.evaluate(() => {
+		window.addEventListener('message', (event) => {
+			if (event.data?.type !== 'flarebase-docs-frame-probe') return;
+			document.body.dataset.docsFrame = String(event.data.status);
+		});
+	});
 	await page.locator('.sidebar a[href="/admin/docs"]').click();
 	await expect(page).toHaveURL(/\/admin\/docs$/);
 	await expect(page.getByRole('heading', { name: 'API Docs' })).toBeVisible();
+	await expect(page.locator('body')).toHaveAttribute('data-docs-frame', 'ready');
 
 	diagnostics.assertNoUnexpectedErrors();
 	mock.assertNoUnhandled();

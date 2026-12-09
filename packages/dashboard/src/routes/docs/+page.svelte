@@ -16,7 +16,9 @@
 	// The docs iframe runs on an opaque origin (no `allow-same-origin`) and cannot
 	// read the admin session. It requests the short-lived access token over
 	// postMessage; the long-lived refresh token stays in the server-issued
-	// HttpOnly cookie and is never readable by either frame.
+	// HttpOnly cookie and is never readable by either frame. The document prelude
+	// gives Scalar an in-memory storage and ignores history updates the opaque
+	// blob URL cannot accept, so the reference can render without sharing this origin.
 	async function respondWithToken(target: Window, refresh: boolean) {
 		if (refresh) {
 			await authStore.refresh();
