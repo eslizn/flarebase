@@ -39,7 +39,7 @@
     "message": "访问规则、触发器与钩子",
     "description": "The label for category 'Access Rules, Triggers, and Hooks' in sidebar 'docsSidebar'"
   },
-  "sidebar.docsSidebar.category.Limits & Pricing": {
+  "sidebar.docsSidebar.category.database-limits-pricing": {
     "message": "限额与定价",
     "description": "The label for category 'Limits & Pricing' in sidebar 'docsSidebar'"
   },
@@ -55,9 +55,41 @@
     "message": "账户与会话",
     "description": "The label for category 'Account and Session Management' in sidebar 'docsSidebar'"
   },
-  "sidebar.docsSidebar.category.Access Rules and Hooks": {
+  "sidebar.docsSidebar.category.authentication-limits-pricing": {
+    "message": "限额与定价",
+    "description": "The label for category 'Limits & Pricing' in sidebar 'docsSidebar'"
+  },
+  "sidebar.docsSidebar.category.authentication-access-rules": {
     "message": "访问规则与钩子",
     "description": "The label for category 'Access Rules and Hooks' in sidebar 'docsSidebar'"
+  },
+  "sidebar.docsSidebar.category.storage-limits-pricing": {
+    "message": "限额与定价",
+    "description": "The label for category 'Limits & Pricing' in sidebar 'docsSidebar'"
+  },
+  "sidebar.docsSidebar.category.storage-access-rules": {
+    "message": "访问规则与钩子",
+    "description": "The label for category 'Access Rules and Hooks' in sidebar 'docsSidebar'"
+  },
+  "sidebar.docsSidebar.category.functions-limits-pricing": {
+    "message": "限额与定价",
+    "description": "The label for category 'Limits & Pricing' in sidebar 'docsSidebar'"
+  },
+  "sidebar.docsSidebar.category.room-limits-pricing": {
+    "message": "限额与定价",
+    "description": "The label for category 'Limits & Pricing' in sidebar 'docsSidebar'"
+  },
+  "sidebar.docsSidebar.category.push-limits-pricing": {
+    "message": "限额与定价",
+    "description": "The label for category 'Limits & Pricing' in sidebar 'docsSidebar'"
+  },
+  "sidebar.docsSidebar.category.push-access-rules": {
+    "message": "访问规则与钩子",
+    "description": "The label for category 'Access Rules and Hooks' in sidebar 'docsSidebar'"
+  },
+  "sidebar.docsSidebar.category.analytics-limits-pricing": {
+    "message": "限额与定价",
+    "description": "The label for category 'Limits & Pricing' in sidebar 'docsSidebar'"
   },
   "sidebar.docsSidebar.category.Backend Operations": {
     "message": "后端操作",

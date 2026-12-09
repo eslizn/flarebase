@@ -113,10 +113,10 @@ FlareBase 使用同一种 Workers 运行时模型。宿主决定绑定、入站�
 ## 下一步
 
 - [**数据隔离与多租户**](/docs/why-flarebase/data-isolation) — 行级访问规则如何在主数据库中隔离数据
-- [**安全模型**](./security-model.md) — 三阶段成员校验和攻击防护
+- [**安全模型**](/docs/architecture/security-model) — 三阶段成员校验和攻击防护
 - [**成本分析**](/docs/why-flarebase/cost-analysis) — 要测量哪些请求和资源
-- [**认证架构**](./auth-architecture.md) — 以 D1 为主的认证架构和令牌生命周期
-- [**数据库内部结构**](./database-internals.md) — 惰性 Schema 初始化、迁移、事务和 UUID v7
-- [**数据库订阅与 Room 内部结构**](./database-live-internals.md) — WebSocket 休眠、RESYNC，以及服务端裁决的房间
-- [**部署架构**](./deployment.md) — Workers 部署和配置注入
-- [**限流**](./rate-limiting.md) — 两层防护、认证专用保护和 WebSocket DDoS 门
+- [**认证架构**](/docs/architecture/auth-architecture) — 以 D1 为主的认证架构和令牌生命周期
+- [**数据库内部结构**](/docs/architecture/database-internals) — 惰性 Schema 初始化、迁移、事务和 UUID v7
+- [**数据库订阅与 Room 内部结构**](/docs/architecture/database-live-internals) — WebSocket 休眠、RESYNC，以及服务端裁决的房间
+- [**部署架构**](/docs/architecture/deployment) — Workers 部署和配置注入
+- [**限流**](/docs/architecture/rate-limiting) — 两层防护、认证专用保护和 WebSocket DDoS 门

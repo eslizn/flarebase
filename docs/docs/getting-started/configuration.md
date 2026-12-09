@@ -12,7 +12,7 @@ FlareBase is configured through a single `flarebase.config.ts` file at your proj
 
 `flarebase dev` and `flarebase deploy` evaluate this config and generate the temporary Wrangler bindings they need from it.
 
-`wrangler.toml` is the **Wrangler base template** for Worker-level settings such as name, compatibility flags, and assets. The [standalone workerd template](./workerd-self-host.md) has a separate binding config; preserve the same binding names when adding project-specific resources. Neither file replaces `flarebase.config.ts`.
+`wrangler.toml` is the **Wrangler base template** for Worker-level settings such as name, compatibility flags, and assets. The [standalone workerd template](/docs/getting-started/workerd-self-host) has a separate binding config; preserve the same binding names when adding project-specific resources. Neither file replaces `flarebase.config.ts`.
 :::
 
 ## Runtime Variables and Secrets

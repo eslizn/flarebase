@@ -204,6 +204,6 @@ deployments for independent primary databases and resource ownership. See
 
 ## Next Steps
 
-- [**Architecture Overview**](./overview.md) — High-level request lifecycle
+- [**Architecture Overview**](/docs/architecture) — High-level request lifecycle
 - [**Database Internals**](./database-internals.md) — Schema management and transactions inside DOs
 - [**Cost Analysis**](/docs/why-flarebase/cost-analysis) — Detailed cost comparison across deployment modes

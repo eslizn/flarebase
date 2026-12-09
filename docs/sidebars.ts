@@ -96,6 +96,7 @@ const sidebars = {
             'database/sdk-support',
             {
               type: 'category',
+              key: 'database-limits-pricing',
               label: 'Limits & Pricing',
               items: [
                 'database/limits',
@@ -138,6 +139,7 @@ const sidebars = {
             },
             {
               type: 'category',
+              key: 'authentication-access-rules',
               label: 'Access Rules and Hooks',
               items: [
                 'authentication/access-rules',
@@ -159,6 +161,7 @@ const sidebars = {
             'authentication/sdk-support',
             {
               type: 'category',
+              key: 'authentication-limits-pricing',
               label: 'Limits & Pricing',
               items: [
                 'authentication/limits',
@@ -184,6 +187,7 @@ const sidebars = {
             },
             {
               type: 'category',
+              key: 'storage-access-rules',
               label: 'Access Rules and Hooks',
               items: [
                 'storage/access-rules',
@@ -193,6 +197,7 @@ const sidebars = {
             'storage/sdk-support',
             {
               type: 'category',
+              key: 'storage-limits-pricing',
               label: 'Limits & Pricing',
               items: [
                 'storage/limits',
@@ -226,6 +231,7 @@ const sidebars = {
             'functions/sdk-support',
             {
               type: 'category',
+              key: 'functions-limits-pricing',
               label: 'Limits & Pricing',
               items: [
                 'functions/limits',
@@ -263,6 +269,7 @@ const sidebars = {
             },
             {
               type: 'category',
+              key: 'room-limits-pricing',
               label: 'Limits & Pricing',
               items: [
                 'room/limits',
@@ -287,6 +294,7 @@ const sidebars = {
             },
             {
               type: 'category',
+              key: 'push-access-rules',
               label: 'Access Rules and Hooks',
               items: [
                 'push/access-rules',
@@ -296,6 +304,7 @@ const sidebars = {
             'push/sdk-support',
             {
               type: 'category',
+              key: 'push-limits-pricing',
               label: 'Limits & Pricing',
               items: [
                 'push/limits',
@@ -314,6 +323,7 @@ const sidebars = {
             'analytics/sdk-support',
             {
               type: 'category',
+              key: 'analytics-limits-pricing',
               label: 'Limits & Pricing',
               items: [
                 'analytics/limits',
