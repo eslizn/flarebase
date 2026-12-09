@@ -114,8 +114,8 @@ export function loadConfigSafe(
   const tmpDir = join(cwd, '.flarebase');
   mkdirSync(tmpDir, { recursive: true });
   ensureProjectSharedPackageLink(cwd);
-  let tsxError: string | null = null;
-  let esbuildError: string | null = null;
+  let tsxError: string | undefined;
+  let esbuildError: string | undefined;
 
   // Strategy 1: tsx eval via temp script (safest, most accurate)
   //

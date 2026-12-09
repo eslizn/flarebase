@@ -110,7 +110,7 @@ function readJournal(path: string): PrimaryD1Journal | null {
     return raw;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT' && fd === undefined) return null;
-    throw new Error(`Primary DB ownership record is invalid at ${path}. Restore the record or inspect remote state; do not adopt a database by name.`);
+    throw new Error(`Primary DB ownership record is invalid at ${path}. Restore the record or inspect remote state; do not adopt a database by name.`, { cause: error });
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
@@ -184,7 +184,7 @@ export function ensurePrimaryD1Ownership(options: {
     syncDirectory(dirname(dirname(path)));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-      throw new Error('Another deploy already recorded primary DB creation. Rerun after it completes.');
+      throw new Error('Another deploy already recorded primary DB creation. Rerun after it completes.', { cause: error });
     }
     throw error;
   }

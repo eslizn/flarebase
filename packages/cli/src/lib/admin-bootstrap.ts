@@ -236,7 +236,7 @@ export async function listRemoteAdmins(url: string, serviceKey: string): Promise
     });
   }
 
-  let payload: { admins?: AdminAccount[]; message?: string; code?: number } | null = null;
+  let payload: { admins?: AdminAccount[]; message?: string; code?: number } | null;
   try {
     payload = await response.json() as { admins?: AdminAccount[]; message?: string; code?: number };
   } catch {
@@ -281,7 +281,7 @@ export async function createRemoteAdmin(
     });
   }
 
-  let payload: { id?: string; email?: string; message?: string; code?: number } | null = null;
+  let payload: { id?: string; email?: string; message?: string; code?: number } | null;
   try {
     payload = await response.json() as { id?: string; email?: string; message?: string; code?: number };
   } catch {

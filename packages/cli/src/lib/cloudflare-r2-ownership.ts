@@ -154,7 +154,7 @@ export async function provisionR2Ownership(
       try {
         writeExclusive(path, intent);
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('Another deploy already recorded R2 creation.');
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('Another deploy already recorded R2 creation.', { cause: error });
         throw error;
       }
       syncDirectory(dirname(path));

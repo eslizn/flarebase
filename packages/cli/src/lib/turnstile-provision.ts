@@ -281,6 +281,7 @@ export async function finalizeTurnstileProvision(
     throw new Error(
       'Worker deployment ownership changed after Turnstile finalization, and restoring '
       + `the staged hostname union also failed: ${(restoreError as Error).message}`,
+      { cause: restoreError },
     );
   }
   throw new Error(

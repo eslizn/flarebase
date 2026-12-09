@@ -427,6 +427,7 @@ export function readCloudflareDeployManifest(projectDir: string): CloudflareDepl
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw new Error(
       `Cloudflare deploy manifest cannot be inspected at ${manifestPath}. Restore a regular file from backup before continuing.`,
+      { cause: error },
     );
   }
 

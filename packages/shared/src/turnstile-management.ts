@@ -89,7 +89,7 @@ export async function callTurnstileApi<T>(
     };
   } catch (error) {
     if (controller.signal.aborted) {
-      throw new Error('Turnstile Management API request timed out after 10000ms.');
+      throw new Error('Turnstile Management API request timed out after 10000ms.', { cause: error });
     }
     throw error;
   } finally {

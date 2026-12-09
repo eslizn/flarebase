@@ -22,7 +22,7 @@ export async function fetchWithTimeout(
     return await fetch(url, { ...init, signal: controller.signal });
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
-      throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s: ${url}`);
+      throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s: ${url}`, { cause: err });
     }
     throw err;
   } finally {

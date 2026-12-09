@@ -1733,6 +1733,7 @@ function validatePlugins(config: FlareBaseConfig): void {
     } catch (error) {
       throw new Error(
         `Plugin '${pluginName}' schedule function '${name}' has an invalid cron: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
       );
     }
   }
@@ -2484,6 +2485,7 @@ function validateCloudflareConfig(cloudflare: CloudflareConfig): void {
     } catch (error) {
       throw new Error(
         `cloudflare.extraCrons[${index}] is not a portable FlareBase cron: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
       );
     }
   }

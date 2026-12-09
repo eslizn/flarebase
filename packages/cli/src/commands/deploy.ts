@@ -171,7 +171,7 @@ export function scavengeStaleDeploySecrets(flarebaseDir: string): string[] {
     if (!match) continue;
     const path = join(flarebaseDir, entry);
     const ownerPid = Number(match[1]);
-    let oldEnoughToOverridePidReuse = false;
+    let oldEnoughToOverridePidReuse: boolean;
     try {
       oldEnoughToOverridePidReuse = now - statSync(path).mtimeMs > 24 * 60 * 60 * 1000;
     } catch {
@@ -1004,10 +1004,12 @@ export function runProjectPostScaffoldHook(
       throw new Error(
         'Project post-scaffold hook exceeded 5 minutes and was terminated. '
         + 'Make scripts/flarebase-post-scaffold.mjs bounded and non-interactive, then retry.',
+        { cause: error },
       );
     }
     throw new Error(
       `Project post-scaffold hook failed: ${String(failure.message ?? error)}`,
+      { cause: error },
     );
   }
 }
@@ -1425,9 +1427,9 @@ export const deployCommand = new Command('deploy')
 
     // ─── Cloudflare Resource Provisioning ───
     const provisionedBindings: ProvisionedBinding[] = [];
-    let ownedKv: ReturnType<typeof provisionKvNamespaces> = [];
-    let ownedVectorize: Awaited<ReturnType<typeof provisionVectorizeOwnership>> = [];
-    let ownedR2: Awaited<ReturnType<typeof provisionR2Ownership>> = [];
+    let ownedKv: ReturnType<typeof provisionKvNamespaces>;
+    let ownedVectorize: Awaited<ReturnType<typeof provisionVectorizeOwnership>>;
+    let ownedR2: Awaited<ReturnType<typeof provisionR2Ownership>>;
     const manifestResources: CloudflareResourceRecord[] = [];
     const rateLimitBindings = resolveRateLimitBindings(configJson ?? undefined);
     let tempWranglerPath: string | null = null;
@@ -1901,7 +1903,7 @@ function readPersistedSecretsFile(path: string): Record<string, string> {
 
   const noFollow = typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOFOLLOW : 0;
   let fd: number | null = null;
-  let raw = '';
+  let raw: string;
   try {
     fd = openSync(path, fsConstants.O_RDONLY | noFollow);
     const openedStats = fstatSync(fd);
@@ -1993,7 +1995,7 @@ function isReusableManagedSecret(value: unknown, alreadyUsed: Set<string>): valu
 }
 
 function generateIndependentManagedSecret(alreadyUsed: Set<string>): string {
-  let candidate = '';
+  let candidate: string;
   do {
     candidate = randomBytes(32).toString('hex');
   } while (!isReusableManagedSecret(candidate, alreadyUsed));

@@ -121,10 +121,7 @@ export function createAdminClient<Schema extends FlareBaseTableMap = FlareBaseTa
   options?: JuneAdminClientOptions<Schema>,
 ): AdminFlareBase<Schema> {
   const getEnv = (key: string): string | undefined => {
-    const processValue =
-      typeof process !== 'undefined' && process.env
-        ? process.env[key]
-        : undefined;
+    const processValue = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.[key];
     if (typeof processValue === 'string' && processValue.length > 0) {
       return processValue;
     }

@@ -112,7 +112,7 @@ export function r2Management(accountId: string, token: string) {
         return;
       } catch (error) {
         if (!(error instanceof R2RequestError) || error.status !== 409 || !error.hasCode(10008)) throw error;
-        if (!purge) throw new Error('The verified R2 bucket is not empty. Empty it first or explicitly allow the storage purge.');
+        if (!purge) throw new Error('The verified R2 bucket is not empty. Empty it first or explicitly allow the storage purge.', { cause: error });
       }
       await assertNoActiveEmptyJob(proof);
       // Re-check after the read-only job lookups, immediately before scheduling a purge.

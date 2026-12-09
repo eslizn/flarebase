@@ -1284,6 +1284,7 @@ export const devCommand = new Command('dev')
         throw new Error(
           `Failed to evaluate flarebase.config.ts for dev runtime:\n  ${firstLine}` +
           (detail.includes('\n') ? '\n  ' + detail.split('\n').slice(1, 5).map(l => l.trim()).filter(Boolean).join('\n  ') : ''),
+          { cause: err },
         );
       }
 

@@ -252,7 +252,7 @@ function parseTomlKeyPath(value: string): string[] | null {
     skipWhitespace();
     if (index >= value.length) break;
     const start = index;
-    let key = '';
+    let key: string;
     if (value[index] === '"' || value[index] === "'") {
       const quote = value[index];
       index += 1;

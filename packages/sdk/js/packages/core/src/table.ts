@@ -80,8 +80,9 @@ function matchesSnapshotFilters(
 }
 
 function shouldWarnForClientSideSnapshotFilters(): boolean {
-  if (typeof process === 'undefined' || !process.env) return false;
-  return process.env.NODE_ENV !== 'production' && process.env.VITEST !== 'false';
+  const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+  if (!env) return false;
+  return env.NODE_ENV !== 'production' && env.VITEST !== 'false';
 }
 
 // ─── Core dispatch helpers ───

@@ -107,7 +107,7 @@ export async function ensureWorkerOwnership(
   try {
     writeExclusive(path, intent);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('Another deploy already recorded the Worker reservation.');
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('Another deploy already recorded the Worker reservation.', { cause: error });
     throw error;
   }
   syncDirectory(dirname(path));

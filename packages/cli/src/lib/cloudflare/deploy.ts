@@ -300,7 +300,7 @@ export function cloudflareDeploy(options: DeploymentTransport): CloudflareDeploy
         return parseKvNamespaceListOutput(runResource(['wrangler', 'kv', 'namespace', 'list']))
           .map(({ id, title }) => ({ id, name: title }));
       } catch (error) {
-        throw new Error(`Cannot verify the existing KV namespace list: ${provisioningFailureDetail(error)}`);
+        throw new Error(`Cannot verify the existing KV namespace list: ${provisioningFailureDetail(error)}`, { cause: error });
       }
     },
     create(name) {

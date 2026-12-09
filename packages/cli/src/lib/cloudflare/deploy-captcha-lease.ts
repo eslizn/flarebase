@@ -80,7 +80,7 @@ async function queryD1(
     return queryResult.results ?? [];
   } catch (error) {
     if (controller.signal.aborted) {
-      throw new Error('D1 deploy-lease request timed out after 10000ms.');
+      throw new Error('D1 deploy-lease request timed out after 10000ms.', { cause: error });
     }
     throw error;
   } finally {

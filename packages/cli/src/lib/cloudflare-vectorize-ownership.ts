@@ -217,7 +217,7 @@ export async function provisionVectorizeOwnership(
         writeExclusive(path, intent);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-          throw new Error('Another deploy already recorded Vectorize creation. Rerun after it completes.');
+          throw new Error('Another deploy already recorded Vectorize creation. Rerun after it completes.', { cause: error });
         }
         throw error;
       }

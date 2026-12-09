@@ -69,7 +69,7 @@ export function acquirePrimaryD1StateLease(projectDir: string, stateDir: string)
     fd = openSync(path, 'wx', 0o600);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-    throw new Error(`Local DB state is locked by another dev process: ${path}`);
+    throw new Error(`Local DB state is locked by another dev process: ${path}`, { cause: error });
   }
   try {
     const owner = fstatSync(fd);

@@ -224,6 +224,7 @@ function extractScheduleFromTrigger(
   } catch (error) {
     throw new Error(
       `${context}.trigger.cron is not a portable FlareBase cron: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
     );
   }
 }

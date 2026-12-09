@@ -240,7 +240,7 @@ export function ensureKvOwnership(options: {
         writeExclusive(path, { ...identity, version: 1, state: 'creating' });
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-          throw new Error('Another deploy already recorded creation of this KV namespace. Rerun after it completes.');
+          throw new Error('Another deploy already recorded creation of this KV namespace. Rerun after it completes.', { cause: error });
         }
         throw error;
       }
