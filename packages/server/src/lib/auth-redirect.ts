@@ -142,7 +142,7 @@ export function parseClientRedirectUrl(
   try {
     release = !!parseConfig(env)?.release;
   } catch {
-    release = false;
+    // Missing config keeps the non-release redirect policy.
   }
   const normalizedUrl = new URL(normalized);
   if (

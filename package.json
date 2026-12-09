@@ -21,16 +21,16 @@
         "release:stage": "node ./scripts/package-release.mjs"
     },
     "devDependencies": {
-        "@eslint/js": "^9.39.2",
-        "@types/ws": "^8.18.1",
-        "eslint": "^9.20.0",
-        "happy-dom": "^20.8.9",
-        "prettier": "^3.5.0",
-        "turbo": "^2.9.14",
-        "typescript": "^5.7.0",
-        "typescript-eslint": "^8.55.0",
-        "vitest": "^3.2.6",
-        "ws": "^8.21.0"
+        "@eslint/js": "^10.0.1",
+        "@types/ws": "^8.18.2",
+        "eslint": "^10.16.0",
+        "happy-dom": "^21.0.4",
+        "prettier": "^3.10.2",
+        "turbo": "^2.11.14",
+        "typescript": "^6.0.3",
+        "typescript-eslint": "^8.75.0",
+        "vitest": "^5.1.2",
+        "ws": "^8.23.1"
     },
     "engines": {
         "node": ">=26.0.0"
@@ -39,7 +39,7 @@
     "pnpm": {
         "peerDependencyRules": {
             "allowedVersions": {
-                "@cloudflare/workers-types": "4.20260305.1"
+                "@cloudflare/workers-types": "5.20261207.1"
             }
         },
         "overrides": {
@@ -50,7 +50,7 @@
             "brace-expansion@>=4.0.0 <=5.0.7": "5.0.8",
             "cookie@<0.7.0": "0.7.0",
             "devalue@<5.8.1": "5.8.1",
-            "esbuild@>=0.27.3 <0.28.1": "0.28.1",
+            "esbuild@>=0.27.3 <0.28.2": "0.28.2",
             "fast-uri@>=3.0.0 <3.1.4": "3.1.4",
             "fast-xml-builder@<=1.1.6": "1.1.7",
             "fast-xml-parser@<5.7.0": "5.7.0",
@@ -64,7 +64,8 @@
             "launch-editor@<=2.14.0": "2.14.1",
             "minimatch@<3.1.4": ">=3.1.4",
             "minimatch@>=9.0.0 <9.0.6": ">=9.0.6",
-            "hono@<4.12.25": "4.12.25",
+            "hono@<4.13.24": "4.13.24",
+            "@hono/zod-openapi@>=1.6.3 <1.7.0": "1.6.2",
             "lodash@>=4.0.0 <=4.17.23": "4.18.1",
             "path-to-regexp@<0.1.13": "0.1.13",
             "picomatch@<2.3.2": "2.3.2",
@@ -81,10 +82,10 @@
             "uuid@<11.1.1": "11.1.1",
             "webpack-dev-server@<5.2.5": "5.2.5",
             "websocket-driver@<0.7.5": "0.7.5",
-            "wrangler@>=4.0.0 <4.114.0": ">=4.114.0",
+            "wrangler@>=4.0.0 <4.172.1": "4.172.1",
             "ws@>=6.0.0 <6.2.4": "6.2.4",
             "ws@>=7.0.0 <7.5.11": "7.5.11",
-            "ws@>=8.0.0 <8.21.0": "8.21.0",
+            "ws@>=8.0.0 <8.23.1": "8.23.1",
             "yaml@>=2.0.0 <2.8.3": "2.8.3"
         }
     }

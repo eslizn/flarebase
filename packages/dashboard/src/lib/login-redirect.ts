@@ -1,4 +1,4 @@
-import { base } from '$app/paths';
+import { base } from '$lib/app-base';
 
 const APP_ORIGIN = 'http://flarebase.local';
 const LOGIN_PATH = `${base}/login`;
@@ -35,7 +35,7 @@ export function buildLoginPath(input: string | URL | null | undefined): string {
 	return toPath(url);
 }
 
-export function getPostLoginPath(url: URL): string {
+export function getPostLoginPath(url: { searchParams: { get(name: string): string | null } }): string {
 	return (
 		normalizePostLoginPath(url.searchParams.get('next'))
 		?? normalizePostLoginPath(url.searchParams.get('returnTo'))

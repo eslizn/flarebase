@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => {
 		goto: vi.fn(),
 		apiFetch: vi.fn(),
 		page: {
+			get url() { return pageState.url; },
+			get params() { return pageState.params; },
 			subscribe(run: (value: PageState) => void) {
 				run(pageState);
 				pageSubscribers.add(run);
@@ -49,11 +51,11 @@ vi.mock('$app/navigation', () => ({
 	goto: mocks.goto,
 }));
 
-vi.mock('$app/paths', () => ({
+vi.mock('$lib/app-base', () => ({
 	base: '/admin',
 }));
 
-vi.mock('$app/stores', () => ({
+vi.mock('$app/state', () => ({
 	page: mocks.page,
 }));
 
@@ -116,7 +118,7 @@ describe('table detail page', () => {
 		await waitFor(() => {
 			expect(mocks.goto).toHaveBeenCalledWith(
 				'/admin/database/tables/members?search=row-1&tab=rules',
-				{ replaceState: true, keepFocus: true, noScroll: true },
+				{ replaceState: true },
 			);
 		});
 	});

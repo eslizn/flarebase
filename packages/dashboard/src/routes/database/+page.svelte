@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { base } from '$app/paths';
+	import { base } from '$lib/app-base';
 
 	// Redirect to tables by default
 	$effect(() => {

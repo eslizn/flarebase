@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { page } from '$app/stores';
-	import { base } from '$app/paths';
+	import { page } from '$app/state';
+	import { base } from '$lib/app-base';
 	import { authStore } from '$lib/stores/auth';
 	import { markManualLogout } from '$lib/login-redirect';
 	import ThemeToggle from '$lib/components/ui/ThemeToggle.svelte';
@@ -53,7 +53,7 @@
 		return crumbs;
 	}
 
-	let breadcrumbs = $derived(computeBreadcrumbs($page.url.pathname));
+	let breadcrumbs = $derived(computeBreadcrumbs(page.url.pathname));
 </script>
 
 <header class="header">

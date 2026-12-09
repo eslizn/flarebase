@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { page } from '$app/stores';
-	import { base } from '$app/paths';
+	import { page } from '$app/state';
+	import { base } from '$lib/app-base';
 
 	interface NavItem {
 		label: string;
@@ -109,7 +109,7 @@
 			<a
 				href={overviewLink.href}
 				class="sidebar__link"
-				class:sidebar__link--active={isActive(overviewLink.href, $page.url.pathname)}
+				class:sidebar__link--active={isActive(overviewLink.href, page.url.pathname)}
 				title={collapsed ? overviewLink.label : undefined}
 			>
 				<span class="sidebar__icon">{@html getIcon(overviewLink.icon)}</span>
@@ -128,7 +128,7 @@
 					<a
 						href={item.href}
 						class="sidebar__link"
-						class:sidebar__link--active={isActive(item.href, $page.url.pathname)}
+						class:sidebar__link--active={isActive(item.href, page.url.pathname)}
 						title={collapsed ? item.label : undefined}
 					>
 						<span class="sidebar__icon">{@html getIcon(item.icon)}</span>

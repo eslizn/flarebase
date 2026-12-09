@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { page } from '$app/stores';
-	import { base } from '$app/paths';
+	import { page } from '$app/state';
+	import { base } from '$lib/app-base';
 	import { describeActionError } from '$lib/error-messages';
 
 	const statusMessages: Record<number, string> = {
@@ -17,8 +17,8 @@
 
 	const friendlyMessage = $derived(
 		describeActionError(
-			$page.error,
-			statusMessages[$page.status] || 'The dashboard could not load this page.',
+			page.error,
+			statusMessages[page.status] || 'The dashboard could not load this page.',
 			{ hint: 'Try reloading first, then check that FlareBase is running and your session is still valid.' },
 		)
 	);
@@ -26,8 +26,8 @@
 
 <div class="error-page">
 	<div class="error-card">
-		<h1 class="error-code">{$page.status}</h1>
-		<p class="error-status">{statusMessages[$page.status] ?? 'Error'}</p>
+		<h1 class="error-code">{page.status}</h1>
+		<p class="error-status">{statusMessages[page.status] ?? 'Error'}</p>
 		<p class="error-message">{friendlyMessage}</p>
 		<a href="{base}/" class="error-link">Back to Dashboard</a>
 	</div>

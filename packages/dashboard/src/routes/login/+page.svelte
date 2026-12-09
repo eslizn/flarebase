@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { page } from '$app/stores';
-	import { base } from '$app/paths';
+	import { page } from '$app/state';
+	import { base } from '$lib/app-base';
 	import { authStore } from '$lib/stores/auth';
 	import { describeActionError } from '$lib/error-messages';
 	import { getPostLoginPath } from '$lib/login-redirect';
@@ -18,17 +18,17 @@
 	let setupStatusError = $state('');
 	let setupMessage = $state('');
 
-	function isLocalOrigin(url: URL): boolean {
+	function isLocalOrigin(url: { hostname: string }): boolean {
 		return url.hostname === 'localhost' || url.hostname === '127.0.0.1';
 	}
 
-	const postLoginPath = $derived(getPostLoginPath($page.url));
-	const isLocalDashboard = $derived(isLocalOrigin($page.url));
+	const postLoginPath = $derived(getPostLoginPath(page.url));
+	const isLocalDashboard = $derived(isLocalOrigin(page.url));
 	const adminResetCommand = $derived(
 		isLocalDashboard ? 'npm run flarebase -- admin reset-password --local' : 'npm run flarebase -- admin reset-password'
 	);
 	const adminBootstrapCommand = $derived(
-		`npm run flarebase -- admin bootstrap --url ${$page.url.origin} --service-key <service-key>`
+		`npm run flarebase -- admin bootstrap --url ${page.url.origin} --service-key <service-key>`
 	);
 	const showInvalidCredentialsHint = $derived(
 		(error.toLowerCase().includes('invalid') || error.toLowerCase().includes('credentials')) && needsSetup === false

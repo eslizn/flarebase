@@ -20,7 +20,7 @@ interface SmokeSkipReport {
 }
 
 const REPORT_PATH = resolve(
-  fileURLToPath(new URL('../../test/integration/generated/smoke-skip-report.json', import.meta.url)),
+  fileURLToPath(new URL('../../test/integration/generated/smoke-skip-report.json', import.meta.url).href),
 );
 
 function readReport(): SmokeSkipReport {

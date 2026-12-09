@@ -369,7 +369,7 @@ export async function hydrateRuntimeSettings(
   }
 
   const snapshot = emptySnapshot();
-  let rows: RawSettingRow[] = [];
+  let rows: RawSettingRow[];
   try {
     const result = await db.prepare(
       'SELECT key, value, encrypted, updatedAt FROM _runtime_settings',

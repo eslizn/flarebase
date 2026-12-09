@@ -35,6 +35,7 @@ const mocks = vi.hoisted(() => {
     };
 
     const page = {
+        get url() { return pageState.url; },
         subscribe(run: (value: typeof pageState) => void) {
             run(pageState);
             pageSubscribers.add(run);
@@ -59,11 +60,11 @@ vi.mock('$app/navigation', () => ({
     goto: mocks.goto,
 }));
 
-vi.mock('$app/paths', () => ({
+vi.mock('$lib/app-base', () => ({
     base: '/admin',
 }));
 
-vi.mock('$app/stores', () => ({
+vi.mock('$app/state', () => ({
     page: mocks.page,
 }));
 

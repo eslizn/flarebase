@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { base } from '$app/paths';
+	import { base } from '$lib/app-base';
 	import { api } from '$lib/api';
 	import { describeActionError } from '$lib/error-messages';
 	import { schemaStore } from '$lib/stores/schema';

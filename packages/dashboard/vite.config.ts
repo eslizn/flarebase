@@ -1,6 +1,13 @@
+import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { svelteTesting } from '@testing-library/svelte/vite';
 import { defineConfig, loadEnv } from 'vite';
+
+function normalizeBasePath(value: string): '' | `/${string}` {
+    if (!value || value === '/') return '';
+    const normalized = value.startsWith('/') ? value : `/${value}`;
+    return normalized.replace(/\/+$/, '') as `/${string}`;
+}
 
 export default defineConfig(({ mode }) => {
     const env = loadEnv(mode, process.cwd(), '');
@@ -17,7 +24,29 @@ export default defineConfig(({ mode }) => {
         || `http://localhost:${env.FLAREBASE_SERVER_PORT || '8787'}`;
 
     return {
-        plugins: [sveltekit(), svelteTesting()],
+        plugins: [
+            sveltekit({
+                ...(env.FLAREBASE_DASHBOARD_BUILD_VERSION
+                    ? { version: { name: env.FLAREBASE_DASHBOARD_BUILD_VERSION } }
+                    : {}),
+                alias: {
+                    $lib: 'src/lib',
+                },
+                adapter: adapter({
+                    pages: 'build',
+                    assets: 'build',
+                    fallback: 'index.html',
+                    precompress: false,
+                    strict: true,
+                }),
+                paths: {
+                    base: normalizeBasePath(
+                        env.FLAREBASE_ADMIN_BASE_PATH || env.VITE_FLAREBASE_ADMIN_BASE_PATH || '/admin',
+                    ),
+                },
+            }),
+            svelteTesting(),
+        ],
         server: {
             open: adminBasePath,
             port: adminPort,

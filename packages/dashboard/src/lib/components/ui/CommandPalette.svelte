@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { base } from '$app/paths';
+	import { base } from '$lib/app-base';
 	import { schemaStore } from '$lib/stores/schema';
 
 	let { open = $bindable(false) }: { open?: boolean } = $props();

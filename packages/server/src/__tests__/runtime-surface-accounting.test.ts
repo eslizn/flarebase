@@ -11,7 +11,7 @@ import { basename, relative, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { describe, expect, it } from 'vitest';
 
-const SRC_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const SRC_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url).href));
 const PACKAGE_ROOT = resolve(SRC_ROOT, '..');
 const RUNTIME_DIRS = [
   resolve(SRC_ROOT, 'routes'),

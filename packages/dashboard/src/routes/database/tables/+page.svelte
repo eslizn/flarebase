@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { base } from '$app/paths';
+	import { base } from '$lib/app-base';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import { databaseDocs } from '$lib/docs-links';
 </script>

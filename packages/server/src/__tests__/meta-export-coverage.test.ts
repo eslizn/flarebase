@@ -12,13 +12,13 @@ import { resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { describe, it, expect } from 'vitest';
 
-const LIB_DIR = resolve(fileURLToPath(new URL('../lib', import.meta.url)));
-const WORKER_DATABASE_DIR = fileURLToPath(new URL('../lib/cloudflare/database', import.meta.url));
-const SHARED_DIR = fileURLToPath(new URL('../../../shared/src', import.meta.url));
+const LIB_DIR = resolve(fileURLToPath(new URL('../lib', import.meta.url).href));
+const WORKER_DATABASE_DIR = fileURLToPath(new URL('../lib/cloudflare/database', import.meta.url).href);
+const SHARED_DIR = fileURLToPath(new URL('../../../shared/src', import.meta.url).href);
 const TEST_DIRS = [
-  fileURLToPath(new URL('.', import.meta.url)),
-  fileURLToPath(new URL('../../test/integration', import.meta.url)),
-  fileURLToPath(new URL('./cloudflare', import.meta.url)),
+  fileURLToPath(new URL('.', import.meta.url).href),
+  fileURLToPath(new URL('../../test/integration', import.meta.url).href),
+  fileURLToPath(new URL('./cloudflare', import.meta.url).href),
 ];
 
 // ─── Lib files that do NOT yet have dedicated tests ─────────────────────────

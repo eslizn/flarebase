@@ -793,7 +793,7 @@ export async function finalizeOAuthIdentity(
     );
   } catch (error) {
     if (isMetaGuardFailure(error)) {
-      throw new Error('OAUTH_FINALIZATION_CONFLICT');
+      throw new Error('OAUTH_FINALIZATION_CONFLICT', { cause: error });
     }
     throw error;
   }
@@ -860,7 +860,7 @@ export async function deleteOAuthIdentity(
     );
   } catch (error) {
     if (isMetaGuardFailure(error)) {
-      throw new Error('LAST_SIGN_IN_METHOD');
+      throw new Error('LAST_SIGN_IN_METHOD', { cause: error });
     }
     throw error;
   }
@@ -1000,7 +1000,7 @@ async function finalizeContactIdentity(
     );
   } catch (error) {
     if (isMetaGuardFailure(error)) {
-      throw new Error(`${kind.toUpperCase()}_FINALIZATION_CONFLICT`);
+      throw new Error(`${kind.toUpperCase()}_FINALIZATION_CONFLICT`, { cause: error });
     }
     throw error;
   }
@@ -1268,7 +1268,7 @@ export async function finalizeAnonymousEmailUpgrade(
       statements,
     );
   } catch (error) {
-    if (isMetaGuardFailure(error)) throw new Error('EMAIL_UPGRADE_COMPLETION_CONFLICT');
+    if (isMetaGuardFailure(error)) throw new Error('EMAIL_UPGRADE_COMPLETION_CONFLICT', { cause: error });
     throw error;
   }
 }
@@ -1458,7 +1458,7 @@ export async function finalizeAnonymousPhoneUpgrade(
       statements,
     );
   } catch (error) {
-    if (isMetaGuardFailure(error)) throw new Error('PHONE_UPGRADE_COMPLETION_CONFLICT');
+    if (isMetaGuardFailure(error)) throw new Error('PHONE_UPGRADE_COMPLETION_CONFLICT', { cause: error });
     throw error;
   }
 }
@@ -1540,7 +1540,7 @@ export async function finalizeManagedUserCreation(
     );
   } catch (error) {
     if (isMetaGuardFailure(error)) {
-      throw new Error('MANAGED_USER_CREATION_CONFLICT');
+      throw new Error('MANAGED_USER_CREATION_CONFLICT', { cause: error });
     }
     throw error;
   }
@@ -1665,7 +1665,7 @@ export async function finalizeManagedUserUpdate(
     await db.batchWithLock(lockKeys, statements);
   } catch (error) {
     if (isMetaGuardFailure(error)) {
-      throw new Error('AUTH_STATE_CONFLICT');
+      throw new Error('AUTH_STATE_CONFLICT', { cause: error });
     }
     throw error;
   }
@@ -2204,7 +2204,7 @@ export async function verifyMfaFactorWithTotpCounter(
       ],
     );
   } catch (error) {
-    if (isMetaGuardFailure(error)) throw new Error('TOTP_REPLAY_OR_FACTOR_CONFLICT');
+    if (isMetaGuardFailure(error)) throw new Error('TOTP_REPLAY_OR_FACTOR_CONFLICT', { cause: error });
     throw error;
   }
 }
@@ -2286,7 +2286,7 @@ export async function completeMfaTotpChallenge(
       ],
     );
   } catch (error) {
-    if (isMetaGuardFailure(error)) throw new Error('MFA_TOTP_CHALLENGE_CONFLICT');
+    if (isMetaGuardFailure(error)) throw new Error('MFA_TOTP_CHALLENGE_CONFLICT', { cause: error });
     throw error;
   }
 }
@@ -2456,7 +2456,7 @@ export async function completeMfaRecoveryChallenge(
       ],
     );
   } catch (error) {
-    if (isMetaGuardFailure(error)) throw new Error('MFA_RECOVERY_CHALLENGE_CONFLICT');
+    if (isMetaGuardFailure(error)) throw new Error('MFA_RECOVERY_CHALLENGE_CONFLICT', { cause: error });
     throw error;
   }
 }
@@ -2543,7 +2543,7 @@ export async function storeWebAuthnChallenge(
     );
   } catch (error) {
     if (isMetaGuardFailure(error)) {
-      throw new Error('WEBAUTHN_CHALLENGE_CAPACITY');
+      throw new Error('WEBAUTHN_CHALLENGE_CAPACITY', { cause: error });
     }
     throw error;
   }
@@ -2636,7 +2636,7 @@ export async function completePasskeyAuthentication(
     );
   } catch (error) {
     if (isMetaGuardFailure(error)) {
-      throw new Error('PASSKEY_AUTH_STATE_CONFLICT');
+      throw new Error('PASSKEY_AUTH_STATE_CONFLICT', { cause: error });
     }
     throw error;
   }
@@ -2757,7 +2757,7 @@ export async function createPasskeyIdentity(
     );
   } catch (error) {
     if (isMetaGuardFailure(error)) {
-      throw new Error('PASSKEY_FINALIZATION_CONFLICT');
+      throw new Error('PASSKEY_FINALIZATION_CONFLICT', { cause: error });
     }
     throw error;
   }
@@ -2902,7 +2902,7 @@ export async function deletePasskeyIdentity(
     );
   } catch (error) {
     if (isMetaGuardFailure(error)) {
-      throw new Error('LAST_SIGN_IN_METHOD');
+      throw new Error('LAST_SIGN_IN_METHOD', { cause: error });
     }
     throw error;
   }

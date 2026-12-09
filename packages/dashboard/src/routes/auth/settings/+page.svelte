@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { base } from '$app/paths';
+	import { base } from '$lib/app-base';
 	import { onMount } from 'svelte';
 	import { api } from '$lib/api';
 	import { describeActionError } from '$lib/error-messages';

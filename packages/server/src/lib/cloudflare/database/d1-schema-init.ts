@@ -860,7 +860,7 @@ async function runD1ExistingTableUpgrade(
       ? `v${firstVersion}`
       : `v${firstVersion}-v${lastVersion}`;
     console.error(`D1 Migration ${versionLabel} failed for ${tableName}:`, err);
-    throw new Error(`D1 Migration ${versionLabel} failed: ${(err as Error).message}`);
+    throw new Error(`D1 Migration ${versionLabel} failed: ${(err as Error).message}`, { cause: err });
   }
   return plan.rebuiltTable;
 }

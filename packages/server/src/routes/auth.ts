@@ -3160,7 +3160,7 @@ const mfaRecoveryCodesRegenerate = createRoute({
 authRoute.openapi(mfaRecoveryCodesRegenerate, async (c) => {
   const userId = requireAuth(c.get('auth'));
   const bodyText = await c.req.text();
-  let body: { password?: string; code?: string } = {};
+  let body: { password?: string; code?: string };
   try { body = bodyText ? JSON.parse(bodyText) : {}; } catch { throw new FlareBaseError(400, 'Invalid JSON.', undefined, 'invalid-json'); }
   await ensureAuthActionAllowed(c, 'mfaRecoveryCodesRegenerate', {
     userId,
@@ -4015,8 +4015,9 @@ authRoute.openapi(passkeysRegister, async (c) => {
     throw new FlareBaseError(400, 'Registration verification failed.', undefined, 'invalid-input');
   }
 
-  const { credentialID: rawCredentialId, credentialPublicKey, counter } = verification.registrationInfo;
-  const credentialID = requireWebAuthnBase64Url(rawCredentialId, 'credential ID', 1, 2_048);
+  const { credential } = verification.registrationInfo;
+  const credentialID = requireWebAuthnBase64Url(credential.id, 'credential ID', 1, 2_048);
+  const { publicKey: credentialPublicKey, counter } = credential;
   const transports = body.response.response?.transports || [];
 
   // Convert credentialPublicKey Uint8Array to base64 for TEXT storage
@@ -4200,9 +4201,9 @@ authRoute.openapi(passkeysAuthenticate, async (c) => {
       expectedChallenge: parsedChallenge,
       expectedOrigin,
       expectedRPID: passkeysConfig.rpID,
-      authenticator: {
-        credentialID: credRow.credentialId as string,
-        credentialPublicKey: pubKeyBinary,
+      credential: {
+        id: credRow.credentialId as string,
+        publicKey: pubKeyBinary,
         counter: credRow.counter as number,
       },
       requireUserVerification: false,

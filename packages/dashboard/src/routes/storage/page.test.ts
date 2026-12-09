@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({
 	toastError: vi.fn(),
 }));
 
-vi.mock('$app/paths', () => ({
+vi.mock('$lib/app-base', () => ({
 	base: '/admin',
 }));
 

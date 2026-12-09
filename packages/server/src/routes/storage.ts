@@ -486,7 +486,7 @@ async function verifySignedToken(
     const version = parts[0] === 'v3' ? 3 : 2;
     const payload = parts[1]!;
     const signature = parts[2]!;
-    let claims: SignedTokenClaims = emptySignedTokenClaims();
+    let claims: SignedTokenClaims;
     try {
       const parsed = JSON.parse(decodeBase64Url(payload)) as {
         v?: unknown;
@@ -1357,7 +1357,7 @@ const handleDownloadFile = async (c: Context<HonoEnv>) => {
 
   const fullKey = r2Key(bucketName, key);
   const rangeHeader = c.req.header('Range') ?? c.req.header('range');
-  let fileMeta: R2FileMeta | null = null;
+  let fileMeta: R2FileMeta;
   let bodyObj: StorageObject | null = null;
 
   if (rangeHeader) {

@@ -5,11 +5,12 @@
  * New Durable Object routes must have conformance coverage.
  */
 import { readFileSync } from 'fs';
+import { fileURLToPath } from 'url';
 import { describe, it, expect } from 'vitest';
 
 describe('admin.ts DO proxy count', () => {
   const source = readFileSync(
-    new URL('../routes/admin.ts', import.meta.url),
+    fileURLToPath(new URL('../routes/admin.ts', import.meta.url).href),
     'utf-8',
   );
 

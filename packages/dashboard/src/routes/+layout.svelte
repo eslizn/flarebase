@@ -2,9 +2,9 @@
 	import '../app.css';
 	import type { Snippet } from 'svelte';
 	import { onMount } from 'svelte';
-	import { page } from '$app/stores';
+	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { base } from '$app/paths';
+	import { base } from '$lib/app-base';
 	import { authStore } from '$lib/stores/auth';
 	import { buildLoginPath, consumeManualLogout } from '$lib/login-redirect';
 	import { fetchSetupStatus } from '$lib/setup-status';
@@ -45,7 +45,7 @@
 	}
 
 	// Determine if we're on the login page
-	let isLoginPage = $derived($page.url.pathname === `${base}/login` || $page.url.pathname === `${base}/login/`);
+	let isLoginPage = $derived(page.url.pathname === `${base}/login` || page.url.pathname === `${base}/login/`);
 
 	onMount(() => {
 		let active = true;
@@ -89,7 +89,7 @@
 	// Auth gate: redirect to login if not authenticated (except on login page)
 	$effect(() => {
 		if (authReady && !isLoginPage && !$authStore.accessToken) {
-			const loginPath = consumeManualLogout() ? `${base}/login` : buildLoginPath($page.url);
+			const loginPath = consumeManualLogout() ? `${base}/login` : buildLoginPath(page.url.href);
 			goto(loginPath, { replaceState: true });
 		}
 	});

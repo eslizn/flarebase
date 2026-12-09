@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { base } from '$app/paths';
+	import { base } from '$lib/app-base';
 	import { schemaStore, type TableDef } from '$lib/stores/schema';
 	import PageShell from '$lib/components/layout/PageShell.svelte';
 	import { adminDashboardErdDocs } from '$lib/docs-links';

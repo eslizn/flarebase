@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { page } from '$app/stores';
+	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { base } from '$app/paths';
+	import { base } from '$lib/app-base';
 	import { onMount } from 'svelte';
 	import { api } from '$lib/api';
 	import { describeActionError } from '$lib/error-messages';
@@ -27,7 +27,7 @@
 		lastSignedInAt: string | null;
 	}
 
-	let userId = $derived($page.params.userId ?? '');
+	let userId = $derived(page.params.userId ?? '');
 
 	let notFound = $state(false);
 	let user = $state<UserBasic | null>(null);

@@ -37,7 +37,7 @@
         "test": "tsc --noEmit && vitest run test/unit/"
     },
     "peerDependencies": {
-        "yjs": "^13.6.31"
+        "yjs": "^13.6.33"
     },
     "peerDependenciesMeta": {
         "yjs": {
@@ -48,10 +48,10 @@
         "@flarebase/core": "workspace:*"
     },
     "devDependencies": {
-        "fake-indexeddb": "^6.2.5",
-        "typescript": "^5.7.0",
-        "vitest": "^3.2.6",
-        "yjs": "^13.6.31"
+        "fake-indexeddb": "^6.2.9",
+        "typescript": "^6.0.3",
+        "vitest": "^5.1.2",
+        "yjs": "^13.6.33"
     },
     "private": true
 }

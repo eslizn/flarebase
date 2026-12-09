@@ -9,7 +9,7 @@ vi.mock('$app/navigation', () => ({
     goto: mocks.goto,
 }));
 
-vi.mock('$app/paths', () => ({
+vi.mock('$lib/app-base', () => ({
     base: '/admin',
 }));
 

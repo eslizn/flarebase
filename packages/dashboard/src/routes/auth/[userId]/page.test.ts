@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => {
 
 	return {
 		page: {
+			get url() { return pageState.url; },
+			get params() { return pageState.params; },
 			subscribe(run: (value: typeof pageState) => void) {
 				run(pageState);
 				subscribers.add(run);
@@ -30,7 +32,7 @@ const mocks = vi.hoisted(() => {
 	};
 });
 
-vi.mock('$app/stores', () => ({
+vi.mock('$app/state', () => ({
 	page: mocks.page,
 }));
 
@@ -38,7 +40,7 @@ vi.mock('$app/navigation', () => ({
 	goto: mocks.goto,
 }));
 
-vi.mock('$app/paths', () => ({
+vi.mock('$lib/app-base', () => ({
 	base: '/admin',
 }));
 

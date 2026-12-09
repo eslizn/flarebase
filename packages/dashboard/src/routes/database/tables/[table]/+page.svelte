@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { page } from '$app/stores';
-	import { base } from '$app/paths';
+	import { page } from '$app/state';
+	import { base } from '$lib/app-base';
 	import RecordsTab from '$lib/components/database/RecordsTab.svelte';
 	import SchemaTab from '$lib/components/database/SchemaTab.svelte';
 	import RulesTab from '$lib/components/database/RulesTab.svelte';
@@ -10,11 +10,11 @@
 	import { databaseDocs } from '$lib/docs-links';
 
 	type TableTab = 'records' | 'schema' | 'rules' | 'sdk';
-	let tableName = $derived($page.params.table ?? '');
+	let tableName = $derived(page.params.table ?? '');
 	let tableDef = $derived(($schemaStore.schema[tableName] as TableDef | undefined) ?? undefined);
 	let activeTab = $state<TableTab>('records');
 
-	function resolveTab(searchParams: URLSearchParams): TableTab {
+	function resolveTab(searchParams: { get(name: string): string | null }): TableTab {
 		const requested = searchParams.get('tab');
 		if (!tableDef) return 'schema';
 		if (
@@ -29,15 +29,13 @@
 	}
 
 	$effect(() => {
-		activeTab = resolveTab($page.url.searchParams);
+		activeTab = resolveTab(page.url.searchParams);
 	});
 	async function updateSearchParams(mutator: (params: URLSearchParams) => void) {
-		const url = new URL($page.url);
+		const url = new URL(page.url.href);
 		mutator(url.searchParams);
 		await goto(`${url.pathname}${url.search}`, {
 			replaceState: true,
-			keepFocus: true,
-			noScroll: true,
 		});
 	}
 
@@ -101,7 +99,7 @@
 	{#key tableName}
 		<div class="tab-content">
 			{#if activeTab === 'records'}
-				<RecordsTab {tableName} initialSearch={$page.url.searchParams.get('search') ?? ''} />
+				<RecordsTab {tableName} initialSearch={page.url.searchParams.get('search') ?? ''} />
 			{:else if activeTab === 'schema'}
 				<SchemaTab {tableName} />
 			{:else if activeTab === 'rules'}

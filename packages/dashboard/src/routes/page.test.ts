@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => {
 	};
 });
 
-vi.mock('$app/paths', () => ({
+vi.mock('$lib/app-base', () => ({
 	base: '/admin',
 }));
 

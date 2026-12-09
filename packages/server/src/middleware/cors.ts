@@ -81,7 +81,7 @@ function resolveCorsHeaders(
 ): ResolvedCorsHeaders | null {
   if (!origin) return null;
 
-  let allowed = false;
+  let allowed: boolean;
   let viaWildcard = false;
   if (configuredOrigins) {
     const match = matchOrigin(origin, configuredOrigins);

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { page } from '$app/stores';
+	import { page } from '$app/state';
 	import { api } from '$lib/api';
 	import { describeActionError } from '$lib/error-messages';
 	import { ADMIN_APP_BASE_PATH, getAdminApiUrl } from '$lib/runtime-config';
@@ -32,7 +32,7 @@
 		httpMetadata?: { contentType?: string };
 	}
 
-	let bucket = $derived($page.params.bucket ?? '');
+	let bucket = $derived(page.params.bucket ?? '');
 	// The bucket comes straight from the route param, so encode it before it goes
 	// into any API path (object keys are encoded separately at their call sites).
 	let encodedBucket = $derived(encodeURIComponent(bucket));
@@ -278,7 +278,7 @@
 	}
 
 	onMount(() => {
-		currentPrefix = normalizePrefix($page.url.searchParams.get('prefix') ?? '');
+		currentPrefix = normalizePrefix(page.url.searchParams.get('prefix') ?? '');
 		loadObjects();
 	});
 </script>

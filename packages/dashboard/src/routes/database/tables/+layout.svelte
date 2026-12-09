@@ -1,13 +1,13 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { page } from '$app/stores';
-	import { base } from '$app/paths';
+	import { page } from '$app/state';
+	import { base } from '$lib/app-base';
 	import { onMount } from 'svelte';
 	import { schemaStore, tableNames } from '$lib/stores/schema';
 
 	let { children }: { children: Snippet } = $props();
 
-	let selectedTable = $derived($page.params.table ?? '');
+	let selectedTable = $derived(page.params.table ?? '');
 	const SIDEBAR_WIDTH_KEY = 'flarebase_tables_sidebar_width';
 	const SIDEBAR_MIN_WIDTH = 180;
 	const SIDEBAR_MAX_WIDTH = 360;

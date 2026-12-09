@@ -12,9 +12,10 @@ vi.mock('cloudflare:workers', () => ({
   },
 }));
 
-interface MockWebSocket extends WebSocket {
+interface MockWebSocket {
   send: ReturnType<typeof vi.fn>;
   close: ReturnType<typeof vi.fn>;
+  serializeAttachment: ReturnType<typeof vi.fn>;
 }
 
 function createWebSocket(): MockWebSocket {
