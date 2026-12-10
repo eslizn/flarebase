@@ -152,6 +152,24 @@ describe('Lean Core primary D1 ownership', () => {
     expect(retry.create).not.toHaveBeenCalled();
   });
 
+  it('creates the database_name declared in wrangler.toml', () => {
+    writeFileSync(join(dir, 'wrangler.toml'), `name = "${target.workerName}"\n[[d1_databases]]\nbinding = "DB"\ndatabase_name = "clicker"\ndatabase_id = "local"\n`);
+    const runner = vi.fn((args: string[]) => {
+      if (args.includes('list')) return '[]';
+      expect(args).toContain('clicker');
+      return `database_id = "${databaseId}"`;
+    });
+    const record = _internals.provisionPrimaryD1(dir, target, null, runner);
+    expect(record.metadata.resourceName).toBe('clicker');
+  });
+
+  it('refuses to retarget an owned database when the declared name differs', () => {
+    const owned = ensurePrimaryD1Ownership(options());
+    writeCloudflareDeployManifest(dir, manifest([owned]));
+    expect(() => resolveCompletedPrimaryD1(readCloudflareDeployManifest(dir), { ...target, databaseName: 'clicker' }))
+      .toThrow(/cannot be changed in place/);
+  });
+
   it('refuses an old completed manifest even when it lists a created DB, or a completed ID that conflicts with pending', () => {
     const oldRecord = {
       type: 'd1_database', binding: 'DB', name: 'primary', id: databaseId, managed: true, source: 'created',

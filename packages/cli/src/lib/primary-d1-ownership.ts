@@ -8,13 +8,15 @@ import {
   type CloudflareDeployManifest, type CloudflareResourceRecord,
 } from './cloudflare-deploy-manifest.js';
 import { syncDirectory, writeExclusive, writePending } from './cloudflare-ownership-file.js';
-import { buildManagedD1DatabaseName } from './managed-resource-names.js';
+import { buildManagedD1DatabaseName, isCloudflareD1DatabaseName } from './managed-resource-names.js';
 
 const MAX_JOURNAL_BYTES = 4096;
 
 export interface PrimaryD1Target {
   accountId: string;
   workerName: string;
+  /** Cloudflare D1 name declared by the business project. Omit to use the generated name. */
+  databaseName?: string;
 }
 
 type PrimaryD1Identity = PrimaryD1Target & { databaseName: string };
@@ -39,7 +41,15 @@ function identityFor(target: PrimaryD1Target): PrimaryD1Identity {
   if (!/^[a-f0-9]{32}$/.test(accountId) || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workerName)) {
     throw new Error('Cannot establish primary DB ownership without a valid Cloudflare account and Worker name.');
   }
-  return { accountId, workerName, databaseName: buildManagedD1DatabaseName(workerName, 'primary') };
+  const declared = target.databaseName?.trim() ?? '';
+  const databaseName = declared || buildManagedD1DatabaseName(workerName, 'primary');
+  if (!isCloudflareD1DatabaseName(databaseName)) {
+    throw new Error(
+      `Primary DB name '${databaseName}' is not a valid Cloudflare D1 name. `
+      + 'Use 1–64 letters, numbers, underscores, or hyphens, starting with a letter or number.',
+    );
+  }
+  return { accountId, workerName, databaseName };
 }
 
 export function isPrimaryD1Id(id: unknown): id is string {
@@ -67,8 +77,15 @@ export function resolveCompletedPrimaryD1(
   }
   const databases = manifest.resources.filter(record => record.type === 'd1_database');
   if (databases.length !== 1 || !isOwnedPrimaryD1Resource(databases[0])
-    || databases[0].metadata.resourceName !== identity.databaseName) {
+    || !isCloudflareD1DatabaseName(databases[0].metadata.resourceName)) {
     throw new Error('The deploy manifest has no Lean Core primary DB ownership record. Use a fresh deployment; existing resources are never adopted.');
+  }
+  const declared = target.databaseName?.trim() ?? '';
+  if (declared && databases[0].metadata.resourceName !== identity.databaseName) {
+    throw new Error(
+      `Declared primary DB name '${identity.databaseName}' does not match owned database `
+      + `'${databases[0].metadata.resourceName}'. D1 names cannot be changed in place.`,
+    );
   }
   return databases[0];
 }

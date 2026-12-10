@@ -22,7 +22,7 @@ type DimensionConfig = { dimensions: number; metric: Metric };
 type Target = { accountId: string; workerName: string };
 export type VectorizeBinding = { binding: string; indexName: string };
 export type VectorizePlan = {
-  managed: Array<{ name: string; binding: string } & DimensionConfig>;
+  managed: Array<{ name: string; binding: string; indexName?: string } & DimensionConfig>;
   external: VectorizeBinding[];
 };
 type Identity = Target & DimensionConfig & { name: string; binding: string; indexName: string };
@@ -52,7 +52,7 @@ function dimensionConfig(input: { dimensions?: unknown; metric?: unknown }): Dim
 
 /** A root Wrangler index_name designates an external binding, not an ownership claim. */
 export function planVectorizeBindings(
-  configured: Record<string, { dimensions?: number; metric?: string; binding?: string }> | undefined,
+  configured: Record<string, { dimensions?: number; metric?: string; binding?: string; indexName?: string }> | undefined,
   wranglerBindings: unknown = [],
 ): VectorizePlan {
   if ((configured !== undefined && (!configured || typeof configured !== 'object' || Array.isArray(configured)))
@@ -79,7 +79,16 @@ export function planVectorizeBindings(
     }
     declared.add(binding);
     const dimensions = dimensionConfig(config);
-    if (!external.some(entry => entry.binding === binding)) managed.push({ name, binding, ...dimensions });
+    let indexName: string | undefined;
+    if (config.indexName !== undefined) {
+      indexName = typeof config.indexName === 'string' ? config.indexName.trim() : '';
+      if (!namePattern.test(indexName)) {
+        throw new Error('config.vectorize indexName must be 1–64 lowercase letters, numbers, or hyphens and start with a letter.');
+      }
+    }
+    if (!external.some(entry => entry.binding === binding)) {
+      managed.push({ name, binding, ...dimensions, ...(indexName ? { indexName } : {}) });
+    }
   }
   return { managed, external };
 }
@@ -103,7 +112,7 @@ export function ownedVectorizeRecords(manifest: CloudflareDeployManifest | null,
   const owned: OwnedVectorize[] = [];
   for (const record of manifest.resources.filter(resource => resource.type === 'vectorize')) {
     if (record.managed === false && record.source === 'manual') continue;
-    if (!isOwnedVectorize(record) || record.id !== buildManagedWorkerResourceName(target.workerName, 'vectorize', record.name)
+    if (!isOwnedVectorize(record)
       || owned.some(entry => entry.binding === record.binding || entry.id === record.id)) {
       throw new Error('Vectorize manifest contains an unverified or ambiguous ownership record. No index will be adopted.');
     }
@@ -162,7 +171,12 @@ export async function provisionVectorizeOwnership(
     throw new Error('Invalid account or Worker for Vectorize provisioning.');
   }
   const candidates = plan.managed.map(entry => {
-    const identity = { ...entry, accountId, workerName: target.workerName, indexName: buildManagedWorkerResourceName(target.workerName, 'vectorize', entry.name) };
+    const identity = {
+      ...entry,
+      accountId,
+      workerName: target.workerName,
+      indexName: entry.indexName ?? buildManagedWorkerResourceName(target.workerName, 'vectorize', entry.name),
+    };
     const path = journalPath(projectDir, entry.binding);
     const completed = owned.find(record => record.binding === entry.binding);
     const journal = readJournal(path, identity);

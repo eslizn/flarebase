@@ -9,7 +9,7 @@ import {
   type CloudflareDeployManifest, type CloudflareResourceRecord,
 } from './cloudflare-deploy-manifest.js';
 import { syncDirectory, writeExclusive, writePending } from './cloudflare-ownership-file.js';
-import { buildManagedWorkerResourceName } from './managed-resource-names.js';
+import { buildManagedWorkerResourceName, isCloudflareKvTitle } from './managed-resource-names.js';
 
 const ACCOUNT_ID = /^[0-9a-f]{32}$/i;
 const WORKER_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -20,7 +20,7 @@ const JOURNAL_SUFFIX = '.pending.json';
 export type KvTarget = { accountId: string; workerName: string };
 export type KvRemoteNamespace = { id: string; title: string };
 export type KvBindingPlan = {
-  managed: Array<{ name: string; binding: string }>;
+  managed: Array<{ name: string; binding: string; title?: string }>;
   external: Array<{ binding: string; id: string }>;
 };
 
@@ -37,19 +37,26 @@ export function isKvNamespaceId(value: unknown): value is string {
   return typeof value === 'string' && ACCOUNT_ID.test(value);
 }
 
-function identityFor(target: KvTarget, binding: string): KvIdentity {
+function identityFor(target: KvTarget, binding: string, title?: string): KvIdentity {
   if (!ACCOUNT_ID.test(target.accountId) || !WORKER_NAME.test(target.workerName) || !BINDING.test(binding)) {
     throw new Error('Invalid Cloudflare account, Worker name, or KV binding.');
   }
+  const declared = title?.trim() ?? '';
+  const resolved = declared || buildManagedWorkerResourceName(target.workerName, 'kv', binding);
+  if (!isCloudflareKvTitle(resolved)) {
+    throw new Error(
+      `KV title '${resolved}' is invalid. Use 1–64 letters, numbers, underscores, or hyphens, starting with a letter or number.`,
+    );
+  }
   return {
     accountId: target.accountId.toLowerCase(), workerName: target.workerName, binding,
-    title: buildManagedWorkerResourceName(target.workerName, 'kv', binding),
+    title: resolved,
   };
 }
 
 /** Classify source Wrangler IDs as external, without granting deletion authority. */
 export function planKvBindings(
-  config: Record<string, { binding: string }> | undefined,
+  config: Record<string, { binding: string; title?: string }> | undefined,
   wranglerBindings: unknown = [],
 ): KvBindingPlan {
   if (!Array.isArray(wranglerBindings)) throw new Error('Invalid Wrangler KV bindings.');
@@ -57,12 +64,20 @@ export function planKvBindings(
     throw new Error('config.kv must be an object.');
   }
   const configured = new Map([['KV', 'internal']]);
+  const titles = new Map<string, string>();
   // A rule declaration for KV itself does not replace the internal managed binding.
   const declared = new Set<string>();
   for (const [name, entry] of Object.entries(config ?? {})) {
     if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,511}$/.test(name) || typeof entry?.binding !== 'string'
       || !BINDING.test(entry.binding) || declared.has(entry.binding)) {
       throw new Error('Each config.kv entry requires a unique, valid binding.');
+    }
+    if (entry.title !== undefined) {
+      const title = typeof entry.title === 'string' ? entry.title.trim() : '';
+      if (!isCloudflareKvTitle(title)) {
+        throw new Error(`KV title for '${entry.binding}' must be 1–64 letters, numbers, underscores, or hyphens.`);
+      }
+      titles.set(entry.binding, title);
     }
     declared.add(entry.binding);
     if (entry.binding !== 'KV') configured.set(entry.binding, name);
@@ -90,7 +105,10 @@ export function planKvBindings(
   }
 
   return {
-    managed: [...configured].map(([binding, name]) => ({ binding, name })),
+    managed: [...configured].map(([binding, name]) => {
+      const title = titles.get(binding);
+      return title ? { binding, name, title } : { binding, name };
+    }),
     external,
   };
 }
@@ -113,7 +131,7 @@ export function ownedKvRecords(manifest: CloudflareDeployManifest | null, target
   const bindings = new Set<string>();
   for (const record of manifest.resources.filter(r => r.type === 'kv_namespace')) {
     if (record.managed === false && record.source === 'manual') continue;
-    if (!isOwnedKv(record) || record.metadata.resourceName !== identityFor(target, record.binding).title
+    if (!isOwnedKv(record) || !isCloudflareKvTitle(record.metadata.resourceName)
       || ids.has(record.id.toLowerCase()) || bindings.has(record.binding)) {
       throw new Error('KV manifest contains an unverified or ambiguous ownership record. Existing namespaces cannot be adopted.');
     }
@@ -191,9 +209,14 @@ export function ensureKvOwnership(options: {
   const owned = ownedKvRecords(manifest, target);
   assertAllPendingBindingsAccountedFor(projectDir, plan.managed.map(r => r.binding));
 
-  const required = plan.managed.map(({ binding, name }) => {
-    const identity = identityFor(target, binding);
+  const required = plan.managed.map(({ binding, name, title }) => {
+    const identity = identityFor(target, binding, title);
     const completed = owned.find(r => r.binding === binding);
+    if (completed && completed.metadata.resourceName !== identity.title) {
+      throw new Error(
+        `KV title '${identity.title}' does not match owned namespace '${completed.metadata.resourceName}' for '${binding}'. Titles cannot be changed in place.`,
+      );
+    }
     const journal = readJournal(projectDir, identity);
     if (options.requireRecorded && !completed && !journal) {
       throw new Error(`Cannot resume a published Worker without the KV ownership record for '${binding}'.`);

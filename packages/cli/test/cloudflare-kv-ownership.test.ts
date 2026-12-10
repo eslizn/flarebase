@@ -36,6 +36,16 @@ beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'flarebase-kv-owner-')); });
 afterEach(() => { vi.unstubAllGlobals(); rmSync(dir, { recursive: true, force: true }); });
 
 describe('Lean Core KV binding and ownership', () => {
+  it('uses a declared KV title and refuses to retitle an owned namespace', () => {
+    const planned = planKvBindings({ primary: { binding: 'KV', title: 'clicker' } });
+    expect(planned.managed).toEqual([{ name: 'internal', binding: 'KV', title: 'clicker' }]);
+    const created = ensureKvOwnership({ ...remote(), plan: planned });
+    expect(created[0]?.metadata.resourceName).toBe('clicker');
+    const renamed = { ...remote(), manifest: manifest(created), plan: plan() };
+    expect(() => ensureKvOwnership(renamed)).toThrow(/cannot be changed in place/);
+    expect(renamed.list).not.toHaveBeenCalled();
+  });
+
   it('classifies explicit external IDs as bind-only, preserving internal and app-managed logical bindings', () => {
     const config = { internal: { binding: 'APP_CACHE' }, external: { binding: 'USER_KV' }, rules: { binding: 'KV' } };
     expect(planKvBindings(config, [{ binding: 'KV', id: 'local' }, { binding: 'USER_KV', id: externalId }])).toEqual({

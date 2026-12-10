@@ -133,6 +133,13 @@ export function resolveManagedD1DatabaseName(projectDir: string, binding: string
   return buildManagedD1DatabaseName(workerName, primary.name);
 }
 
+/** Cloudflare name for the primary DB: the business `database_name`, or the generated name. */
+export function resolveDeclaredPrimaryD1DatabaseName(projectDir: string, workerName: string): string {
+  const { config } = readProjectWranglerContext(projectDir);
+  const declared = config?.d1Databases.find((database) => database.binding === 'DB')?.databaseName?.trim() ?? '';
+  return declared || buildManagedD1DatabaseName(workerName, 'primary');
+}
+
 function sanitizeNameSegment(value: string): string {
   const normalized = value
     .toLowerCase()

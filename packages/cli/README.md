@@ -30,6 +30,8 @@
 
 `dev` 在 `release` 不是 `true` 时，缺省访问规则在本地放行。`deploy` 在 `release` 未开启时给出配置警告。`--dry-run` 预检 Worker，不发布。
 
+主 D1 的 Cloudflare 名称取业务项目 `wrangler.toml` 里 `binding = "DB"` 的 `database_name`。新项目的默认值是 Worker 名。未写该字段时才使用框架生成的项目范围名称。已记录的库名不能在原地修改。R2 继续使用业务项目写明的 `bucket_name`。KV 标题用 `config.kv` 的 `title`，Vectorize 索引用 `config.vectorize` 的 `indexName`；这两项省略时仍用生成名。限频 `namespaceId` 已由 `config.rateLimiting` 的 `binding.namespaceId` 声明。
+
 Node.js 低于包要求的版本时，命令以 `unsupported_node_version` 停止。
 
 ## 失败

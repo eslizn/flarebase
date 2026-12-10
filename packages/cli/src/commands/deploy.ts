@@ -100,6 +100,7 @@ import {
   buildManagedWorkerResourceName,
 } from '../lib/managed-resource-names.js';
 import {
+  resolveDeclaredPrimaryD1DatabaseName,
   resolveProjectWorkerName,
   resolveProjectWranglerPath,
 } from '../lib/project-runtime.js';
@@ -966,8 +967,10 @@ function provisionPrimaryD1(
   const { database } = bindCloudflareDeploy({
     accountId: target.accountId, resourceConfig: { cwd: projectDir, configPath: wranglerPath }, runResource: runner,
   });
+  const databaseName = target.databaseName?.trim()
+    || resolveDeclaredPrimaryD1DatabaseName(projectDir, target.workerName);
   return ensurePrimaryD1Ownership({
-    projectDir, target, previousManifest, requireRecorded,
+    projectDir, target: { ...target, databaseName }, previousManifest, requireRecorded,
     list: () => database.list().map(({ id, name }) => ({ uuid: id, name })),
     create: name => database.create(name).id,
   });
@@ -1098,10 +1101,12 @@ export const deployCommand = new Command('deploy')
     const sourceBindings = sourceWrangler ? await assertLeanCoreWranglerStorage(sourceWrangler) : undefined;
     if (storedPreviousManifest) {
       const storedWorker = requireWorkerOwnership(storedPreviousManifest);
+      const storedWorkerName = resolveWorkerNameFromProject(projectDir);
       ownedTurnstileFromManifest(storedPreviousManifest, storedWorker);
       resolveCompletedPrimaryD1(storedPreviousManifest, {
         accountId: storedPreviousManifest.accountId,
-        workerName: resolveWorkerNameFromProject(projectDir),
+        workerName: storedWorkerName,
+        databaseName: resolveDeclaredPrimaryD1DatabaseName(projectDir, storedWorkerName),
       });
     }
 
@@ -1362,7 +1367,11 @@ export const deployCommand = new Command('deploy')
       previousManifest,
       currentWorkerName,
     );
-    const primaryTarget = { accountId: cfAuth.accountId, workerName: currentWorkerName };
+    const primaryTarget = {
+      accountId: cfAuth.accountId,
+      workerName: currentWorkerName,
+      databaseName: resolveDeclaredPrimaryD1DatabaseName(projectDir, currentWorkerName),
+    };
     resolveCompletedPrimaryD1(previousManifest, primaryTarget);
     const stagedBindings = await assertLeanCoreWranglerStorage(deployWranglerPath, primaryTarget);
     const kvPlan = planKvBindings(configJson?.kv as Parameters<typeof planKvBindings>[0], stagedBindings.kv);

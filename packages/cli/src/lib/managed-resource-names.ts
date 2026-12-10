@@ -34,6 +34,16 @@ export function extractWranglerWorkerName(content: string): string {
   return content.match(/^name\s*=\s*"([^"]+)"/m)?.[1] ?? '';
 }
 
+/** Cloudflare D1 names: 1–64 characters, starting with a letter or number. */
+export function isCloudflareD1DatabaseName(value: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(value);
+}
+
+/** KV namespace titles use the same character set as D1 names. */
+export function isCloudflareKvTitle(value: string): boolean {
+  return isCloudflareD1DatabaseName(value);
+}
+
 export function buildManagedD1DatabaseName(workerName: string, resourceName: string): string {
   return buildManagedWorkerResourceName(workerName, 'd1', resourceName);
 }

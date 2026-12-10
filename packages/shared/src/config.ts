@@ -760,11 +760,21 @@ export interface KvNamespaceRules {
 
 export interface KvNamespaceConfig {
   binding: string;
+  /**
+   * Cloudflare KV namespace title. Omit to keep the generated project-scoped title.
+   * An owned title cannot be changed in place.
+   */
+  title?: string;
   rules?: KvNamespaceRules;
 }
 
 export interface VectorizeConfig {
   binding?: string;
+  /**
+   * Cloudflare Vectorize index name. Omit to keep the generated project-scoped name.
+   * An owned index name cannot be changed in place.
+   */
+  indexName?: string;
   dimensions: number;
   metric: 'cosine' | 'euclidean' | 'dot-product';
 }

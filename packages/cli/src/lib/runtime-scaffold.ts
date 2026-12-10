@@ -18,7 +18,6 @@ import { basename, dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { normalizeFrontendMountPath, type FrontendConfigLike } from './frontend-config.js';
 import {
-  buildManagedD1DatabaseName,
   buildManagedR2BucketName,
   buildManagedWorkerName,
 } from './managed-resource-names.js';
@@ -138,9 +137,9 @@ bucket_name = "${buildManagedR2BucketName(workerName)}"
 `
     : '';
   const internalD1Blocks = INTERNAL_D1_BINDINGS.map(
-    ({ name, binding }) => `[[d1_databases]]
+    ({ binding }) => `[[d1_databases]]
 binding = "${binding}"
-database_name = "${buildManagedD1DatabaseName(workerName, name)}"
+database_name = "${workerName}"
 database_id = "local"
 `,
   ).join('\n');

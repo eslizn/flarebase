@@ -50,6 +50,18 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); rmSync(dir, { recursive: true, force: true }); });
 
 describe('Lean Core Vectorize ownership', () => {
+  it('creates a declared indexName and refuses to retarget the owned binding', async () => {
+    const plan = planVectorizeBindings({ search: { ...planned.search, indexName: 'clicker-search' } });
+    expect(plan.managed[0]?.indexName).toBe('clicker-search');
+    vi.stubGlobal('fetch', createRunner());
+    const [record] = await provisionVectorizeOwnership(dir, target, plan, null, token);
+    expect(record?.id).toBe('clicker-search');
+    writeCloudflareDeployManifest(dir, manifest([record!]));
+    finalizeVectorizeOwnership(dir, target, [record!]);
+    await expect(provisionVectorizeOwnership(dir, target, planVectorizeBindings(planned), manifest([record!]), token))
+      .rejects.toThrow(/Cannot change the index/);
+  });
+
   it('binds explicit external indexes, creates only managed indexes, and verifies the effective Wrangler config', async () => {
     const file = join(dir, 'wrangler.toml');
     const source = `name = "${target.workerName}"\naccount_id = "${target.accountId}"\n`
