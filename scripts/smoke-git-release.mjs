@@ -345,16 +345,14 @@ id = "8eab60483d504099a487e84d6e671426"
     assert(setup.ok);
     const setupState = await setup.json();
     assert.equal(setupState.needsSetup, true);
-    assert.equal(setupState.setupMethod, 'cli', 'Acceptance candidate must enforce release bootstrap');
-    const bootstrapped = JSON.parse(execFileSync(process.execPath, [
-      join(project, 'scripts', 'flarebase.mjs'), '--json', 'admin', 'bootstrap',
-      '--url', base, '--email', adminEmail, '--password-stdin',
-    ], {
-      cwd: project, env: { ...env, FLAREBASE_SERVICE_KEY: fixtureSecret },
-      input: adminPassword + '\n', encoding: 'utf8', timeout: 20_000,
-      stdio: ['pipe', 'pipe', 'inherit'],
-    }));
-    assert.equal(bootstrapped.action, 'created');
+    assert.equal(setupState.setupMethod, 'browser', 'An empty admin table is created from the dashboard');
+    const created = await fetch(`${base}/admin/api/setup`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: adminEmail, password: adminPassword }),
+      signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(created.status, 201, 'Browser admin setup');
   }
   await bootstrap();
 

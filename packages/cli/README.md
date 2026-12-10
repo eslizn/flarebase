@@ -28,7 +28,7 @@
 
 `init` 写入业务项目的 `AGENTS.md` 和 `.github/copilot-instructions.md`。两份文件里的 FlareBase 段落是同一份事实，并且会在再次执行 `init` 时刷新；段落外的用户内容保留。
 
-`dev` 在 `release` 不是 `true` 时，缺省访问规则在本地放行。`deploy` 在 `release` 未开启时给出配置警告。`--dry-run` 预检 Worker，不发布。
+`dev` 在 `release` 不是 `true` 时，缺省访问规则在本地放行。`deploy` 在 `release` 未开启时给出配置警告。`--dry-run` 预检 Worker，不发布。还没有管理员时，打开 `/admin` 在页面上创建第一个账号；`deploy` 不收集管理员邮箱或密码。
 
 主 D1 的 Cloudflare 名称取业务项目 `wrangler.toml` 里 `binding = "DB"` 的 `database_name`。新项目的默认值是 Worker 名。未写该字段时才使用框架生成的项目范围名称。已记录的库名不能在原地修改。R2 继续使用业务项目写明的 `bucket_name`。KV 标题用 `config.kv` 的 `title`，Vectorize 索引用 `config.vectorize` 的 `indexName`；这两项省略时仍用生成名。限频 `namespaceId` 已由 `config.rateLimiting` 的 `binding.namespaceId` 声明。
 

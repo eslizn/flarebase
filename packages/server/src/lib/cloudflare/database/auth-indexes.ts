@@ -616,6 +616,24 @@ export async function createAdmin(
   );
 }
 
+/** Insert the first admin only. A concurrent caller sees the existing row and gets false. */
+export async function createFirstAdmin(
+  db: AuthDb,
+  id: string,
+  email: string,
+  passwordHash: string,
+): Promise<boolean> {
+  const now = new Date().toISOString();
+  await db.run(
+    `INSERT INTO _admins (id, email, passwordHash, createdAt, updatedAt)
+     SELECT ?, ?, ?, ?, ?
+     WHERE NOT EXISTS (SELECT 1 FROM _admins)`,
+    [id, email, passwordHash, now, now],
+  );
+  const created = await db.first<{ id: string }>(`SELECT id FROM _admins WHERE id = ?`, [id]);
+  return created?.id === id;
+}
+
 export async function getAdminSession(
   db: AuthDb,
   refreshToken: string,

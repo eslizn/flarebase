@@ -39,6 +39,7 @@ import {
   getAdminById,
   adminExists,
   createAdmin,
+  createFirstAdmin,
   getAdminSession,
   getAdminSessionById,
   hashAdminRefreshToken,
@@ -588,6 +589,17 @@ describe('createAdmin', () => {
     expect(db._calls[0].bindings[0]).toBe('a1');
     expect(db._calls[0].bindings[1]).toBe('admin@test.com');
     expect(db._calls[0].bindings[2]).toBe('hashed-pw');
+  });
+});
+
+describe('createFirstAdmin', () => {
+  it('inserts only while the admin table is empty', async () => {
+    const created = createMockAuthDb({ firstResult: { id: 'a1' } });
+    await expect(createFirstAdmin(created, 'a1', 'admin@test.com', 'hashed-pw')).resolves.toBe(true);
+    expect(created._calls[0].sql).toContain('WHERE NOT EXISTS (SELECT 1 FROM _admins)');
+
+    const occupied = createMockAuthDb({ firstResult: null });
+    await expect(createFirstAdmin(occupied, 'a2', 'other@test.com', 'hashed-pw')).resolves.toBe(false);
   });
 });
 

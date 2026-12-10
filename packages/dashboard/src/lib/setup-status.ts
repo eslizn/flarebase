@@ -4,7 +4,7 @@ import { describeActionError } from '$lib/error-messages';
 export interface SetupStatus {
 	needsSetup: boolean;
 	publicSetupAllowed?: boolean;
-	setupMethod?: 'browser' | 'cli' | 'login';
+	setupMethod?: 'browser' | 'login';
 	message?: string;
 }
 

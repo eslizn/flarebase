@@ -752,7 +752,6 @@ function generateDevSecret(): string {
 
 function resolveWorkerVarBindings(sidecarPort?: number): string[] {
   const vars: string[] = [
-    'FLAREBASE_ALLOW_PUBLIC_ADMIN_SETUP:1',
     // `flarebase dev` owns the local Wrangler listener, which supplies the CF
     // client-IP compatibility header.
     'FLAREBASE_RUNTIME_MODE:local-development',

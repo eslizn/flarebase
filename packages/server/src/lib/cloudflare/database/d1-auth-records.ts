@@ -40,6 +40,7 @@ export function bindAuthRecords(db: ReturnType<typeof createD1AuthPersistence>):
     getAdminById: indexes.getAdminById.bind(undefined, db),
     adminExists: indexes.adminExists.bind(undefined, db),
     createAdmin: indexes.createAdmin.bind(undefined, db),
+    createFirstAdmin: indexes.createFirstAdmin.bind(undefined, db),
     getAdminSession: indexes.getAdminSession.bind(undefined, db),
     getAdminSessionById: indexes.getAdminSessionById.bind(undefined, db),
     createAdminSession: indexes.createAdminSession.bind(undefined, db),

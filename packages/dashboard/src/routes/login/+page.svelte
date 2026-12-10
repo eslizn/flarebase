@@ -14,9 +14,7 @@
 	let error = $state('');
 	let loading = $state(false);
 	let needsSetup = $state<boolean | null>(null);
-	let publicSetupAllowed = $state(false);
 	let setupStatusError = $state('');
-	let setupMessage = $state('');
 
 	function isLocalOrigin(url: { hostname: string }): boolean {
 		return url.hostname === 'localhost' || url.hostname === '127.0.0.1';
@@ -27,13 +25,9 @@
 	const adminResetCommand = $derived(
 		isLocalDashboard ? 'npm run flarebase -- admin reset-password --local' : 'npm run flarebase -- admin reset-password'
 	);
-	const adminBootstrapCommand = $derived(
-		`npm run flarebase -- admin bootstrap --url ${page.url.origin} --service-key <service-key>`
-	);
 	const showInvalidCredentialsHint = $derived(
 		(error.toLowerCase().includes('invalid') || error.toLowerCase().includes('credentials')) && needsSetup === false
 	);
-	const showCliBootstrapNotice = $derived(needsSetup === true && !publicSetupAllowed);
 
 	// Check if already logged in
 	$effect(() => {
@@ -54,8 +48,6 @@
 		try {
 			const data = await fetchSetupStatus();
 			needsSetup = data.needsSetup;
-			publicSetupAllowed = data.publicSetupAllowed ?? false;
-			setupMessage = data.message ?? '';
 		} catch (err) {
 			setupStatusError = describeActionError(
 				err,
@@ -73,10 +65,6 @@
 		}
 			if (!email || !password) {
 				error = 'Email and password are required.';
-				return;
-			}
-			if (needsSetup && !publicSetupAllowed) {
-				error = 'This deployment requires CLI bootstrap before the admin dashboard can be used.';
 				return;
 			}
 			if (needsSetup && password.length < 8) {
@@ -110,7 +98,7 @@
 				{#if needsSetup === null}
 					{setupStatusError ? 'Admin server unavailable' : 'Loading...'}
 				{:else if needsSetup}
-					{publicSetupAllowed ? 'Create your admin account' : 'Finish admin bootstrap from the CLI'}
+					Create your admin account
 				{:else}
 					Sign in to Admin Dashboard
 				{/if}
@@ -126,22 +114,6 @@
 				Retry Connection
 			</Button>
 			{:else if needsSetup !== null}
-				{#if showCliBootstrapNotice}
-					<div class="setup-notice">
-						<div class="setup-notice__icon">🛡️</div>
-						<div class="setup-notice__text">
-							<strong>Admin setup moved to the CLI.</strong>
-							{setupMessage || 'Create the first admin from your project directory so production deployments never expose a public setup form.'}
-						</div>
-					</div>
-					<div class="login-recovery">
-						<p class="login-recovery__title">Run this once from your project folder</p>
-						<code class="login-recovery__code">{adminBootstrapCommand}</code>
-						<p class="login-recovery__hint">
-							Use the same bootstrap admin email you deployed with. The command only creates the first admin when none exist.
-						</p>
-					</div>
-				{:else}
 					{#if needsSetup}
 					<div class="setup-notice">
 						<div class="setup-notice__icon">🚀</div>
@@ -205,7 +177,6 @@
 							</div>
 						{/if}
 					</form>
-				{/if}
 			{/if}
 		</div>
 	</div>

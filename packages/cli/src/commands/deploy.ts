@@ -68,14 +68,11 @@ import {
   filterAutoPassChanges,
   handleDestructiveChanges,
 } from '../lib/schema-check.js';
-import { isCliStructuredError, raiseCliError, raiseNeedsInput } from '../lib/agent-contract.js';
-import {
-  resolveOptionalServiceKey,
-} from '../lib/resolve-options.js';
+import { isCliStructuredError, raiseCliError } from '../lib/agent-contract.js';
 import { readExplicitEnvFile } from '../lib/env-file.js';
 import { ensureCloudflareAuth, ensureWranglerToml, resolveApiToken } from '../lib/cf-auth.js';
 import { spin } from '../lib/spinner.js';
-import { isJson, isNonInteractive, isQuiet } from '../lib/cli-context.js';
+import { isJson, isQuiet } from '../lib/cli-context.js';
 import {
   finalizeTurnstileProvision,
   injectCaptchaSiteKey,
@@ -105,13 +102,6 @@ import {
   resolveProjectWranglerPath,
 } from '../lib/project-runtime.js';
 import { syncAppBundle } from '../lib/app-bundle.js';
-import {
-  ensureBootstrapAdmin,
-  normalizeAdminEmail,
-  promptValue,
-  validateAdminEmail,
-  type EnsureBootstrapAdminResult,
-} from '../lib/admin-bootstrap.js';
 
 const ANSI_ESCAPE_REGEX = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*[a-zA-Z]`, 'g');
 const PROJECT_POST_SCAFFOLD_HOOK_TIMEOUT_MS = 5 * 60_000;
@@ -1024,10 +1014,7 @@ export const deployCommand = new Command('deploy')
   .option('--dry-run', 'Validate config without deploying')
   .option('--disable-admin', 'Disable the Admin Dashboard (/admin and /admin/api/*) for this deployment')
   .option('--enable-admin', 'Explicitly enable the Admin Dashboard, overriding config or environment defaults')
-  .option('--bootstrap-admin-email <email>', 'Bootstrap admin email to ensure for release deployments')
   .option('--bootstrap-admin-url <https-origin>', 'Verified Cloudflare Custom Domain for post-deploy checks')
-  .option('--bootstrap-admin-password-file <path>', 'Read the bootstrap admin password from a file')
-  .option('--bootstrap-admin-password-stdin', 'Read the bootstrap admin password from stdin')
   .option(
     '--if-destructive <action>',
     'Reject destructive schema changes; use reject (the default)',
@@ -1039,10 +1026,7 @@ export const deployCommand = new Command('deploy')
     disableAdmin?: boolean;
     enableAdmin?: boolean;
     ifDestructive?: string;
-    bootstrapAdminEmail?: string;
     bootstrapAdminUrl?: string;
-    bootstrapAdminPasswordFile?: string;
-    bootstrapAdminPasswordStdin?: boolean;
   }) => {
     if (options.disableAdmin && options.enableAdmin) {
       raiseCliError({
@@ -1068,9 +1052,6 @@ export const deployCommand = new Command('deploy')
     const bootstrapAdminOrigin = options.bootstrapAdminUrl === undefined
       ? undefined
       : parseBootstrapAdminOrigin(options.bootstrapAdminUrl);
-    let bootstrapAdminEmail = options.bootstrapAdminEmail
-      ? normalizeAdminEmail(options.bootstrapAdminEmail)
-      : '';
 
     if (!existsSync(configPath)) {
       raiseCliError({
@@ -1236,31 +1217,6 @@ export const deployCommand = new Command('deploy')
           hint: 'Restore the last valid primary DB schema lock. Old namespace locks are not migrated; use a clean project for a fresh deployment.',
         });
       }
-    }
-
-    if (
-      !isDryRun
-      && adminResolution.enabled
-      && configJson?.release === true
-      && !bootstrapAdminEmail
-    ) {
-      if (isTTY && !isJson() && !isNonInteractive()) {
-        bootstrapAdminEmail = normalizeAdminEmail(await promptValue('Bootstrap admin email: ', false, {
-          field: 'bootstrapAdminEmail',
-          hint: 'Rerun with --bootstrap-admin-email <email>.',
-          message: 'A bootstrap admin email is required for release deployments.',
-        }));
-      } else {
-        raiseNeedsInput({
-          code: 'bootstrap_admin_email_required',
-          field: 'bootstrapAdminEmail',
-          message: 'A bootstrap admin email is required for release deployments.',
-          hint: 'Provide --bootstrap-admin-email <email> when running non-interactively.',
-        });
-      }
-    }
-    if (bootstrapAdminEmail) {
-      validateAdminEmail(bootstrapAdminEmail);
     }
 
     // TODO(future): Additional validations
@@ -1808,34 +1764,6 @@ export const deployCommand = new Command('deploy')
       assertReleasePostDeployWorkerUrl(configJson, postDeployUrl);
     }
 
-    let bootstrapAdminResult: EnsureBootstrapAdminResult | null = null;
-    if (adminResolution.enabled && configJson?.release === true && postDeployUrl) {
-      const serviceKey = resolveOptionalServiceKey({});
-      if (!serviceKey) {
-        raiseCliError({
-          code: 'bootstrap_admin_service_key_missing',
-          message: 'Deploy succeeded, but no Service Key was available for bootstrap admin setup.',
-          hint: 'Check .flarebase/secrets.json or set FLAREBASE_SERVICE_KEY, then run `npm run flarebase -- admin bootstrap --url <worker-url>`.',
-        });
-      }
-
-      if (!isQuiet()) {
-        console.log(chalk.dim('  Ensuring bootstrap admin...'));
-      }
-
-      bootstrapAdminResult = await ensureBootstrapAdmin({
-        url: postDeployUrl,
-        serviceKey,
-        email: bootstrapAdminEmail,
-        passwordFile: options.bootstrapAdminPasswordFile,
-        passwordStdin: options.bootstrapAdminPasswordStdin,
-        emailPromptHint: 'Rerun with --bootstrap-admin-email <email>.',
-        emailRequiredMessage: 'A bootstrap admin email is required for release deployments.',
-        passwordPromptHint: 'Use --bootstrap-admin-password-file <path> or pipe the password with --bootstrap-admin-password-stdin in CI/CD.',
-        passwordRequiredMessage: 'A bootstrap admin password is required to create the first admin account.',
-      });
-    }
-
     const deployedAdminUrl = adminResolution.enabled && postDeployUrl
       ? await resolveAdminUrlFromRuntime(postDeployUrl)
       : null;
@@ -1847,7 +1775,6 @@ export const deployCommand = new Command('deploy')
         url: postDeployUrl,
         admin: { enabled: adminResolution.enabled },
         adminUrl: deployedAdminUrl,
-        ...(bootstrapAdminResult ? { bootstrapAdmin: bootstrapAdminResult.status } : {}),
       }));
     } else {
       console.log();
@@ -1867,20 +1794,6 @@ export const deployCommand = new Command('deploy')
       } else if (!adminResolution.enabled) {
         console.log();
         console.log(chalk.dim('  Admin: disabled'));
-      }
-
-      if (bootstrapAdminResult?.status === 'created') {
-        console.log(chalk.green('✓'), `Bootstrap admin created for ${bootstrapAdminResult.admin.email}`);
-      } else if (bootstrapAdminResult?.status === 'already-configured') {
-        console.log(chalk.green('✓'), `Bootstrap admin already configured for ${bootstrapAdminResult.admin.email}`);
-      } else if (bootstrapAdminResult?.status === 'skipped-existing') {
-        const knownAdmins = bootstrapAdminResult.admins.map((admin) => admin.email).join(', ');
-        console.log(chalk.yellow('⚠'), 'Admin bootstrap skipped because admin accounts already exist.');
-        console.log(chalk.dim(`  Existing admins: ${knownAdmins}`));
-        if (bootstrapAdminResult.requestedEmail) {
-          console.log(chalk.dim(`  Requested bootstrap email: ${bootstrapAdminResult.requestedEmail}`));
-        }
-        console.log(chalk.dim('  Add or rotate admins from the dashboard settings or with `npm run flarebase -- admin bootstrap`/admin APIs instead of reusing deploy bootstrap.'));
       }
     }
 

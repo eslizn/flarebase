@@ -259,6 +259,7 @@ export interface AuthRecords {
   getAdminById(id: string): Promise<{ id: string; email: string; passwordHash: string; createdAt: string; updatedAt: string } | null>;
   adminExists(): Promise<boolean>;
   createAdmin(id: string, email: string, passwordHash: string): Promise<void>;
+  createFirstAdmin(id: string, email: string, passwordHash: string): Promise<boolean>;
   getAdminSession(refreshToken: string): Promise<{ id: string; adminId: string; refreshToken: string; expiresAt: string; createdAt: string } | null>;
   getAdminSessionById(sessionId: string): Promise<{ id: string; adminId: string; refreshToken: string; expiresAt: string; createdAt: string } | null>;
   createAdminSession(id: string, adminId: string, refreshToken: string, expiresAt: string): Promise<void>;

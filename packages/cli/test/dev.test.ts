@@ -500,7 +500,6 @@ describe('Wrangler dev arguments', () => {
 
     try {
       expect(_devInternals.resolveWorkerVarBindings(8788)).toEqual([
-        'FLAREBASE_ALLOW_PUBLIC_ADMIN_SETUP:1',
         'FLAREBASE_RUNTIME_MODE:local-development',
         'FLAREBASE_DEV_SIDECAR_PORT:8788',
         'FLAREBASE_INTERNAL_WORKER_URL:http://127.0.0.1:8787',

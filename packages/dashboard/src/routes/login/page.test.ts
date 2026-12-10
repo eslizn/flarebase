@@ -120,21 +120,13 @@ describe('login page', () => {
         expect(mocks.authStore.setup).not.toHaveBeenCalled();
     });
 
-    it('shows CLI bootstrap instructions when public setup is disabled', async () => {
-        mocks.fetchSetupStatus.mockResolvedValue({
-            needsSetup: true,
-            publicSetupAllowed: false,
-            message: 'Public admin setup is disabled for this deployment.',
-        });
+    it('shows the create-account form whenever no admin exists', async () => {
+        mocks.fetchSetupStatus.mockResolvedValue({ needsSetup: true });
 
         render(LoginPage);
 
-        await screen.findByText('Finish admin bootstrap from the CLI');
-        expect(screen.getByText(/Public admin setup is disabled for this deployment/i)).toBeInTheDocument();
-        expect(
-            screen.getByText('npm run flarebase -- admin bootstrap --url http://localhost --service-key <service-key>'),
-        ).toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: 'Create Admin Account' })).not.toBeInTheDocument();
+        await screen.findByText('Create your admin account');
+        expect(screen.getByRole('button', { name: 'Create Admin Account' })).toBeInTheDocument();
     });
 
     it('shows the recovery hint when login fails with invalid credentials', async () => {

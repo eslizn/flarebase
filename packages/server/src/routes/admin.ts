@@ -98,21 +98,6 @@ const BUILT_IN_RATE_LIMIT_GROUPS = [
 const ADMIN_ACCESS_TOKEN_TTL = '15m';
 const ADMIN_REFRESH_TOKEN_TTL = '28d';
 
-// Browser bootstrap is opt-in and only enabled by the local dev workflow.
-function isPublicAdminSetupEnabled(env: Env): boolean {
-  return env.FLAREBASE_ALLOW_PUBLIC_ADMIN_SETUP === '1'
-    || env.FLAREBASE_ALLOW_PUBLIC_ADMIN_SETUP === 'true';
-}
-
-function isPublicAdminSetupAllowed(env: Env): boolean {
-  try {
-    const config = parseConfig(env);
-    return config.release !== true && isPublicAdminSetupEnabled(env);
-  } catch {
-    return false;
-  }
-}
-
 interface MonitoringStats {
   subsystem?: string;
   activeConnections: number;
@@ -358,16 +343,11 @@ const adminSetupStatus = createRoute({
 
 adminRoute.openapi(adminSetupStatus, async (c) => {
   await getAuthDb(c).ensureAuthSchema();
-  const exists = await getAuthDb(c).adminExists();
-  const needsSetup = !exists;
-  const publicSetupAllowed = needsSetup ? isPublicAdminSetupAllowed(c.env) : false;
+  const needsSetup = !(await getAuthDb(c).adminExists());
   return c.json({
     needsSetup,
-    publicSetupAllowed,
-    setupMethod: needsSetup ? (publicSetupAllowed ? 'browser' : 'cli') : 'login',
-    message: needsSetup && !publicSetupAllowed
-      ? 'Public admin setup is disabled for this deployment. Run `npm run flarebase -- admin bootstrap` with a Service Key, or use the deploy bootstrap flow instead.'
-      : undefined,
+    publicSetupAllowed: needsSetup,
+    setupMethod: needsSetup ? 'browser' : 'login',
   });
 });
 
@@ -401,16 +381,6 @@ const adminSetup = createRoute({
 adminRoute.openapi(adminSetup, async (c) => {
   assertAdminAuthTransportAllowed(c);
   await getAuthDb(c).ensureAuthSchema();
-  const exists = await getAuthDb(c).adminExists();
-  if (exists) throw new FlareBaseError(400, 'Admin account already exists. Use login instead.', undefined, 'already-exists');
-  if (!isPublicAdminSetupAllowed(c.env)) {
-    throw new FlareBaseError(
-      403,
-      'Public admin setup is disabled for this deployment. Run `npm run flarebase -- admin bootstrap` with a Service Key, or use the deploy bootstrap flow instead.',
-      undefined,
-      'forbidden',
-    );
-  }
 
   const body = await c.req.json<{ email: string; password: string }>();
   if (!body.email || !body.password) throw new FlareBaseError(400, 'Email and password are required.', undefined, 'validation-failed');
@@ -424,7 +394,10 @@ adminRoute.openapi(adminSetup, async (c) => {
 
   const adminId = generateId();
   const passwordHash = await hashPassword(body.password);
-  await getAuthDb(c).createAdmin(adminId, body.email, passwordHash);
+  const created = await getAuthDb(c).createFirstAdmin(adminId, body.email, passwordHash);
+  if (!created) {
+    throw new FlareBaseError(400, 'Admin account already exists. Use login instead.', undefined, 'already-exists');
+  }
 
   const sessionId = generateId();
   const accessToken = await signAdminAccessToken(

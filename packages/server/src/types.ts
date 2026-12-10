@@ -103,8 +103,6 @@ export interface Env {
   FLAREBASE_USE_TEST_CONFIG?: string;
 
   // ─── Dev Mode ───
-  /** Enables browser-based first-admin setup for the local dev server. */
-  FLAREBASE_ALLOW_PUBLIC_ADMIN_SETUP?: string;
   /** Schema Editor sidecar port — set by CLI dev command via --var */
   FLAREBASE_DEV_SIDECAR_PORT?: string;
 }

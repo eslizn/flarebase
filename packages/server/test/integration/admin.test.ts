@@ -293,31 +293,24 @@ describe('1-21 admin — static asset fallbacks', () => {
 describe('1-21 admin — setup', () => {
   const localDevSetupEnv = {
     FLAREBASE_CONFIG: JSON.stringify({ release: false }),
-    FLAREBASE_ALLOW_PUBLIC_ADMIN_SETUP: '1',
   } as const;
 
   it('GET /admin/api/setup/status → setup method metadata', async () => {
     const { status, data } = await api('GET', '/admin/api/setup/status');
     expect(status).toBe(200);
     expect(typeof data.needsSetup).toBe('boolean');
-    expect(typeof data.publicSetupAllowed).toBe('boolean');
-    expect(['cli', 'browser', 'login']).toContain(data.setupMethod);
+    expect(data.publicSetupAllowed).toBe(data.needsSetup);
+    expect(data.setupMethod).toBe(data.needsSetup ? 'browser' : 'login');
   });
 
-  it('default runtime에서는 CLI bootstrap이 필요하다', async () => {
+  it('creates the first admin from the browser when none exist', async () => {
     await resetAdminState();
 
-    const { status, data } = await api('GET', '/admin/api/setup/status');
-
-    expect(status).toBe(200);
-    expect(data?.needsSetup).toBe(true);
-    expect(data?.publicSetupAllowed).toBe(false);
-    expect(data?.setupMethod).toBe('cli');
-    expect(data?.message).toContain('Public admin setup is disabled');
-  });
-
-  it('default runtime에서는 public setup을 차단한다', async () => {
-    await resetAdminState();
+    const statusRes = await api('GET', '/admin/api/setup/status');
+    expect(statusRes.status).toBe(200);
+    expect(statusRes.data?.needsSetup).toBe(true);
+    expect(statusRes.data?.publicSetupAllowed).toBe(true);
+    expect(statusRes.data?.setupMethod).toBe('browser');
 
     const res = await worker.fetch(
       new Request('http://example.invalid/admin/api/setup', {
@@ -338,27 +331,23 @@ describe('1-21 admin — setup', () => {
         passThroughOnException() {},
       } as unknown as ExecutionContext,
     );
-    const data = await res.json().catch(() => null);
 
-    expect(res.status).toBe(403);
-    expect(data?.message).toContain('Public admin setup is disabled');
-    expect(await adminCount()).toBe(0);
+    expect(res.status).toBe(201);
+    expect(await adminCount()).toBe(1);
   });
 
-  it('release mode에서도 public setup을 차단한다', async () => {
+  it('creates the first admin in release mode', async () => {
     await resetAdminState();
 
-    const { status, data } = await apiWithEnv('POST', '/admin/api/setup', {
+    const { status } = await apiWithEnv('POST', '/admin/api/setup', {
       FLAREBASE_CONFIG: JSON.stringify({ release: true }),
-      FLAREBASE_ALLOW_PUBLIC_ADMIN_SETUP: '1',
     }, {
       email: 'admin@test.com',
       password: 'Admin1234!',
     });
 
-    expect(status).toBe(403);
-    expect(data?.message).toContain('Public admin setup is disabled');
-    expect(await adminCount()).toBe(0);
+    expect(status).toBe(201);
+    expect(await adminCount()).toBe(1);
   });
 
   it('local dev mode setup — JWT_ADMIN_SECRET 누락 시 admin row를 남기지 않음', async () => {
@@ -404,7 +393,7 @@ describe('1-21 admin — setup', () => {
     expect(second.status).toBe(400);
   });
 
-  it('local dev flag가 있으면 service key 없이도 첫 admin을 생성할 수 있다', async () => {
+  it('creates the first admin without a service key', async () => {
     await resetAdminState();
 
     const res = await worker.fetch(
