@@ -1,0 +1,33 @@
+# @flarebase/shared
+
+业务项目从发行包的 `@eslizn/flarebase` 导入本包。
+
+## 职责
+
+定义业务项目写进 `flarebase.config.ts` 的配置形状，以及 `defineConfig`、`defineFunction`、`defineActor`。
+
+## 边界
+
+这里只有类型和校验，不执行请求。访问规则是否生效由运行时按 `release` 决定。Service Key 不得出现在浏览器、移动端或其他不受信任的客户端。
+
+## 入口
+
+`defineConfig`、`defineFunction`、`defineActor`，以及表、存储、认证、房间、推送的 access / hooks 读取函数。字段形状以 `src/config.ts` 为准。
+
+## 契约
+
+`release` 默认 `false`。`false` 时运行时放行未声明的访问规则；`true` 时未声明的规则拒绝访问。
+
+表钩子挂在 `handlers.hooks`。`beforeInsert`、`beforeUpdate`、`beforeDelete` 抛出即拒绝该次写入；`beforeInsert` / `beforeUpdate` 的返回值会并进待写入记录，并再次做 schema 校验。`afterInsert`、`afterUpdate`、`afterDelete` 在提交成功后通过 `waitUntil` 执行，失败只记日志，不改变已经返回的响应。`onEnrich` 在读响应发出前按行执行，可以改返回记录。
+
+存储钩子只接收文件元数据，不接收文件正文。`beforeUpload` 可以返回要合并的自定义元数据，抛出即拒绝上传。直接使用预签名地址上传时，请求不经过运行时，这些钩子不会运行。
+
+`auth.handlers.email.onSend` 可以替换主题和 HTML。运行时只等 5 秒；抛出或超时会拒绝这次发信。短信 `onSend` 同样只等 5 秒。
+
+`id`、`createdAt`、`updatedAt` 不能在 schema 里改类型。`_fts` 和 `_fts_text` 是内部列，不能当业务字段。
+
+插件表进入主库，使用声明的表名。插件定义里的 `dbBlock` 和 `provider` 已删除，传入会在 `definePlugin` 时抛出。
+
+## 失败
+
+配置校验失败时抛出错误，启动或部署在写入前停止。钩子和规则的 HTTP 错误由 `@flarebase/server` 产生。

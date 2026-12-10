@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repository = fileURLToPath(new URL('../', import.meta.url));
 const { version: baseVersion, engines } = readJson(join(repository, 'package.json'));
@@ -28,6 +28,28 @@ function readJson(path) {
 
 function writeJson(path, value) {
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+const BUSINESS_README_PATHS = [
+  'packages/shared/README.md',
+  'packages/server/README.md',
+  'packages/sdk/js/packages/web/README.md',
+  'packages/sdk/js/packages/admin/README.md',
+  'packages/sdk/js/packages/ssr/README.md',
+  'packages/sdk/js/packages/core/README.md',
+  'packages/sdk/js/packages/auth-ui-react/README.md',
+  'packages/sdk/react-native/README.md',
+  'packages/cli/README.md',
+  'packages/plugins/core/README.md',
+];
+
+export function businessReadme(repositoryRoot) {
+  return `${BUSINESS_README_PATHS.map((relativePath) => {
+    const body = readFileSync(join(repositoryRoot, relativePath), 'utf8').trim();
+    const { name } = readJson(join(repositoryRoot, dirname(relativePath), 'package.json'));
+    const title = `# ${name}`;
+    return body.startsWith(title) ? body : `${title}\n\n${body}`;
+  }).join('\n\n')}\n`;
 }
 
 function addVersion(dependencies, name, version) {
@@ -98,6 +120,10 @@ function writeSdkCompatibilityEntry(output, exports, peerNames) {
   exports['./sdk'] = { types: `${entry}.d.ts`, import: `${entry}.js`, require: `${entry}.cjs` };
 }
 
+const isDirectRun = process.argv[1]
+  && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
+
+if (isDirectRun) {
 const rawArgs = process.argv.slice(2);
 let packageName = process.env.FLAREBASE_PACKAGE_NAME?.trim() || '@eslizn/flarebase';
 let releaseVersion = process.env.FLAREBASE_RELEASE_VERSION?.trim() || baseVersion;
@@ -188,7 +214,7 @@ writeJson(join(output, 'package.json'), {
     registry: 'https://npm.pkg.github.com',
   },
   engines,
-  files: ['payload', 'build-info.json'],
+  files: ['payload', 'build-info.json', 'README.md'],
   exports,
   dependencies,
   peerDependencies: peers,
@@ -199,4 +225,6 @@ writeJson(join(output, 'build-info.json'), {
   sourceCommit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repository, encoding: 'utf8' }).trim(),
 });
 cpSync(join(repository, 'LICENSE'), join(output, 'LICENSE'));
+writeFileSync(join(output, 'README.md'), businessReadme(repository));
 console.log(`${packageName} ${releaseVersion} package staged at ${output}`);
+}

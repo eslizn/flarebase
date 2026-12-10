@@ -1,144 +1,23 @@
-<p align="center">
-  <a href="https://github.com/eslizn/flarebase">
-    <img src="https://raw.githubusercontent.com/flarebase/flarebase/main/docs/static/img/logo-icon.svg" alt="FlareBase Logo" width="72" />
-  </a>
-</p>
+# @flarebase/core
 
-<h1 align="center">@flarebase/core</h1>
+业务项目一般不直接依赖本包。`web`、`admin`、`ssr` 和 `react-native` 在它上面加运行环境。
 
-<p align="center">
-  <b>Shared building blocks for FlareBase SDKs</b><br>
-  HTTP transport, query builders, storage helpers, field ops, functions, errors, and generated API layers
-</p>
+## 职责
 
-<p align="center">
-  <a href="https://github.com/eslizn/flarebase/blob/master/README.md"><img src="https://img.shields.io/npm/v/%40flarebase%2Fcore?color=brightgreen" alt="npm"></a>&nbsp;
-  <a href="../../../../../docs/docs/sdks/overview.md"><img src="https://img.shields.io/badge/docs-sdks-blue" alt="Docs"></a>&nbsp;
-  <a href="https://github.com/eslizn/flarebase/blob/master/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a>
-</p>
+与运行环境无关的 HTTP 客户端、表查询、存储和函数调用。
 
-<p align="center">
-  Library authors · wrappers · internal tooling · custom runtimes
-</p>
+## 边界
 
----
+本包不选择信任边界。谁在调用、带的是用户令牌还是 Service Key，由上层 SDK 决定。仓库里的 `packages/sdk/contracts/role-contracts.json` 只登记端到端测试角色，不是运行时契约。
 
-`@flarebase/core` is the low-level foundation used by the public FlareBase SDKs.
+## 入口
 
-Use it when you are:
+`HttpClient`、表查询、`StorageClient`、`FunctionsClient`，以及由 OpenAPI 生成的 `DefaultDbApi`。
 
-- building a custom runtime wrapper on top of FlareBase
-- reusing the query builder, storage layer, or HTTP transport in internal tooling
-- implementing environment-specific SDK surfaces that should not depend on the browser or admin entry points
+## 契约
 
-If you are building an application, you usually want a higher-level package instead:
+请求按调用方给出的基址和令牌发送。存储分片上传失败时抛出 `ResumableUploadError`，不把未完成的上传报告成成功。
 
-- [`@flarebase/web`](https://github.com/eslizn/flarebase/blob/master/README.md) for browser apps
-- [`@flarebase/admin`](https://github.com/eslizn/flarebase/blob/master/README.md) for trusted server-side code
-- [`@flarebase/react-native`](https://github.com/eslizn/flarebase/blob/master/README.md) for React Native apps
+## 失败
 
-FlareBase is an open-source backend framework for Cloudflare Workers.
-
-This package is one part of the wider FlareBase platform. For the full platform, CLI, Admin Dashboard, server runtime, docs, and all public SDKs, see the main repository: [flarebase/flarebase](https://github.com/eslizn/flarebase).
-
-## Documentation Map
-
-Use this README for the package boundary and shared primitives, then jump into the runtime docs:
-
-- [SDK Overview](../../../../../docs/docs/sdks/overview.md)
-  Public package matrix and install entry points
-- [Client SDK](../../../../../docs/docs/database/client-sdk.md)
-  Higher-level browser query patterns built on these primitives
-- [Admin SDK Reference](../../../../../docs/docs/admin-sdk/reference.md)
-  Trusted-server APIs that reuse the same transport and storage layers
-- [Database Admin SDK](../../../../../docs/docs/database/admin-sdk.md)
-  Queries, pagination, and batch writes
-- [Storage](../../../../../docs/docs/storage/upload-download.md)
-  Upload, download, metadata, and signed URL flows
-
-## For AI Coding Assistants
-
-This package ships with an `llms.txt` file for AI-assisted development.
-
-Use it when you want an agent or code assistant to:
-
-- stay on the low-level `@flarebase/core` surface instead of assuming browser or admin entry points
-- use the real `HttpClient`, `TableRef`, and `StorageClient` APIs
-- keep custom wrappers aligned with the generated FlareBase transports
-
-You can find it:
-
-- in this package after install: `node_modules/@flarebase/core/llms.txt`
-- in the repository: [llms.txt](https://github.com/eslizn/flarebase/blob/master/packages/sdk/js/packages/core/llms.txt)
-
-## Installation
-
-```bash
-npm install # after declaring the pinned FlareBase Git dependency
-```
-
-## Quick Start
-
-```ts
-import {
-  DefaultDbApi,
-  HttpClientAdapter,
-  TableRef,
-  FunctionsClient,
-  HttpClient,
-  StorageClient,
-} from 'flarebase/core';
-
-const http = new HttpClient({
-  baseUrl: 'https://your-project.flarebase.example',
-});
-
-const api = new DefaultDbApi(new HttpClientAdapter(http));
-const posts = await new TableRef<{ id: string; title: string; metadata: Record<string, unknown> }>(api, 'posts')
-  .select('id', 'title')
-  .limit(10)
-  .getList();
-
-const storage = new StorageClient(http);
-const bucket = storage.bucket('avatars');
-const url = bucket.getUrl('user-1.jpg');
-
-const functions = new FunctionsClient(http);
-const health = await functions.get('health');
-const archive = await functions.callRaw('reports/archive', {
-  method: 'POST',
-  body: { reportId: 'report-1' },
-});
-
-console.log(posts.items, url, health, archive.headers.get('content-type'));
-```
-
-## Core API
-
-These are the main primitives exported by `@flarebase/core`:
-
-- `HttpClient`
-  Shared authenticated transport with token refresh and service-key support
-- `TableRef`, `DocRef`
-  Low-level database query builders and CRUD surfaces
-- `StorageClient`, `StorageBucket`
-  Shared storage bucket primitives
-- `FunctionsClient`
-  Function invocation helper
-- `increment`, `deleteField`
-  Field operation helpers
-- `FlareBaseError`
-  Common SDK error type
-
-## Choose The Right Package
-
-| Package | Use it for |
-| --- | --- |
-| `@flarebase/core` | Custom wrappers, low-level integrations, shared SDK primitives |
-| `@flarebase/web` | Browser and untrusted client apps |
-| `@flarebase/react-native` | React Native apps |
-| `@flarebase/admin` | Trusted server-side code with admin access |
-
-## License
-
-MIT
+HTTP 错误解析为 `FlareBaseError`。无法连接时抛出网络错误。

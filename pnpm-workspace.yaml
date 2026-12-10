@@ -4,7 +4,6 @@ packages:
   - 'packages/sdk/js/packages/*'
   - 'packages/sdk/react-native'
   - 'packages/plugins/*'
-  - 'docs'
   - 'tools/*'
 
 # Supply-chain hardening (effective on pnpm >= 10.16; inert on the pinned

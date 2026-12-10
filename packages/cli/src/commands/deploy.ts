@@ -1191,7 +1191,7 @@ export const deployCommand = new Command('deploy')
       raiseCliError({
         code: 'deploy_config_invalid',
         message: `${errors.length} config error(s) found. Fix them before deploying.`,
-        hint: 'Docs: https://github.com/eslizn/flarebase/blob/master/docs/docs/getting-started/configuration.md',
+        hint: 'Read node_modules/@eslizn/flarebase/README.md for configuration, access rules, and hooks.',
         details: {
           errors,
         },

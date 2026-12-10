@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       full_ci:
-        description: Run the full CI suite (all integration shards, E2E suites, docs build, load & workerd smoke)
+        description: Run the full CI suite (all integration shards, E2E suites, load & workerd smoke)
         type: boolean
         default: true
       publish:
@@ -39,8 +39,6 @@ jobs:
       integration_files: ${{ steps.plan.outputs.integration_files }}
       run_sdk_e2e: ${{ steps.plan.outputs.run_sdk_e2e }}
       run_dashboard_e2e: ${{ steps.plan.outputs.run_dashboard_e2e }}
-      run_docs: ${{ steps.plan.outputs.run_docs }}
-      run_docs_build: ${{ steps.plan.outputs.run_docs_build }}
       run_release_smoke: ${{ steps.plan.outputs.run_release_smoke }}
       release_smoke_full: ${{ steps.plan.outputs.release_smoke_full }}
       should_publish: ${{ steps.plan.outputs.should_publish }}
@@ -87,7 +85,7 @@ jobs:
       - uses: ./.github/actions/setup-workspace
         if: ${{ needs.plan.outputs.unit_scope != 'scripts-only' }}
       - name: Test CI planner and security audit parser offline
-        run: node --test scripts/ci-plan.test.mjs scripts/security-audit.test.mjs
+        run: node --test scripts/ci-plan.test.mjs scripts/security-audit.test.mjs scripts/package-release.test.mjs
       - name: Build, lint, and test workspace
         if: ${{ needs.plan.outputs.unit_scope == 'all' }}
         run: |
@@ -223,20 +221,6 @@ jobs:
       - name: Test the management dashboard against a local Worker
         run: pnpm --dir packages/dashboard run test:e2e:live
 
-  docs:
-    needs: plan
-    if: ${{ needs.plan.outputs.run_docs == 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-workspace
-      - run: pnpm --dir docs verify
-      - if: ${{ needs.plan.outputs.run_docs_build == 'true' }}
-        run: pnpm --dir docs build
-
   release-smoke:
     needs: plan
     if: ${{ needs.plan.outputs.run_release_smoke == 'true' }}
@@ -304,7 +288,7 @@ jobs:
 
   verify:
     if: ${{ always() }}
-    needs: [plan, unit, integration, integration-targeted, sdk-e2e, dashboard-e2e, docs, release-smoke]
+    needs: [plan, unit, integration, integration-targeted, sdk-e2e, dashboard-e2e, release-smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
@@ -322,7 +306,6 @@ jobs:
           RUN_INTEGRATION_TARGETED: ${{ needs.plan.outputs.run_integration_targeted }}
           RUN_SDK_E2E: ${{ needs.plan.outputs.run_sdk_e2e }}
           RUN_DASHBOARD_E2E: ${{ needs.plan.outputs.run_dashboard_e2e }}
-          RUN_DOCS: ${{ needs.plan.outputs.run_docs }}
           RUN_RELEASE_SMOKE: ${{ needs.plan.outputs.run_release_smoke }}
         run: |
           set -euo pipefail
@@ -334,7 +317,6 @@ jobs:
             ."integration-targeted".result == (if env.RUN_INTEGRATION_TARGETED == "true" then "success" else "skipped" end) and
             ."sdk-e2e".result == (if env.RUN_SDK_E2E == "true" then "success" else "skipped" end) and
             ."dashboard-e2e".result == (if env.RUN_DASHBOARD_E2E == "true" then "success" else "skipped" end) and
-            .docs.result == (if env.RUN_DOCS == "true" then "success" else "skipped" end) and
             ."release-smoke".result == (if env.RUN_RELEASE_SMOKE == "true" then "success" else "skipped" end)
           ' <<< "$CHECKS" > /dev/null
 

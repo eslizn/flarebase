@@ -4,5 +4,5 @@ contact_links:
     url: https://github.com/eslizn/flarebase/blob/master/SECURITY.md
     about: Please report security issues privately instead of opening a public issue.
   - name: Documentation
-    url: https://github.com/eslizn/flarebase/blob/master/docs/docs/index.mdx
-    about: Read the setup guides, API references, and deployment details.
+    url: https://github.com/eslizn/flarebase/blob/master/README.md
+    about: Read how to install a release and how this repository is built.

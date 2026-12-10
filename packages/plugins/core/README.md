@@ -1,163 +1,25 @@
-<h1 align="center">@flarebase/plugin-core</h1>
+# @flarebase/plugin-core
 
-<p align="center">
-  <b>Public plugin authoring API for FlareBase</b><br>
-  Define plugin factories, typed plugin contexts, and plugin testing helpers for the FlareBase plugin ecosystem
-</p>
+业务项目从 `@eslizn/flarebase/plugin` 导入 `definePlugin`。
 
-<p align="center">
-  <a href="https://github.com/eslizn/flarebase/blob/master/README.md"><img src="https://img.shields.io/npm/v/%40flarebase%2Fplugin-core?color=brightgreen" alt="npm"></a>&nbsp;
-  <a href="../../../docs/docs/plugins/creating-plugins.md"><img src="https://img.shields.io/badge/docs-plugins-blue" alt="Docs"></a>&nbsp;
-  <a href="https://github.com/eslizn/flarebase/blob/master/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a>
-</p>
+## 职责
 
-<p align="center">
-  <a href="../../../docs/docs/plugins/overview.mdx"><b>Plugins Overview</b></a> ·
-  <a href="../../../docs/docs/plugins/creating-plugins.md"><b>Creating Plugins</b></a> ·
-  <a href="../../../docs/docs/plugins/api-reference.md"><b>API Reference</b></a> ·
-  <a href="../../../docs/docs/plugins/using-plugins.md"><b>Using Plugins</b></a>
-</p>
+把插件写成工厂函数：调用时收下配置，返回挂到 `defineConfig({ plugins })` 的 `PluginInstance`。
 
----
+## 边界
 
-`@flarebase/plugin-core` is the package plugin authors use to build installable FlareBase plugins.
+插件表写进主库，使用声明的表名，不带插件名前缀，也没有独立数据库。`dbBlock` 和 `provider` 不能再出现在定义里。
 
-It gives you:
+## 入口
 
-- `definePlugin()` for typed plugin factories
-- typed contexts for functions and hooks
-- public plugin contracts like `PluginDefinition`
-- `createMockContext()` for tests and local validation
+`definePlugin`、`FLAREBASE_PLUGIN_API_VERSION`，以及测试用的 `createMockContext`。
 
-This package is for **plugin packages**, not for normal application code.
+## 契约
 
-> Beta: the public plugin contract is usable, but the ecosystem and tooling are still evolving.
+未声明 `pluginApiVersion` 时使用 `@flarebase/shared` 的 `CURRENT_PLUGIN_API_VERSION`。函数和认证、存储钩子在运行前把 `pluginConfig` 放进 context，服务端不必理解每个插件的配置类型。
 
-## Documentation Map
+插件函数、表和钩子随后跟业务项目自己的函数、表和钩子使用同一套运行时规则。
 
-- [Plugins Overview](../../../docs/docs/plugins/overview.mdx)
-  Understand how plugins fit into an FlareBase project
-- [Creating Plugins](../../../docs/docs/plugins/creating-plugins.md)
-  End-to-end tutorial for building a plugin package
-- [Plugin API Reference](../../../docs/docs/plugins/api-reference.md)
-  Public types, contexts, and helper contracts
-- [Using Plugins](../../../docs/docs/plugins/using-plugins.md)
-  What host apps do after a plugin exists
+## 失败
 
-## For AI Coding Assistants
-
-This package ships with an `llms.txt` file for AI-assisted plugin development.
-
-You can find it:
-
-- after install: `node_modules/@flarebase/plugin-core/llms.txt`
-- in the repository: [llms.txt](https://github.com/eslizn/flarebase/blob/master/packages/plugins/core/llms.txt)
-
-Use it when you want an agent to:
-
-- generate plugin packages with the correct factory shape
-- avoid confusing app code with plugin code
-- use typed `ctx.pluginConfig` and `ctx.admin` correctly
-- model functions and hooks without guessing unsupported runtime behavior
-
-## Installation
-
-```bash
-npm install # after declaring the pinned FlareBase Git dependencyn-core
-```
-
-If you want a starter layout, you can scaffold one with the CLI:
-
-```bash
-npx --package @flarebase/cli flarebase create-plugin my-plugin
-```
-
-## Quick Start
-
-```ts
-import { definePlugin } from 'flarebase/plugin';
-
-interface StripeConfig {
-  secretKey: string;
-}
-
-export const stripePlugin = definePlugin<StripeConfig>({
-  name: '@flarebase/plugin-stripe',
-  version: '0.1.0',
-  tables: {
-    customers: {
-      schema: {
-        email: { type: 'string', required: true },
-      },
-    },
-  },
-  functions: {
-    'create-checkout': {
-      trigger: { type: 'http', method: 'POST' },
-      handler: async (ctx) => {
-        const key = ctx.pluginConfig.secretKey;
-        return Response.json({ ok: true, hasKey: !!key });
-      },
-    },
-  },
-});
-```
-
-`definePlugin()` returns a factory. The host app installs your plugin and calls that factory with user config from its FlareBase project.
-
-## What This Package Covers
-
-| Area | Included |
-| --- | --- |
-| Plugin factory API | `definePlugin<TConfig>()` |
-| Public plugin contracts | `PluginDefinition`, `PluginFunctionContext`, `PluginHooks` |
-| Plugin admin surface | `ctx.admin` contracts for DB, auth, KV, Vectorize, push, functions |
-| Testing helpers | `createMockContext()` |
-| Contract version export | `FLAREBASE_PLUGIN_API_VERSION` |
-
-## Typical Plugin Capabilities
-
-With `@flarebase/plugin-core`, a plugin can contribute:
-
-- tables
-- functions
-- auth hooks
-- storage hooks
-
-## Testing Plugin Logic
-
-Use `createMockContext()` when you want to test handlers without running a full FlareBase project:
-
-```ts
-import { createMockContext } from 'flarebase/plugin';
-
-const ctx = createMockContext({
-  pluginConfig: { secretKey: 'test-key' },
-});
-```
-
-From there you can call your plugin handlers with a predictable mock context.
-
-## Package Boundary
-
-Reach for this package when you are:
-
-- publishing an FlareBase plugin to npm
-- sharing reusable FlareBase functionality across projects
-- building plugin factories that host apps will configure
-
-Do **not** use this package for:
-
-- normal browser app code
-- SSR app code
-- server-side app admin logic
-
-For those, use:
-
-- [`@flarebase/web`](https://github.com/eslizn/flarebase/blob/master/README.md)
-- [`@flarebase/ssr`](https://github.com/eslizn/flarebase/blob/master/README.md)
-- [`@flarebase/admin`](https://github.com/eslizn/flarebase/blob/master/README.md)
-
-## License
-
-MIT
+定义里出现 `dbBlock` 或 `provider` 时，`definePlugin` 立即抛出，不会生成实例。钩子和访问规则的 HTTP 错误跟业务项目相同。

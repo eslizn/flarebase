@@ -327,6 +327,7 @@ This repository uses FlareBase.
   - \`package.json\` scripts
   - the installed package's exports and type declarations
 - Never expose service keys in browser, mobile, desktop, or game client code.
+- Read \`node_modules/@eslizn/flarebase/README.md\` for access rules, hooks, and runtime behavior of this installed version.
 ${FLAREBASE_GUIDANCE_END}
 `;
 
@@ -340,6 +341,7 @@ const FLAREBASE_COPILOT_GUIDANCE = `${FLAREBASE_GUIDANCE_START}
   - server code acting as the current cookie-authenticated user -> SSR SDK
 - Consult the installed package's exports and type declarations for API contracts.
 - Never place service keys in shipped client code.
+- Read \`node_modules/@eslizn/flarebase/README.md\` for access rules, hooks, and runtime behavior of this installed version.
 ${FLAREBASE_GUIDANCE_END}
 `;
 

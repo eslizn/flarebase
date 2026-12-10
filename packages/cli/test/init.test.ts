@@ -168,7 +168,9 @@ describe('CLI: init command', () => {
     expect(agents).toContain('# FlareBase AI Instructions');
     expect(agents).toContain('Check `flarebase.config.ts`');
     expect(agents).toContain('Never expose service keys');
+    expect(agents).toContain('node_modules/@eslizn/flarebase/README.md');
     expect(copilot).toContain('# FlareBase Copilot Instructions');
+    expect(copilot).toContain('node_modules/@eslizn/flarebase/README.md');
     expect(copilot).toContain('Choose the SDK by trust boundary');
     expect(copilot).toContain('type declarations');
   });

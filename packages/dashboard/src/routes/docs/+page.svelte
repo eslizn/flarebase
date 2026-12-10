@@ -3,7 +3,6 @@
 	import { get } from 'svelte/store';
 	import PageShell from '$lib/components/layout/PageShell.svelte';
 	import { describeActionError } from '$lib/error-messages';
-	import { apiReferenceDocs } from '$lib/docs-links';
 	import { buildScalarHtml } from '$lib/api-docs';
 	import { authStore } from '$lib/stores/auth';
 	import { getAdminApiOrigin } from '$lib/runtime-config';
@@ -66,7 +65,7 @@
 	});
 </script>
 
-<PageShell title="API Docs" description="Interactive OpenAPI documentation for your FlareBase instance" docsHref={apiReferenceDocs}>
+<PageShell title="API Docs" description="Interactive OpenAPI documentation for your FlareBase instance">
 	<div class="api-docs">
 		{#if loading}
 			<div class="loading-state">Loading API documentation...</div>

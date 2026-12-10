@@ -22,8 +22,7 @@
         }
     },
     "files": [
-        "dist",
-        "llms.txt"
+        "dist"
     ],
     "scripts": {
         "build": "tsup",

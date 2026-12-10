@@ -34,8 +34,6 @@ test('workflow_dispatch publish=true runs full CI and sets should_publish only o
   assert.equal(onDefault.run_integration_targeted, false);
   assert.equal(onDefault.run_sdk_e2e, true);
   assert.equal(onDefault.run_dashboard_e2e, true);
-  assert.equal(onDefault.run_docs, true);
-  assert.equal(onDefault.run_docs_build, true);
   assert.equal(onDefault.run_release_smoke, true);
   assert.equal(onDefault.release_smoke_full, true);
   assert.equal(onDefault.should_publish, true);
@@ -110,13 +108,9 @@ test('root dependency and toolchain changes trigger full CI', () => {
   }
 });
 
-test('docs-only changes run docs verify + build and skip code, smoke, and publish', () => {
-  const result = plan({
-    changedFiles: ['docs/docs/getting-started/quickstart.md'],
-  });
+test('root README and AGENTS.md are passive and skip build, test, and publish jobs', () => {
+  const result = plan({ changedFiles: ['README.md', 'AGENTS.md'] });
   assert.equal(result.mode, 'smart');
-  assert.equal(result.run_docs, true);
-  assert.equal(result.run_docs_build, true);
   assert.equal(result.run_unit, false);
   assert.equal(result.run_integration_full, false);
   assert.equal(result.run_integration_targeted, false);
@@ -126,26 +120,14 @@ test('docs-only changes run docs verify + build and skip code, smoke, and publis
   assert.equal(result.should_publish, false);
 });
 
-test('README.md only runs docs verify without full docs build or publish', () => {
-  const result = plan({ changedFiles: ['README.md'] });
-  assert.equal(result.mode, 'smart');
-  assert.equal(result.run_docs, true);
-  assert.equal(result.run_docs_build, false);
-  assert.equal(result.run_unit, false);
-  assert.equal(result.run_release_smoke, false);
-  assert.equal(result.should_publish, false);
-});
-
-test('passive metadata changes like CHANGELOG.md skip all build, test, docs, and publish jobs', () => {
-  const result = plan({ changedFiles: ['CHANGELOG.md', 'specs/flarebase/plan.md', '.github/ISSUE_TEMPLATE/bug.yml', '.github/workflows/docs-pages.yml'] });
+test('passive metadata changes like CHANGELOG.md skip all build, test, and publish jobs', () => {
+  const result = plan({ changedFiles: ['CHANGELOG.md', 'specs/flarebase/plan.md', '.github/ISSUE_TEMPLATE/bug.yml', '.github/workflows/dependency-audit.yml'] });
   assert.equal(result.mode, 'smart');
   assert.equal(result.run_unit, false);
   assert.equal(result.run_integration_full, false);
   assert.equal(result.run_integration_targeted, false);
   assert.equal(result.run_sdk_e2e, false);
   assert.equal(result.run_dashboard_e2e, false);
-  assert.equal(result.run_docs, false);
-  assert.equal(result.run_docs_build, false);
   assert.equal(result.run_release_smoke, false);
   assert.equal(result.should_publish, false);
 });
@@ -182,7 +164,6 @@ test('packages/server source change runs targeted server unit tests and core rel
   assert.equal(onPush.run_integration_targeted, false);
   assert.equal(onPush.run_sdk_e2e, false);
   assert.equal(onPush.run_dashboard_e2e, false);
-  assert.equal(onPush.run_docs, false);
   assert.equal(onPush.run_release_smoke, true);
   assert.equal(onPush.release_smoke_full, false);
   assert.equal(onPush.should_publish, true);
@@ -258,26 +239,21 @@ test('OpenAPI and sdk-*.test.ts changes trigger sdk-e2e', () => {
   assert.deepEqual(openApiTest.integration_files, ['test/integration/openapi-spec.test.ts']);
 });
 
-test('CLI commands trigger docs verify without docs build, while CLI runtime skips docs verify', () => {
+test('CLI commands and CLI runtime both run CLI unit tests and core release smoke', () => {
   const cmd = plan({ changedFiles: ['packages/cli/src/commands/init.ts'] });
   assert.deepEqual(cmd.unit_filters, ['@flarebase/cli']);
-  assert.equal(cmd.run_docs, true);
-  assert.equal(cmd.run_docs_build, false);
   assert.equal(cmd.run_release_smoke, true);
 
   const runtime = plan({ changedFiles: ['packages/cli/src/lib/project-runtime.ts'] });
   assert.deepEqual(runtime.unit_filters, ['@flarebase/cli']);
-  assert.equal(runtime.run_docs, false);
   assert.equal(runtime.run_release_smoke, true);
 });
 
-test('dashboard routes trigger @flarebase/dashboard unit, dashboard-e2e, docs verify, and core release smoke', () => {
+test('dashboard routes trigger @flarebase/dashboard unit, dashboard-e2e, and core release smoke', () => {
   const result = plan({ changedFiles: ['packages/dashboard/src/routes/+page.svelte'] });
   assert.equal(result.unit_scope, 'targeted');
   assert.deepEqual(result.unit_filters, ['@flarebase/dashboard']);
   assert.equal(result.run_dashboard_e2e, true);
-  assert.equal(result.run_docs, true);
-  assert.equal(result.run_docs_build, false);
   assert.equal(result.run_release_smoke, true);
 });
 

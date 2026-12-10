@@ -25,7 +25,8 @@ const PASSIVE_EXACT = new Set([
   'CODE_OF_CONDUCT.md',
   'SECURITY.md',
   'CONTEXT.md',
-  'CONTRIBUTING.md',
+  'README.md',
+  'AGENTS.md',
   '.prettierrc',
   '.gitignore',
   '.gitattributes',
@@ -35,7 +36,6 @@ const PASSIVE_EXACT = new Set([
   '.github/pull_request_template.md',
   '.github/dependabot.yml',
   '.github/workflows/dependency-audit.yml',
-  '.github/workflows/docs-pages.yml',
 ]);
 
 const PASSIVE_PREFIXES = [
@@ -51,6 +51,7 @@ const CI_SCRIPT_EXACT = new Set([
   'scripts/ci-plan.test.mjs',
   'scripts/security-audit.mjs',
   'scripts/security-audit.test.mjs',
+  'scripts/package-release.test.mjs',
   '.github/workflows/flarebase.yml',
 ]);
 
@@ -74,16 +75,6 @@ function isPassiveMetaFile(filePath) {
 
 function isCiScriptFile(filePath) {
   return CI_SCRIPT_EXACT.has(filePath);
-}
-
-function isDocsVerifyOnlyFile(filePath) {
-  return (
-    filePath === 'README.md' ||
-    filePath === 'packages/cli/src/index.ts' ||
-    filePath.startsWith('packages/cli/src/commands/') ||
-    filePath === 'packages/dashboard/src/lib/components/layout/Sidebar.svelte' ||
-    filePath.startsWith('packages/dashboard/src/routes/')
-  );
 }
 
 function isServerIntegrationTest(filePath) {
@@ -187,8 +178,6 @@ export function computeCiPlan(options = {}) {
       integration_files: [],
       run_sdk_e2e: true,
       run_dashboard_e2e: true,
-      run_docs: true,
-      run_docs_build: true,
       run_release_smoke: true,
       release_smoke_full: true,
       should_publish: Boolean(isDefaultBranch && (isPublishRelease || eventName === 'push')),
@@ -197,8 +186,6 @@ export function computeCiPlan(options = {}) {
 
   let ciScripts = false;
   let eslintConfig = false;
-  let docsBuild = false;
-  let docsVerifyOnly = false;
   let shared = false;
   let server = false;
   let serverIntegrationHarness = false;
@@ -225,14 +212,6 @@ export function computeCiPlan(options = {}) {
     }
     if (filePath === 'eslint.config.js') {
       eslintConfig = true;
-      matched = true;
-    }
-    if (filePath.startsWith('docs/')) {
-      docsBuild = true;
-      matched = true;
-    }
-    if (isDocsVerifyOnlyFile(filePath)) {
-      docsVerifyOnly = true;
       matched = true;
     }
     if (filePath.startsWith('packages/shared/') || filePath.startsWith('packages/plugins/')) {
@@ -335,8 +314,6 @@ export function computeCiPlan(options = {}) {
 
   const run_sdk_e2e = Boolean(sdk || serverSdkContract);
   const run_dashboard_e2e = Boolean(dashboard);
-  const run_docs_build = Boolean(docsBuild);
-  const run_docs = Boolean(docsBuild || docsVerifyOnly);
   const run_release_smoke = Boolean(shared || server || cli || dashboard || sdkPackaged || packaging || unknownCode);
   const release_smoke_full = Boolean(packagingHeavy);
   const should_publish = Boolean(isDefaultBranch && eventName === 'push' && run_release_smoke);
@@ -354,7 +331,6 @@ export function computeCiPlan(options = {}) {
   }
   if (run_sdk_e2e) selectedParts.push('sdk-e2e');
   if (run_dashboard_e2e) selectedParts.push('dashboard-e2e');
-  if (run_docs) selectedParts.push(run_docs_build ? 'docs(verify+build)' : 'docs(verify)');
   if (run_release_smoke) {
     selectedParts.push(release_smoke_full ? 'release-smoke(full)' : 'release-smoke(core)');
   }
@@ -377,8 +353,6 @@ export function computeCiPlan(options = {}) {
     integration_files,
     run_sdk_e2e,
     run_dashboard_e2e,
-    run_docs,
-    run_docs_build,
     run_release_smoke,
     release_smoke_full,
     should_publish,
@@ -399,7 +373,6 @@ export function formatSummary(plan, changedFiles = []) {
     `| \`integration-targeted\` | ${plan.run_integration_targeted ? 'yes' : 'no'} | ${plan.integration_files.length ? plan.integration_files.map((f) => `\`${f}\``).join(', ') : 'none'} |`,
     `| \`sdk-e2e\` | ${plan.run_sdk_e2e ? 'yes' : 'no'} | ${plan.run_sdk_e2e ? 'SDK & codegen verification' : 'skipped'} |`,
     `| \`dashboard-e2e\` | ${plan.run_dashboard_e2e ? 'yes' : 'no'} | ${plan.run_dashboard_e2e ? 'Playwright + live Worker' : 'skipped'} |`,
-    `| \`docs\` | ${plan.run_docs ? 'yes' : 'no'} | ${plan.run_docs ? (plan.run_docs_build ? 'verify + docusaurus build' : 'verify only') : 'skipped'} |`,
     `| \`release-smoke\` | ${plan.run_release_smoke ? 'yes' : 'no'} | ${plan.run_release_smoke ? (plan.release_smoke_full ? 'core + --load + --workerd' : 'core tarball smoke') : 'skipped'} |`,
     `| \`publish-package\` | ${plan.should_publish ? 'yes' : 'no'} | ${plan.should_publish ? 'publish @eslizn/flarebase' : 'skipped'} |`,
   ];
@@ -506,8 +479,6 @@ function writeGithubOutput(outputPath, plan) {
     `integration_files=${JSON.stringify(plan.integration_files)}`,
     `run_sdk_e2e=${plan.run_sdk_e2e}`,
     `run_dashboard_e2e=${plan.run_dashboard_e2e}`,
-    `run_docs=${plan.run_docs}`,
-    `run_docs_build=${plan.run_docs_build}`,
     `run_release_smoke=${plan.run_release_smoke}`,
     `release_smoke_full=${plan.release_smoke_full}`,
     `should_publish=${plan.should_publish}`,
