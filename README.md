@@ -1,5 +1,17 @@
 # FlareBase
 
+FlareBase 是面向 Cloudflare Workers 的 TypeScript 后端框架，通过 GitHub Packages 的 `@eslizn/flarebase` 交付。一个安装包里包含运行时、CLI、SDK 和 `/admin` 管理端。业务项目把表、访问规则、钩子和函数写进自己的代码，再用 SDK 接到 Web 或移动端。本地开发使用 Wrangler；CLI 的生产部署目标是 Cloudflare Workers。业务项目也可以自行打包到独立的 workerd 进程，示例不构成新的 CLI 部署目标。
+
+同一套代码覆盖这些能力：
+
+- **数据与权限**：用 TypeScript 定义表、访问规则和生命周期回调。业务表默认使用主 D1；需要独立存储的表可以改用 SQLite Durable Objects，两类表共用同一套 API。
+- **身份与会话**：邮箱密码、OAuth 或匿名登录，以及用户、会话和服务端密钥。
+- **实时**：订阅表和记录的变化，或用 Room 同步房间状态、在线成员和实时信号。
+- **文件与函数**：用 R2 管理上传和访问权限；函数可由 HTTP、定时任务、数据或认证事件触发。
+- **管理端**：在 `/admin` 查看数据、用户和文件。`release: true` 时访问规则改为默认拒绝。
+
+规则、钩子和运行时行为的契约在各包 README 中。业务项目安装后读 `node_modules/@eslizn/flarebase/README.md`。
+
 ## 业务项目
 
 安装 GitHub Packages 上的 `@eslizn/flarebase`。`canary` 在 `master` 通过 CI 后更新；`latest` 是另行发布的正式版。不要安装源码分支，也不要从公共 npm 注册表安装同名包。
