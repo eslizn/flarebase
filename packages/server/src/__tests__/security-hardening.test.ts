@@ -225,15 +225,11 @@ describe('Service Key constraint fail-closed', () => {
     expect(validateScopedKey('jb_fc-ip_payload', 'any:scope', keymap, {})).toBe('invalid');
   });
 
-  it('tenant constraint: missing ctx.tenantId → denied', () => {
-    const entry = makeEntry({
-      kid: 'fc-tn',
-      inlineSecret: 'jb_fc-tn_payload',
-      tier: 'root',
-      constraints: { tenant: 'tenant-abc' },
-    });
-    const keymap = new Map([['fc-tn', { entry, secret: 'jb_fc-tn_payload' }]]);
-    expect(validateScopedKey('jb_fc-tn_payload', 'any:scope', keymap, {})).toBe('invalid');
+  it('does not silently ignore an unknown restriction in untyped config', () => {
+    const constraints = { env: ['production'], unknownField: true };
+    const entry = makeEntry({ kid: 'restricted', tier: 'root', constraints });
+    const keymap = new Map([[entry.kid, { entry, secret: 'example' }]]);
+    expect(validateScopedKey('example', 'any:scope', keymap, { env: 'production' })).toBe('invalid');
   });
 
   it('no constraints → valid', () => {

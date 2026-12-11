@@ -63,7 +63,7 @@
 
 ### 수정 완료 (코드 변경, 빌드 반영 대기)
 1. [x] **P1** Query 탭 전환 불가 — `$derived` → `$state`+`$effect` 변경. 초기 렌더에서 안전한 'records' 탭으로 시작 후 $effect에서 전환하여 빈 페이지 문제도 함께 해결
-2. [x] **P2** 테이블 사이드바 이름 잘림 — topology 배지 축약 (Single DB→Single, Per-tenant DB→Multi) + name에 flex:1;min-width:0 추가
+2. [x] **P2** 테이블 사이드바 이름 잘림 — 이름에 `flex: 1; min-width: 0` 적용
 4. [x] **P2** 304 응답 WARN 로깅 — admin UI, server matchesLogLevel, LogsDO SQL 필터 모두 304를 INFO로 재분류
 5. [x] **P3** Last Sign-In 미업데이트 — _users 테이블에 lastSignedInAt 컬럼 추가 + createSessionAndTokens에서 자동 업데이트
 

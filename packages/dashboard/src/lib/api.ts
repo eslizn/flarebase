@@ -37,9 +37,10 @@ interface RequestOpts {
 	method?: string;
 	body?: unknown;
 	headers?: Record<string, string>;
-	/** Skip automatic 401 refresh (used internally to prevent recursion) */
-	_skipRefresh?: boolean;
 }
+
+// Restrict request bodies to types that can be replayed after a rejected 401.
+type ReplayableRequest = Omit<RequestOpts, 'body'> & { body?: string | FormData };
 
 async function parseErrorBody(res: Response): Promise<{ code: string; message: string; data?: unknown }> {
 	try {
@@ -57,42 +58,33 @@ async function parseErrorBody(res: Response): Promise<{ code: string; message: s
 	}
 }
 
-async function rawFetch<T>(url: string, opts: RequestOpts = {}): Promise<T> {
+async function fetchAdminResponse(path: string, opts: ReplayableRequest = {}): Promise<Response> {
+	const url = getAdminApiUrl(path);
 	const auth = get(authStore);
 	const sessionGeneration = authStore.getSessionGeneration();
 
-	const headers: Record<string, string> = {
-		'Content-Type': 'application/json',
-		...opts.headers
+	const send = (accessToken: string | null) => {
+		const headers = { ...opts.headers };
+		if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+		return fetch(url, { method: opts.method ?? 'GET', headers, body: opts.body });
 	};
-
-	if (auth.accessToken) {
-		headers['Authorization'] = `Bearer ${auth.accessToken}`;
-	}
-
-	const res = await fetch(url, {
-		method: opts.method ?? 'GET',
-		headers,
-		body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined
-	});
+	let res = await send(auth.accessToken);
 
 	// ── 401 auto-refresh ────────────────────────────────
-	if (res.status === 401 && !opts._skipRefresh) {
+	if (res.status === 401) {
 		const sameSession = () => authStore.getSessionGeneration() === sessionGeneration
 			&& get(authStore).admin?.id === auth.admin?.id;
-		if (auth.admin && sameSession()) {
-			const token = get(authStore).accessToken;
-			const refreshed = (!!token && token !== auth.accessToken)
-				|| await authStore.refresh();
-			if (refreshed && sameSession()) {
-				return rawFetch<T>(url, { ...opts, _skipRefresh: true });
-			}
-			if (!refreshed && sameSession() && get(authStore).accessToken) {
-				throw new ApiError(503, 'REFRESH_UNAVAILABLE', 'Could not refresh the admin session. Please retry.');
-			}
+		const token = get(authStore).accessToken;
+		const refreshed = auth.admin && sameSession() && (
+			(!!token && token !== auth.accessToken) || await authStore.refresh()
+		);
+		if (refreshed && sameSession()) {
+			res = await send(get(authStore).accessToken);
+		} else if (auth.admin && sameSession() && get(authStore).accessToken) {
+			throw new ApiError(503, 'REFRESH_UNAVAILABLE', 'Could not refresh the admin session. Please retry.');
+		} else {
+			throw new ApiError(401, 'UNAUTHORIZED', 'Admin session changed or expired. Sign in again if needed.');
 		}
-		// Refresh clears invalid credentials. A failed request is never an explicit logout.
-		throw new ApiError(401, 'UNAUTHORIZED', 'Admin session changed or expired. Sign in again if needed.');
 	}
 
 	if (!res.ok) {
@@ -100,10 +92,7 @@ async function rawFetch<T>(url: string, opts: RequestOpts = {}): Promise<T> {
 		throw new ApiError(res.status, err.code, err.message, err.data);
 	}
 
-	// 204 No Content
-	if (res.status === 204) return undefined as T;
-
-	return res.json() as Promise<T>;
+	return res;
 }
 
 // ── Public API ──────────────────────────────────────────
@@ -114,8 +103,12 @@ async function rawFetch<T>(url: string, opts: RequestOpts = {}): Promise<T> {
  * resolves to `{apiOrigin}/admin/api/data/schema`.
  */
 async function apiFetch<T = unknown>(path: string, opts: RequestOpts = {}): Promise<T> {
-	const url = getAdminApiUrl(path);
-	return rawFetch<T>(url, opts);
+	const res = await fetchAdminResponse(path, {
+		method: opts.method,
+		headers: { 'Content-Type': 'application/json', ...opts.headers },
+		body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+	});
+	return res.status === 204 ? undefined as T : res.json() as Promise<T>;
 }
 
 /**
@@ -139,5 +132,6 @@ async function safeFetch<T = unknown>(
 
 export const api = {
 	fetch: apiFetch,
+	fetchResponse: fetchAdminResponse,
 	safeFetch
 } as const;

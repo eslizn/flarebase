@@ -1,11 +1,11 @@
 <script lang="ts">
 	interface Props {
-		src: string;
+		path: string;
 		alt?: string;
 		class?: string;
 	}
 
-	let { src, alt = '', class: className = '' }: Props = $props();
+	let { path, alt = '', class: className = '' }: Props = $props();
 </script>
 
-<img {src} {alt} class={className} data-testid="mock-auth-image" />
+<img src={path} {alt} class={className} data-testid="mock-auth-image" />

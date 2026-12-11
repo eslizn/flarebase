@@ -174,43 +174,10 @@ describe('OpenAPI spec stability', () => {
   });
 
   it('keeps the checked-in SDK contract synchronized with runtime route semantics', async () => {
-    const runtime = await fetchSpec();
-    const paths = [
-      '/api/auth/oauth/exchange',
-      '/api/auth/oauth/complete/link',
-      '/api/room',
-      '/api/room/connect-check',
-      '/api/room/metadata',
-      '/api/room/summary',
-      '/api/room/summaries',
-      '/api/captcha/challenge',
-      '/api/schema',
-      '/api/kv/{namespace}',
-      '/api/db/broadcast',
-      '/api/db/connect-check',
-      '/api/db/subscribe',
-      '/api/auth/signout',
-      '/api/auth/verify-link-phone',
-      '/admin/api/data/tables',
-      '/admin/api/data/tables/{name}/records',
-      '/admin/api/data/tables/{name}/records/{id}',
-      '/admin/api/data/tables/{name}/import',
-      '/admin/api/data/rules-test',
-      '/admin/api/data/schema',
-      '/admin/api/data/namespaces/{namespace}/instances',
-      '/api/db/tables/{table}',
-      '/api/db/tables/{table}/{id}',
-      '/api/db/tables/{table}/count',
-      '/api/db/tables/{table}/search',
-      '/api/db/tables/{table}/batch',
-      '/api/db/tables/{table}/batch-by-filter',
-    ];
-    for (const path of paths) {
-      expect(
-        (staticOpenApi.paths as Record<string, unknown>)[path],
-        `${path} in packages/server/openapi.json drifted from the runtime route`,
-      ).toEqual(runtime.paths?.[path]);
-    }
+    // Only the instance origin is request-specific; every other field ships to SDK consumers.
+    const { servers, ...contract } = await fetchSpec();
+    expect(servers[0].url).toBe(BASE);
+    expect(contract).toEqual(staticOpenApi);
   });
 
   it('exposes exactly nine flat table operations without namespaced routes in either artifact', async () => {

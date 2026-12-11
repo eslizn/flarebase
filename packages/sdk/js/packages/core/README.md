@@ -20,4 +20,4 @@
 
 ## 失败
 
-HTTP 错误解析为 `FlareBaseError`。无法连接时抛出网络错误。
+HTTP 错误解析为 `FlareBaseError`。服务端返回 `slug` 时原样保留；只有旧认证错误码时也能读取语义标识，例如过期访问令牌是 `token-expired`，会话校验暂不可用是 `auth-authority-unavailable`（503，不表示需要重新登录）。无法连接时抛出网络错误。

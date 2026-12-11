@@ -14,10 +14,14 @@ import bcrypt from 'bcryptjs';
 
 const ALGORITHM = 'PBKDF2';
 const HASH_ALGO = 'SHA-256';
-// Cloudflare Workers' WebCrypto PBKDF2 currently rejects iteration counts above 100000.
+// Work factor for newly generated hashes. Imported hashes carry their own iteration count.
 const ITERATIONS = 100_000;
+// Admission limits apply to both imports and existing records before any expensive work.
+const MAX_PBKDF2_ITERATIONS = 600_000;
+const MAX_BCRYPT_COST = 12;
 const SALT_LENGTH = 16;          // 128-bit salt
 const KEY_LENGTH = 32;           // 256-bit derived key
+const BCRYPT_HASH = /^\$2[aby]\$(0[4-9]|[12]\d|3[01])\$[./A-Za-z0-9]{53}$/;
 
 // ─── Helpers ───
 
@@ -27,6 +31,11 @@ function toBase64(buffer: ArrayBuffer): string {
 
 function fromBase64(base64: string): Uint8Array {
   return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+}
+
+function isVerifiableBcryptHash(value: string): boolean {
+  const match = BCRYPT_HASH.exec(value);
+  return match !== null && Number(match[1]) <= MAX_BCRYPT_COST;
 }
 
 // ─── Public API ───
@@ -76,8 +85,8 @@ export async function verifyPassword(
   }
 
   // bcrypt format ($2a$, $2b$, $2y$)
-  if (storedHash.startsWith('$2a$') || storedHash.startsWith('$2b$') || storedHash.startsWith('$2y$')) {
-    return bcrypt.compareSync(password, storedHash);
+  if (isVerifiableBcryptHash(storedHash)) {
+    return bcrypt.compare(password, storedHash);
   }
 
   // Unknown format — reject
@@ -93,8 +102,7 @@ export function needsRehash(storedHash: string): boolean {
 }
 
 /**
- * Check if a string is a recognized password hash format.
- * Used during import to distinguish pre-hashed passwords from plaintext.
+ * Recognize an algorithm prefix, without validating the encoded record.
  */
 export function isPasswordHash(value: string): boolean {
   if (value.startsWith('pbkdf2:sha256:')) return true;
@@ -102,17 +110,33 @@ export function isPasswordHash(value: string): boolean {
   return false;
 }
 
-// ─── PBKDF2 Verification (internal) ───
+function parsePBKDF2(storedHash: string) {
+  const parts = storedHash.split(':');
+  if (parts.length !== 5 || parts[0] !== 'pbkdf2' || parts[1] !== 'sha256' || !/^\d+$/.test(parts[2])) {
+    return null;
+  }
+  const iterations = Number(parts[2]);
+  if (!Number.isInteger(iterations) || iterations < 1 || iterations > MAX_PBKDF2_ITERATIONS) return null;
+  try {
+    const salt = fromBase64(parts[3]);
+    const expectedHash = fromBase64(parts[4]);
+    return salt.length && expectedHash.length === KEY_LENGTH ? { iterations, salt, expectedHash } : null;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'InvalidCharacterError') return null;
+    throw error;
+  }
+}
+
+/** Whether a stored or imported value can actually be verified, not just recognized. */
+export function isVerifiablePasswordHash(value: string): boolean {
+  if (!isPasswordHash(value)) return false;
+  return value.startsWith('pbkdf2:') ? parsePBKDF2(value) !== null : isVerifiableBcryptHash(value);
+}
 
 async function verifyPBKDF2(password: string, storedHash: string): Promise<boolean> {
-  const parts = storedHash.split(':');
-  if (parts.length !== 5 || parts[0] !== 'pbkdf2' || parts[1] !== 'sha256') {
-    return false;
-  }
-
-  const iterations = parseInt(parts[2], 10);
-  const salt = fromBase64(parts[3]);
-  const expectedHash = fromBase64(parts[4]);
+  const parsed = parsePBKDF2(storedHash);
+  if (!parsed) return false;
+  const { iterations, salt, expectedHash } = parsed;
 
   const keyMaterial = await crypto.subtle.importKey(
     'raw',

@@ -150,6 +150,20 @@ describe('corsMiddleware', () => {
     expect(res.headers.get('Access-Control-Allow-Headers')).toContain('X-FlareBase-Auth-Transport');
   });
 
+  it('advertises PUT by default without widening an explicit method list', async () => {
+    const origin = 'https://app.example.test';
+    const app = new Hono();
+    app.use('*', corsMiddleware as never);
+    const preflight = () => app.request('/resource', {
+      method: 'OPTIONS',
+      headers: { Origin: origin, 'Access-Control-Request-Method': 'PUT' },
+    });
+    setConfig({ cors: { origin } });
+    expect((await preflight()).headers.get('Access-Control-Allow-Methods')?.split(', ')).toContain('PUT');
+    setConfig({ cors: { origin, methods: ['GET'] } });
+    expect((await preflight()).headers.get('Access-Control-Allow-Methods')).toBe('GET');
+  });
+
   it('leaves websocket upgrade responses untouched', () => {
     const upgradeResponse = {
       status: 101,

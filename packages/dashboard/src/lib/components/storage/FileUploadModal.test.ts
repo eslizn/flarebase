@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => {
 
 	return {
 		authStore: {
+			getSessionGeneration: () => 0,
 			subscribe(run: (value: AuthState) => void) {
 				run(authState);
 				subscribers.add(run);

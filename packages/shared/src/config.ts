@@ -711,7 +711,6 @@ export interface ServiceKeyConstraints {
   expiresAt?: string;
   env?: string[];
   ipCidr?: string[];
-  tenant?: string;
 }
 
 export interface ServiceKeyEntry {

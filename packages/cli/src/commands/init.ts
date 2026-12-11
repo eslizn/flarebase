@@ -171,8 +171,8 @@ const CONFIG_TEMPLATE = `import { defineConfig } from '@flarebase/shared';
 import { rateLimiting } from './config/rate-limits';
 
 export default defineConfig({
-  // release: false (default) — access policies are bypassed during development.
-  // Set release: true before production deployment to enable deny-by-default access.
+  // release: false (default) — missing table and storage rules allow access.
+  // Set release: true to enable deny-by-default access.
 
   database: {
     tables: {

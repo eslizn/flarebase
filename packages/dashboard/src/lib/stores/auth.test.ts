@@ -102,6 +102,28 @@ describe('authStore HttpOnly-cookie sessions', () => {
 		expect(fetchMock).toHaveBeenCalledTimes(3);
 	});
 
+	it('retries a rejected multipart upload in the same session and keeps its binary response intact', async () => {
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce(sessionResponse('access-1'))
+			.mockResolvedValueOnce(new Response(null, { status: 401 }))
+			.mockResolvedValueOnce(sessionResponse('access-2'))
+			.mockResolvedValueOnce(new Response(new Uint8Array([0, 255])));
+		vi.stubGlobal('fetch', fetchMock);
+		const { authStore } = await import('./auth');
+		const { api } = await import('../api');
+		await authStore.login('admin@example.com', 'test-password');
+		const body = new FormData();
+		body.append('file', new Blob(['content']), 'test.txt');
+		const response = await api.fetchResponse('data/storage/upload', { method: 'POST', body });
+		expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array([0, 255]));
+		for (const [index, access] of [[1, 'access-1'], [3, 'access-2']] as const) {
+			const opts = fetchMock.mock.calls[index][1];
+			expect(opts.body).toBe(body);
+			// The browser owns the multipart Content-Type boundary.
+			expect(opts.headers).toEqual({ Authorization: `Bearer ${access}` });
+		}
+	});
+
 	it.each(['sign-in', 'refresh'])('handles an in-flight write after same-admin %s', async (transition) => {
 		let respond!: (response: Response) => void;
 		const pending = new Promise<Response>((resolve) => { respond = resolve; });

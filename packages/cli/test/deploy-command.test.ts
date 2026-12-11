@@ -16,7 +16,7 @@ const syncAppBundle = vi.fn((projectDir: string, outputDir: string, _options?: R
   },
   functions: [{ name: 'health' }],
 }));
-const loadConfigSafe = vi.fn(() => ({
+const loadConfigSafe = vi.fn((): Record<string, unknown> => ({
   release: true,
   database: {
     tables: {
@@ -109,16 +109,27 @@ describe('deploy command dry-run', () => {
     expect(saveSnapshot).not.toHaveBeenCalled();
   });
 
+  it.each([{}, { release: false }, { release: true }])('preflights without a release-mode warning for %j', async (config) => {
+    setContext({ json: true });
+    loadConfigSafe.mockReturnValueOnce(config);
+    const { deployCommand } = await import('../src/commands/deploy.js');
+    await deployCommand.parseAsync(['--dry-run'], { from: 'user' });
+    const output = vi.mocked(console.log).mock.calls[0]![0];
+    expect(JSON.parse(output)).toMatchObject({ status: 'dry-run', warnings: 0, errors: 0 });
+    expect(console.error).not.toHaveBeenCalled();
+    expect(ensureCloudflareAuth).not.toHaveBeenCalled();
+  });
+
   it('emits one JSON result while sending configuration warnings to stderr', async () => {
     setContext({ json: true });
-    loadConfigSafe.mockReturnValueOnce({ release: false, database: { tables: {} } });
+    loadConfigSafe.mockReturnValueOnce({ release: true, cors: { origin: '*' } });
     const { deployCommand } = await import('../src/commands/deploy.js');
     await deployCommand.parseAsync(['--dry-run'], { from: 'user' });
 
     expect(console.log).toHaveBeenCalledTimes(1);
     const output = vi.mocked(console.log).mock.calls[0]![0];
     expect(JSON.parse(output)).toMatchObject({ status: 'dry-run', warnings: 1, errors: 0 });
-    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('⚠'), expect.stringContaining('release is false'));
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('⚠'), expect.stringContaining('cors.origin'));
     expect(ensureCloudflareAuth).not.toHaveBeenCalled();
   });
 });

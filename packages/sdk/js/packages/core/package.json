@@ -8,7 +8,7 @@
         "url": "https://github.com/eslizn/flarebase.git",
         "directory": "packages/sdk/js/packages/core"
     },
-    "homepage": "https://github.com/eslizn/flarebase/tree/main/packages/sdk/js/packages/core",
+    "homepage": "https://github.com/eslizn/flarebase/tree/master/packages/sdk/js/packages/core",
     "bugs": "https://github.com/eslizn/flarebase/issues",
     "keywords": [
         "flarebase",

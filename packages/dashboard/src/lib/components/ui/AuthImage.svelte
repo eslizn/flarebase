@@ -1,38 +1,27 @@
 <script lang="ts">
-	import { get } from 'svelte/store';
-	import { authStore } from '$lib/stores/auth';
+	import { api } from '$lib/api';
 
 	interface Props {
-		src: string;
+		path: string;
 		alt?: string;
 		class?: string;
 	}
 
-	let { src, alt = '', class: className = '' }: Props = $props();
+	let { path, alt = '', class: className = '' }: Props = $props();
 	let blobUrl = $state<string | null>(null);
 	let failed = $state(false);
 
 	$effect(() => {
-		const currentSrc = src;
+		const currentPath = path;
 		let cancelled = false;
 		let objectUrl: string | null = null;
 
 		blobUrl = null;
 		failed = false;
 
-		const auth = get(authStore);
-
-		fetch(currentSrc, {
-			headers: auth.accessToken
-				? { Authorization: `Bearer ${auth.accessToken}` }
-				: {}
-		})
+		api.fetchResponse(currentPath)
 			.then((res) => {
-				if (cancelled || !res.ok) {
-					if (!cancelled) failed = true;
-					return null;
-				}
-				return res.blob();
+				return cancelled ? null : res.blob();
 			})
 			.then((blob) => {
 				if (cancelled || !blob) return;

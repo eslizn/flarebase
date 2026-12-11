@@ -8,7 +8,7 @@
 
 ## 边界
 
-这里只有类型和校验，不执行请求。访问规则是否生效由运行时按 `release` 决定。Service Key 不得出现在浏览器、移动端或其他不受信任的客户端。
+这里只有类型和校验，不执行请求。运行时执行显式声明的规则，`release` 决定表和存储缺省规则的行为。Service Key 不得出现在浏览器、移动端或其他不受信任的客户端。
 
 ## 入口
 
@@ -17,6 +17,8 @@
 ## 契约
 
 `release` 默认 `false`。`false` 时运行时放行未声明的访问规则；`true` 时未声明的规则拒绝访问。
+
+Service Key 约束只支持过期时间（`expiresAt`）、环境（`env`）和来源 IP 网段（`ipCidr`）。多个约束必须同时满足；不能识别的约束不会授予权限。
 
 表钩子挂在 `handlers.hooks`。`beforeInsert`、`beforeUpdate`、`beforeDelete` 抛出即拒绝该次写入；`beforeInsert` / `beforeUpdate` 的返回值会并进待写入记录，并再次做 schema 校验。`afterInsert`、`afterUpdate`、`afterDelete` 在提交成功后通过 `waitUntil` 执行，失败只记日志，不改变已经返回的响应。`onEnrich` 在读响应发出前按行执行，可以改返回记录。
 

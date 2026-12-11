@@ -57,6 +57,17 @@ describe('password signin account-enumeration privacy', () => {
     verifyPasswordMock.mockReset().mockResolvedValue(false);
   });
 
+  it('uses the ordinary invalid-credentials response and dummy work for an over-budget stored hash', async () => {
+    lookupEmailMock.mockResolvedValueOnce(null);
+    await signin('absent@example.com');
+    const dummy = verifyPasswordMock.mock.calls[0][1] as string;
+    lookupEmailMock.mockResolvedValueOnce({ userId: 'legacy' });
+    getUserByIdMock.mockResolvedValueOnce({ id: 'legacy', passwordHash: dummy.replace(':100000:', ':600001:') });
+    const result = await signin('legacy@example.com');
+    expect(result).toEqual({ status: 401, body: GENERIC_INVALID_CREDENTIALS });
+    expect(verifyPasswordMock.mock.calls[1][1]).toBe(dummy);
+  });
+
   it('uses one expensive verification and one exact generic 401 for absent, passwordless, and wrong-password users', async () => {
     lookupEmailMock.mockResolvedValueOnce(null);
     const absent = await signin('absent@example.com');

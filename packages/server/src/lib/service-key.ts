@@ -4,8 +4,7 @@
  * Service Keys are defined in config.serviceKeys and resolved against Worker
  * secrets via secretRef or inlineSecret. No separate env-only validation path.
  *
- * Memory keymap is built once per worker lifetime (lazy on first use).
- * No D1/KV reads in the request hot path.
+ * The keymap uses the current config and environment bindings, without D1/KV reads.
  */
 
 import type { FlareBaseConfig, ServiceKeyEntry } from '@flarebase/shared';
@@ -84,18 +83,15 @@ export function extractBearerToken(reader: HeaderReader): string | null {
 }
 
 /**
- * Timing-safe comparison of two strings.
- * Always runs in O(max(a,b)) time regardless of match.
+ * Reject different lengths up front; compare all code units of equal-length
+ * strings without a content-dependent early exit or encoding allocations.
  */
 export function timingSafeEqual(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
 
-  const encodedA = new TextEncoder().encode(a);
-  const encodedB = new TextEncoder().encode(b);
-
   let diff = 0;
-  for (let i = 0; i < encodedA.length; i++) {
-    diff |= encodedA[i] ^ encodedB[i];
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   }
 
   return diff === 0;
@@ -109,8 +105,6 @@ export interface ConstraintContext {
   env?: string;
   /** Client IP from the runtime-authorized forwarding source */
   ip?: string;
-  /** Tenant ID supplied by the caller's rule context (no longer derived from a DB namespace/instance) */
-  tenantId?: string;
 }
 
 /**
@@ -133,7 +127,6 @@ export function buildConstraintCtx(
   };
   if (req) {
     ctx.ip = getTrustedClientIp(env, req);
-    // tenantId is not injected here; the single-database path has no namespace/instance segment.
   }
   return ctx;
 }
@@ -215,7 +208,7 @@ export function matchesConfiguredSecret(
  *
  * Selection rules:
  * - only root-tier keys are eligible
- * - keys must be usable without request-scoped context (tenant/IP constraints fail)
+ * - keys must be usable without a client IP
  * - if present, the canonical `secretRef: 'SERVICE_KEY'` root key wins
  * - otherwise, the first usable root-tier key in config order is used
  *
@@ -282,35 +275,34 @@ export function matchesScope(required: ScopeString, entry: ServiceKeyEntry): boo
 }
 
 /**
- * Check entry constraints: expiry, env, ipCidr, tenant.
+ * Check entry constraints: expiry, environment and client IP.
  * Returns true if constraints pass (or no constraints defined).
  * Fail-closed: if a constraint is defined but the corresponding context value
  * is missing, the constraint fails (deny). This prevents bypassing constraints
  * by omitting context information.
  */
 function checkConstraints(entry: ServiceKeyEntry, ctx?: ConstraintContext): boolean {
-  const c = entry.constraints;
-  if (!c) return true;
+  const { constraints } = entry;
+  if (constraints === undefined) return true;
+  if (!constraints || typeof constraints !== 'object' || Array.isArray(constraints)) return false;
+  const { expiresAt, env, ipCidr, ...unsupported } = constraints;
+  // An unrecognized restriction from an untyped config cannot authorize a request.
+  if (Object.keys(unsupported).length) return false;
 
   // 1. Expiry check
-  if (c.expiresAt) {
-    const expiresAt = new Date(c.expiresAt).getTime();
-    if (!isNaN(expiresAt) && Date.now() >= expiresAt) return false;
+  if (expiresAt) {
+    const deadline = new Date(expiresAt).getTime();
+    if (!isNaN(deadline) && Date.now() >= deadline) return false;
   }
 
   // 2. Environment check — ENVIRONMENT env var must be in allowed list
-  if (c.env?.length) {
-    if (!ctx?.env || !c.env.includes(ctx.env)) return false;
+  if (env?.length) {
+    if (!ctx?.env || !env.includes(ctx.env)) return false;
   }
 
   // 3. IP CIDR check — client IP must be in at least one allowed range
-  if (c.ipCidr?.length) {
-    if (!ctx?.ip || !c.ipCidr.some(cidr => isIpInCidr(ctx.ip!, cidr))) return false;
-  }
-
-  // 4. Tenant check — request tenant ID must match
-  if (c.tenant) {
-    if (!ctx?.tenantId || c.tenant !== ctx.tenantId) return false;
+  if (ipCidr?.length) {
+    if (!ctx?.ip || !ipCidr.some(cidr => isIpInCidr(ctx.ip!, cidr))) return false;
   }
 
   return true;

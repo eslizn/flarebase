@@ -157,20 +157,12 @@ describe('resolveRootServiceKey', () => {
   it('skips root keys that require request-scoped constraints', () => {
     const config = makeConfig([
       makeEntry({
-        kid: 'tenant-root',
-        inlineSecret: 'tenant-secret',
-        constraints: { tenant: 'workspace-123' },
-      }),
-      makeEntry({
-        kid: 'default',
-        secretSource: 'dashboard',
-        secretRef: 'SERVICE_KEY',
-        inlineSecret: undefined,
+        kid: 'ip-root',
+        constraints: { ipCidr: ['192.0.2.0/24'] },
       }),
     ]);
 
-    const env = makeEnv({ SERVICE_KEY: 'canonical-secret', ENVIRONMENT: 'prod' });
-    expect(resolveRootServiceKey(config, env)).toBe('canonical-secret');
+    expect(resolveRootServiceKey(config, makeEnv())).toBeUndefined();
   });
 
   it('skips env-constrained roots that do not match the current worker environment', () => {
@@ -538,37 +530,15 @@ describe('validateScopedKey', () => {
     expect(validateScopedKey('jb_ip3_payload', 'any:scope', keymap, {})).toBe('invalid');
   });
 
-  it('tenant constraint: matching tenantId passes', () => {
+  it('requires both the configured environment and a matching client IP', () => {
     const entry = makeEntry({
-      kid: 'tn1',
-      inlineSecret: 'jb_tn1_payload',
-      tier: 'root',
-      constraints: { tenant: 'tenant-abc' },
+      kid: 'combined',
+      constraints: { env: ['prod'], ipCidr: ['192.0.2.0/24'] },
     });
-    const keymap = new Map([['tn1', { entry, secret: 'jb_tn1_payload' }]]);
-    expect(validateScopedKey('jb_tn1_payload', 'any:scope', keymap, { tenantId: 'tenant-abc' })).toBe('valid');
-  });
-
-  it('tenant constraint: non-matching tenantId fails', () => {
-    const entry = makeEntry({
-      kid: 'tn2',
-      inlineSecret: 'jb_tn2_payload',
-      tier: 'root',
-      constraints: { tenant: 'tenant-abc' },
-    });
-    const keymap = new Map([['tn2', { entry, secret: 'jb_tn2_payload' }]]);
-    expect(validateScopedKey('jb_tn2_payload', 'any:scope', keymap, { tenantId: 'tenant-xyz' })).toBe('invalid');
-  });
-
-  it('tenant constraint: no ctx.tenantId → denied (fail-closed)', () => {
-    const entry = makeEntry({
-      kid: 'tn3',
-      inlineSecret: 'jb_tn3_payload',
-      tier: 'root',
-      constraints: { tenant: 'tenant-abc' },
-    });
-    const keymap = new Map([['tn3', { entry, secret: 'jb_tn3_payload' }]]);
-    expect(validateScopedKey('jb_tn3_payload', 'any:scope', keymap, {})).toBe('invalid');
+    const keymap = new Map([[entry.kid, { entry, secret: 'example' }]]);
+    expect(validateScopedKey('example', 'any:scope', keymap, { env: 'prod', ip: '192.0.2.1' })).toBe('valid');
+    expect(validateScopedKey('example', 'any:scope', keymap, { env: 'prod' })).toBe('invalid');
+    expect(validateScopedKey('example', 'any:scope', keymap, { env: 'dev', ip: '192.0.2.1' })).toBe('invalid');
   });
 
   it('no constraints defined → passes', () => {

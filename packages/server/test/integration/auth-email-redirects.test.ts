@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createExecutionContext, env, waitOnExecutionContext } from 'cloudflare:test';
 import { setConfig } from '../../src/lib/runtime-config.js';
+import { authRoute } from '../../src/routes/auth.js';
+import type { Env } from '../../src/types.js';
 import testConfig from '../../flarebase.test.config.ts';
 import { getRedirectFragmentParams } from './redirect-fragment.js';
 
@@ -47,6 +50,27 @@ afterAll(() => {
 });
 
 describe('auth-email-redirects', () => {
+  it('only acknowledges providerless delivery in a non-release hosted runtime', async () => {
+    const runtime = env as unknown as Env;
+    const hosted = { DB: runtime.DB, KV: runtime.KV, JWT_USER_SECRET: runtime.JWT_USER_SECRET,
+      FLAREBASE_RUNTIME_MODE: 'cloudflare' as const };
+    const email = randomEmail('delivery');
+    setConfig({ release: false, auth: { magicLink: { enabled: true }, emailOtp: { enabled: true } } });
+    try {
+      for (const path of ['/signin/magic-link', '/signin/magic-link', '/signin/email-otp']) {
+        const ctx = createExecutionContext();
+        const res = await authRoute.fetch(new Request(`https://app.example.test${path}`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }),
+        }), hosted, ctx);
+        await waitOnExecutionContext(ctx);
+        expect(res.status).toBe(200);
+        expect(Object.keys(await res.json() as object)).toEqual(['ok']);
+      }
+    } finally {
+      installRedirectConfig();
+    }
+  });
+
   it('magic link request returns actionUrl with token, type, and state', async () => {
     const email = randomEmail('magic-redirect');
     const { status, data } = await api('POST', '/signin/magic-link', {

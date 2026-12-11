@@ -68,7 +68,10 @@ export const listResponseSchema = z.object({
 export const errorResponseSchema = z.object({
   code: z.number().openapi({ description: 'HTTP status code', example: 400 }),
   message: z.string().openapi({ description: 'Human-readable message', example: 'Invalid request body' }),
-});
+  slug: z.string().optional().openapi({ description: 'Semantic error identifier' }),
+  data: z.record(z.string(), z.object({ code: z.string(), message: z.string() })).optional(),
+  error: z.string().optional().openapi({ description: 'Legacy auth middleware error identifier' }),
+}).openapi('ErrorResponse');
 
 /** Single record response (generic). */
 export const recordResponseSchema = z.record(z.string(), z.unknown()).openapi({

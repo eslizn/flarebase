@@ -1276,12 +1276,12 @@ describe('validateConfig — Inline Service Key warning', () => {
         serviceKeys: {
           keys: [
             {
-              kid: 'tenant-root',
+              kid: 'office-root',
               tier: 'root',
               scopes: ['*'],
               secretSource: 'dashboard',
-              secretRef: 'SERVICE_KEY_TENANT',
-              constraints: { tenant: 'workspace-123' },
+              secretRef: 'OFFICE_KEY',
+              constraints: { ipCidr: ['192.0.2.0/24'] },
             },
             {
               kid: 'ip-root',

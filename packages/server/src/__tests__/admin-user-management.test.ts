@@ -22,7 +22,6 @@ const {
   syncPublicUserProjectionMock,
   deletePublicUserProjectionMock,
   hashPasswordMock,
-  isPasswordHashMock,
 } = vi.hoisted(() => ({
   confirmEmailMock: vi.fn(),
   confirmPhoneMock: vi.fn(),
@@ -42,7 +41,6 @@ const {
   syncPublicUserProjectionMock: vi.fn(),
   deletePublicUserProjectionMock: vi.fn(),
   hashPasswordMock: vi.fn(),
-  isPasswordHashMock: vi.fn(),
 }));
 
 vi.mock('../lib/auth-view.js', async (importOriginal) => ({
@@ -64,7 +62,6 @@ vi.mock('../lib/password.js', async () => {
   return {
     ...actual,
     hashPassword: hashPasswordMock,
-    isPasswordHash: isPasswordHashMock,
   };
 });
 
@@ -156,7 +153,6 @@ beforeEach(() => {
   syncPublicUserProjectionMock.mockReset().mockResolvedValue(undefined);
   deletePublicUserProjectionMock.mockReset().mockResolvedValue(undefined);
   hashPasswordMock.mockReset().mockImplementation(async (value: string) => `hashed:${value}`);
-  isPasswordHashMock.mockReset().mockImplementation((value: string) => value.startsWith('$2'));
 });
 
 describe('normalizeAdminUserUpdates', () => {
@@ -355,10 +351,17 @@ describe('updateManagedAdminUser', () => {
 
 describe('prepareImportedPasswordHash', () => {
   it('reuses valid hashes and hashes plain passwords', async () => {
-    const existingHash = '$2b$12$abcdefghijklmnopqrstuv';
+    const { hashPassword } = await vi.importActual<typeof import('../lib/password.js')>('../lib/password.js');
+    const existingHash = await hashPassword('fixture-password');
 
     await expect(prepareImportedPasswordHash({ passwordHash: existingHash })).resolves.toBe(existingHash);
     await expect(prepareImportedPasswordHash({ password: 'secret123' })).resolves.toBe('hashed:secret123');
     expect(hashPasswordMock).toHaveBeenCalledWith('secret123');
+  });
+
+  it('distinguishes malformed imports from intentionally passwordless users', async () => {
+    await expect(prepareImportedPasswordHash({ passwordHash: '$2b$12$incomplete' }))
+      .rejects.toMatchObject({ code: 400, slug: 'validation-failed' });
+    await expect(prepareImportedPasswordHash({})).resolves.toBe('');
   });
 });

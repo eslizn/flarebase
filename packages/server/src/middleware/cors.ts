@@ -174,7 +174,7 @@ export const corsMiddleware: MiddlewareHandler<HonoEnv> = async (c, next) => {
 
   // ── Determine allowed origins ──
   const configuredOrigins = corsConfig?.origin;
-  const methods = corsConfig?.methods ?? ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'];
+  const methods = corsConfig?.methods ?? ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
   const credentials = corsConfig?.credentials ?? true;
   const maxAge = corsConfig?.maxAge ?? 86400;
   const corsHeaders = resolveCorsHeaders(origin, configuredOrigins, methods, credentials, maxAge);

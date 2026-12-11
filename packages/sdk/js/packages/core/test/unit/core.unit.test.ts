@@ -145,6 +145,14 @@ describe('FlareBaseError', () => {
 // ─── E. parseErrorResponse ────────────────────────────────────────────────────
 
 describe('parseErrorResponse', () => {
+  it('preserves semantic auth errors across server versions without interpreting arbitrary error text', () => {
+    const body = { message: 'Token expired.', error: 'TOKEN_EXPIRED' };
+    expect(parseErrorResponse(401, body)).toMatchObject({ code: 401, slug: 'token-expired' });
+    expect(parseErrorResponse(401, { ...body, slug: 'explicit-slug' }).slug).toBe('explicit-slug');
+    expect(parseErrorResponse(503, { error: 'AUTH_AUTHORITY_UNAVAILABLE' }).slug).toBe('auth-authority-unavailable');
+    expect(parseErrorResponse(401, { error: 'Custom provider message' }).slug).toBeUndefined();
+  });
+
   it('status 404 → FlareBaseError(404)', () => {
     const err = parseErrorResponse(404, { message: 'Not found' });
     expect(err.status).toBe(404);

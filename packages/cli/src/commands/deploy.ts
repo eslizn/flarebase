@@ -1,7 +1,7 @@
 import { readPublishedWorkerMigrationTag, readPublishedWorkerMigrationTagOptional } from '../lib/cloudflare/deploy.js';
 import { hasStagedManagedDoMigrations, loadTableStorageMigrationOrder, persistTableStorageMigrationOrder, verifyStagedMigrationBase } from '../lib/table-storage-migrations.js';
 import { Command } from 'commander';
-import { resolveDatabaseTables, type FlareBaseConfig } from '@flarebase/shared';
+import { resolveDatabaseTables, type FlareBaseConfig, type ServiceKeyEntry } from '@flarebase/shared';
 import {
   ensurePrimaryD1Ownership, finalizePrimaryD1Ownership, resolveCompletedPrimaryD1,
   type PrimaryD1Target,
@@ -523,15 +523,7 @@ export function validateConfig(
     errors.push('auth.provider and auth.connectionString have been removed. Authentication uses the primary DB binding.');
   }
 
-  // ─── Check 0: Release mode warning ───
-  if (!config.release) {
-    warnings.push(
-      'release is false — all resources are accessible without access rules. ' +
-        'Set release: true in flarebase.config.ts before production deployment.',
-    );
-  }
-
-  // ─── Check 0b: Wildcard CORS in release mode ───
+  // ─── Wildcard CORS in release mode ───
   // A wildcard origin lets any site call the API; unsafe for authenticated
   // production apps. Warn (don't hard-fail) when deploying a release build.
   if (config.release === true) {
@@ -581,18 +573,7 @@ export function validateConfig(
   // ─── Check 1: Inline Service Key warning ───
   // Production deploys should use secretSource: 'dashboard' (Workers Secrets).
   // Inline secrets risk leaking via git commits.
-  const serviceKeys = config.serviceKeys as
-    | {
-      keys?: Array<{
-        kid?: string;
-        tier?: string;
-        secretSource?: string;
-        secretRef?: string;
-        inlineSecret?: string;
-        constraints?: { tenant?: string; ipCidr?: string[] };
-      }>;
-    }
-    | undefined;
+  const serviceKeys = config.serviceKeys as { keys?: Partial<ServiceKeyEntry>[] } | undefined;
   if (serviceKeys?.keys) {
     const seenKids = new Set<string>();
     for (const [index, key] of serviceKeys.keys.entries()) {
@@ -641,12 +622,12 @@ export function validateConfig(
     const rootKeys = serviceKeys.keys.filter((k) => k.tier === 'root');
     if (
       rootKeys.length > 0
-      && rootKeys.every((key) => !!key.constraints?.tenant || !!key.constraints?.ipCidr?.length)
+      && rootKeys.every((key) => !!key.constraints?.ipCidr?.length)
     ) {
       warnings.push(
-        'All root-tier Service Keys are request-scoped via tenant/ipCidr constraints. ' +
+        'All root-tier Service Keys are request-scoped via ipCidr constraints. ' +
           'Internal FlareBase self-calls for auth hooks, storage hooks, and function admin helpers ' +
-          'need at least one root-tier key without tenant/ipCidr constraints. Prefer a dedicated root key with secretRef: \'SERVICE_KEY\'.',
+          'need at least one root-tier key without an IP restriction. Prefer a dedicated root key with secretRef: \'SERVICE_KEY\'.',
       );
     }
   }

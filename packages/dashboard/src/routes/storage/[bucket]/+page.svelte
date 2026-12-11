@@ -3,8 +3,7 @@
 	import { page } from '$app/state';
 	import { api } from '$lib/api';
 	import { describeActionError } from '$lib/error-messages';
-	import { ADMIN_APP_BASE_PATH, getAdminApiUrl } from '$lib/runtime-config';
-	import { authStore } from '$lib/stores/auth';
+	import { ADMIN_APP_BASE_PATH } from '$lib/runtime-config';
 	import { toastSuccess, toastError } from '$lib/stores/toast.svelte';
 	import { downloadBlob } from '$lib/download';
 	import PageShell from '$lib/components/layout/PageShell.svelte';
@@ -230,22 +229,13 @@
 		}
 	}
 
-	function getObjectUrl(key: string): string {
-		return getAdminApiUrl(`data/storage/buckets/${encodedBucket}/objects/${encodeURIComponent(key)}`);
+	function getObjectPath(key: string): string {
+		return `data/storage/buckets/${encodedBucket}/objects/${encodeURIComponent(key)}`;
 	}
 
 	async function downloadFile(key: string) {
 		try {
-			const resp = await fetch(getObjectUrl(key), {
-				headers: {
-					Authorization: `Bearer ${$authStore.accessToken}`,
-				},
-			});
-			if (!resp.ok) {
-				const err = await resp.json().catch(() => ({ message: 'Download failed' }));
-				throw new Error((err as { message?: string }).message || 'Download failed');
-			}
-
+			const resp = await api.fetchResponse(getObjectPath(key));
 			const blob = await resp.blob();
 			downloadBlob(blob, displayKey(key));
 		} catch (err) {
@@ -384,7 +374,7 @@
 									>
 										<AuthImage
 											class="file-thumb"
-											src={getObjectUrl(obj.key)}
+											path={getObjectPath(obj.key)}
 											alt={displayKey(obj.key)}
 										/>
 									</button>
@@ -466,7 +456,7 @@
 			<div class="image-preview__frame">
 				<AuthImage
 					class="image-preview__image"
-					src={getObjectUrl(previewTarget.key)}
+					path={getObjectPath(previewTarget.key)}
 					alt={`Preview of ${displayKey(previewTarget.key)}`}
 				/>
 			</div>

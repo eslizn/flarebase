@@ -270,7 +270,7 @@ describe('CLI: init command', () => {
     expect(configContent).not.toContain('rules: {');
     expect(configContent).not.toContain('shared: {');
     expect(configContent).toContain('// posts: {');
-    expect(configContent).toContain('access policies are bypassed during development');
+    expect(configContent).toContain('missing table and storage rules allow access');
     expect(configContent).toContain('enable deny-by-default access');
     expect(configContent).toContain('write: (auth) => auth !== null');
     expect(configContent).toContain('handlers.lifecycle / handlers.actions / handlers.timers');

@@ -86,6 +86,22 @@ describe('buildTableHookRuntimeServices', () => {
     });
   });
 
+  it('summarizes rejected and unsuccessful deliveries without logging device or payload data', async () => {
+    const { buildTableHookRuntimeServices } = await import('../lib/table-hook-runtime.js');
+    getDevicesForUserMock.mockResolvedValue(['one', 'two', 'three'].map(token => ({ token, platform: 'ios' })));
+    providerSendMock.mockRejectedValueOnce(new Error('delivery failed')).mockResolvedValueOnce({ success: false });
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await buildTableHookRuntimeServices({}, {} as Env).push.send('example', { body: 'sample' });
+      expect(providerSendMock).toHaveBeenCalledTimes(3);
+      expect(warning.mock.calls).toEqual([
+        ['[FlareBase] Table hook push delivery incomplete', { failed: 2, total: 3 }],
+      ]);
+    } finally {
+      warning.mockRestore();
+    }
+  });
+
   it('does not fall back to KV when primary D1 resolution fails', async () => {
     const { buildTableHookRuntimeServices } = await import('../lib/table-hook-runtime.js');
     resolveAuthDbMock.mockImplementation(() => {

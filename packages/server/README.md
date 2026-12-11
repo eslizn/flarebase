@@ -42,9 +42,11 @@
 
 用户注册、登录和会话走 `/api/auth`。带 `auth:*:*:bypass` scope 的有效 Service Key 跳过认证速率限制和验证码。无效 key 不会被当成跳过。
 
+托管构建和独立 workerd 构建不会为调试把邮件令牌、操作链接或短信验证码交给请求方，`release: false` 也不例外。未配置投递方时，支持本地调试的流程只在 `flarebase dev` 的非 release 构建、请求主机和来访地址都为回环时回显。专用测试构建另有独立开关。普通用户的密码重置申请不使用本地回显，以免暴露账号是否存在。
+
 ### <a id="auth-admin"></a>用户管理
 
-`/api/auth/admin` 管理用户，和普通用户会话分开。
+`/api/auth/admin` 管理用户，和普通用户会话分开。导入和登录使用相同的验证预算：PBKDF2-SHA256 最多 600,000 次，bcrypt cost 最高 12（含边界）。不保存格式无效或超限的哈希；没有可用明文密码作为后备时，该条导入报错。两者都不提供时仍可导入无密码用户。已有账号的哈希超限时，密码登录返回通用的无效凭据错误，需通过密码重置恢复。新密码仍使用 100,000 次 PBKDF2，不自动重写存量记录。
 
 ### <a id="oauth"></a>OAuth
 
@@ -56,9 +58,9 @@ OAuth 回调走 `/api/auth/oauth`。请求里仅仅出现 Service Key 头不够�
 
 ### <a id="database"></a>表
 
-主表规则见 `evaluatePrimaryTableRule`。规则为 `true` 时放行。函数规则抛出、返回非 `true`，或 50 毫秒内没有得到布尔值，都视为拒绝。未声明规则时，`release` 不是 `true` 则放行，是 `true` 则拒绝。有效 Service Key 跳过这套行级规则。
+主表规则见 `evaluatePrimaryTableRule`。规则为 `true` 时放行。函数规则抛出、返回非 `true`，或等待异步结果超过 50 毫秒，都视为拒绝；该定时器不能中断同步 JS。函数型读规则在过滤后的候选行上求值：扫描超过 4,000 行或 5 秒时返回 503，不返回部分计数。可收窄过滤条件，普通分页拿够数据即可停止。未声明规则时，`release` 不是 `true` 则放行，是 `true` 则拒绝。有效 Service Key 跳过这套行级规则。
 
-`before*` 钩子拒绝时，写入不会提交。`after*` 钩子在提交之后运行，失败不回滚已返回的记录。
+`before*` 钩子拒绝时，写入不会提交。`after*` 钩子和数据库触发器在提交之后尽力执行，失败不回滚、不持久重试。表钩子发送推送时，部分设备投递失败会汇总记日志，不记录设备令牌。
 
 表默认使用主 D1。`storage: 'do'` 的表使用独立 SQLite Durable Object。跨表 related search 要求相关表都在 D1 上，否则返回 400。
 
@@ -79,6 +81,8 @@ OAuth 回调走 `/api/auth/oauth`。请求里仅仅出现 Service Key 头不够�
 ### <a id="functions"></a>函数
 
 HTTP 函数按 `functions/` 的文件路径匹配，包含动态段和 `_middleware.ts`。`auth: 'user'` 要求用户会话。`auth: 'serviceKey'` 要求带该函数 scope 的有效 Service Key，否则 401。有效 Service Key 跳过该函数自己的速率限制。函数用 `FunctionError` 返回约定的状态码。
+
+定时函数对已成功的投递去重；已确认失败的投递在重新投递时可再执行。超时或领取结果不确定时不会自动并发启动第二次执行。需要外部副作用去重的业务应使用传入的 `deliveryId`，不能假定恰好执行一次。
 
 ### <a id="kv"></a>KV
 
@@ -113,5 +117,7 @@ HTTP 函数按 `functions/` 的文件路径匹配，包含动态段和 `_middlew
 `/admin/api` 要求管理端会话。它以特权身份读写业务表，不再套用行级 access 规则。
 
 ## 失败
+
+跨域预检默认允许 `PUT`；显式设置 `cors.methods` 时只使用声明的列表。来源和身份校验不变。
 
 拒绝访问是 403，身份无效是 401，未配置或关闭的资源是 404。函数错误使用 `FunctionError` 的状态码。邮件提供方失败是 502 `email-delivery-failed`。钩子拒绝是 403 `hook-rejected`。

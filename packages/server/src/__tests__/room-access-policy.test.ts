@@ -74,7 +74,7 @@ describe('Room route access policy', () => {
       release: true,
       room: {
         access: {
-          metadata: (auth, roomId) => auth?.meta?.tenant === 'team-1' && roomId === 'room-1',
+          metadata: (auth, roomId) => auth?.meta?.teamId === 'team-1' && roomId === 'room-1',
         },
       },
     }));
@@ -83,7 +83,7 @@ describe('Room route access policy', () => {
       id: 'user-1',
       role: 'user',
       isAnonymous: false,
-      meta: { tenant: 'team-1' },
+      meta: { teamId: 'team-1' },
     });
     const response = await app.request('/api/room/metadata?id=room-1', {
       method: 'GET',

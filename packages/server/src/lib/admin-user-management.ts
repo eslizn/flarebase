@@ -5,7 +5,7 @@ import { FlareBaseError } from '@flarebase/shared';
 import type { AuthDb } from './auth-db.js';
 import * as authView from './auth-view.js';
 import { invalidatePublicUserCache, syncPublicUserProjection } from './public-user-profile.js';
-import { hashPassword, isPasswordHash } from './password.js';
+import { hashPassword, isVerifiablePasswordHash } from './password.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const VALID_STATUSES = new Set(['active', 'suspended', 'banned', 'disabled']);
@@ -351,7 +351,7 @@ export async function prepareImportedPasswordHash(user: {
   passwordHash?: string;
   password?: string;
 }): Promise<string> {
-  if (user.passwordHash && isPasswordHash(user.passwordHash)) {
+  if (user.passwordHash && isVerifiablePasswordHash(user.passwordHash)) {
     return user.passwordHash;
   }
   if (user.password) {
@@ -362,6 +362,9 @@ export async function prepareImportedPasswordHash(user: {
       throw new FlareBaseError(400, 'Password must not exceed 256 characters.');
     }
     return hashPassword(user.password);
+  }
+  if (user.passwordHash) {
+    throw new FlareBaseError(400, 'Invalid or unsupported password hash.', undefined, 'validation-failed');
   }
   return '';
 }

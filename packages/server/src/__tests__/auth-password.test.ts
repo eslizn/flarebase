@@ -9,9 +9,9 @@
  *   Format: pbkdf2:sha256:{iterations}:{salt_b64}:{hash_b64}
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import bcrypt from 'bcryptjs';
-import { hashPassword, verifyPassword, needsRehash, isPasswordHash } from '../lib/password.js';
+import { hashPassword, verifyPassword, needsRehash, isPasswordHash, isVerifiablePasswordHash } from '../lib/password.js';
 
 // ─── A. hashPassword ─────────────────────────────────────────────────────────
 
@@ -33,7 +33,7 @@ describe('hashPassword', () => {
     expect(parts[4].length).toBeGreaterThan(0);
   });
 
-  it('iterations is 100000 (Cloudflare WebCrypto ceiling)', async () => {
+  it('uses the configured default work factor for new hashes', async () => {
     const hash = await hashPassword('test');
     const iterations = parseInt(hash.split(':')[2], 10);
     expect(iterations).toBe(100000);
@@ -245,6 +245,48 @@ describe('isPasswordHash', () => {
 
   it('$2c$ not recognized → false', () => {
     expect(isPasswordHash('$2c$10$abcdefghijklmnop')).toBe(false);
+  });
+});
+
+describe('isVerifiablePasswordHash', () => {
+  it('accepts the inclusive work budgets and rejects higher costs before invoking a verifier', async () => {
+    const native = await hashPassword('fixture-password');
+    const bcryptRecord = await bcrypt.hash('fixture-password', 4);
+    const withIterations = (n: number) => native.replace(':100000:', `:${n}:`);
+    const withBcryptCost = (cost: string) => bcryptRecord.replace('$04$', `$${cost}$`);
+    expect(isVerifiablePasswordHash(withIterations(600_000))).toBe(true);
+    expect(isVerifiablePasswordHash(withBcryptCost('12'))).toBe(true);
+    const derive = vi.spyOn(crypto.subtle, 'deriveBits');
+    const compare = vi.spyOn(bcrypt, 'compare');
+    try {
+      for (const record of [withIterations(600_001), withBcryptCost('13')]) {
+        expect(isVerifiablePasswordHash(record)).toBe(false);
+        await expect(verifyPassword('fixture-password', record)).resolves.toBe(false);
+      }
+      expect(derive).not.toHaveBeenCalled();
+      expect(compare).not.toHaveBeenCalled();
+    } finally {
+      derive.mockRestore();
+      compare.mockRestore();
+    }
+  });
+
+  it('accepts complete PBKDF2 and bcrypt records and rejects malformed records without throwing', async () => {
+    const hash = await hashPassword('fixture-password');
+    expect(isVerifiablePasswordHash(hash)).toBe(true);
+    expect(isVerifiablePasswordHash(await bcrypt.hash('fixture-password', 4))).toBe(true);
+    const [, , iterations, salt, digest] = hash.split(':');
+    for (const malformed of [
+      `pbkdf2:sha256:${iterations}x:${salt}:${digest}`,
+      `pbkdf2:sha256:0:${salt}:${digest}`,
+      `pbkdf2:sha256:${iterations}:!:${digest}`,
+      `pbkdf2:sha256:${iterations}:${salt}:!`,
+      `pbkdf2:sha256:${iterations}::${digest}`,
+      '$2b$12$incomplete',
+    ]) {
+      expect(isVerifiablePasswordHash(malformed)).toBe(false);
+      await expect(verifyPassword('fixture-password', malformed)).resolves.toBe(false);
+    }
   });
 });
 

@@ -2,7 +2,7 @@
 /**
  * Smoke E2E test generator.
  *
- * Reads /openapi.json from the Miniflare dev server and generates
+ * Reads the checked-in OpenAPI contract (or --spec) and generates
  * smoke tests for every documented endpoint:
  *   1. Normal request → 2xx  (with response structure validation)
  *   2. No auth → 401         (if endpoint requires auth)

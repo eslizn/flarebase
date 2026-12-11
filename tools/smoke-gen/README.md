@@ -10,7 +10,7 @@
 
 ## 入口
 
-`pnpm --dir tools/smoke-gen generate`。可选 `--spec <path-to-spec.json>`。默认读取本地 Miniflare 的 `/openapi.json`。
+`pnpm --dir tools/smoke-gen generate`。默认读取仓库里的 `packages/server/openapi.json`，不需要启动 Worker。用 `--spec <path-to-spec.json>` 可指定其他本地规格文件。
 
 ## 契约
 

@@ -38,4 +38,4 @@ ERD 是表关系的视图，不单独保存一份 schema。
 
 ## 失败
 
-接口错误显示服务端返回的状态和消息。OpenAPI 页拿不到管理端 access token 时停留在错误状态，不把 refresh token 交给文档 iframe。
+接口错误显示服务端返回的状态和消息。JSON 请求、文件上传、下载和图片预览遇到 401 时都只在原管理会话内尝试刷新并重试一次；切换账号或重新登录不会重放旧请求。OpenAPI 页拿不到管理端 access token 时停留在错误状态，不把 refresh token 交给文档 iframe。

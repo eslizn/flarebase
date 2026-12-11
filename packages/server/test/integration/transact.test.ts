@@ -14,7 +14,6 @@ const priorTablesEnv = {
     database: {
       tables: {
         retired_write_probe: { schema: { message: { type: 'string' } } },
-        tenant_notes: {},
       },
     },
   }),
@@ -45,7 +44,7 @@ it('does not route retired cross-table writes even with a valid Service Key', as
   for (const [path, bindings] of [
     ['/api/db/transact', primaryEnv],
     ['/api/db/shared/transact', priorTablesEnv],
-    ['/api/db/tenant/example/transact', priorTablesEnv],
+    ['/api/db/notes/example/transact', priorTablesEnv],
   ] as const) {
     const response = await request(path, bindings, body);
     expect(response.status, path).toBe(404);

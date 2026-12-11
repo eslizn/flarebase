@@ -31,6 +31,7 @@ import { hashPassword, verifyPassword } from '../lib/password.js';
 import { generateId } from '../lib/uuid.js';
 import { validateKey, buildConstraintCtx, extractBearerToken, resolveServiceKeyCandidate } from '../lib/service-key.js';
 import { parseBaseConfig, parseConfig } from '../lib/runtime-config.js';
+import { mayReturnAuthDebugSecret } from '../lib/auth-debug.js';
 import {
   deleteRuntimeSettings,
   getCachedRuntimeSettings,
@@ -3331,16 +3332,9 @@ api.openapi(adminSendPasswordReset, async (c) => {
     expiresAt,
   });
 
-  // Do not echo the raw reset token in release mode — returning it puts a live
-  // 1-hour credential into access logs / request history. Only expose it in
-  // local dev/test (matching the client-facing verify-email/password-reset
-  // routes), where there may be no email provider configured.
-  const release = parseConfig(c.env).release === true;
-  return c.json(
-    release
-      ? { ok: true, message: 'Password reset token created.' }
-      : { ok: true, token, message: 'Password reset token created.' },
-  );
+  const body = { ok: true, message: 'Password reset token created.' };
+  const debug = parseConfig(c.env).release !== true && mayReturnAuthDebugSecret(c.env, c.req.raw, true);
+  return c.json(debug ? { ...body, token } : body);
 });
 
 // ─── Storage Upload (Admin JWT) ───

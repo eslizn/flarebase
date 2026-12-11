@@ -1,11 +1,10 @@
 <script lang="ts">
-	import { authStore } from '$lib/stores/auth';
+	import { api } from '$lib/api';
 	import { describeActionError } from '$lib/error-messages';
 	import { toastSuccess, toastError } from '$lib/stores/toast.svelte';
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import Input from '$lib/components/ui/Input.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
-	import { getAdminApiUrl } from '$lib/runtime-config';
 
 	let { open = $bindable(false), bucket, onUploaded = () => {} }: {
 		open?: boolean;
@@ -68,18 +67,10 @@
 					formData.append('key', customKey.trim());
 				}
 
-				const resp = await fetch(getAdminApiUrl(`data/storage/buckets/${bucket}/upload`), {
+				await api.fetchResponse(`data/storage/buckets/${encodeURIComponent(bucket)}/upload`, {
 					method: 'POST',
-					headers: {
-						'Authorization': `Bearer ${$authStore.accessToken}`,
-					},
 					body: formData,
 				});
-
-				if (!resp.ok) {
-					const err = await resp.json().catch(() => ({ message: 'Upload failed' }));
-					throw new Error((err as { message?: string }).message || 'Upload failed');
-				}
 				successCount++;
 			} catch (err) {
 				failCount++;

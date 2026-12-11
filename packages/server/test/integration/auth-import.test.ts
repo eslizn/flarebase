@@ -9,6 +9,7 @@
  * duplicate email handling, and batch processing.
  */
 import { describe, it, expect, beforeAll } from 'vitest';
+import { hashPassword } from '../../src/lib/password.js';
 
 const BASE = 'http://localhost';
 
@@ -140,23 +141,21 @@ describe('auth-import — basic import', () => {
 describe('auth-import — password hash preservation', () => {
   it('PBKDF2 hash 직접 import → 200, created', async () => {
     const email = randomEmail();
-    // Pre-generate a PBKDF2 hash for 'TestPassword123!'
-    // We'll create a user first, get the hash, then import another user with it
-    const { data: signupData } = await authApi('POST', '/signup', {
-      email: `hash-source-${crypto.randomUUID().slice(0, 8)}@example.com`,
-      password: 'TestPassword123!',
-    });
-
-    // Get the user to retrieve the password hash (via admin)
-    const userId = signupData.user.id;
-    // We can't easily get the passwordHash via API, so we test the flow differently
-    // Instead, import with passwordHash field set to a known PBKDF2 hash format
+    const password = 'TestPassword123!';
     const { status, data } = await adminApi('POST', '/users/import', {
-      users: [{ email, passwordHash: 'pbkdf2:sha256:100000:dGVzdHNhbHQ=:dGVzdGhhc2g=' }],
+      users: [{ email, passwordHash: await hashPassword(password) }],
     });
     expect(status).toBe(200);
     expect(data.imported).toBe(1);
     expect(data.results[0].status).toBe('created');
+    expect((await authApi('POST', '/signin', { email, password })).status).toBe(200);
+  });
+
+  it('rejects a truncated digest instead of importing an unusable password', async () => {
+    const { data } = await adminApi('POST', '/users/import', {
+      users: [{ email: randomEmail(), passwordHash: 'pbkdf2:sha256:100000:dGVzdHNhbHQ=:dGVzdGhhc2g=' }],
+    });
+    expect(data).toMatchObject({ imported: 0, errors: 1, results: [{ status: 'error' }] });
   });
 
   it('bcrypt hash import → 200, created', async () => {

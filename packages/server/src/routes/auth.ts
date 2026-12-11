@@ -30,7 +30,7 @@ import {
   parseClientRedirectInput,
 } from '../lib/auth-redirect.js';
 import { completePrivatePasswordResetRequest } from '../lib/password-reset-privacy.js';
-import { isTrustedFlareBaseTestBuild } from '../lib/release-runtime-integrity.js';
+import { mayReturnAuthDebugSecret } from '../lib/auth-debug.js';
 import { hashAuthSecret, hashOtpSecret, verifyOtpSecret } from '@flarebase/shared/auth-secrets';
 import {
   signRefreshToken, verifyRefreshTokenWithFallback,
@@ -45,7 +45,7 @@ import {
 export { createSessionAndTokens };
 import { generateId } from '../lib/uuid.js';
 import { captchaMiddleware } from '../middleware/captcha-verify.js';
-import { hashPassword, isPasswordHash, verifyPassword, needsRehash } from '../lib/password.js';
+import { hashPassword, isVerifiablePasswordHash, verifyPassword, needsRehash } from '../lib/password.js';
 import { validatePassword } from '../lib/password-policy.js';
 import type { EmailSender } from '../lib/cloudflare/email-types.js';
 import { createSmsProvider } from '../lib/sms-provider.js';
@@ -116,17 +116,6 @@ authRoute.onError((err, c) => {
 });
 
 // ─── Helpers ───
-
-function isReleaseMode(env: Env): boolean {
-  return parseConfig(env)?.release ?? false;
-}
-
-function shouldExposeAuthTestSecrets(env: Env): boolean {
-  // Never trust the request binding alone. Only the dedicated Worker test
-  // bundle's compile-time boolean may unlock response-only test credentials.
-  return isTrustedFlareBaseTestBuild()
-    && (env.FLAREBASE_TEST === '1' || env.FLAREBASE_TEST === 'true');
-}
 
 function requireAuth(auth: AuthContext | null): string {
   if (!auth) {
@@ -1426,7 +1415,7 @@ authRoute.openapi(signin, async (c) => {
   // independently resolved it. This query exists only to equalize D1 work.
   const user = record ? lookedUpUser : null;
   const storedPasswordHash = typeof user?.passwordHash === 'string'
-    && isPasswordHash(user.passwordHash)
+    && isVerifiablePasswordHash(user.passwordHash)
     ? user.passwordHash
     : null;
   const valid = await verifyPassword(
@@ -1609,7 +1598,6 @@ authRoute.openapi(signinMagicLink, async (c) => {
 
   const db = getAuthDb(c);
   if (!record) record = await healEmailIndexFromCanonicalUser(db, body.email);
-  const exposeTestSecrets = shouldExposeAuthTestSecrets(c.env);
   let debugToken: string | undefined;
   let debugActionUrl: string | undefined;
 
@@ -1646,17 +1634,11 @@ authRoute.openapi(signinMagicLink, async (c) => {
       type: 'magic-link',
       state: redirect.state,
     });
-    if (exposeTestSecrets) {
+    if (mayReturnAuthDebugSecret(c.env, c.req.raw, !provider)) {
       debugToken = token;
       debugActionUrl = magicLinkUrl;
     }
-    if (!provider) {
-      if (!isReleaseMode(c.env)) {
-        console.warn('[MagicLink] Email provider not configured. Token:', token);
-        debugToken = token;
-        debugActionUrl = magicLinkUrl;
-      }
-    } else {
+    if (provider) {
       const locale = resolveEmailLocale(c.env, user.locale as string | null, parseAcceptLanguage(c.req.header('accept-language')));
       const html = renderMagicLink({
         appName: getAppName(c.env),
@@ -1740,7 +1722,7 @@ authRoute.openapi(signinMagicLink, async (c) => {
         type: 'magic-link',
         state: redirect.state,
       });
-      if (exposeTestSecrets) {
+      if (mayReturnAuthDebugSecret(c.env, c.req.raw, !provider)) {
         debugToken = token;
         debugActionUrl = magicLinkUrl;
       }
@@ -1757,11 +1739,6 @@ authRoute.openapi(signinMagicLink, async (c) => {
           c.env, requireRequestBackground(c), provider, 'magicLink', body.email,
           resolveSubject(c.env, 'magicLink', defaultSubject, locale), html, locale,
         );
-      } else {
-        if (!isReleaseMode(c.env)) {
-          debugToken = token;
-          debugActionUrl = magicLinkUrl;
-        }
       }
     } catch (err) {
       if (emailReservationId) {
@@ -1911,7 +1888,6 @@ authRoute.openapi(signinPhone, async (c) => {
   // Look up phone in D1
   let record = await getAuthDb(c).lookupPhone(phone);
 
-  const exposeTestSecrets = shouldExposeAuthTestSecrets(c.env);
   let devCode: string | undefined;
 
   const db = getAuthDb(c);
@@ -1924,7 +1900,6 @@ authRoute.openapi(signinPhone, async (c) => {
     if (!user) return c.json({ ok: true });
 
     const code = generateOTP();
-    if (exposeTestSecrets) devCode = code;
 
     const codeHash = await hashOtpSecret(code, getUserSecret(c.env));
 
@@ -1940,6 +1915,7 @@ authRoute.openapi(signinPhone, async (c) => {
 
     // Send SMS
     const smsProvider = createSmsProvider(getSmsConfig(c.env), c.env);
+    if (mayReturnAuthDebugSecret(c.env, c.req.raw, !smsProvider)) devCode = code;
     if (smsProvider) {
       const appName = getAppName(c.env);
       await sendSmsWithHook(
@@ -1950,11 +1926,6 @@ authRoute.openapi(signinPhone, async (c) => {
         phone,
         `Your ${appName} verification code is: ${code}. Valid for 5 minutes.`,
       );
-    } else {
-      if (!isReleaseMode(c.env)) {
-        console.warn('[Phone] SMS provider not configured. OTP:', code);
-        devCode = code;
-      }
     }
   } else {
     // New user — auto-create
@@ -1987,7 +1958,6 @@ authRoute.openapi(signinPhone, async (c) => {
       await db.updateUser(userId, { phone, phoneVerified: false });
 
       const code = generateOTP();
-      if (exposeTestSecrets) devCode = code;
 
       const codeHash = await hashOtpSecret(code, getUserSecret(c.env));
 
@@ -2003,6 +1973,7 @@ authRoute.openapi(signinPhone, async (c) => {
 
       // Send SMS
       const smsProvider = createSmsProvider(getSmsConfig(c.env), c.env);
+      if (mayReturnAuthDebugSecret(c.env, c.req.raw, !smsProvider)) devCode = code;
       if (smsProvider) {
         const appName = getAppName(c.env);
         await sendSmsWithHook(
@@ -2013,11 +1984,6 @@ authRoute.openapi(signinPhone, async (c) => {
           phone,
           `Your ${appName} verification code is: ${code}. Valid for 5 minutes.`,
         );
-      } else {
-        if (!isReleaseMode(c.env)) {
-          console.warn('[Phone] SMS provider not configured. OTP:', code);
-          devCode = code;
-        }
       }
 
       await db.confirmPhone(phone, userId, phoneReservationId!);
@@ -2030,7 +1996,6 @@ authRoute.openapi(signinPhone, async (c) => {
     }
   }
 
-  // Return OTP code only in dev mode (SMS provider not configured) for testing
   return c.json(devCode ? { ok: true, code: devCode } : { ok: true });
 });
 
@@ -2205,7 +2170,6 @@ authRoute.openapi(linkPhone, async (c) => {
   }
 
   const code = generateOTP();
-  const exposeTestSecrets = shouldExposeAuthTestSecrets(c.env);
 
   const codeHash = await hashOtpSecret(code, getUserSecret(c.env));
 
@@ -2231,14 +2195,8 @@ authRoute.openapi(linkPhone, async (c) => {
       phone,
       `Your ${appName} phone linking code is: ${code}. Valid for 5 minutes.`,
     );
-    return c.json(exposeTestSecrets ? { ok: true, code } : { ok: true });
-  } else {
-    if (!isReleaseMode(c.env)) {
-      console.warn('[Phone] SMS provider not configured. Link OTP:', code);
-      return c.json({ ok: true, code });
-    }
-    return c.json(exposeTestSecrets ? { ok: true, code } : { ok: true });
   }
+  return c.json(mayReturnAuthDebugSecret(c.env, c.req.raw, !smsProvider) ? { ok: true, code } : { ok: true });
 });
 
 // POST /verify-link-phone — verify OTP and link phone to account (authenticated)
@@ -2587,7 +2545,6 @@ authRoute.openapi(signinEmailOtp, async (c) => {
   // Look up email in D1
   let record = await getAuthDb(c).lookupEmail(email);
 
-  const exposeTestSecrets = shouldExposeAuthTestSecrets(c.env);
   let devCode: string | undefined;
 
   const db = getAuthDb(c);
@@ -2600,7 +2557,6 @@ authRoute.openapi(signinEmailOtp, async (c) => {
     if (!user) return c.json({ ok: true });
 
     const code = generateOTP();
-    if (exposeTestSecrets) devCode = code;
     const codeHash = await hashOtpSecret(code, getUserSecret(c.env));
 
     await db.issueAuthChallenge({
@@ -2615,6 +2571,7 @@ authRoute.openapi(signinEmailOtp, async (c) => {
 
     // Send email
     const emailProvider = getEmailSender(getEmailConfig(c.env), c.env);
+    if (mayReturnAuthDebugSecret(c.env, c.req.raw, !emailProvider)) devCode = code;
     if (emailProvider) {
       const appName = getAppName(c.env);
       const locale = resolveEmailLocale(c.env, user.locale as string | null, parseAcceptLanguage(c.req.header('accept-language')));
@@ -2624,11 +2581,6 @@ authRoute.openapi(signinEmailOtp, async (c) => {
         c.env, requireRequestBackground(c), emailProvider, 'emailOtp', email,
         resolveSubject(c.env, 'emailOtp', defaultSubject, locale), html, locale,
       );
-    } else {
-      if (!isReleaseMode(c.env)) {
-        console.warn('[EmailOTP] Email provider not configured. OTP:', code);
-        devCode = code;
-      }
     }
   } else {
     // New user — auto-create if enabled
@@ -2668,7 +2620,6 @@ authRoute.openapi(signinEmailOtp, async (c) => {
       });
 
       const code = generateOTP();
-      if (exposeTestSecrets) devCode = code;
       const codeHash = await hashOtpSecret(code, getUserSecret(c.env));
 
       await db.issueAuthChallenge({
@@ -2683,6 +2634,7 @@ authRoute.openapi(signinEmailOtp, async (c) => {
 
       // Send email
       const emailProvider = getEmailSender(getEmailConfig(c.env), c.env);
+      if (mayReturnAuthDebugSecret(c.env, c.req.raw, !emailProvider)) devCode = code;
       if (emailProvider) {
         const appName = getAppName(c.env);
         const locale = resolveEmailLocale(c.env, otpReqLocale);
@@ -2692,11 +2644,6 @@ authRoute.openapi(signinEmailOtp, async (c) => {
           c.env, requireRequestBackground(c), emailProvider, 'emailOtp', email,
           resolveSubject(c.env, 'emailOtp', defaultSubject, locale), html, locale,
         );
-      } else {
-        if (!isReleaseMode(c.env)) {
-          console.warn('[EmailOTP] Email provider not configured. OTP:', code);
-          devCode = code;
-        }
       }
 
       await db.confirmEmail(email, userId, emailReservationId!);
@@ -2709,7 +2656,6 @@ authRoute.openapi(signinEmailOtp, async (c) => {
     }
   }
 
-  // Return OTP code only in dev mode (email provider not configured) for testing
   return c.json(devCode ? { ok: true, code: devCode } : { ok: true });
 });
 
@@ -3736,15 +3682,9 @@ authRoute.openapi(changeEmail, async (c) => {
     ).catch((err) => {
       console.error('[Email Change] Failed to send verification email:', err);
     });
-  } else {
-    const release = parseConfig(c.env)?.release ?? false;
-    if (!release) {
-      console.warn('[Email Change] Email provider not configured. Token:', token);
-    }
   }
 
-  const exposeTestSecrets = shouldExposeAuthTestSecrets(c.env);
-  if (exposeTestSecrets || !isReleaseMode(c.env)) {
+  if (mayReturnAuthDebugSecret(c.env, c.req.raw, !provider)) {
     const emailCfg = getEmailConfig(c.env);
     const fallbackVerifyUrl = emailCfg?.emailChangeUrl
       ? emailCfg.emailChangeUrl.replace('{token}', token)
@@ -4967,8 +4907,7 @@ authRoute.openapi(requestEmailVerification, async (c) => {
 
   const provider = getEmailSender(getEmailConfig(c.env), c.env);
   if (!provider) {
-    if (shouldExposeAuthTestSecrets(c.env) || !isReleaseMode(c.env)) {
-      console.warn('[VerifyEmail] Email provider not configured. Verification email not sent. Token:', token);
+    if (mayReturnAuthDebugSecret(c.env, c.req.raw, true)) {
       return c.json({ ok: true, message: 'Email provider not configured.', token, actionUrl: verifyUrl });
     }
     return c.json({ ok: true, message: 'Email provider not configured.' });
@@ -4988,7 +4927,7 @@ authRoute.openapi(requestEmailVerification, async (c) => {
     resolveSubject(c.env, 'verification', defaultSubject, locale), html, locale,
   );
 
-  return c.json(shouldExposeAuthTestSecrets(c.env)
+  return c.json(mayReturnAuthDebugSecret(c.env, c.req.raw)
     ? { ok: result.success, messageId: result.messageId, token, actionUrl: verifyUrl }
     : { ok: result.success, messageId: result.messageId });
 });
@@ -5144,7 +5083,7 @@ authRoute.openapi(requestPasswordReset, async (c) => {
     return { token, actionUrl: resetUrl, providerConfigured: true, result };
   };
 
-  if (shouldExposeAuthTestSecrets(c.env)) {
+  if (mayReturnAuthDebugSecret(c.env, c.req.raw)) {
     const outcome = await performPasswordResetWork();
     if (!outcome) return c.json(completePrivatePasswordResetRequest());
     if (!outcome.providerConfigured) {

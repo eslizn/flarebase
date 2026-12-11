@@ -711,7 +711,7 @@ describe('defineConfig', () => {
         },
         handlers: {
           hooks: {
-            enrich: async () => ({ tenantRole: 'admin' }),
+            enrich: async () => ({ projectRole: 'admin' }),
           },
           email: {
             onSend: () => undefined,

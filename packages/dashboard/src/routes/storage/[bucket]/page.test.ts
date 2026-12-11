@@ -39,6 +39,7 @@ const mocks = vi.hoisted(() => {
 			},
 		},
 		authStore: {
+			getSessionGeneration: () => 0,
 			subscribe(run: (value: AuthState) => void) {
 				run(authState);
 				authSubscribers.add(run);
@@ -60,8 +61,9 @@ vi.mock('$app/state', () => ({
 	page: mocks.page,
 }));
 
-vi.mock('$lib/api', () => ({
+vi.mock('$lib/api', async (importOriginal) => ({
 	api: {
+		...(await importOriginal<typeof import('$lib/api')>()).api,
 		fetch: mocks.apiFetch,
 	},
 }));

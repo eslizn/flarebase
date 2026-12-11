@@ -38,7 +38,7 @@ npm run dev -- --env-file .env.local
 
 本地开发是 `npm run dev -- --env-file .env.local`。托管 Cloudflare Workers 是 `npm run deploy -- --env-file .env.worker`。自托管 workerd 不是 CLI 部署目标，见 `examples/workerd-self-host/README.md`。
 
-`release: true` 才执行访问规则。规则、钩子和运行时行为在已安装的 `node_modules/@eslizn/flarebase/README.md`。
+显式声明的表和存储访问规则在两种模式下都执行。规则缺省时，`release: true` 拒绝，其他情况放行。规则、钩子和运行时行为在已安装的 `node_modules/@eslizn/flarebase/README.md`。
 
 ## 本仓库
 

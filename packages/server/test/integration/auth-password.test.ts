@@ -144,8 +144,8 @@ describe('1-10 password — verifyPassword 엣지 케이스', () => {
   it('salt 변조 → false', async () => {
     const hash = await hashPassword('tamperSalt');
     const parts = hash.split(':');
-    // Replace first char of salt
-    parts[3] = 'A' + parts[3].slice(1);
+    // Always change the salt, including when its random first character was already A.
+    parts[3] = (parts[3][0] === 'A' ? 'B' : 'A') + parts[3].slice(1);
     const mangled = parts.join(':');
     expect(await verifyPassword('tamperSalt', mangled)).toBe(false);
   });

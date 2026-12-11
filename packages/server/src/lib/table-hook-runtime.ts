@@ -25,11 +25,13 @@ export function buildTableHookRuntimeServices(
           const devices = await db.getDevicesForUser(userId);
           if (devices.length === 0) return;
 
-          await Promise.allSettled(
+          const results = await Promise.allSettled(
             devices.map((device) =>
               provider.send({ token: device.token, platform: device.platform, payload }),
             ),
           );
+          const failed = results.filter(result => result.status === 'rejected' || !result.value.success).length;
+          if (failed) console.warn('[FlareBase] Table hook push delivery incomplete', { failed, total: results.length });
         } catch (error) {
           console.warn('[FlareBase] table hook push.send failed:', error);
         }

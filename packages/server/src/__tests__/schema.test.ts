@@ -252,7 +252,7 @@ describe('planSQLiteFieldUniqueIndex', () => {
       unique: true,
       origin: 'u',
       partial: false,
-      columns: ['email', 'tenantId'],
+      columns: ['email', 'contactGroup'],
     }])).toEqual({
       action: 'create',
       indexName: 'uidx_contacts_email',

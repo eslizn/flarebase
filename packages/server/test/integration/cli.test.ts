@@ -16,6 +16,7 @@
  *   7. Field validation: validateInsert, validateUpdate
  */
 import { describe, it, expect } from 'vitest';
+import type { ServiceKeyEntry } from '@flarebase/shared';
 import {
   buildEffectiveSchema,
   generateCreateTableDDL,
@@ -113,25 +114,7 @@ function validateConfig(
 ): void {
   const SERVICE_KEY_KID_PATTERN = /^[A-Za-z0-9-]+$/;
 
-  if (!config.release) {
-    warnings.push(
-      'release is false — all resources are accessible without rules. ' +
-        'Set release: true in flarebase.config.ts before production deployment.',
-    );
-  }
-
-  const serviceKeys = config.serviceKeys as
-    | {
-      keys?: Array<{
-        kid?: string;
-        tier?: string;
-        secretSource?: string;
-        secretRef?: string;
-        inlineSecret?: string;
-        constraints?: { tenant?: string; ipCidr?: string[] };
-      }>;
-    }
-    | undefined;
+  const serviceKeys = config.serviceKeys as { keys?: Partial<ServiceKeyEntry>[] } | undefined;
   if (serviceKeys?.keys) {
     const seenKids = new Set<string>();
     for (const [index, key] of serviceKeys.keys.entries()) {
@@ -180,12 +163,12 @@ function validateConfig(
     const rootKeys = serviceKeys.keys.filter((k) => k.tier === 'root');
     if (
       rootKeys.length > 0
-      && rootKeys.every((key) => !!key.constraints?.tenant || !!key.constraints?.ipCidr?.length)
+      && rootKeys.every((key) => !!key.constraints?.ipCidr?.length)
     ) {
       warnings.push(
-        'All root-tier Service Keys are request-scoped via tenant/ipCidr constraints. ' +
+        'All root-tier Service Keys are request-scoped via ipCidr constraints. ' +
           'Internal FlareBase self-calls for auth hooks, storage hooks, and function admin helpers ' +
-          'need at least one root-tier key without tenant/ipCidr constraints. Prefer a dedicated root key with secretRef: \'SERVICE_KEY\'.',
+          'need at least one root-tier key without an IP restriction. Prefer a dedicated root key with secretRef: \'SERVICE_KEY\'.',
       );
     }
   }
@@ -578,20 +561,13 @@ describe('3-01 cli — schema hash: computeSchemaHashSync', () => {
 
 // ─── 4. Config Validation ────────────────────────────────────────────────────
 
-describe('4-01 cli — validateConfig: release mode warning', () => {
-  it('warns when release is false', () => {
+describe('4-01 cli — validateConfig: deployment is independent of release mode', () => {
+  it.each([{}, { release: false }, { release: true }])('does not warn or reject for %j', (config) => {
     const warnings: string[] = [];
     const errors: string[] = [];
-    validateConfig({ release: false }, warnings, errors);
-    expect(warnings.length).toBeGreaterThan(0);
-    expect(warnings[0]).toContain('release is false');
-  });
-
-  it('no release warning when release is true', () => {
-    const warnings: string[] = [];
-    const errors: string[] = [];
-    validateConfig({ release: true }, warnings, errors);
+    validateConfig(config, warnings, errors);
     expect(warnings).toHaveLength(0);
+    expect(errors).toHaveLength(0);
   });
 });
 
@@ -651,11 +627,11 @@ describe('4-02 cli — validateConfig: inline service key warning', () => {
         serviceKeys: {
           keys: [
             {
-              kid: 'tenant-root',
+              kid: 'ip-root',
               tier: 'root',
               secretSource: 'dashboard',
-              secretRef: 'SERVICE_KEY_TENANT',
-              constraints: { tenant: 'workspace-123' },
+              secretRef: 'SERVICE_KEY_IP',
+              constraints: { ipCidr: ['192.0.2.0/24'] },
             },
           ],
         },

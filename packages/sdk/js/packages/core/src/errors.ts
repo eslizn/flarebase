@@ -61,6 +61,20 @@ function extractCauseMessage(cause: unknown): string | null {
   return null;
 }
 
+// Older auth middleware returns `error` instead of `slug`. Other endpoints
+// also use `error` for human-readable text, which is not a stable identifier.
+function legacyAuthSlug(status: number, error: unknown): string | undefined {
+  if (status === 503 && error === 'AUTH_AUTHORITY_UNAVAILABLE') return 'auth-authority-unavailable';
+  if (status !== 401) return undefined;
+  switch (error) {
+    case 'TOKEN_EXPIRED': return 'token-expired';
+    case 'TOKEN_INVALID': return 'invalid-token';
+    case 'AUTH_NOT_CONFIGURED': return 'auth-not-configured';
+    case 'AUTH_FAILED': return 'auth-failed';
+    default: return undefined;
+  }
+}
+
 /**
  * Parse a server error response into a FlareBaseError
  */
@@ -73,7 +87,7 @@ export function parseErrorResponse(status: number, body: unknown): FlareBaseErro
     status,
     extractMessage(body) ?? fallbackErrorMessage(status),
     err?.data as Record<string, { code: string; message: string }> | undefined,
-    typeof err?.slug === 'string' ? err.slug : undefined,
+    typeof err?.slug === 'string' ? err.slug : legacyAuthSlug(status, err?.error),
   );
 }
 

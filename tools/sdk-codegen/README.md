@@ -14,7 +14,7 @@
 
 ## 契约
 
-输入是仓库里的 OpenAPI。输出是生成的 Core 接口和 HTTP 实现。手写的 QueryBuilder 调用这些生成结果，不改规格。
+输入是仓库里的 `packages/server/openapi.json`。更新路由后，从开启管理端的本地 Worker 读取 `/openapi.json`，仅移除请求专属的顶层 `servers`，再更新提交的规格和生成物。服务端集成测试会比对其余完整内容。输出是生成的 Core 接口和 HTTP 实现；手写的 QueryBuilder 调用这些生成结果。
 
 ## 失败
 
