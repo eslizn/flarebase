@@ -8,7 +8,7 @@ export default defineConfig({
       '../src/token-manager.js': path.resolve(__dirname, 'src/token-manager.ts'),
       '../src/token-manager': path.resolve(__dirname, 'src/token-manager.ts'),
       '@flarebase/shared': path.resolve(__dirname, '../../shared/src/index.ts'),
-      '@flarebase/core': path.resolve(__dirname, '../js/packages/core/src/index.ts'),
+      '@flarebase/core': path.resolve(__dirname, '../core/src/index.ts'),
     },
   },
   test: {

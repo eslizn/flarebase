@@ -19,8 +19,7 @@
     "type": "module",
     "main": "./src/index.ts",
     "flarebaseRuntime": {
-        "source": "src",
-        "dashboard": "../dashboard/build"
+        "source": "src"
     },
     "files": [
         "src",

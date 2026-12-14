@@ -1,3 +1,4 @@
+import { buildWorkspace } from './build-workspace.mjs';
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -12,7 +13,7 @@ const workspaces = [
   { path: 'packages/cli', entry: './tooling', files: ['dist'] },
   { path: 'packages/plugins/core', entry: './plugin', files: ['dist'] },
   ...['core', 'web', 'admin', 'ssr', 'auth-ui-react'].map((name) => ({
-    path: `packages/sdk/js/packages/${name}`,
+    path: `packages/sdk/${name}`,
     entry: `./${name}`,
     files: ['dist'],
   })),
@@ -33,11 +34,11 @@ function writeJson(path, value) {
 const BUSINESS_README_PATHS = [
   'packages/shared/README.md',
   'packages/server/README.md',
-  'packages/sdk/js/packages/web/README.md',
-  'packages/sdk/js/packages/admin/README.md',
-  'packages/sdk/js/packages/ssr/README.md',
-  'packages/sdk/js/packages/core/README.md',
-  'packages/sdk/js/packages/auth-ui-react/README.md',
+  'packages/sdk/web/README.md',
+  'packages/sdk/admin/README.md',
+  'packages/sdk/ssr/README.md',
+  'packages/sdk/core/README.md',
+  'packages/sdk/auth-ui-react/README.md',
   'packages/sdk/react-native/README.md',
   'packages/cli/README.md',
   'packages/plugins/core/README.md',
@@ -59,7 +60,7 @@ function addVersion(dependencies, name, version) {
   dependencies[name] = version;
 }
 
-function copyPackageFiles(workspace, destination) {
+function copyPackageFiles(workspace, destination, dashboardSource) {
   const runtime = workspace.manifest.flarebaseRuntime;
   const files = runtime ? [...workspace.files, runtime.source] : workspace.files;
   for (const file of files) {
@@ -70,7 +71,7 @@ function copyPackageFiles(workspace, destination) {
   }
   if (runtime) {
     const dashboard = 'admin-build';
-    cpSync(resolve(repository, workspace.path, runtime.dashboard), join(destination, dashboard), { recursive: true });
+    cpSync(dashboardSource, join(destination, dashboard), { recursive: true });
     return { ...runtime, dashboard };
   }
 }
@@ -102,7 +103,7 @@ function writeEntry(output, workspace, exports) {
 
 function writeSdkCompatibilityEntry(output, exports, peerNames) {
   const entry = './payload/entries/sdk';
-  const source = readFileSync(join(repository, 'packages/sdk/js/src/index.ts'), 'utf8');
+  const source = readFileSync(join(repository, 'packages/sdk/src/index.ts'), 'utf8');
   writeFileSync(join(output, `${entry}.js`), source);
   writeFileSync(join(output, `${entry}.d.ts`), source);
 
@@ -156,6 +157,10 @@ if (!target) {
 const output = resolve(target);
 mkdirSync(output, { recursive: true });
 if (readdirSync(output).length) throw new Error(`Release directory is not empty: ${output}`);
+buildWorkspace(workspaces.map(({ manifest }) => manifest.name));
+const dashboardRoot = join(repository, 'apps/dashboard');
+const dashboardSource = join(dashboardRoot, readJson(join(dashboardRoot, 'package.json')).flarebaseAssets);
+readFileSync(join(dashboardSource, 'index.html'));
 // Keep private workspace packages under payload/node_modules so normal Node resolution works
 // without relying on npm shipping a top-level node_modules directory inside the tarball.
 const privateModules = join(output, 'payload', 'node_modules');
@@ -183,7 +188,7 @@ for (const workspace of workspaces) {
 
   const destination = join(privateModules, manifest.name);
   mkdirSync(destination, { recursive: true });
-  const flarebaseRuntime = copyPackageFiles(workspace, destination);
+  const flarebaseRuntime = copyPackageFiles(workspace, destination, dashboardSource);
   writeJson(join(destination, 'package.json'), {
     name: manifest.name,
     version: manifest.version,

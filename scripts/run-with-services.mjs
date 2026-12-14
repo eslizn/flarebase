@@ -56,31 +56,16 @@ function parseArgs(argv) {
   return { options, commandArgs };
 }
 
-async function ensureSharedBuild() {
-  const sharedDir = path.join(repoRootDir, 'packages', 'shared');
-  const sharedDistPath = path.join(sharedDir, 'dist', 'index.js');
-  if (existsSync(sharedDistPath)) return;
+async function ensureServerDependencies() {
+  const required = ['packages/shared/dist/index.js', 'packages/sdk/core/dist/index.js'];
+  if (required.every((file) => existsSync(path.join(repoRootDir, file)))) return;
 
-  const buildResult = await runCommand('pnpm', ['build'], { cwd: sharedDir });
-  if (buildResult.code !== 0) {
-    throw new Error(`Failed to build packages/shared (exit ${buildResult.code ?? 'unknown'})`);
-  }
-}
-
-async function ensureCoreBuild() {
-  const coreDir = path.join(repoRootDir, 'packages', 'sdk', 'js', 'packages', 'core');
-  const coreDistPath = path.join(coreDir, 'dist', 'index.js');
-  if (existsSync(coreDistPath)) return;
-
-  const buildResult = await runCommand('pnpm', ['build'], { cwd: coreDir });
-  if (buildResult.code !== 0) {
-    throw new Error(`Failed to build packages/sdk/js/packages/core (exit ${buildResult.code ?? 'unknown'})`);
-  }
+  const result = await runCommand('pnpm', ['build', '@flarebase/server'], { cwd: repoRootDir });
+  if (result.code !== 0) throw new Error(`Failed to build server dependencies (exit ${result.code ?? 'unknown'})`);
 }
 
 async function startServer(port, runDir, mockFcmUrl) {
-  await ensureSharedBuild();
-  await ensureCoreBuild();
+  await ensureServerDependencies();
 
   const logPath =
     process.env['FLAREBASE_TEST_LOG_PATH'] ?? path.join(runDir, 'flarebase-test-server.log');

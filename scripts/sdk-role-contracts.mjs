@@ -10,21 +10,21 @@ const catalog = JSON.parse(fs.readFileSync(catalogPath, 'utf8'));
 
 const discovery = {
   admin: [
-    { sdk: 'js', sources: ['packages/sdk/js/packages/admin/test/e2e/admin.e2e.test.ts'] }
+    { sdk: 'js', sources: ['packages/sdk/admin/test/e2e/admin.e2e.test.ts'] }
   ],
   core: [
-    { sdk: 'js', sources: ['packages/sdk/js/packages/core/test/e2e/core.e2e.test.ts'] }
+    { sdk: 'js', sources: ['packages/sdk/core/test/e2e/core.e2e.test.ts'] }
   ],
   client: [
-    { sdk: 'js', sources: ['packages/sdk/js/packages/web/test/e2e/web.e2e.test.ts'] },
+    { sdk: 'js', sources: ['packages/sdk/web/test/e2e/web.e2e.test.ts'] },
     { sdk: 'react-native', sources: ['packages/sdk/react-native/test/e2e/rn.e2e.test.ts'] }
   ],
   'client-auth-verify': [
-    { sdk: 'js', sources: ['packages/sdk/js/test/web.e2e.test.ts'] },
+    { sdk: 'js', sources: ['packages/sdk/test/web.e2e.test.ts'] },
     { sdk: 'react-native', sources: ['packages/sdk/react-native/test/e2e/rn.e2e.test.ts'] }
   ],
   realtime: [
-    { sdk: 'js', sources: ['packages/sdk/js/packages/web/test/unit/web.unit.test.ts'] }
+    { sdk: 'js', sources: ['packages/sdk/web/test/unit/web.unit.test.ts'] }
   ]
 };
 

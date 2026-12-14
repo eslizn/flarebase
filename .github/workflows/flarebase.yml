@@ -104,13 +104,11 @@ jobs:
             echo "Expected non-empty unit_filters for targeted scope" >&2
             exit 1
           fi
-          build_args=()
           pkg_args=()
           for pkg in "${packages[@]}"; do
-            build_args+=(--filter "${pkg}...")
             pkg_args+=(--filter "$pkg")
           done
-          pnpm "${build_args[@]}" --if-present run build
+          pnpm build "${packages[@]}"
           pnpm "${pkg_args[@]}" --if-present run lint
           pnpm "${pkg_args[@]}" --if-present run test
           if [ "$RUN_SDK_UNIT" = "true" ]; then
@@ -132,7 +130,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-workspace
-      - run: pnpm --filter @flarebase/server... run build
+      - run: pnpm build @flarebase/server
       - name: Run server integration shard
         id: integration
         env:
@@ -164,7 +162,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-workspace
-      - run: pnpm --filter @flarebase/server... run build
+      - run: pnpm build @flarebase/server
       - name: Run affected server integration tests
         env:
           INTEGRATION_FILES_JSON: ${{ needs.plan.outputs.integration_files }}
@@ -187,7 +185,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-workspace
-      - run: pnpm --filter @flarebase/server... run build
+      - run: pnpm build @flarebase/server
       - run: node scripts/sdk-role-contracts.mjs verify && node tools/sdk-codegen/test-wrappers.ts
       - name: Check committed SDK and HTTP smoke generation
         run: |
@@ -198,7 +196,7 @@ jobs:
           test -z "$(git ls-files --others --exclude-standard -- "${generated[@]}")"
       - name: Test SDKs against a local Worker
         run: |
-          node scripts/run-with-services.mjs --server --mock-fcm -- node packages/sdk/js/scripts/run-e2e.mjs
+          node scripts/run-with-services.mjs --server --mock-fcm -- node packages/sdk/scripts/run-e2e.mjs
           pnpm --dir packages/server run test:e2e
 
   dashboard-e2e:
@@ -211,15 +209,15 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-workspace
-      - run: pnpm -r --filter '@flarebase/cli...' --filter @flarebase/dashboard build
+      - run: pnpm build @flarebase/cli
       - name: Install Chromium headless shell
         timeout-minutes: 5
         # The ubuntu-24.04 hosted runner already includes Chromium's runtime libraries.
-        run: pnpm --dir packages/dashboard exec playwright install --only-shell chromium
+        run: pnpm --dir apps/dashboard exec playwright install --only-shell chromium
       - name: Test the management dashboard in Chromium
-        run: pnpm --dir packages/dashboard run test:e2e --workers=2
+        run: pnpm --dir apps/dashboard run test:e2e --workers=2
       - name: Test the management dashboard against a local Worker
-        run: pnpm --dir packages/dashboard run test:e2e:live
+        run: pnpm --dir apps/dashboard run test:e2e:live
 
   release-smoke:
     needs: plan
@@ -236,15 +234,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-workspace
-      - run: pnpm build
-        env:
-          FLAREBASE_DASHBOARD_BUILD_VERSION: ${{ github.sha }}
-      - name: Verify primary D1 under mixed login and table load
-        if: ${{ needs.plan.outputs.release_smoke_full == 'true' }}
-        run: node scripts/smoke-primary-dev.mjs --load
       - name: Build, pack, and smoke-test candidate @eslizn/flarebase package
         id: release
         env:
+          FLAREBASE_DASHBOARD_BUILD_VERSION: ${{ github.sha }}
           AUDIT_CANDIDATE: ${{ format('{0}', github.event_name == 'workflow_dispatch' && inputs.publish) }}
           INPUT_PUBLISH: ${{ format('{0}', github.event_name == 'workflow_dispatch' && inputs.publish) }}
           RELEASE_SMOKE_FULL: ${{ needs.plan.outputs.release_smoke_full }}
@@ -260,7 +253,7 @@ jobs:
             pkg_version="${base_version}-canary.${GITHUB_RUN_NUMBER}.g${short_sha}"
             dist_tag='canary'
           fi
-          node scripts/package-release.mjs "$release_dir" --version "$pkg_version"
+          pnpm release:stage "$release_dir" --version "$pkg_version"
           tarball_name="$(npm pack "$release_dir" --pack-destination "$RUNNER_TEMP" --quiet | tail -n 1)"
           tarball="$RUNNER_TEMP/$tarball_name"
           smoke_args=()
@@ -271,6 +264,7 @@ jobs:
             smoke_args+=(--audit)
           fi
           node scripts/smoke-git-release.mjs "$tarball" "${smoke_args[@]}"
+          node scripts/smoke-fullstack-release.mjs "$tarball"
           tarball_sha256="$(sha256sum "$tarball" | cut -d ' ' -f 1)"
           {
             printf 'package_version=%s\n' "$pkg_version"
@@ -285,6 +279,9 @@ jobs:
           path: ${{ runner.temp }}/${{ steps.release.outputs.tarball_name }}
           if-no-files-found: error
           retention-days: 7
+      - name: Verify primary D1 under mixed login and table load
+        if: ${{ needs.plan.outputs.release_smoke_full == 'true' }}
+        run: node scripts/smoke-primary-dev.mjs --load
 
   verify:
     if: ${{ always() }}

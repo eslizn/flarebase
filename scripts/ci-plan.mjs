@@ -7,6 +7,7 @@ const SDK_PACKAGES = [
   '@flarebase/core',
   '@flarebase/web',
   '@flarebase/admin',
+  '@flarebase/ssr',
   '@flarebase/auth-ui-react',
   '@flarebase/react-native',
 ];
@@ -16,6 +17,7 @@ const ROOT_TOOLCHAIN_EXACT = new Set([
   'pnpm-lock.yaml',
   'pnpm-workspace.yaml',
   'tsconfig.base.json',
+  'scripts/build-workspace.mjs',
   '.node-version',
 ]);
 
@@ -255,14 +257,14 @@ export function computeCiPlan(options = {}) {
       cli = true;
       matched = true;
     }
-    if (filePath.startsWith('packages/dashboard/')) {
+    if (filePath.startsWith('apps/dashboard/')) {
       dashboard = true;
       matched = true;
     }
     if (isSdkFile(filePath)) {
       sdk = true;
       matched = true;
-      if (filePath.startsWith('packages/sdk/js/packages/core/')) {
+      if (filePath.startsWith('packages/sdk/core/')) {
         sdkCore = true;
       }
       if (filePath.startsWith('packages/sdk/')) {

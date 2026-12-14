@@ -60,6 +60,8 @@ interface AppBundleOptions {
   tableStorageMigrationOrder?: readonly string[];
   /** Include built-in admin dashboard assets in the staged runtime (default: true). */
   includeAdminAssets?: boolean;
+  /** In local development let the separate dev server own the business frontend. */
+  includeFrontendAssets?: boolean;
   /** Test-only fault hook for coherent publication boundary coverage. */
   publicationFaultInjector?: (point: AppBundlePublicationPoint) => void;
 }
@@ -470,10 +472,11 @@ function buildAppBundleGeneration(
   const hasTestConfigModule = Boolean(testConfigFile);
 
   ensureRuntimeScaffold(outputDir, {
-    frontend: config.frontend ?? undefined,
+    frontend: config.frontend,
     frontendProjectDir: projectDir,
     dependencyProjectDir: projectDir,
     configImportPath: '../bundle/config/flarebase.config.bundle.js',
+    includeFrontendAssets: options.includeFrontendAssets,
     testConfigImportPath: hasTestConfigModule
       ? './bundle/config/flarebase.test.config.bundle.js'
       : './src/generated-config.ts',
@@ -485,6 +488,7 @@ function buildAppBundleGeneration(
   if (options.injectedEnv && Object.keys(options.injectedEnv).length > 0) {
     writeRuntimeConfigShim(outputDir, options.injectedEnv, {
       importPath: '../bundle/config/flarebase.config.bundle.js',
+      includeFrontendAssets: options.includeFrontendAssets,
     });
   }
 
@@ -501,7 +505,7 @@ function buildAppBundleGeneration(
   }
 
   return {
-    frontend: describeFrontend(config.frontend),
+    frontend: describeFrontend(options.includeFrontendAssets === false ? undefined : config.frontend),
     schedules: buildManagedScheduleManifest(functions, config),
     functions,
   };

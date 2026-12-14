@@ -30,6 +30,8 @@ Service Key 约束只支持过期时间（`expiresAt`）、环境（`env`）和�
 
 插件表进入主库，使用声明的表名。插件定义里的 `dbBlock` 和 `provider` 已删除，传入会在 `definePlugin` 时抛出。
 
+`frontend.directory` 指向预构建的静态 Web 文件，以 FlareBase 配置所在的业务后端项目目录为基准；如前后端并列，可指向 `../web/dist`。它不运行 Web 构建工具，也不挂载动态 SSR。业务静态站点与内置管理端是不同的产物。
+
 ## 失败
 
 配置校验失败时抛出错误，启动或部署在写入前停止。钩子和规则的 HTTP 错误由 `@flarebase/server` 产生。

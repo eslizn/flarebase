@@ -15,8 +15,8 @@
           "sdk": "js",
           "mode": "native",
           "sources": [
-            "packages/sdk/js/packages/admin/test/e2e/admin.e2e.test.ts",
-            "packages/sdk/js/packages/admin/test/e2e/property.e2e.test.ts"
+            "packages/sdk/admin/test/e2e/admin.e2e.test.ts",
+            "packages/sdk/admin/test/e2e/property.e2e.test.ts"
           ]
         }
       ]
@@ -38,7 +38,7 @@
           "sdk": "js",
           "mode": "native",
           "sources": [
-            "packages/sdk/js/packages/core/test/e2e/core.e2e.test.ts"
+            "packages/sdk/core/test/e2e/core.e2e.test.ts"
           ]
         }
       ]
@@ -57,7 +57,7 @@
           "sdk": "js",
           "mode": "native",
           "sources": [
-            "packages/sdk/js/packages/web/test/e2e/web.e2e.test.ts"
+            "packages/sdk/web/test/e2e/web.e2e.test.ts"
           ]
         },
         {
@@ -84,7 +84,7 @@
           "sdk": "js",
           "mode": "native",
           "sources": [
-            "packages/sdk/js/test/web.e2e.test.ts"
+            "packages/sdk/test/web.e2e.test.ts"
           ]
         },
         {
@@ -107,7 +107,7 @@
           "sdk": "js",
           "mode": "native",
           "sources": [
-            "packages/sdk/js/packages/web/test/unit/web.unit.test.ts"
+            "packages/sdk/web/test/unit/web.unit.test.ts"
           ]
         }
       ]

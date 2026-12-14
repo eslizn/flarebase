@@ -366,9 +366,9 @@ const sdkIntegrationChecks: Array<{
   patterns: string[]; // at least one must match
 }> = [
   // JS/TS
-  { lang: 'JS/web-auth', file: 'packages/sdk/js/packages/web/src/auth.ts', patterns: ['GeneratedDbApi'] },
-  { lang: 'JS/web-client', file: 'packages/sdk/js/packages/web/src/client.ts', patterns: ['GeneratedDbApi', 'DefaultDbApi', 'generated'] },
-  { lang: 'JS/core-storage', file: 'packages/sdk/js/packages/core/src/storage.ts', patterns: ['GeneratedDbApi'] },
+  { lang: 'JS/web-auth', file: 'packages/sdk/web/src/auth.ts', patterns: ['GeneratedDbApi'] },
+  { lang: 'JS/web-client', file: 'packages/sdk/web/src/client.ts', patterns: ['GeneratedDbApi', 'DefaultDbApi', 'generated'] },
+  { lang: 'JS/core-storage', file: 'packages/sdk/core/src/storage.ts', patterns: ['GeneratedDbApi'] },
   // React Native
   { lang: 'ReactNative', file: 'packages/sdk/react-native/src/client.ts', patterns: ['GeneratedDbApi', 'DefaultDbApi'] },
 ];

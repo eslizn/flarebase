@@ -2,8 +2,8 @@
   "specPath": "packages/server/openapi.json",
   "languages": {
     "typescript": {
-      "core": "packages/sdk/js/packages/core/src/generated/api-core.ts",
-      "admin": "packages/sdk/js/packages/admin/src/generated/admin-api-core.ts"
+      "core": "packages/sdk/core/src/generated/api-core.ts",
+      "admin": "packages/sdk/admin/src/generated/admin-api-core.ts"
     }
   },
   "tagMapping": {
@@ -11,6 +11,6 @@
     "admin": "admin"
   },
   "wrappers": {
-    "typescript": "packages/sdk/js/packages/core/src/generated/client-wrappers.ts"
+    "typescript": "packages/sdk/core/src/generated/client-wrappers.ts"
   }
 }

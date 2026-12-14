@@ -1,7 +1,7 @@
 {
     "name": "@flarebase/cli",
     "version": "1.0.0",
-    "description": "CLI for FlareBase — create, develop, and deploy FlareBase projects",
+    "description": "CLI for FlareBase \u2014 create, develop, and deploy FlareBase projects",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -54,7 +54,8 @@
         "@types/node": "^26.6.11",
         "typescript": "^6.0.3",
         "vitest": "^5.1.2",
-        "wrangler": "4.172.1"
+        "wrangler": "4.172.1",
+        "@flarebase/dashboard": "workspace:*"
     },
     "private": true
 }

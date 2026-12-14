@@ -28,6 +28,10 @@
 
 `init` 写入业务项目的 `AGENTS.md` 和 `.github/copilot-instructions.md`。两份文件里的 FlareBase 段落是同一份事实，并且会在再次执行 `init` 时刷新；段落外的用户内容保留。
 
+`init <dir> --fullstack` 只针对新建或空目录，生成 npm workspace、`apps/web` 和 `apps/api`，不自动安装、启动、迁移或覆盖已有项目。根 `npm run dev` 启动两个回环进程；未指定 env 文件时，只在 API 项目的本地状态目录生成一份持久开发密钥，生产构建和部署不读取它。显式 `npm run dev -- --env-file path` 的路径相对全栈根目录。
+
+单独使用 CLI 的 `dev --no-frontend` 会忽略业务静态目录，只提供 API 和已安装的 `/admin`；不修改业务配置或改变 deploy 的行为。全栈根 `build` 先构建 Web，再做 dry-run 和 Wrangler 本地打包，根 `deploy` 同样先构建 Web，失败则不启动部署。业务静态目录以 API 项目为基准，模板使用 `../web/dist`。
+
 `deploy` 和 `deploy --dry-run` 不要求 `release: true`，也不因省略或关闭它而警告。运行时仍按业务项目配置处理缺省访问规则；其他配置和凭据检查不受影响。`--dry-run` 仅预检，不发布。还没有管理员时，打开 `/admin` 在页面上创建第一个账号；`deploy` 不收集管理员邮箱或密码。
 
 `migration create` 成功时，`--json` 的标准输出是一个 JSON 结果；其中的 `snippet` 可以直接放入表的 `migrations` 数组。`--quiet` 只输出片段。指定不存在的表会报 `migration_table_not_found`。

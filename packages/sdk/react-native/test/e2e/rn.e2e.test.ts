@@ -11,7 +11,7 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import { createAdminClient } from '../../../js/packages/admin/src/index.js';
+import { createAdminClient } from '../../../admin/src/index.js';
 
 const BASE_URL = process.env['BASE_URL'] || 'http://localhost:8688';
 const SERVICE_KEY = process.env['SERVICE_KEY'] || process.env['FLAREBASE_SERVICE_KEY'] || 'test-service-key-for-admin';

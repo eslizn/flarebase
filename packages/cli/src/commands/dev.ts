@@ -818,6 +818,7 @@ export const devCommand = new Command('dev')
   .option('--isolated [name]', 'Use an isolated local state directory (defaults to the selected port)')
   .option('--reset-local-db', 'Archive the selected local D1 store and exit without starting dev')
   .option('--open', 'Open admin dashboard in browser')
+  .option('--no-frontend', 'Serve only the API and admin; use a separate business frontend dev server')
   .option('--env-file <path>', 'Read runtime variables from this explicit file')
   .action(async (options: {
     port: string;
@@ -825,6 +826,7 @@ export const devCommand = new Command('dev')
     host?: string;
     inspectorPort?: string;
     open: boolean;
+    frontend?: boolean;
     isolated?: DevIsolationOption;
     resetLocalDb?: boolean;
     envFile?: string;
@@ -974,6 +976,7 @@ export const devCommand = new Command('dev')
       const recordTableStorage = planLocalTableStorage(projectDir, persistence.persistTo, resolveDatabaseTables(config));
       const initialBundle = syncAppBundle(projectDir, devBundleOutput, {
         configEvaluationEnv: envValues,
+        includeFrontendAssets: options.frontend,
       });
       recordTableStorage();
       writeDevBundleVars(initialBundle.outputDir, envValues);
@@ -1022,6 +1025,7 @@ export const devCommand = new Command('dev')
         const recordTableStorage = planLocalTableStorage(projectDir, persistence.persistTo, resolveDatabaseTables(config));
         const result = syncAppBundle(projectDir, devBundleDir, {
           configEvaluationEnv: envValues,
+          includeFrontendAssets: options.frontend,
         });
         recordTableStorage();
         writeDevBundleVars(result.outputDir, envValues);
@@ -1273,6 +1277,7 @@ export const devCommand = new Command('dev')
         const recordTableStorage = planLocalTableStorage(projectDir, persistence.persistTo, resolveDatabaseTables(config));
         const bundle = syncAppBundle(projectDir, devBundleDir, {
           configEvaluationEnv: envValues,
+          includeFrontendAssets: options.frontend,
         });
         recordTableStorage();
         writeDevBundleVars(bundle.outputDir, envValues);

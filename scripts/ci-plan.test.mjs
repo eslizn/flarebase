@@ -262,6 +262,17 @@ test('workerd smoke template changes exercise the template without publishing a 
   assert.equal(readme.run_release_smoke, false);
 });
 
+test('the release build entry and full-stack template are verified through the packaging job', () => {
+  const build = plan({ changedFiles: ['scripts/build-workspace.mjs'] });
+  assert.equal(build.mode, 'full');
+  assert.equal(build.run_release_smoke, true);
+
+  for (const file of ['packages/cli/src/templates/fullstack/workspace.mjs', 'scripts/smoke-fullstack-release.mjs']) {
+    const result = plan({ changedFiles: [file] });
+    assert.equal(result.run_release_smoke, true, file);
+  }
+});
+
 test('CLI commands and CLI runtime both run CLI unit tests and core release smoke', () => {
   const cmd = plan({ changedFiles: ['packages/cli/src/commands/init.ts'] });
   assert.deepEqual(cmd.unit_filters, ['@flarebase/cli']);
@@ -273,21 +284,22 @@ test('CLI commands and CLI runtime both run CLI unit tests and core release smok
 });
 
 test('dashboard routes trigger @flarebase/dashboard unit, dashboard-e2e, and core release smoke', () => {
-  const result = plan({ changedFiles: ['packages/dashboard/src/routes/+page.svelte'] });
+  const result = plan({ changedFiles: ['apps/dashboard/src/routes/+page.svelte'] });
   assert.equal(result.unit_scope, 'targeted');
   assert.deepEqual(result.unit_filters, ['@flarebase/dashboard']);
   assert.equal(result.run_dashboard_e2e, true);
   assert.equal(result.run_release_smoke, true);
 });
 
-test('packages/sdk/js/packages/core triggers server + SDK unit filters, sdk-e2e, and release smoke', () => {
-  const result = plan({ changedFiles: ['packages/sdk/js/packages/core/src/index.ts'] });
+test('packages/sdk/core triggers server + SDK unit filters, sdk-e2e, and release smoke', () => {
+  const result = plan({ changedFiles: ['packages/sdk/core/src/index.ts'] });
   assert.equal(result.unit_scope, 'targeted');
   assert.deepEqual(result.unit_filters, [
     '@flarebase/server',
     '@flarebase/core',
     '@flarebase/web',
     '@flarebase/admin',
+    '@flarebase/ssr',
     '@flarebase/auth-ui-react',
     '@flarebase/react-native',
   ]);

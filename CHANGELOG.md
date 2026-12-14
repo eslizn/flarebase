@@ -31,6 +31,8 @@
 
 ### Delivery
 
+- New projects can opt into `init --fullstack` for sibling Web and API workspaces with one root development, build, and deploy workflow. Existing project layouts and deployment identities are not migrated.
+
 - Cloud deploy and dry-run no longer warn solely because `release` is false or unspecified. This does not change runtime access rules.
 - `logs --filter status:<value>` accepts Wrangler invocation outcomes (`ok`, `error`, `canceled`), not HTTP status codes.
 

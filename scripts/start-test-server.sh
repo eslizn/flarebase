@@ -6,22 +6,8 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PORT="${FLAREBASE_TEST_PORT:-8688}"
 LOG_PATH="${FLAREBASE_TEST_LOG_PATH:-${ROOT_DIR}/.tmp/flarebase-test-server.log}"
 PID_PATH="${FLAREBASE_TEST_PID_PATH:-${ROOT_DIR}/.tmp/flarebase-test-server.pid}"
-SHARED_DIST_PATH="${ROOT_DIR}/packages/shared/dist/index.js"
-
-mkdir -p "$(dirname "$LOG_PATH")" "$(dirname "$PID_PATH")"
-rm -f "$PID_PATH"
-
-cd "$ROOT_DIR"
-
-if [[ ! -f "$SHARED_DIST_PATH" ]]; then
-  echo "Shared package build not found. Building packages/shared..."
-  pnpm --dir packages/shared build
-fi
-
-CORE_DIST_PATH="${ROOT_DIR}/packages/sdk/js/packages/core/dist/index.js"
-if [[ ! -f "$CORE_DIST_PATH" ]]; then
-  echo "Core SDK build not found. Building packages/sdk/js/packages/core..."
-  pnpm --dir packages/sdk/js/packages/core build
+if [[ ! -f "$ROOT_DIR/packages/shared/dist/index.js" || ! -f "$ROOT_DIR/packages/sdk/core/dist/index.js" ]]; then
+  (cd "$ROOT_DIR" && pnpm build @flarebase/server)
 fi
 
 nohup env \

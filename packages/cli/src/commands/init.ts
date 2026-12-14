@@ -1,5 +1,5 @@
 import { Command } from 'commander';
-import { writeFileSync, mkdirSync, existsSync, readFileSync } from 'node:fs';
+import { copyFileSync, writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,14 +16,25 @@ import { deriveProjectSlug, ensureLocalWranglerToml, ensureRuntimeScaffold } fro
 export const initCommand = new Command('init')
   .description('Initialize a new FlareBase project')
   .argument('[dir]', 'Project directory', '.')
+  .option('--fullstack', 'Create a new npm workspace with apps/web and apps/api (scaffold only)')
   .option('--no-dev', 'Skip automatically starting the dev server after scaffolding')
   .option('--no-storage', 'Skip generating the default R2 STORAGE binding in wrangler.toml')
   .option('--env-file <path>', 'Explicit runtime variables file for auto-starting dev')
   .option('--open', 'Open the Admin Dashboard when auto-starting the dev server')
-  .action(async (dir: string, options: { dev: boolean; open: boolean; storage: boolean; envFile?: string }) => {
-    const projectDir = resolve(dir);
-    const frameworkPkg = readFrameworkPackage(projectDir)
-      ?? readFrameworkPackage(findAppProjectRoot());
+  .action(async (dir: string, options: { fullstack?: boolean; dev: boolean; open: boolean; storage: boolean; envFile?: string }) => {
+    const target = resolve(dir);
+    const dependencyRoot = findAppProjectRoot();
+    const dependency = readFrameworkPackage(target) ?? readFrameworkPackage(dependencyRoot);
+    const frameworkPkg = options.fullstack ? resolveFullstackFramework(dependencyRoot, dependency) : dependency;
+    if (options.fullstack && !frameworkPkg) {
+      throw new Error('Run init --fullstack from an installed FlareBase release, not the framework source CLI.');
+    }
+    if (options.fullstack && (options.open || options.envFile)) {
+      throw new Error('init --fullstack only scaffolds a workspace. Pass --env-file to npm run dev after installation.');
+    }
+    const productName = options.fullstack ? deriveProjectSlug(target) : undefined;
+    if (productName && frameworkPkg) writeFullstackWorkspace(target, productName, frameworkPkg);
+    const projectDir = productName ? join(target, 'apps', 'api') : target;
     const localEntry = frameworkPkg ? undefined : relative(
       projectDir,
       fileURLToPath(new URL('../../dist/index.js', import.meta.url)),
@@ -44,7 +55,11 @@ export const initCommand = new Command('init')
 
     // Create flarebase.config.ts template
     if (!existsSync(configPath)) {
-      writeFileSync(configPath, CONFIG_TEMPLATE.replace('@flarebase/shared', configImport));
+      const config = productName ? CONFIG_TEMPLATE.replace(
+        '  database: {',
+        "  frontend: { directory: '../web/dist', spaFallback: true },\n\n  database: {",
+      ) : CONFIG_TEMPLATE;
+      writeFileSync(configPath, config.replace('@flarebase/shared', configImport));
       console.log(chalk.green('  ✓'), 'flarebase.config.ts');
     } else {
       console.log(chalk.yellow('  ⏭'), 'flarebase.config.ts (already exists)');
@@ -87,7 +102,7 @@ export const initCommand = new Command('init')
     }
 
     const packageJsonPath = join(projectDir, 'package.json');
-    const generated = buildPackageJsonObject(deriveProjectSlug(projectDir), frameworkPkg, localEntry);
+    const generated = buildPackageJsonObject(productName ? `${productName}-api` : deriveProjectSlug(projectDir), frameworkPkg, localEntry);
     if (!existsSync(packageJsonPath)) {
       writeFileSync(
         packageJsonPath,
@@ -108,7 +123,7 @@ export const initCommand = new Command('init')
       const runnerPath = join(scriptsDir, 'flarebase.mjs');
       if (!existsSync(runnerPath)) writeFileSync(runnerPath, buildProjectRunner(packageName));
       const npmrcPath = join(projectDir, '.npmrc');
-      if (!existsSync(npmrcPath)) {
+      if (!productName && !existsSync(npmrcPath)) {
         if (frameworkPkg.spec.startsWith('git+') || frameworkPkg.spec.startsWith('github:')) {
           writeFileSync(npmrcPath, 'allow-git=root\n');
         } else if (frameworkPkg.name.startsWith('@eslizn/')) {
@@ -119,7 +134,7 @@ export const initCommand = new Command('init')
 
     const wranglerPath = join(projectDir, 'wrangler.toml');
     if (!existsSync(wranglerPath)) {
-      ensureLocalWranglerToml(projectDir, { includeStorage: options.storage });
+      ensureLocalWranglerToml(projectDir, { includeStorage: options.storage, projectName: productName });
       console.log(chalk.green('  ✓'), 'wrangler.toml');
     } else {
       console.log(chalk.yellow('  ⏭'), 'wrangler.toml (already exists)');
@@ -146,6 +161,12 @@ export const initCommand = new Command('init')
       FLAREBASE_COPILOT_GUIDANCE,
     ));
 
+    if (productName) {
+      console.log(chalk.green('Full-stack workspace initialized.'));
+      console.log('From the workspace root, run npm install, then npm run dev.');
+      console.log('Use npm run build to check the combined deployment, or npm run deploy -- --dry-run to preview it.');
+      return;
+    }
     if (installed) ensureRuntimeScaffold(projectDir);
 
     console.log(chalk.green('Project initialized.'));
@@ -164,6 +185,67 @@ export const initCommand = new Command('init')
     if (options.envFile) devArgs.push('--env-file', resolve(projectDir, options.envFile));
     await devCommand.parseAsync(devArgs, { from: 'user' });
   });
+
+function resolveFullstackFramework(
+  dependencyRoot: string,
+  dependency?: FrameworkPackageSpec,
+): FrameworkPackageSpec | undefined {
+  if (dependency?.spec.startsWith('file:')) {
+    return { ...dependency, spec: `file:${resolve(dependencyRoot, dependency.spec.slice(5))}` };
+  }
+  if (dependency) {
+    const require = createRequire(join(dependencyRoot, 'package.json'));
+    const manifest = require.resolve(`${dependency.name}/package.json`);
+    const { version } = JSON.parse(readFileSync(manifest, 'utf-8')) as { version: string };
+    return { name: dependency.name, spec: version };
+  }
+  const releaseManifest = new URL('../../../../../../package.json', import.meta.url);
+  if (!existsSync(releaseManifest)) return undefined;
+  const release = JSON.parse(readFileSync(releaseManifest, 'utf-8')) as {
+    name?: string; version?: string; exports?: Record<string, unknown>;
+  };
+  if (!release.name || !release.version || !release.exports?.['./tooling']) return undefined;
+  return { name: release.name, spec: release.version };
+}
+
+function writeFullstackWorkspace(root: string, name: string, framework: FrameworkPackageSpec): void {
+  if (existsSync(root) && readdirSync(root).length) {
+    throw new Error('init --fullstack requires a new or empty directory; existing projects are never moved or overwritten.');
+  }
+  const web = join(root, 'apps', 'web');
+  const api = join(root, 'apps', 'api');
+  const template = (file: string) => new URL(`../templates/fullstack/${file}`, import.meta.url);
+  const writeManifest = (dir: string, manifest: object) => writeFileSync(
+    join(dir, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`, { flag: 'wx' },
+  );
+  mkdirSync(join(web, 'src'), { recursive: true });
+  mkdirSync(api, { recursive: true });
+  mkdirSync(join(root, 'scripts'), { recursive: true });
+  writeManifest(root, {
+    name, private: true, type: 'module', workspaces: ['apps/*'],
+    engines: { node: `>=${MIN_NODE_VERSION}` },
+    scripts: Object.fromEntries(['dev', 'build', 'deploy'].map((task) => [task, `node scripts/workspace.mjs ${task}`])),
+  });
+  writeManifest(web, {
+    name: `${name}-web`, private: true, type: 'module',
+    scripts: { dev: 'vite', build: 'vite build' },
+    devDependencies: { vite: '8.4.2' },
+  });
+  const cliPackage = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf-8')) as {
+    peerDependencies: { wrangler: string };
+  };
+  writeManifest(api, {
+    ...buildPackageJsonObject(`${name}-api`, framework),
+    devDependencies: { wrangler: cliPackage.peerDependencies.wrangler },
+  });
+  for (const file of ['index.html', 'vite.config.mjs']) copyFileSync(template(file), join(web, file));
+  copyFileSync(template('main.js'), join(web, 'src', 'main.js'));
+  copyFileSync(template('workspace.mjs'), join(root, 'scripts', 'workspace.mjs'));
+  writeFileSync(join(root, '.gitignore'), GITIGNORE_TEMPLATE, { flag: 'wx' });
+  if (framework.name.startsWith('@eslizn/')) {
+    writeFileSync(join(root, '.npmrc'), '@eslizn:registry=https://npm.pkg.github.com\n', { flag: 'wx' });
+  }
+}
 
 // ─── Templates ───
 

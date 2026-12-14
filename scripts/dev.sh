@@ -4,14 +4,14 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 CLI_ENTRY="$ROOT_DIR/packages/cli/dist/index.js"
 if [[ ! -f "$CLI_ENTRY" ]]; then
-    echo "Build the CLI first: pnpm --filter @flarebase/cli build" >&2
+    echo "Build the CLI first: pnpm build @flarebase/cli" >&2
     exit 1
 fi
 # Keep fixture creation explicit: never initialize a contributor's checkout or
 # remove Wrangler state as a side effect of starting the development servers.
 PROJECT_DIR="${FLAREBASE_PROJECT_DIR:-$ROOT_DIR}"
 if [[ ! -f "$PROJECT_DIR/flarebase.config.ts" ]]; then
-    echo "No flarebase.config.ts in $PROJECT_DIR. See the workspace dev setup in CONTRIBUTING.md." >&2
+    echo "No flarebase.config.ts in $PROJECT_DIR. Set FLAREBASE_PROJECT_DIR to an initialized business project." >&2
     exit 1
 fi
 PROJECT_DIR="$(cd "$PROJECT_DIR" && pwd)"
@@ -46,7 +46,6 @@ cd "$ROOT_DIR"
 
 # Keep the default local workflow on stable ports for the admin dashboard.
 # The CLI owns local bindings, state selection and any explicit database reset.
-# Use `pnpm dev:turbo` when you want every workspace watcher.
 
 DASH_PID=""
 SERVER_PID=""

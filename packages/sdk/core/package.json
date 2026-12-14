@@ -1,0 +1,47 @@
+{
+    "name": "@flarebase/core",
+    "version": "1.0.0",
+    "description": "FlareBase core SDK — platform-agnostic client for auth, database, storage, and functions",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/eslizn/flarebase.git",
+        "directory": "packages/sdk/core"
+    },
+    "homepage": "https://github.com/eslizn/flarebase/tree/master/packages/sdk/core",
+    "bugs": "https://github.com/eslizn/flarebase/issues",
+    "keywords": [
+        "flarebase",
+        "sdk",
+        "baas",
+        "backend",
+        "cloudflare-workers"
+    ],
+    "type": "module",
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "import": "./dist/index.js"
+        }
+    },
+    "sideEffects": false,
+    "files": [
+        "dist"
+    ],
+    "scripts": {
+        "build": "tsc",
+        "dev": "tsc --watch",
+        "test": "pnpm run test:types && vitest run test/unit/",
+        "test:types": "tsc -p tsconfig.types.json"
+    },
+    "dependencies": {
+        "@flarebase/shared": "workspace:*"
+    },
+    "devDependencies": {
+        "typescript": "^6.0.3",
+        "vitest": "^5.1.2"
+    },
+    "private": true
+}
