@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CookieTokenManager } from '../packages/ssr/src/cookie-token-manager.js';
 
 function encodeBase64UrlJson(value: unknown): string {
@@ -76,6 +76,56 @@ describe('CookieTokenManager', () => {
 
     expect(result).toBe(refreshedAccessToken);
     expect(cookies.deletes).toContain('eb_access_token');
+  });
+
+  it('shares one in-flight refresh per client and retries after a failed refresh', async () => {
+    const cookies = new MockCookieStore();
+    const manager = new CookieTokenManager(cookies);
+    cookies.values.set('eb_refresh_token', 'old-refresh');
+    const error = new Error('refresh unavailable');
+    const refresh = vi.fn(async () => { throw error; });
+
+    const results = await Promise.allSettled([manager.getAccessToken(refresh), manager.getAccessToken(refresh)]);
+    expect(results).toEqual(Array(2).fill({ status: 'rejected', reason: error }));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    const retry = vi.fn(async () => ({ accessToken: 'fresh-access', refreshToken: 'fresh-refresh' }));
+    expect(await Promise.all([manager.getAccessToken(retry), manager.getAccessToken(retry)]))
+      .toEqual(['fresh-access', 'fresh-access']);
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(cookies.writes).toHaveLength(2);
+  });
+
+  it('keeps simultaneous refreshes on distinct SSR clients independent', async () => {
+    const makeClient = () => {
+      const cookies = new MockCookieStore();
+      cookies.values.set('eb_refresh_token', 'incoming-cookie');
+      return { cookies, manager: new CookieTokenManager(cookies) };
+    };
+    const a = makeClient();
+    const b = makeClient();
+    const refresh = (id: string) => async () => ({ accessToken: id, refreshToken: `refresh-${id}` });
+    expect(await Promise.all([a.manager.getAccessToken(refresh('a')), b.manager.getAccessToken(refresh('b'))]))
+      .toEqual(['a', 'b']);
+    expect(a.cookies.get('eb_refresh_token')).toBe('refresh-a');
+    expect(b.cookies.get('eb_refresh_token')).toBe('refresh-b');
+  });
+
+  it.each(['clear', 'replace'] as const)('ignores an old refresh after a session %s', async (transition) => {
+    const cookies = new MockCookieStore();
+    cookies.values.set('eb_refresh_token', 'old-refresh');
+    const manager = new CookieTokenManager(cookies);
+    let complete!: (tokens: { accessToken: string; refreshToken: string }) => void;
+    const pending = new Promise<{ accessToken: string; refreshToken: string }>((resolve) => { complete = resolve; });
+    const access = manager.getAccessToken(() => pending);
+    await Promise.resolve();
+
+    if (transition === 'clear') manager.clearTokens();
+    else manager.setTokens({ accessToken: 'new-access', refreshToken: 'new-refresh' });
+
+    complete({ accessToken: 'old-session-access', refreshToken: 'old-session-rotated' });
+    await expect(access).rejects.toMatchObject({ status: 401, slug: 'auth-state-changed' });
+    expect(cookies.get('eb_access_token')).toBe(transition === 'clear' ? null : 'new-access');
+    expect(cookies.get('eb_refresh_token')).toBe(transition === 'clear' ? null : 'new-refresh');
   });
 
   it('derives cookie maxAge from JWT expiry', () => {

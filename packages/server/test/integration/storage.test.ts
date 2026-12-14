@@ -166,6 +166,22 @@ describe('1-15 storage — download', () => {
   });
 });
 
+it('downloads the exact admin object key containing literal percent characters', async () => {
+  const key = `reports/${crypto.randomUUID()}-100%-%20.txt`;
+  const encodedKey = encodeURIComponent(key);
+  try {
+    expect((await upload(key, 'report content')).status).toBe(201);
+    const response = await (globalThis as any).SELF.fetch(
+      `${BASE}/admin/api/data/storage/buckets/${BUCKET}/objects/${encodedKey}`,
+      { headers: { 'X-FlareBase-Service-Key': SK } },
+    );
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe('report content');
+  } finally {
+    await api('DELETE', `/api/storage/${BUCKET}/${encodedKey}`);
+  }
+});
+
 describe('1-15 storage — active content delivery security', () => {
   const keys: string[] = [];
 

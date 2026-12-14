@@ -27,6 +27,7 @@ async function configure() {
       schema: {
         slug: { type: 'string', unique: true, required: true },
         code: { type: 'number', unique: true },
+        enabled: { type: 'boolean', unique: true },
         name: { type: 'string', required: true },
         marker: { type: 'string' },
       },
@@ -79,6 +80,24 @@ it('requires trusted credentials and applies only the branch selected by id or a
     expect((await send({ id: 'search', slug: 'reserved', name: 'reserved' })).status).toBe(400);
     const stored = await get(row.id);
     await expect(stored.json()).resolves.toMatchObject({ name: 'numeric-match', marker: 'update-hook' });
+  } finally {
+    restore();
+  }
+});
+
+it('inserts and matches both values of a unique boolean conflict target', async () => {
+  const restore = await configure();
+  const suffix = '?upsert=true&conflictTarget=enabled';
+  try {
+    for (const enabled of [false, true]) {
+      const id = `boolean-${enabled}`;
+      const inserted = await send({ id, slug: id, name: 'initial', enabled }, write, suffix);
+      expect(inserted.status, await inserted.clone().text()).toBe(201);
+      expect(await inserted.json()).toMatchObject({ action: 'inserted', item: { id, enabled } });
+      const updated = await send({ enabled, name: 'changed' }, write, suffix);
+      expect(updated.status).toBe(200);
+      expect(await updated.json()).toMatchObject({ action: 'updated', item: { id, enabled, name: 'changed' } });
+    }
   } finally {
     restore();
   }

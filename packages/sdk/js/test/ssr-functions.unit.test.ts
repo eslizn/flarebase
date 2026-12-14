@@ -44,12 +44,7 @@ describe('ServerFlareBase functions surface', () => {
       sub: 'u-ssr-functions',
       exp: Math.floor(Date.now() / 1000) + 3600,
     });
-    const fetchSpy = vi.fn(async () =>
-      new Response(JSON.stringify({ ok: true }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }));
-    vi.stubGlobal('fetch', fetchSpy);
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ ok: true }));
 
     const client = createServerClient('http://localhost:8688', {
       cookies: new MemoryCookieStore(),
@@ -70,34 +65,13 @@ describe('ServerFlareBase functions surface', () => {
     );
   });
 
-  it('uses the service key path for functions when configured', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const fetchSpy = vi.fn(async () =>
-      new Response(JSON.stringify({ ok: true }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }));
-    vi.stubGlobal('fetch', fetchSpy);
-
-    const client = createServerClient('http://localhost:8688', {
+  it('rejects legacy serviceKey options before making any requests', () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    expect(() => createServerClient('http://localhost:8688', {
       cookies: new MemoryCookieStore(),
+      // @ts-expect-error Old JS callers may still pass this removed option.
       serviceKey: 'test-service-key',
-    });
-
-    await client.functions.post('secure/profile', { probeId: 'service-key' });
-
-    expect(fetchSpy).toHaveBeenCalledWith(
-      'http://localhost:8688/api/functions/secure/profile',
-      expect.objectContaining({
-        method: 'POST',
-        headers: expect.objectContaining({
-          'X-FlareBase-Service-Key': 'test-service-key',
-        }),
-      }),
-    );
-
-    const requestInit = fetchSpy.mock.calls[0]?.[1] as RequestInit | undefined;
-    const headers = requestInit?.headers as Record<string, string> | undefined;
-    expect(headers?.Authorization).toBeUndefined();
+    })).toThrow(/serviceKey.*createAdminClient/);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

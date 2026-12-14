@@ -62,6 +62,6 @@ pnpm --dir packages/dashboard exec playwright install chromium
 pnpm --dir packages/dashboard run test:e2e:live
 ```
 
-维护者用 `pnpm release:stage <空目录>` 生成候选包。推送到 `master` 并通过全量 CI 后，工作流把 `@eslizn/flarebase` 发布为 `canary`。在默认分支手动勾选 `publish` 才发布 `latest`。包内 `build-info.json` 记录对应的源码提交。发行记录见 `CHANGELOG.md`。
+维护者用 `pnpm release:stage <空目录>` 生成候选包。推送到 `master` 时，CI 按变更路径选择检查；需要发布的变更通过所有选定检查后才更新 `canary`。手动发布 `latest` 需在默认分支勾选 `publish`，并通过全量 CI。包内 `build-info.json` 记录对应的源码提交。发行记录见 `CHANGELOG.md`。
 
 本仓库基于 EdgeBase v0.5.0 的源码快照 `7e621cb69fd1d6d2bd697e29e9ea1f5394b50733`，保留其 MIT 许可。见 `LICENSE`。

@@ -154,7 +154,7 @@ test('eslint.config.js runs full workspace lint and unit tests without release s
 });
 
 test('packages/server source change runs targeted server unit tests and core release smoke, publishing on master push only', () => {
-  const onPush = plan({ changedFiles: ['packages/server/src/routes/admin-data.ts'] });
+  const onPush = plan({ changedFiles: ['packages/server/src/lib/log-writer.ts'] });
   assert.equal(onPush.mode, 'smart');
   assert.equal(onPush.run_unit, true);
   assert.equal(onPush.unit_scope, 'targeted');
@@ -171,7 +171,7 @@ test('packages/server source change runs targeted server unit tests and core rel
   const onPr = plan({
     eventName: 'pull_request',
     ref: 'refs/pull/15/merge',
-    changedFiles: ['packages/server/src/routes/admin-data.ts'],
+    changedFiles: ['packages/server/src/lib/log-writer.ts'],
   });
   assert.equal(onPr.should_publish, false);
 });
@@ -179,7 +179,7 @@ test('packages/server source change runs targeted server unit tests and core rel
 test('packages/server source + integration test triggers integration-targeted on existing files', () => {
   const result = plan({
     changedFiles: [
-      'packages/server/src/routes/admin-data.ts',
+      'packages/server/src/routes/admin.ts',
       'packages/server/test/integration/admin.test.ts',
       'packages/server/test/integration/actors.test.ts',
     ],
@@ -189,6 +189,7 @@ test('packages/server source + integration test triggers integration-targeted on
   assert.deepEqual(result.integration_files, [
     'test/integration/actors.test.ts',
     'test/integration/admin.test.ts',
+    'test/integration/openapi-spec.test.ts',
   ]);
 });
 
@@ -225,9 +226,11 @@ test('more than 8 integration tests or harness changes promote to run_integratio
 });
 
 test('OpenAPI and sdk-*.test.ts changes trigger sdk-e2e', () => {
-  const openApi = plan({ changedFiles: ['packages/server/src/openapi/spec.ts'] });
-  assert.equal(openApi.run_sdk_e2e, true);
-  assert.equal(openApi.run_integration_targeted, false);
+  for (const file of ['packages/server/openapi.json', 'packages/server/src/lib/openapi.ts']) {
+    const openApi = plan({ changedFiles: [file] });
+    assert.equal(openApi.run_sdk_e2e, true, file);
+    assert.deepEqual(openApi.integration_files, ['test/integration/openapi-spec.test.ts'], file);
+  }
 
   const sdkInt = plan({ changedFiles: ['packages/server/test/integration/sdk-web.test.ts'] });
   assert.equal(sdkInt.run_sdk_e2e, true);
@@ -237,6 +240,26 @@ test('OpenAPI and sdk-*.test.ts changes trigger sdk-e2e', () => {
   assert.equal(openApiTest.run_sdk_e2e, true);
   assert.equal(openApiTest.run_integration_targeted, true);
   assert.deepEqual(openApiTest.integration_files, ['test/integration/openapi-spec.test.ts']);
+});
+
+test('route-only changes still compare the live Worker contract to the committed OpenAPI', () => {
+  for (const file of ['routes/storage.ts', 'index.ts', 'lib/schemas.ts', 'lib/route-domains.ts']) {
+    const result = plan({ changedFiles: [`packages/server/src/${file}`] });
+    assert.deepEqual(result.integration_files, ['test/integration/openapi-spec.test.ts'], file);
+    assert.equal(result.run_integration_full, false, file);
+    assert.equal(result.run_sdk_e2e, false, file);
+  }
+});
+
+test('workerd smoke template changes exercise the template without publishing a new framework package', () => {
+  for (const name of ['Dockerfile', 'prepare.mjs', 'workerd.json']) {
+    const result = plan({ changedFiles: [`examples/workerd-self-host/${name}`] });
+    assert.equal(result.run_release_smoke, true, name);
+    assert.equal(result.release_smoke_full, true, name);
+    assert.equal(result.should_publish, false, name);
+  }
+  const readme = plan({ changedFiles: ['examples/workerd-self-host/README.md'] });
+  assert.equal(readme.run_release_smoke, false);
 });
 
 test('CLI commands and CLI runtime both run CLI unit tests and core release smoke', () => {

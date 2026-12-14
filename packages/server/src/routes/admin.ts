@@ -1230,7 +1230,7 @@ const adminGetBucketObject = createRoute({
 
 api.openapi(adminGetBucketObject, async (c) => {
   const bucketName = c.req.param('name')!;
-  const key = decodeURIComponent(c.req.param('key')!);
+  const key = c.req.param('key')!;
   const fullKey = `${bucketName}/${key}`;
   const obj = await getObjectStorage(c.env).get(fullKey);
   if (!obj || !hasStorageBody(obj)) throw new FlareBaseError(404, 'Object not found.', undefined, 'not-found');

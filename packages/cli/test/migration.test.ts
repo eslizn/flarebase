@@ -3,7 +3,11 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { resolveTsxCommand } from '../src/lib/node-tools.js';
+import { loadConfigSafe } from '../src/lib/load-config.js';
 import { tmpdir } from 'node:os';
 import { _internals } from '../src/commands/migration.js';
 
@@ -173,23 +177,25 @@ describe('generateMigrationSnippet', () => {
   it('generates snippet with correct version and table name', () => {
     const snippet = generateMigrationSnippet(3, 'add-slug', 'posts');
     expect(snippet).toContain('version: 3');
-    expect(snippet).toContain("description: 'add-slug'");
+    expect(snippet).toContain('add-slug');
     expect(snippet).toContain('ALTER TABLE posts ADD COLUMN');
   });
 
   it('generates generic snippet without table name', () => {
     const snippet = generateMigrationSnippet(2, 'initial-migration');
     expect(snippet).toContain('version: 2');
-    expect(snippet).toContain("description: 'initial-migration'");
+    expect(snippet).toContain('initial-migration');
     expect(snippet).toContain('ALTER TABLE your_table ADD COLUMN');
   });
 
-  it('handles single quotes in migration name', () => {
-    const snippet = generateMigrationSnippet(2, "add 'status' field", 'posts');
-    expect(snippet).toContain('version: 2');
-    // Single quotes inside single-quoted string — currently unescaped
-    // This is safe because the snippet is pasted into TS config, not executed
-    expect(snippet).toContain("add 'status' field");
+  it('round-trips the migration description through the generated config', () => {
+    const description = "add 'status' field to C:\\reports\nnext line";
+    const snippet = generateMigrationSnippet(2, description, 'posts');
+    const configPath = join(tmpDir, 'flarebase.config.ts');
+    writeFileSync(configPath, `export default { migrations: [${snippet}] };`);
+    expect(loadConfigSafe(configPath, tmpDir)).toMatchObject({
+      migrations: [{ version: 2, description }],
+    });
   });
 
   it('auto-calculates next version from config', () => {
@@ -215,5 +221,37 @@ export default {
     const nextVersion = maxVersion + 1;
     const snippet = generateMigrationSnippet(nextVersion, 'add-views', 'posts');
     expect(snippet).toContain('version: 4');
+  });
+});
+
+describe('migration create output', () => {
+  function runCreate(...args: string[]) {
+    writeFileSync(join(tmpDir, 'flarebase.config.ts'), 'export default { database: { tables: { posts: { schema: {} } } } }');
+    const tsx = resolveTsxCommand();
+    return spawnSync(tsx.command, [
+      ...tsx.argsPrefix, fileURLToPath(new URL('../src/index.ts', import.meta.url)),
+      '--non-interactive', 'migration', 'create', 'add column', ...args,
+    ], {
+      cwd: tmpDir, encoding: 'utf8', env: { ...process.env, HOME: tmpDir, USERPROFILE: tmpDir },
+      ...(/\.cmd$/i.test(tsx.command) ? { shell: true as const } : {}),
+    });
+  }
+
+  it.each([{ args: [] }, { args: ['--table', 'posts'] }])('emits one JSON result with arguments $args', ({ args }) => {
+    const result = runCreate('--json', ...args);
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ status: 'success', version: 2, table: args[1] ?? null });
+  });
+
+  it('prints only the snippet in quiet mode', () => {
+    const result = runCreate('--quiet', '--table', 'posts');
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.trimEnd()).toBe(generateMigrationSnippet(2, 'add column', 'posts'));
+  });
+
+  it('returns a structured error for an unknown table in JSON mode', () => {
+    const result = runCreate('--json', '--table', 'missing');
+    expect(result.status).toBe(1);
+    expect(JSON.parse(result.stdout)).toMatchObject({ status: 'error', code: 'migration_table_not_found' });
   });
 });

@@ -30,6 +30,8 @@
 
 `deploy` 和 `deploy --dry-run` 不要求 `release: true`，也不因省略或关闭它而警告。运行时仍按业务项目配置处理缺省访问规则；其他配置和凭据检查不受影响。`--dry-run` 仅预检，不发布。还没有管理员时，打开 `/admin` 在页面上创建第一个账号；`deploy` 不收集管理员邮箱或密码。
 
+`migration create` 成功时，`--json` 的标准输出是一个 JSON 结果；其中的 `snippet` 可以直接放入表的 `migrations` 数组。`--quiet` 只输出片段。指定不存在的表会报 `migration_table_not_found`。
+
 主 D1 的 Cloudflare 名称取业务项目 `wrangler.toml` 里 `binding = "DB"` 的 `database_name`。新项目的默认值是 Worker 名。未写该字段时才使用框架生成的项目范围名称。已记录的库名不能在原地修改。R2 继续使用业务项目写明的 `bucket_name`。KV 标题用 `config.kv` 的 `title`，Vectorize 索引用 `config.vectorize` 的 `indexName`；这两项省略时仍用生成名。限频 `namespaceId` 已由 `config.rateLimiting` 的 `binding.namespaceId` 声明。
 
 Node.js 低于包要求的版本时，命令以 `unsupported_node_version` 停止。

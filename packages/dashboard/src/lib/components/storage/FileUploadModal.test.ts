@@ -110,6 +110,22 @@ describe('FileUploadModal', () => {
 		});
 	});
 
+	it('releases the preview URL when an image is removed', async () => {
+		const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:upload-preview');
+		const revoke = vi.spyOn(URL, 'revokeObjectURL');
+		try {
+			const { container } = render(FileUploadModal, { props: { open: true, bucket: 'avatars' } });
+			const file = new File(['photo'], 'photo.png', { type: 'image/png' });
+			await fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
+			expect(await screen.findByAltText(file.name)).toHaveAttribute('src', 'blob:upload-preview');
+			await fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+			expect(revoke).toHaveBeenCalledWith('blob:upload-preview');
+		} finally {
+			create.mockRestore();
+			revoke.mockRestore();
+		}
+	});
+
 	it('supports drag-and-drop uploads and reports partial failures without dropping successful files', async () => {
 		const onUploaded = vi.fn();
 		const fetchMock = vi.fn()

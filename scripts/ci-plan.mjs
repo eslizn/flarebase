@@ -93,11 +93,28 @@ function isServerIntegrationHarness(filePath) {
   );
 }
 
+const OPENAPI_INTEGRATION_TEST = 'packages/server/test/integration/openapi-spec.test.ts';
+
+function isServerOpenApiInput(filePath) {
+  return filePath === 'packages/server/openapi.json' || filePath === 'packages/server/src/lib/openapi.ts';
+}
+
+// These modules assemble the live document even when the committed JSON itself is unchanged.
+function affectsRuntimeOpenApi(filePath) {
+  return (
+    isServerOpenApiInput(filePath) ||
+    filePath.startsWith('packages/server/src/routes/') ||
+    filePath === 'packages/server/src/index.ts' ||
+    filePath === 'packages/server/src/lib/schemas.ts' ||
+    filePath === 'packages/server/src/lib/route-domains.ts'
+  );
+}
+
 function isServerSdkContract(filePath) {
   return (
-    filePath.startsWith('packages/server/src/openapi') ||
+    isServerOpenApiInput(filePath) ||
     /^packages\/server\/test\/integration\/sdk-[^/]+\.test\.ts$/.test(filePath) ||
-    filePath === 'packages/server/test/integration/openapi-spec.test.ts'
+    filePath === OPENAPI_INTEGRATION_TEST
   );
 }
 
@@ -224,6 +241,9 @@ export function computeCiPlan(options = {}) {
       if (isServerIntegrationTest(filePath) && fileExists(filePath)) {
         integrationFileSet.add(filePath.slice('packages/server/'.length));
       }
+      if (affectsRuntimeOpenApi(filePath) && fileExists(OPENAPI_INTEGRATION_TEST)) {
+        integrationFileSet.add(OPENAPI_INTEGRATION_TEST.slice('packages/server/'.length));
+      }
       if (isServerIntegrationHarness(filePath)) {
         serverIntegrationHarness = true;
       }
@@ -314,9 +334,12 @@ export function computeCiPlan(options = {}) {
 
   const run_sdk_e2e = Boolean(sdk || serverSdkContract);
   const run_dashboard_e2e = Boolean(dashboard);
-  const run_release_smoke = Boolean(shared || server || cli || dashboard || sdkPackaged || packaging || unknownCode);
-  const release_smoke_full = Boolean(packagingHeavy);
-  const should_publish = Boolean(isDefaultBranch && eventName === 'push' && run_release_smoke);
+  // The workerd template is a smoke input, not part of the published package.
+  const workerdTemplate = files.some((file) => file.startsWith('examples/workerd-self-host/') && !file.endsWith('.md'));
+  const packageSmoke = Boolean(shared || server || cli || dashboard || sdkPackaged || packaging || unknownCode);
+  const run_release_smoke = packageSmoke || workerdTemplate;
+  const release_smoke_full = packagingHeavy || workerdTemplate;
+  const should_publish = Boolean(isDefaultBranch && eventName === 'push' && packageSmoke);
 
   const selectedParts = [];
   if (run_unit) {

@@ -40,6 +40,11 @@ test('creates a user, handles partial bulk deletion, and opens the surviving det
 
 test('navigates storage buckets, paginates objects, and deletes a file from the bucket view', async ({ page }) => {
 	const mock = await bootstrapAdminApp(page);
+	const scans: string[] = [];
+	page.on('request', (request) => {
+		const path = new URL(request.url()).pathname;
+		if (/\/storage\/buckets\/[^/]+\/stats$/.test(path)) scans.push(path);
+	});
 
 	await signIn(page);
 
@@ -70,5 +75,6 @@ test('navigates storage buckets, paginates objects, and deletes a file from the 
 	await expect(page.getByText('Deleted folder/avatar.png')).toBeVisible();
 	await expect(page.getByText('avatar.png')).toHaveCount(0);
 
+	expect(scans).toEqual([]); // Browsing folders and files never requests a full bucket scan.
 	mock.assertNoUnhandled();
 });

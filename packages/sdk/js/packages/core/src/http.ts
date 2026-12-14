@@ -459,7 +459,6 @@ export class HttpClient {
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       throwIfAborted(options.signal);
-      let refreshFailure: Error | null = null;
       const headers = await this.buildHeaders(options.skipAuth, options.signal);
       if (options.captchaToken) {
         headers['X-FlareBase-Captcha-Token'] = options.captchaToken;
@@ -520,84 +519,48 @@ export class HttpClient {
         continue;
       }
 
-      // Handle 401 with one forced token refresh retry.
-      if (
-        response.status === 401
-        && !options.skipAuth
-        && !this.serviceKey
-        && !options.captchaToken
-      ) {
-        throwIfAborted(options.signal);
-        void response.body?.cancel().catch(() => {});
-        // Route the refresh through the token manager's SAME deduped /
-        // leader-elected path (via getAccessToken) rather than calling
-        // refreshToken() directly. Otherwise concurrent 401s — and multiple
-        // tabs — each fire POST /auth/refresh with the same rotating token,
-        // and all but one lose the rotation race.
-        let refreshedAccessToken: string | null = null;
-        this.tokenManager?.invalidateAccessToken();
+      // A 401 may be replayed only if this was a bearer request and its
+      // token manager can supply a replacement. Never replay anonymously.
+      if (response.status === 401 && headers.Authorization && this.tokenManager
+        && !this.serviceKey && !options.captchaToken) {
+        let token: string | null;
         try {
-          const refreshPromise = Promise.resolve(
-            this.tokenManager?.getAccessToken((refreshToken) => this.refreshToken(refreshToken))
-              ?? null,
-          );
-          refreshedAccessToken = (await waitForPromiseOrAbort(
-            refreshPromise,
-            options.signal,
-          )) ?? null;
-          if (!refreshedAccessToken) {
-            refreshFailure = new Error('No refresh token was available.');
-          }
+          this.tokenManager.invalidateAccessToken();
+          // Use the manager's coordinated refresh, not a second refresh request.
+          token = await waitForPromiseOrAbort(Promise.resolve(
+            this.tokenManager.getAccessToken((refreshToken) => this.refreshToken(refreshToken)),
+          ), options.signal);
         } catch (error) {
+          void response.body?.cancel().catch(() => {});
           throwIfAborted(options.signal);
-          refreshFailure = error instanceof Error
-            ? error
-            : new Error(String(error));
+          throw error;
         }
 
-        try {
-          const newHeaders = await this.buildHeaders(true, options.signal);
-          if (options.captchaToken) {
-            newHeaders['X-FlareBase-Captcha-Token'] = options.captchaToken;
-          }
-          // Reuse the token from the single refresh above — do NOT call
-          // getAccessToken again here (that could trigger a second refresh).
-          if (refreshedAccessToken) {
-            newHeaders['Authorization'] = `Bearer ${refreshedAccessToken}`;
-          }
-          if (body === undefined) {
-            delete newHeaders['Content-Type'];
-          }
-          const retryOptions: RequestInit = { method, headers: newHeaders };
-          this.applyAuthTransport(url, newHeaders, retryOptions);
-          if (body !== undefined) {
-            retryOptions.body = JSON.stringify(body);
-          }
-          const retryResponse = await this.fetchWithRequestTimeout(
-            url.toString(),
-            retryOptions,
-            requestTimeoutMs,
-            options.preserveSuccessfulBody,
-            options.signal,
-          );
-          if (retryResponse.ok) {
-            return retryResponse;
-          }
-          response = retryResponse;
-        } catch (error) {
-          throwIfAborted(options.signal);
-          if (error instanceof RequestTimeoutError) {
-            const unknownOutcome = methodUpper === 'GET'
-              ? ''
-              : ' The server may still have committed this mutation; confirm its state before retrying.';
-            throw requestTimeoutError(
-              `${requestLabel} timed out after ${error.timeoutMs}ms while retrying after a 401 response.${unknownOutcome}`,
+        if (token) {
+          void response.body?.cancel().catch(() => {});
+          try {
+            response = await this.fetchWithRequestTimeout(
+              url.toString(),
+              { ...fetchOptions, headers: { ...headers, Authorization: `Bearer ${token}` } },
+              requestTimeoutMs,
+              options.preserveSuccessfulBody,
+              options.signal,
+            );
+          } catch (error) {
+            throwIfAborted(options.signal);
+            if (error instanceof RequestTimeoutError) {
+              const unknownOutcome = methodUpper === 'GET'
+                ? ''
+                : ' The server may still have committed this mutation; confirm its state before retrying.';
+              throw requestTimeoutError(
+                `${requestLabel} timed out after ${error.timeoutMs}ms while retrying after a 401 response.${unknownOutcome}`,
+              );
+            }
+            throw networkError(
+              `${requestLabel} could not reach ${this.baseUrl} while retrying after a 401 response. Make sure the FlareBase server is running and the URL is correct.`,
+              { cause: error },
             );
           }
-          throw networkError(
-            `${requestLabel} could not reach ${this.baseUrl} while retrying after a 401 response. Make sure the FlareBase server is running and the URL is correct.`,
-            { cause: error },
-          );
         }
       }
 
@@ -610,11 +573,7 @@ export class HttpClient {
           void error;
         }
         throwIfAborted(options.signal);
-        const parsed = parseErrorResponse(response.status, errorBody);
-        if (response.status === 401 && refreshFailure) {
-          parsed.message = `${parsed.message} Token refresh also failed: ${refreshFailure.message}`;
-        }
-        throw parsed;
+        throw parseErrorResponse(response.status, errorBody);
       }
 
       return response;

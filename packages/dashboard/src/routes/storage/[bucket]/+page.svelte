@@ -443,7 +443,7 @@
 	onconfirm={executeBulkDelete}
 />
 
-<FileUploadModal bind:open={uploadOpen} bucket={bucket} onUploaded={() => loadObjects()} />
+<FileUploadModal bind:open={uploadOpen} {bucket} prefix={currentPrefix} onUploaded={() => loadObjects()} />
 
 <Modal
 	bind:open={previewOpen}

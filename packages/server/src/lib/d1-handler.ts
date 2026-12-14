@@ -1015,7 +1015,7 @@ async function handlePrimaryUpsert(
       entry = { op, before };
     } else {
       const values = await preparePrimaryInsert(table, auth, body, ctx);
-      if (value !== undefined && values[target] !== value) {
+      if (key !== undefined && values[target] !== key) {
         throw new FlareBaseError(400, 'An upsert hook cannot modify the conflict target.');
       }
       entry = { op: { kind: 'insert', values } };

@@ -32,7 +32,7 @@
 	];
 
 	let publicUrl = $derived(
-		getWorkerUrl(`/api/storage/${bucket}/${fileKey}`)
+		getWorkerUrl(`/api/storage/${encodeURIComponent(bucket)}/${fileKey.split('/').map(encodeURIComponent).join('/')}`)
 	);
 
 	let displayName = $derived(
@@ -44,7 +44,7 @@
 		signedUrl = '';
 		try {
 			const res = await api.fetch<{ url: string; expiresAt: string }>(
-				`data/storage/buckets/${bucket}/signed-url`,
+				`data/storage/buckets/${encodeURIComponent(bucket)}/signed-url`,
 				{
 					method: 'POST',
 					body: { key: fileKey, expiresIn },

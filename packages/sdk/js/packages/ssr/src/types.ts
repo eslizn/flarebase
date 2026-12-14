@@ -47,11 +47,6 @@ export interface ServerClientOptions<Schema extends FlareBaseTableMap = FlareBas
   schema?: Schema;
   /** Prefix auth cookie names to avoid same-origin collisions across apps. */
   authNamespace?: string;
-  /**
-   * Service key for admin-level access.
-   * When provided, requests use the service key instead of user tokens.
-   */
-  serviceKey?: string;
   /** Optional default deadline for JSON API requests. Undefined is unbounded. */
   requestTimeoutMs?: number;
 }

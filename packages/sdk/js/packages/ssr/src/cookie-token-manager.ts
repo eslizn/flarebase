@@ -6,7 +6,7 @@
  * (Next.js cookies(), Nuxt useCookie, etc.).
  */
 
-import type { ITokenManager, ITokenPair } from '@flarebase/core';
+import { FlareBaseError, type ITokenManager, type ITokenPair } from '@flarebase/core';
 import type { CookieStore, CookieOptions } from './types.js';
 
 interface CookieTokenNames {
@@ -95,6 +95,8 @@ function isTokenExpired(token: string): boolean {
 export class CookieTokenManager implements ITokenManager {
   private cookieOptions: CookieOptions;
   private cookieNames: CookieTokenNames;
+  // Never share refresh work between SSR clients (each owns a request's cookies).
+  private refreshing?: { token: string; result: Promise<string> };
 
   constructor(
     cookies: CookieStore,
@@ -128,10 +130,21 @@ export class CookieTokenManager implements ITokenManager {
     // try to refresh
     const refreshToken = this.getRefreshToken();
     if (refreshToken && refreshFn) {
-      return refreshFn(refreshToken).then((tokens) => {
-        this.setTokens(tokens);
-        return tokens.accessToken;
-      });
+      if (this.refreshing?.token === refreshToken) return this.refreshing.result;
+      const result: Promise<string> = Promise.resolve()
+        .then(() => refreshFn(refreshToken))
+        .then((tokens) => {
+          if (this.refreshing?.result !== result || this.getRefreshToken() !== refreshToken) {
+            throw new FlareBaseError(401, 'Auth state changed during refresh.', undefined, 'auth-state-changed');
+          }
+          this.setTokens(tokens);
+          return tokens.accessToken;
+        })
+        .finally(() => {
+          if (this.refreshing?.result === result) this.refreshing = undefined;
+        });
+      this.refreshing = { token: refreshToken, result };
+      return result;
     }
 
     return null;
@@ -146,6 +159,7 @@ export class CookieTokenManager implements ITokenManager {
   }
 
   setTokens(tokens: ITokenPair): void {
+    this.refreshing = undefined;
     const accessMaxAge = getTokenMaxAge(tokens.accessToken) ?? 900;
     const refreshMaxAge = getTokenMaxAge(tokens.refreshToken) ?? 60 * 60 * 24 * 28;
 
@@ -160,6 +174,7 @@ export class CookieTokenManager implements ITokenManager {
   }
 
   clearTokens(): void {
+    this.refreshing = undefined;
     this.cookies.delete(this.cookieNames.accessToken);
     this.cookies.delete(this.cookieNames.refreshToken);
   }

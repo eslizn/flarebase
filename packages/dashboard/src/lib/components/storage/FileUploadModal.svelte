@@ -6,9 +6,10 @@
 	import Input from '$lib/components/ui/Input.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 
-	let { open = $bindable(false), bucket, onUploaded = () => {} }: {
+	let { open = $bindable(false), bucket, prefix = '', onUploaded = () => {} }: {
 		open?: boolean;
 		bucket: string;
+		prefix?: string;
 		onUploaded?: () => void;
 	} = $props();
 
@@ -18,13 +19,13 @@
 	let dragOver = $state(false);
 	const fileInputId = `file-upload-${Math.random().toString(36).slice(2, 9)}`;
 
-	let previews = $derived(files.map((f) => ({
-		name: f.name,
-		size: formatSize(f.size),
-		type: f.type,
-		isImage: f.type.startsWith('image/'),
-		url: f.type.startsWith('image/') ? URL.createObjectURL(f) : '',
-	})));
+	function previewImage(file: File) {
+		return (image: HTMLImageElement) => {
+			const url = URL.createObjectURL(file);
+			image.src = url;
+			return () => URL.revokeObjectURL(url);
+		};
+	}
 
 	function reset() {
 		files = [];
@@ -63,9 +64,8 @@
 			try {
 				const formData = new FormData();
 				formData.append('file', file);
-				if (files.length === 1 && customKey.trim()) {
-					formData.append('key', customKey.trim());
-				}
+				const key = (files.length === 1 && customKey.trim()) || prefix + file.name;
+				formData.append('key', key);
 
 				await api.fetchResponse(`data/storage/buckets/${encodeURIComponent(bucket)}/upload`, {
 					method: 'POST',
@@ -118,16 +118,16 @@
 
 	{#if files.length === 1}
 		<div class="key-input">
-			<Input label="Custom key (optional)" bind:value={customKey} placeholder={files[0].name} />
+			<Input label="Custom key (optional)" bind:value={customKey} placeholder={prefix + files[0].name} />
 		</div>
 	{/if}
 
-	{#if previews.length > 0}
+	{#if files.length > 0}
 		<div class="file-list">
-			{#each previews as preview, i (i)}
+			{#each files as file, i (i)}
 				<div class="file-item">
-					{#if preview.isImage}
-						<img src={preview.url} alt={preview.name} class="file-item__thumb" />
+					{#if file.type.startsWith('image/')}
+						<img {@attach previewImage(file)} alt={file.name} class="file-item__thumb" />
 					{:else}
 						<div class="file-item__icon">
 							<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -137,8 +137,8 @@
 						</div>
 					{/if}
 					<div class="file-item__info">
-						<span class="file-item__name">{preview.name}</span>
-						<span class="file-item__meta">{preview.size} &middot; {preview.type || 'unknown'}</span>
+						<span class="file-item__name">{file.name}</span>
+						<span class="file-item__meta">{formatSize(file.size)} &middot; {file.type || 'unknown'}</span>
 					</div>
 					<button class="file-item__remove" onclick={() => removeFile(i)} aria-label="Remove">
 						<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">

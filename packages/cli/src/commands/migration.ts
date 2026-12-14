@@ -3,9 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import chalk from 'chalk';
 import { raiseCliError } from '../lib/agent-contract.js';
-import { isJson } from '../lib/cli-context.js';
-
-
+import { isJson, isQuiet } from '../lib/cli-context.js';
 import { resolveDatabaseTables, type FlareBaseConfig } from '@flarebase/shared';
 import { loadConfigSafe } from '../lib/load-config.js';
 
@@ -13,7 +11,13 @@ import { loadConfigSafe } from '../lib/load-config.js';
 function getMaxMigrationVersion(configPath: string, tableName: string): number {
   const config = loadConfigSafe(configPath, path.dirname(configPath)) as FlareBaseConfig;
   const tables = resolveDatabaseTables(config);
-  if (!Object.hasOwn(tables, tableName)) throw new Error(`Unknown business table '${tableName}'.`);
+  if (!Object.hasOwn(tables, tableName)) {
+    raiseCliError({
+      code: 'migration_table_not_found',
+      message: `Unknown business table '${tableName}'.`,
+      hint: 'Use a table declared in database.tables or omit --table for a generic snippet.',
+    });
+  }
   return Math.max(1, ...(tables[tableName].migrations ?? []).map(migration => migration.version));
 }
 
@@ -34,7 +38,7 @@ function generateMigrationSnippet(
 ): string {
   return `{
   version: ${version},
-  description: '${name}',
+  description: ${JSON.stringify(name)},
   up: \`
     -- Write your SQL migration here
     -- Supported DDL: ALTER TABLE, CREATE INDEX, DROP COLUMN (SQLite 3.35.0+)
@@ -70,20 +74,7 @@ migrationCommand
     }
 
     const tableName = options.table;
-    let nextVersion = 2;
-
-    if (tableName) {
-      const maxVersion = getMaxMigrationVersion(configPath, tableName);
-      nextVersion = maxVersion + 1;
-      console.log(
-        `📋 Table "${tableName}" — current max version: ${maxVersion}`,
-      );
-    } else {
-      console.log('📋 No table specified. Generating generic skeleton.');
-      console.log('   Use --table <name> for auto version numbering.');
-    }
-
-    // Generate migration snippet
+    const nextVersion = tableName ? getMaxMigrationVersion(configPath, tableName) + 1 : 2;
     const snippet = generateMigrationSnippet(nextVersion, name, tableName);
 
     if (isJson()) {
@@ -96,6 +87,17 @@ migrationCommand
       return;
     }
 
+    if (isQuiet()) {
+      console.log(snippet);
+      return;
+    }
+
+    if (tableName) {
+      console.log(`📋 Table "${tableName}" — current max version: ${nextVersion - 1}`);
+    } else {
+      console.log('📋 No table specified. Generating generic skeleton.');
+      console.log('   Use --table <name> for auto version numbering.');
+    }
     console.log(`\n✅ Migration snippet (version ${nextVersion}):\n`);
     console.log('Add this to your flarebase.config.ts → database.tables.' +
       `${tableName ?? '<tableName>'} → migrations:\n`);

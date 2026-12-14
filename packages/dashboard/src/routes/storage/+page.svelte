@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { SvelteMap } from 'svelte/reactivity';
 	import { base } from '$lib/app-base';
 	import { api } from '$lib/api';
 	import { describeActionError } from '$lib/error-messages';
@@ -7,54 +8,46 @@
 	import PageShell from '$lib/components/layout/PageShell.svelte';
 	import { storageDocs } from '$lib/docs-links';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
+	import Button from '$lib/components/ui/Button.svelte';
 
 	interface BucketStats {
 		totalObjects: number;
 		totalSize: number;
 	}
 
+	type StatsState =
+		| { status: 'loading' }
+		| { status: 'ready'; stats: BucketStats }
+		| { status: 'error'; message: string };
+
 	let loading = $state(true);
 	let buckets = $state<string[]>([]);
-	let bucketStats = $state<Record<string, BucketStats>>({});
-
-	async function loadBuckets(): Promise<string[]> {
-		const res = await api.fetch<{ buckets: string[] }>('data/storage/buckets');
-		buckets = res.buckets;
-		if (res.buckets.length > 0) {
-			await loadStats(res.buckets);
-		} else {
-			bucketStats = {};
-		}
-		return res.buckets;
-	}
+	const statsByBucket = new SvelteMap<string, StatsState>();
+	const statsLabels = { loading: 'Calculating…', error: 'Retry stats', ready: 'Refresh stats' };
 
 	function formatSize(bytes: number): string {
 		if (bytes === 0) return '0 B';
 		const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-		const i = Math.floor(Math.log(bytes) / Math.log(1024));
+		const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
 		const val = bytes / Math.pow(1024, i);
 		return `${val < 10 ? val.toFixed(1) : Math.round(val)} ${units[i]}`;
 	}
 
-	async function loadStats(bucketList: string[]) {
-		const results = await Promise.allSettled(
-			bucketList.map(async (bucket) => {
-				const stats = await api.fetch<BucketStats>(`data/storage/buckets/${encodeURIComponent(bucket)}/stats`);
-				return { bucket, stats };
-			}),
-		);
-		const newStats: Record<string, BucketStats> = {};
-		for (const result of results) {
-			if (result.status === 'fulfilled') {
-				newStats[result.value.bucket] = result.value.stats;
-			}
+	async function loadStats(bucket: string) {
+		if (statsByBucket.get(bucket)?.status === 'loading') return;
+		statsByBucket.set(bucket, { status: 'loading' });
+		try {
+			const stats = await api.fetch<BucketStats>(`data/storage/buckets/${encodeURIComponent(bucket)}/stats`);
+			statsByBucket.set(bucket, { status: 'ready', stats });
+		} catch (err) {
+			statsByBucket.set(bucket, { status: 'error', message: describeActionError(err, 'Failed to calculate bucket stats.') });
 		}
-		bucketStats = newStats;
 	}
 
 	onMount(async () => {
 		try {
-			await loadBuckets();
+			const res = await api.fetch<{ buckets: string[] }>('data/storage/buckets');
+			buckets = res.buckets;
 		} catch (err) {
 			toastError(describeActionError(err, 'Failed to load storage buckets.', {
 				hint: 'Check your connection, then confirm the FlareBase worker is running and the admin session is valid.',
@@ -79,26 +72,34 @@
 	{:else}
 		<div class="bucket-grid">
 			{#each buckets as bucket (bucket)}
-				{@const stats = bucketStats[bucket]}
-				<a href="{base}/storage/{bucket}" class="bucket-card">
-					<div class="bucket-card__icon" aria-hidden="true">
-						<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-							<ellipse cx="12" cy="5" rx="9" ry="3" />
-							<path d="M3 5V19C3 20.66 7.03 22 12 22C16.97 22 21 20.66 21 19V5" />
-							<path d="M3 12C3 13.66 7.03 15 12 15C16.97 15 21 13.66 21 12" />
-						</svg>
-					</div>
-					<div class="bucket-card__name">{bucket}</div>
-					{#if stats}
-						<div class="bucket-card__stats">
-							<span>{stats.totalObjects} {stats.totalObjects === 1 ? 'file' : 'files'}</span>
-							<span class="bucket-card__dot">&middot;</span>
-							<span>{formatSize(stats.totalSize)}</span>
+				{@const state = statsByBucket.get(bucket)}
+				<div class="bucket-card" role="group" aria-label={bucket}>
+					<a href="{base}/storage/{encodeURIComponent(bucket)}" class="bucket-card__link">
+						<div class="bucket-card__icon" aria-hidden="true">
+							<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+								<ellipse cx="12" cy="5" rx="9" ry="3" />
+								<path d="M3 5V19C3 20.66 7.03 22 12 22C16.97 22 21 20.66 21 19V5" />
+								<path d="M3 12C3 13.66 7.03 15 12 15C16.97 15 21 13.66 21 12" />
+							</svg>
 						</div>
-					{:else}
+						<div class="bucket-card__name">{bucket}</div>
 						<div class="bucket-card__hint">Browse files</div>
-					{/if}
-				</a>
+					</a>
+					<Button variant="secondary" size="sm" onclick={() => loadStats(bucket)} disabled={state?.status === 'loading'}>
+						{state ? statsLabels[state.status] : 'Calculate stats'}
+					</Button>
+					<div aria-live="polite">
+						{#if state?.status === 'ready'}
+							<div class="bucket-card__stats">
+								<span>{state.stats.totalObjects} {state.stats.totalObjects === 1 ? 'file' : 'files'}</span>
+								<span class="bucket-card__dot" aria-hidden="true">&middot;</span>
+								<span title={`${state.stats.totalSize} bytes`}>{formatSize(state.stats.totalSize)}</span>
+							</div>
+						{:else if state?.status === 'error'}
+							<span class="bucket-card__error">{state.message}</span>
+						{/if}
+					</div>
+				</div>
 			{/each}
 		</div>
 	{/if}
@@ -143,14 +144,26 @@
 		background: var(--color-bg);
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-md);
-		text-decoration: none;
 		transition: border-color 0.15s, box-shadow 0.15s;
 	}
 
-	.bucket-card:hover {
+	.bucket-card:hover, .bucket-card:focus-within {
 		border-color: var(--color-primary);
 		box-shadow: var(--shadow-sm);
+	}
+
+	.bucket-card__link {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: var(--space-2);
+		width: 100%;
 		text-decoration: none;
+	}
+
+	.bucket-card__error {
+		color: var(--color-danger);
+		font-size: 12px;
 	}
 
 	.bucket-card__icon {

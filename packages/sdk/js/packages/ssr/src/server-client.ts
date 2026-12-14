@@ -2,11 +2,11 @@
  * ServerFlareBase — SSR-optimized FlareBase client.
  *
  * Uses cookie-based token management instead of localStorage.
- * Provides db(), storage, and functions access on behalf of the authenticated user.
+ * Provides table(), storage, and functions access on behalf of the authenticated user.
  *
  * Usage:
  * ```ts
- * import { createServerClient } from '@flarebase/ssr';
+ * import { createServerClient } from '@eslizn/flarebase/ssr';
  * const client = createServerClient('https://my-app.flarebase.example', {
  *   cookies: cookieStore,
  * });
@@ -43,7 +43,7 @@ export interface ServerUser {
 /**
  * Server-side FlareBase client for SSR environments.
  *
- * Exposes: db(), storage, functions, getUser(), getSession().
+ * Exposes: table(), storage, functions, getUser(), getSession().
  * Does NOT expose: auth signIn/signUp (client-side only), database-live, room, push.
  */
 export class ServerFlareBase<Schema extends FlareBaseTableMap = FlareBaseTableMap> {
@@ -54,6 +54,9 @@ export class ServerFlareBase<Schema extends FlareBaseTableMap = FlareBaseTableMa
   private baseUrl: string;
   private core: DefaultDbApi;
   constructor(url: string, options: ServerClientOptions<Schema>) {
+    if ('serviceKey' in options) {
+      throw new TypeError('[FlareBase] SSR no longer accepts serviceKey. Use createAdminClient from @eslizn/flarebase/admin in trusted server code instead.');
+    }
     this.baseUrl = url.replace(/\/$/, '');
     this.tokenManager = new CookieTokenManager(options.cookies, {
       cookieOptions: options.cookieOptions,
@@ -62,8 +65,7 @@ export class ServerFlareBase<Schema extends FlareBaseTableMap = FlareBaseTableMa
 
     this.httpClient = new HttpClient({
       baseUrl: this.baseUrl,
-      tokenManager: options.serviceKey ? undefined : this.tokenManager,
-      serviceKey: options.serviceKey,
+      tokenManager: this.tokenManager,
       requestTimeoutMs: options.requestTimeoutMs,
     });
 

@@ -111,10 +111,22 @@ test.describe.serial('live admin smoke', () => {
 		await expect(page.getByText(/code-first|read-only mode/i)).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Delete Table' })).toHaveCount(0);
 
+		const scans: string[] = [];
+		page.on('request', (request) => {
+			const path = new URL(request.url()).pathname;
+			if (/\/storage\/buckets\/[^/]+\/stats$/.test(path)) scans.push(path);
+		});
 		await page.locator('.sidebar').getByRole('link', { name: 'Files' }).click();
 		await expect(page).toHaveURL(/\/admin\/storage$/);
 		await expect(page.getByRole('link', { name: /avatars/i })).toBeVisible();
 		await expect(page.getByRole('link', { name: /documents/i })).toBeVisible();
+
+		expect(scans).toEqual([]);
+		const avatars = page.getByRole('group', { name: 'avatars' });
+		await avatars.getByRole('button', { name: 'Calculate stats' }).click();
+		await expect(avatars.getByText('0 files')).toBeVisible();
+		await expect(avatars.getByText('0 B')).toBeVisible();
+		expect(scans).toEqual(['/admin/api/data/storage/buckets/avatars/stats']);
 
 		await page.getByRole('link', { name: /avatars/i }).click();
 		await expect(page).toHaveURL(/\/admin\/storage\/avatars$/);

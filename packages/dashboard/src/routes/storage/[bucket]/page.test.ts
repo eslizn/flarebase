@@ -71,6 +71,7 @@ vi.mock('$lib/api', async (importOriginal) => ({
 vi.mock('$lib/runtime-config', () => ({
 	ADMIN_APP_BASE_PATH: '/admin',
 	getAdminApiUrl: mocks.getAdminApiUrl,
+	getWorkerUrl: (path: string) => `http://admin.test${path}`,
 }));
 
 vi.mock('$lib/stores/auth', () => ({
@@ -161,6 +162,34 @@ describe('bucket page', () => {
 			expect(screen.getByRole('button', { name: 'later/' })).toBeInTheDocument();
 			expect(screen.getAllByRole('button', { name: 'nested/' })).toHaveLength(1);
 		});
+	});
+
+	it('uploads into the folder currently being browsed', async () => {
+		mocks.apiFetch.mockResolvedValue({ objects: [], folders: [], cursor: null });
+		const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 201 }));
+		vi.stubGlobal('fetch', fetchMock);
+		const { container } = render(BucketPage);
+		await fireEvent.click(screen.getByRole('button', { name: 'Upload Files' }));
+		const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+		await fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Upload (1)' }));
+		await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+		const [, request] = fetchMock.mock.calls[0] as [string, RequestInit];
+		expect((request.body as FormData).get('key')).toBe('folder/notes.txt');
+	});
+
+	it('shares a public URL that preserves special characters in the object key', async () => {
+		const key = 'folder/100% #1?.txt';
+		mocks.apiFetch.mockResolvedValue({
+			objects: [{ key, size: 10, uploaded: '2026-03-04T10:00:00Z' }], folders: [], cursor: null,
+		});
+		render(BucketPage);
+		await fireEvent.click(await screen.findByTitle('Share'));
+		const input = within(screen.getByRole('dialog', { name: 'Share File' })).getByRole('textbox') as HTMLInputElement;
+		const url = new URL(input.value);
+		expect(url.search).toBe('');
+		expect(url.hash).toBe('');
+		expect(decodeURIComponent(url.pathname)).toBe(`/api/storage/avatars/${key}`);
 	});
 
 	it('opens an image preview modal from the thumbnail', async () => {

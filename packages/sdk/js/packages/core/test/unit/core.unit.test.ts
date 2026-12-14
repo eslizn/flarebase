@@ -701,64 +701,46 @@ describe('HttpClient — 401 retry', () => {
     expect(retryHeaders.Authorization).toBe('Bearer fresh-access-token');
   });
 
-  it('includes refresh failure details when retrying a 401 response cannot refresh the session', async () => {
-    let accessToken = 'stale-access-token';
-    let refreshToken = 'refresh-token';
-
+  it.each([
+    [401, 'refresh-token-expired'],
+    [503, 'auth-authority-unavailable'],
+  ] as const)('preserves refresh error %s without resending the request', async (status, slug) => {
     const tokenManager: ITokenManager = {
-      // The 401 handler routes its forced refresh through getAccessToken's
-      // refreshFn (the deduped/leader-elected path), so the fake honours it.
-      getAccessToken: vi.fn(async (refreshFn?: (refreshToken: string) => Promise<ITokenPair>) => {
-        if (accessToken) return accessToken;
-        if (!refreshFn || !refreshToken) return null;
-        const tokens = await refreshFn(refreshToken);
-        tokenManager.setTokens(tokens);
-        return tokens.accessToken;
-      }),
-      getRefreshToken: vi.fn(() => refreshToken),
-      invalidateAccessToken: vi.fn(() => {
-        accessToken = '';
-      }),
-      setTokens: vi.fn((tokens: ITokenPair) => {
-        accessToken = tokens.accessToken;
-        refreshToken = tokens.refreshToken;
-      }),
-      clearTokens: vi.fn(() => {
-        accessToken = '';
-        refreshToken = '';
-      }),
+      getAccessToken: vi.fn<ITokenManager['getAccessToken']>()
+        .mockReturnValueOnce('stale-access-token')
+        .mockImplementationOnce(async (refresh) => (await refresh!('refresh-token')).accessToken),
+      getRefreshToken: () => 'refresh-token',
+      invalidateAccessToken: vi.fn(),
+      setTokens: vi.fn(),
+      clearTokens: vi.fn(),
     };
+    const client = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ slug: 'token-expired' }, { status: 401 }))
+      .mockResolvedValueOnce(Response.json({ slug }, { status }))
+      .mockRejectedValue(new Error('Unexpected third request'));
 
-    const client = new HttpClient({
-      baseUrl: 'http://localhost:8688',
-      tokenManager,
-    });
+    await expect(client.get('/api/protected')).rejects.toMatchObject({ status, slug });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(tokenManager.invalidateAccessToken).toHaveBeenCalledOnce();
+  });
 
-    vi.spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ message: 'Unauthorized.' }), {
-          status: 401,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ message: 'Refresh token expired.' }), {
-          status: 401,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ message: 'Missing auth token.' }), {
-          status: 401,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-      );
+  it.each([null, 'stale-access-token'])('keeps the original 401 when no retry token exists (initial: %s)', async (token) => {
+    const tokenManager: ITokenManager = {
+      getAccessToken: vi.fn().mockReturnValueOnce(token).mockReturnValue(null),
+      getRefreshToken: () => null,
+      invalidateAccessToken: vi.fn(),
+      setTokens: vi.fn(),
+      clearTokens: vi.fn(),
+    };
+    const client = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ slug: 'session-required' }, { status: 401 }))
+      .mockRejectedValue(new Error('Unexpected retry'));
 
-    await expect(client.get('/api/protected')).rejects.toMatchObject({
-      status: 401,
-      message: expect.stringContaining('Token refresh also failed: Refresh token expired.'),
-    });
-    expect(tokenManager.invalidateAccessToken).toHaveBeenCalledTimes(1);
+    await expect(client.get('/api/protected')).rejects.toMatchObject({ status: 401, slug: 'session-required' });
+    expect(fetchSpy).toHaveBeenCalledOnce();
+    expect(tokenManager.invalidateAccessToken).toHaveBeenCalledTimes(token ? 1 : 0);
   });
 });
 

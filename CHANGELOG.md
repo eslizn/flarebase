@@ -4,6 +4,7 @@
 
 ### Breaking changes
 
+- SSR clients no longer accept `serviceKey`. Remove it to use the cookie user's session, or move privileged calls to `createAdminClient` from `@eslizn/flarebase/admin` in trusted server code. Passing the old option now throws at construction.
 - Each deployment uses a single D1 binding (`DB`) for auth, control state, and business tables without an explicit storage type. Replace namespace/provider configuration with `database.tables` and SDK `db(...).table(...)` calls with `table(...)`.
 - The CLI manages deployment to Cloudflare Workers; standalone self-hosting uses a separate workerd Docker template in the business project. The `docker`, `pack`, and `build-app` commands, self-host configuration, and the `flarebase/platforms/cloudflare` export have been removed. Use `dev` for local development and `deploy --dry-run` to validate deployment inputs without publishing. Existing 0.5 Cloudflare resources are not adopted or migrated. Issue new Service Keys separately for each deployment.
 - The CLI does not discover project env files by name. Copy the single `.env.example` to a private file and select it with `--env-file`, or inject runtime variables through Wrangler or Workers Secrets. The example is not a runtime input.
