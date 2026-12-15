@@ -1,5 +1,5 @@
 # Build with the prepared image directory as context, never the project root.
-FROM docker.io/cloudflare/workerd:1.20261203.1@sha256:dae7551ee6559f7de0a887e119fb69764b07e3f68d4fd5871d06b1a39f2927d3
+FROM docker.io/cloudflare/workerd:1.20261207.1@sha256:064406df959e772b5330b03289d03cf7efec462f243c238a57f25a41e15fd5ef
 
 COPY --chown=0:0 worker/ /app/worker/
 COPY --chown=0:0 assets/ /app/assets/
