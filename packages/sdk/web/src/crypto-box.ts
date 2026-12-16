@@ -211,11 +211,10 @@ function plaintextBox(): SecretBox {
 import type { DurableOutboxAdapter, DurableOutboxEntry } from './durable-outbox.js';
 import type { RecordCacheAdapter, RecordCacheRecord } from './record-cache.js';
 
-// Location-derived AAD contexts. Binding a sealed value to `record:<table>:<id>`
-// / `meta:<key>` means a ciphertext lifted out of one slot cannot be pasted
-// into another — the authenticated decrypt in the new slot fails.
-const recordContext = (table: string, id: string) => `record:${table}:${id}`;
-const metaContext = (key: string) => `meta:${key}`;
+// Location-derived AAD contexts. Encoding components as JSON arrays ensures
+// delimiter characters inside table names or IDs cannot collide across slots.
+const recordContext = (table: string, id: string) => JSON.stringify(['record', table, id]);
+const metaContext = (key: string) => JSON.stringify(['meta', key]);
 
 export function encryptRecordCacheAdapter(
   inner: RecordCacheAdapter,
@@ -311,6 +310,8 @@ const WRAPPED_KEY = 'wrapped';
 const PASSPHRASE_ITERATIONS = 600_000;
 /** Hard minimum; below this we refuse to derive a KEK unless explicitly overridden. */
 const MIN_PASSPHRASE_ITERATIONS = 100_000;
+/** Upper bound to prevent corrupt metadata from triggering CPU DoS during key unwrap. */
+const MAX_PASSPHRASE_ITERATIONS = 5_000_000;
 
 interface PassphraseIterationOptions {
   iterations?: number;
@@ -324,20 +325,39 @@ interface PassphraseIterationOptions {
 
 /**
  * Resolve the PBKDF2 iteration count to use when DERIVING A NEW KEK (create /
- * change passphrase). Rejects absurdly low values so a caller cannot silently
- * weaken key wrapping. Reads of existing data always use the stored count
- * (which is authenticated: a tampered count derives the wrong KEK and the
- * AES-GCM unwrap fails, so it can only cause a decrypt miss, never a forgery).
+ * change passphrase). Rejects absurdly low or unbounded values so a caller cannot
+ * silently weaken key wrapping or hang PBKDF2 derivation.
  */
 function resolveNewIterations(options?: PassphraseIterationOptions): number {
   const requested = options?.iterations ?? PASSPHRASE_ITERATIONS;
+  if (!Number.isSafeInteger(requested) || requested < 1) {
+    throw new Error(`[FlareBase] Invalid PBKDF2 iterations: ${requested}.`);
+  }
   if (requested < MIN_PASSPHRASE_ITERATIONS && !options?.__unsafeAllowLowIterations) {
     throw new Error(
       `[FlareBase] PBKDF2 iterations ${requested} is below the minimum ${MIN_PASSPHRASE_ITERATIONS}. ` +
         'Use at least the default (600,000).',
     );
   }
+  if (requested > MAX_PASSPHRASE_ITERATIONS) {
+    throw new Error(
+      `[FlareBase] PBKDF2 iterations ${requested} exceeds the maximum ${MAX_PASSPHRASE_ITERATIONS}.`,
+    );
+  }
   return requested;
+}
+
+function isValidStoredIterations(
+  iterations: unknown,
+  options?: PassphraseIterationOptions,
+): iterations is number {
+  const min = options?.__unsafeAllowLowIterations ? 1 : MIN_PASSPHRASE_ITERATIONS;
+  return (
+    typeof iterations === 'number'
+    && Number.isSafeInteger(iterations)
+    && iterations >= min
+    && iterations <= MAX_PASSPHRASE_ITERATIONS
+  );
 }
 
 interface WrappedKeyRecord {
@@ -516,6 +536,9 @@ export async function createPassphraseSecretBox(
   const boxOptions: SecretBoxOptions = { rejectUnsealed: options?.rejectUnsealed };
   const dbName = `${name}::keys`;
   const unwrapExisting = async (record: WrappedKeyRecord): Promise<PassphraseBoxResult> => {
+    if (!isValidStoredIterations(record.iterations, options)) {
+      return { error: 'unavailable' };
+    }
     const kek = await deriveKek(subtle, passphrase, record.salt, record.iterations);
     try {
       const dek = await subtle.unwrapKey(
@@ -599,7 +622,9 @@ export async function changePassphraseSecretBox(
   const dbName = `${name}::keys`;
   try {
     const existing = await keysGet<WrappedKeyRecord>(dbName, idb, WRAPPED_KEY);
-    if (!existing) return { error: 'unavailable' };
+    if (!existing || !isValidStoredIterations(existing.iterations, options)) {
+      return { error: 'unavailable' };
+    }
     const oldKek = await deriveKek(subtle, currentPassphrase, existing.salt, existing.iterations);
     let extractableDek: CryptoKey;
     try {

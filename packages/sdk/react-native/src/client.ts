@@ -173,6 +173,9 @@ export class ClientFlareBase {
           disconnect: () => {
             this.databaseLive.disconnect();
           },
+          suspend: () => {
+            this.databaseLive.suspend();
+          },
           reconnect: () => {
             this.databaseLive.reconnect?.();
           },

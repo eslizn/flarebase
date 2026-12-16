@@ -16,7 +16,7 @@ function bucketExists(client: HttpClient) {
 }
 
 function generatedExists(client: HttpClient) {
-  return new DefaultDbApi(new HttpClientAdapter(client)).checkFileExists('files', encodedKey);
+  return new DefaultDbApi(new HttpClientAdapter(client)).checkFileExists('files', key);
 }
 
 describe.each([

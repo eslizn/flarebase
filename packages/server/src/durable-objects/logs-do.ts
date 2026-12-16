@@ -438,7 +438,7 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
       const groupBy = url.searchParams.get('groupBy') || 'hour';
 
       const { startTs, endTs } = this.parseTimeRange(range, start, end);
-      const table = this.selectTable(range);
+      const table = this.selectTable(startTs, endTs);
       const tsCol = table === '_logs_raw' ? 'timestamp' : table === '_logs_hourly' ? 'hour_ts' : 'day_ts';
 
       // Build combined category filter
@@ -911,45 +911,71 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
    * Query custom events.
    *
    * Query params:
-   *   range:   '1h'|'6h'|'24h'|'7d'|'30d'|'90d' (default '24h')
-   *   event:   filter by event name (optional)
-   *   userId:  filter by userId (optional)
-   *   metric:  'list'|'count'|'timeSeries'|'topEvents' (default 'list')
-   *   groupBy: 'minute'|'tenMinute'|'hour'|'day' (default 'hour')
-   *   limit:   max items for list (default 50)
-   *   cursor:  pagination cursor for list
+   *   range:         '1h'|'6h'|'24h'|'7d'|'30d'|'90d' (default '24h')
+   *   event:         filter by event name (optional)
+   *   excludeEvents: comma-separated event names to exclude when event is omitted (optional)
+   *   userId:        filter by userId (optional)
+   *   metric:        'list'|'count'|'timeSeries'|'topEvents' (default 'list')
+   *   groupBy:       'minute'|'tenMinute'|'hour'|'day' (default 'hour')
+   *   limit:         max items for list (default 50)
+   *   cursor:        pagination cursor for list
    */
   private handleEventsQuery(url: URL): Response {
     try {
       const range = url.searchParams.get('range') || '24h';
       const event = url.searchParams.get('event') || '';
+      const rawExcludeEvents = url.searchParams.get('excludeEvents') || '';
+      const excludeEvents = rawExcludeEvents
+        ? rawExcludeEvents.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 20)
+        : [];
       const userId = url.searchParams.get('userId') || '';
       const metric = url.searchParams.get('metric') || 'list';
       const groupBy = url.searchParams.get('groupBy') || 'hour';
-      const limit = parseInt(url.searchParams.get('limit') || '50', 10);
-      const cursor = url.searchParams.get('cursor') || '';
+      const rawLimit = url.searchParams.get('limit');
+      let limit = 50;
+      if (rawLimit !== null && rawLimit !== '') {
+        if (!/^\d+$/.test(rawLimit)) {
+          return jsonResponse({ error: 'Invalid limit parameter.' }, 400);
+        }
+        const parsedLimit = Number(rawLimit);
+        if (!Number.isSafeInteger(parsedLimit) || parsedLimit < 1) {
+          return jsonResponse({ error: 'Invalid limit parameter.' }, 400);
+        }
+        limit = Math.min(parsedLimit, 1000);
+      }
+      const rawCursor = url.searchParams.get('cursor') || '';
+      let cursorId: number | null = null;
+      if (rawCursor !== '') {
+        if (!/^\d+$/.test(rawCursor)) {
+          return jsonResponse({ error: 'Invalid cursor parameter.' }, 400);
+        }
+        const parsedCursor = Number(rawCursor);
+        if (!Number.isSafeInteger(parsedCursor) || parsedCursor <= 0) {
+          return jsonResponse({ error: 'Invalid cursor parameter.' }, 400);
+        }
+        cursorId = parsedCursor;
+      }
 
       const { startTs, endTs } = this.parseTimeRange(range);
       const sql = this.ctx.storage.sql;
 
       // Determine if we need _events or _events_daily
-      const useDaily = range !== '1h' && range !== '6h' && range !== '24h'
-        && range !== '7d' && range !== '30d' && range !== '90d';
+      const useDaily = Date.now() - startTs > 90 * 86400_000;
 
       if (metric === 'list') {
-        return this.queryEventsList(sql, startTs, endTs, event, userId, limit, cursor);
+        return this.queryEventsList(sql, startTs, endTs, event, excludeEvents, userId, limit, cursorId);
       }
 
       if (metric === 'count') {
-        return this.queryEventsCount(sql, startTs, endTs, event, userId);
+        return this.queryEventsCount(sql, startTs, endTs, event, excludeEvents, userId);
       }
 
       if (metric === 'timeSeries') {
-        return this.queryEventsTimeSeries(sql, startTs, endTs, event, userId, groupBy, useDaily);
+        return this.queryEventsTimeSeries(sql, startTs, endTs, event, excludeEvents, userId, groupBy, useDaily);
       }
 
       if (metric === 'topEvents') {
-        return this.queryEventsTop(sql, startTs, endTs, userId, limit, useDaily);
+        return this.queryEventsTop(sql, startTs, endTs, event, excludeEvents, userId, limit, useDaily);
       }
 
       return jsonResponse({ error: 'Unknown metric' }, 400);
@@ -961,7 +987,7 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
 
   private queryEventsList(
     sql: SqlStorage, startTs: number, endTs: number,
-    event: string, userId: string, limit: number, cursor: string,
+    event: string, excludeEvents: string[], userId: string, limit: number, cursorId: number | null,
   ): Response {
     let where = `WHERE timestamp >= ? AND timestamp < ?`;
     const params: unknown[] = [startTs, endTs];
@@ -969,14 +995,17 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
     if (event) {
       where += ` AND eventName = ?`;
       params.push(event);
+    } else if (excludeEvents.length > 0) {
+      where += ` AND eventName NOT IN (${excludeEvents.map(() => '?').join(', ')})`;
+      params.push(...excludeEvents);
     }
     if (userId) {
       where += ` AND userId = ?`;
       params.push(userId);
     }
-    if (cursor) {
+    if (cursorId !== null) {
       where += ` AND id < ?`;
-      params.push(parseInt(cursor, 10));
+      params.push(cursorId);
     }
 
     const rows = sql.exec(
@@ -1002,7 +1031,7 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
 
   private queryEventsCount(
     sql: SqlStorage, startTs: number, endTs: number,
-    event: string, userId: string,
+    event: string, excludeEvents: string[], userId: string,
   ): Response {
     let where = `WHERE timestamp >= ? AND timestamp < ?`;
     const params: unknown[] = [startTs, endTs];
@@ -1010,6 +1039,9 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
     if (event) {
       where += ` AND eventName = ?`;
       params.push(event);
+    } else if (excludeEvents.length > 0) {
+      where += ` AND eventName NOT IN (${excludeEvents.map(() => '?').join(', ')})`;
+      params.push(...excludeEvents);
     }
     if (userId) {
       where += ` AND userId = ?`;
@@ -1030,7 +1062,7 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
 
   private queryEventsTimeSeries(
     sql: SqlStorage, startTs: number, endTs: number,
-    event: string, userId: string, groupBy: string, useDaily: boolean,
+    event: string, excludeEvents: string[], userId: string, groupBy: string, useDaily: boolean,
   ): Response {
     const bucketMs = this.groupByToMs(groupBy);
 
@@ -1041,6 +1073,9 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
       if (event) {
         where += ` AND eventName = ?`;
         params.push(event);
+      } else if (excludeEvents.length > 0) {
+        where += ` AND eventName NOT IN (${excludeEvents.map(() => '?').join(', ')})`;
+        params.push(...excludeEvents);
       }
 
       const rows = sql.exec(`
@@ -1064,6 +1099,9 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
     if (event) {
       where += ` AND eventName = ?`;
       params.push(event);
+    } else if (excludeEvents.length > 0) {
+      where += ` AND eventName NOT IN (${excludeEvents.map(() => '?').join(', ')})`;
+      params.push(...excludeEvents);
     }
     if (userId) {
       where += ` AND userId = ?`;
@@ -1087,11 +1125,18 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
 
   private queryEventsTop(
     sql: SqlStorage, startTs: number, endTs: number,
-    userId: string, limit: number, useDaily: boolean,
+    event: string, excludeEvents: string[], userId: string, limit: number, useDaily: boolean,
   ): Response {
     if (useDaily) {
-      const where = `WHERE day_ts >= ? AND day_ts < ?`;
+      let where = `WHERE day_ts >= ? AND day_ts < ?`;
       const params: unknown[] = [startTs, endTs];
+      if (event) {
+        where += ` AND eventName = ?`;
+        params.push(event);
+      } else if (excludeEvents.length > 0) {
+        where += ` AND eventName NOT IN (${excludeEvents.map(() => '?').join(', ')})`;
+        params.push(...excludeEvents);
+      }
 
       const rows = sql.exec(`
         SELECT
@@ -1110,6 +1155,13 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
 
     let where = `WHERE timestamp >= ? AND timestamp < ?`;
     const params: unknown[] = [startTs, endTs];
+    if (event) {
+      where += ` AND eventName = ?`;
+      params.push(event);
+    } else if (excludeEvents.length > 0) {
+      where += ` AND eventName NOT IN (${excludeEvents.map(() => '?').join(', ')})`;
+      params.push(...excludeEvents);
+    }
     if (userId) {
       where += ` AND userId = ?`;
       params.push(userId);
@@ -1164,16 +1216,11 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
    *   ≤90d → _logs_hourly (aggregated)
    *   >90d → _logs_daily (long-term)
    */
-  private selectTable(range: string): string {
-    switch (range) {
-      case '1h':
-      case '6h':
-      case '24h': return '_logs_raw';
-      case '7d':
-      case '30d':
-      case '90d': return '_logs_hourly';
-      default:    return '_logs_daily';
-    }
+  private selectTable(startTs: number, _endTs: number): string {
+    const ageMs = Date.now() - startTs;
+    if (ageMs <= 86400_000) return '_logs_raw';
+    if (ageMs <= 90 * 86400_000) return '_logs_hourly';
+    return '_logs_daily';
   }
 
   private groupByToMs(groupBy: string): number {

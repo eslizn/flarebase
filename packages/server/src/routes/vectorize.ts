@@ -94,7 +94,9 @@ vectorizeRoute.openapi(vectorizeOperation, async (c) => {
 
   // §2 Allowlist: validate index is declared in config
   const config = parseConfig(c.env);
-  const vectorConfig = config.vectorize?.[nameParam];
+  const vectorConfig = config.vectorize && Object.hasOwn(config.vectorize, nameParam)
+    ? config.vectorize[nameParam]
+    : undefined;
   if (!vectorConfig) {
     return c.json({ code: 404, message: `Vectorize index '${nameParam}' not found in config.` }, 404);
   }
@@ -105,14 +107,18 @@ vectorizeRoute.openapi(vectorizeOperation, async (c) => {
     : `vectorize:index:${nameParam}:write`;
 
   // Service Key validation
+  const providedKey = c.req.header('X-FlareBase-Service-Key');
   const { result: skResult } = validateKey(
-    c.req.header('X-FlareBase-Service-Key'),
+    providedKey,
     scope,
     config,
     c.env,
     undefined,
     buildConstraintCtx(c.env, c.req),
   );
+  if (providedKey !== undefined && skResult !== 'valid') {
+    return c.json({ code: 401, message: `Invalid X-FlareBase-Service-Key for Vectorize index '${nameParam}'.` }, 401);
+  }
   if (skResult === 'missing') {
     return c.json({ code: 403, message: `X-FlareBase-Service-Key is required to access Vectorize index '${nameParam}'.` }, 403);
   }

@@ -502,16 +502,54 @@ export async function updateColumn(
   const currentObj = prop.getInitializerIfKindOrThrow(SyntaxKind.ObjectLiteralExpression);
   const currentField: Record<string, unknown> = {};
 
+  const parseAstValue = (node: ReturnType<PropertyAssignment['getInitializer']>): unknown => {
+    if (!node) return '';
+    if (node.isKind(SyntaxKind.TrueKeyword)) return true;
+    if (node.isKind(SyntaxKind.FalseKeyword)) return false;
+    if (node.isKind(SyntaxKind.NullKeyword)) return null;
+    if (node.isKind(SyntaxKind.StringLiteral) || node.isKind(SyntaxKind.NoSubstitutionTemplateLiteral)) {
+      return node.getLiteralValue();
+    }
+    if (node.isKind(SyntaxKind.NumericLiteral)) {
+      return Number(node.getLiteralValue());
+    }
+    if (node.isKind(SyntaxKind.PrefixUnaryExpression)) {
+      const operand = node.getOperand();
+      if (operand.isKind(SyntaxKind.NumericLiteral)) {
+        const val = Number(operand.getLiteralValue());
+        if (node.getOperatorToken() === SyntaxKind.MinusToken) return -val;
+        if (node.getOperatorToken() === SyntaxKind.PlusToken) return val;
+      }
+      return node.getText();
+    }
+    if (node.isKind(SyntaxKind.ArrayLiteralExpression)) {
+      return node.getElements().map((element) => parseAstValue(element));
+    }
+    if (node.isKind(SyntaxKind.ObjectLiteralExpression)) {
+      const obj: Record<string, unknown> = {};
+      for (const entry of node.getProperties()) {
+        if (entry.isKind(SyntaxKind.PropertyAssignment)) {
+          const nameNode = entry.getNameNode();
+          const key = nameNode.isKind(SyntaxKind.StringLiteral)
+            ? nameNode.getLiteralValue()
+            : entry.getName().replace(/['"]/g, '');
+          obj[key] = parseAstValue(entry.getInitializer());
+        }
+      }
+      return obj;
+    }
+    return node.getText();
+  };
+
   for (const p of currentObj.getProperties()) {
     if (!p.isKind(SyntaxKind.PropertyAssignment)) continue;
-    const name = p.getName().replace(/['"]/g, '');
-    const initText = p.getInitializer()?.getText() ?? '';
-    // Parse basic values
-    if (initText === 'true') currentField[name] = true;
-    else if (initText === 'false') currentField[name] = false;
-    else if (/^\d+(\.\d+)?$/.test(initText)) currentField[name] = parseFloat(initText);
-    else if (initText.startsWith("'") || initText.startsWith('"')) currentField[name] = initText.slice(1, -1);
-    else currentField[name] = initText; // Keep complex expressions as-is
+    const nameNode = p.getNameNode();
+    const name = nameNode.isKind(SyntaxKind.StringLiteral)
+      ? nameNode.getLiteralValue()
+      : p.getName().replace(/['"]/g, '');
+    const initializer = p.getInitializer();
+    if (!initializer) continue;
+    currentField[name] = parseAstValue(initializer);
   }
 
   // Merge
@@ -651,7 +689,14 @@ export interface EditableAuthSettings {
 }
 
 function quoteString(value: string): string {
-  return `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+  return `'${value
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n')
+    .replace(/\t/g, '\\t')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029')}'`;
 }
 
 function quoteStringArray(values: string[]): string {
@@ -1074,13 +1119,13 @@ export async function setEmailSubject(
   } else {
     const subjectsBlock = ensureNestedBlock(configObj, ['email', 'subjects']);
     const existing = subjectsBlock.getProperty(type) as PropertyAssignment | undefined;
-    const escaped = value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const initializer = quoteString(value);
     if (existing) {
-      existing.setInitializer(`'${escaped}'`);
+      existing.setInitializer(initializer);
     } else {
       subjectsBlock.addPropertyAssignment({
         name: type,
-        initializer: `'${escaped}'`,
+        initializer,
       });
     }
   }
@@ -1209,7 +1254,14 @@ export async function removeEmailOverrideForLocale(
   // If it's an object literal, remove the locale key
   if (init.getKind() === SyntaxKind.ObjectLiteralExpression) {
     const obj = init as ObjectLiteralExpression;
-    const localeProp = obj.getProperty(locale) as PropertyAssignment | undefined;
+    const localeProp = obj.getProperties().find((entry): entry is PropertyAssignment => {
+      if (!entry.isKind(SyntaxKind.PropertyAssignment)) return false;
+      const nameNode = entry.getNameNode();
+      const entryName = nameNode.isKind(SyntaxKind.StringLiteral)
+        ? nameNode.getLiteralValue()
+        : entry.getName().replace(/['"]/g, '');
+      return entryName === locale;
+    });
     if (localeProp) {
       localeProp.remove();
     }
@@ -1221,7 +1273,7 @@ export async function removeEmailOverrideForLocale(
     // If only 'en' key remains, simplify to plain string
     else if (obj.getProperties().length === 1) {
       const remaining = obj.getProperties()[0] as PropertyAssignment;
-      if (remaining.getName() === 'en') {
+      if (remaining.getName().replace(/['"]/g, '') === 'en') {
         const enValue = remaining.getInitializer()?.getText() ?? "''";
         prop.setInitializer(enValue);
       }
@@ -1257,15 +1309,17 @@ function setLocalizedProperty(
       const escaped = v.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g, '\\${');
       return `\`${escaped}\``;
     }
-    const escaped = v.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-    return `'${escaped}'`;
+    return quoteString(v);
   };
+  const formatLocaleKey = (keyName: string): string =>
+    /^[$A-Za-z_][$\w]*$/.test(keyName) ? keyName : quoteString(keyName);
+  const formattedLocale = formatLocaleKey(locale);
 
   if (!prop) {
     // Property doesn't exist — create as { [locale]: value }
     parentBlock.addPropertyAssignment({
       name: key,
-      initializer: `{\n    ${locale}: ${escapeValue(value)},\n  }`,
+      initializer: `{\n    ${formattedLocale}: ${escapeValue(value)},\n  }`,
     });
     return;
   }
@@ -1276,12 +1330,19 @@ function setLocalizedProperty(
   // Already an object literal → add/update the locale key
   if (init.getKind() === SyntaxKind.ObjectLiteralExpression) {
     const obj = init as ObjectLiteralExpression;
-    const localeProp = obj.getProperty(locale) as PropertyAssignment | undefined;
+    const localeProp = obj.getProperties().find((entry): entry is PropertyAssignment => {
+      if (!entry.isKind(SyntaxKind.PropertyAssignment)) return false;
+      const nameNode = entry.getNameNode();
+      const entryName = nameNode.isKind(SyntaxKind.StringLiteral)
+        ? nameNode.getLiteralValue()
+        : entry.getName().replace(/['"]/g, '');
+      return entryName === locale;
+    });
     if (localeProp) {
       localeProp.setInitializer(escapeValue(value));
     } else {
       obj.addPropertyAssignment({
-        name: locale,
+        name: formattedLocale,
         initializer: escapeValue(value),
       });
     }
@@ -1295,7 +1356,7 @@ function setLocalizedProperty(
     prop.setInitializer(`{\n    en: ${escapeValue(value)},\n  }`);
   } else {
     // Adding non-en locale: convert to { en: existingStr, [locale]: newValue }
-    prop.setInitializer(`{\n    en: ${existingText},\n    ${locale}: ${escapeValue(value)},\n  }`);
+    prop.setInitializer(`{\n    en: ${existingText},\n    ${formattedLocale}: ${escapeValue(value)},\n  }`);
   }
 }
 

@@ -122,20 +122,25 @@ export class ClientAnalytics {
   private sendBeacon(): void {
     if (!this.queue.length) return;
 
-    const batch = this.queue.splice(0);
+    const allEvents = this.queue.splice(0);
     const url = `${this.baseUrl}${ApiPaths.TRACK_EVENTS}`;
-    const body = JSON.stringify({
-      events: batch.map(e => ({
-        name: e.name,
-        properties: e.properties,
-        timestamp: e.timestamp,
-      })),
-    });
+    const MAX_BEACON_BATCH = 100;
 
-    try {
-      navigator.sendBeacon(url, new Blob([body], { type: 'application/json' }));
-    } catch {
-      // sendBeacon failed — page is unloading, nothing we can do
+    for (let i = 0; i < allEvents.length; i += MAX_BEACON_BATCH) {
+      const chunk = allEvents.slice(i, i + MAX_BEACON_BATCH);
+      const body = JSON.stringify({
+        events: chunk.map(e => ({
+          name: e.name,
+          properties: e.properties,
+          timestamp: e.timestamp,
+        })),
+      });
+
+      try {
+        navigator.sendBeacon(url, new Blob([body], { type: 'application/json' }));
+      } catch {
+        // sendBeacon failed — page is unloading, nothing we can do
+      }
     }
   }
 

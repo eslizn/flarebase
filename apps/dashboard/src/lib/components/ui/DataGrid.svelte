@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import { ApiError } from '$lib/api';
 	import { describeActionError } from '$lib/error-messages';
 	import { validateCustomRecordId } from '$lib/record-id';
@@ -92,12 +93,25 @@
 	let pageCount = $derived(Math.max(1, Math.ceil(totalCount / pageSize)));
 	let hasDirty = $derived(dirtyRows.size > 0);
 	let visibleColumns = $derived(columns.filter(c => !hiddenColumns.has(c.key)));
+	function escapeSelectorAttr(value: string): string {
+		if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+			return CSS.escape(value);
+		}
+		return value.replace(/["\\]/g, '\\$&');
+	}
+
 	function focusCellElement(rowId: string, colKey: string) {
 		requestAnimationFrame(() => {
-			const cellEl = tableWrapEl?.querySelector<HTMLElement>(`[data-row-id="${rowId}"][data-col-key="${colKey}"]`);
+			const cellEl = tableWrapEl?.querySelector<HTMLElement>(
+				`[data-row-id="${escapeSelectorAttr(rowId)}"][data-col-key="${escapeSelectorAttr(colKey)}"]`,
+			);
 			cellEl?.focus();
 		});
 	}
+
+	onDestroy(() => {
+		onResizeEnd();
+	});
 
 	$effect(() => {
 		if (!focusedCell || editingCell) return;
@@ -263,25 +277,25 @@
 		if (!col) { cancelEdit(); return; }
 
 		let parsedValue: unknown;
-		if (editValue === '' && col.type !== 'text') {
+		if ((editValue === '' || editValue === null || editValue === undefined) && col.type !== 'text') {
 			parsedValue = null;
 		} else if (col.type === 'number') {
-			parsedValue = editValue === '' ? null : Number(editValue);
-			if (parsedValue !== null && isNaN(parsedValue as number)) { cancelEdit(); return; }
+			parsedValue = editValue === '' || editValue === null || editValue === undefined ? null : Number(editValue);
+			if (parsedValue !== null && !Number.isFinite(parsedValue as number)) { cancelEdit(); return; }
 		} else if (col.type === 'boolean') {
 			parsedValue = editValue === 'true' || editValue === '1';
 		} else if (col.type === 'datetime') {
-			parsedValue = fromDateTimeLocalValue(editValue);
+			parsedValue = fromDateTimeLocalValue(String(editValue));
 			if (parsedValue === null) { toastError('Invalid date'); return; }
 		} else if (col.type === 'json') {
 			try {
-				parsedValue = editValue ? JSON.parse(editValue) : null;
+				parsedValue = editValue ? JSON.parse(String(editValue)) : null;
 			} catch {
 				toastError('Invalid JSON');
 				return;
 			}
 		} else {
-			parsedValue = editValue;
+			parsedValue = String(editValue);
 		}
 
 		// Check if value actually changed
@@ -412,12 +426,26 @@
 					if (idValue) payload.id = idValue;
 					continue;
 				}
-				if (!v && v !== '0') continue;
-				if (col.type === 'number') payload[col.key] = Number(v);
-				else if (col.type === 'boolean') payload[col.key] = v === 'true' || v === '1';
-				else if (col.type === 'json') {
+				if (v === undefined || v === null || v === '') continue;
+				if (col.type === 'number') {
+					const num = Number(v);
+					if (!Number.isFinite(num)) {
+						newRowErrors = { [col.key]: `Invalid number for ${col.label}` };
+						return;
+					}
+					payload[col.key] = num;
+				} else if (col.type === 'boolean') {
+					payload[col.key] = v === 'true' || v === '1';
+				} else if (col.type === 'datetime') {
+					const iso = fromDateTimeLocalValue(String(v));
+					if (iso === null) {
+						newRowErrors = { [col.key]: `Invalid date for ${col.label}` };
+						return;
+					}
+					payload[col.key] = iso;
+				} else if (col.type === 'json') {
 					try {
-						payload[col.key] = JSON.parse(v);
+						payload[col.key] = JSON.parse(String(v));
 					} catch {
 						newRowErrors = { [col.key]: `Invalid JSON for ${col.label}` };
 						return;
@@ -509,11 +537,15 @@
 			focusedCell = { rowId: focusedCell.rowId, colKey: colKeys[ci - 1] };
 			e.preventDefault();
 		} else if (e.key === 'Enter' || e.key === 'F2') {
-			const val = getCellValue(rows.find((r) => String(r.id) === focusedCell!.rowId)!, focusedCell.colKey);
+			const targetRow = rows.find((r) => String(r.id) === focusedCell!.rowId);
+			if (!targetRow) return;
+			const val = getCellValue(targetRow, focusedCell.colKey);
 			startEdit(focusedCell.rowId, focusedCell.colKey, val);
 			e.preventDefault();
 		} else if (e.key === 'c' && (e.metaKey || e.ctrlKey)) {
-			const val = getCellValue(rows.find((r) => String(r.id) === focusedCell!.rowId)!, focusedCell.colKey);
+			const targetRow = rows.find((r) => String(r.id) === focusedCell!.rowId);
+			if (!targetRow) return;
+			const val = getCellValue(targetRow, focusedCell.colKey);
 			copyCell(val);
 			e.preventDefault();
 		} else if (e.key === 'Delete' && someSelected && !readonly) {
@@ -699,7 +731,8 @@
 											<input
 												class="dg-cell-editor"
 												type={col.type === 'number' ? 'number' : col.type === 'datetime' ? 'datetime-local' : 'text'}
-												bind:value={editValue}
+												value={editValue}
+												oninput={(e) => { editValue = e.currentTarget.value; }}
 												onblur={confirmEdit}
 											/>
 										{/if}

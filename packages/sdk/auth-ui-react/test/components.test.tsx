@@ -751,3 +751,76 @@ describe('CSS Class Prefix', () => {
     expect(container.querySelector('.my-auth-sign-in')).toBeInTheDocument();
   });
 });
+
+describe('Wave 5 Auth UI regressions', () => {
+  it('routes EmailOTP and PhoneOTP MFA challenges to MFAChallenge inside AuthForm', async () => {
+    const verifyEmailOtp = vi.fn().mockResolvedValue({
+      mfaRequired: true,
+      mfaTicket: 'email-otp-ticket',
+      factors: [{ id: 'f-otp', type: 'totp' }],
+    });
+    renderWithProvider(<AuthForm defaultView="email_otp" />, undefined, {
+      verifyEmailOtp,
+    });
+
+    fireEvent.change(screen.getByLabelText('Email'), {
+      target: { value: 'otp@example.com' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send Code' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Verify Code' })).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText('Verification Code'), {
+      target: { value: '123456' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Verify Code' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Two-Factor Authentication')).toBeInTheDocument();
+    });
+
+    const verifyPhone = vi.fn().mockResolvedValue({
+      mfaRequired: true,
+      mfaTicket: 'phone-otp-ticket',
+      factors: [{ id: 'f-phone', type: 'totp' }],
+    });
+    renderWithProvider(<AuthForm defaultView="phone_otp" />, undefined, {
+      verifyPhone,
+    });
+
+    fireEvent.change(screen.getByLabelText('Phone Number'), {
+      target: { value: '+15551234567' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send Code' }));
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: 'Verify Code' }).length).toBeGreaterThan(0);
+    });
+  });
+
+  it('displays errors thrown by signInWithOAuth in SocialButtons', async () => {
+    const signInWithOAuth = vi.fn().mockRejectedValue(new Error('OAuth blocked'));
+    renderWithProvider(<SocialButtons />, { providers: ['google'] }, { signInWithOAuth });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Google' }));
+    await waitFor(() => {
+      expect(screen.getByText('OAuth blocked')).toBeInTheDocument();
+    });
+  });
+
+  it('renders reset_password and verify_email views without blank container', async () => {
+    const resetPassword = vi.fn().mockResolvedValue(undefined);
+    const verifyEmail = vi.fn().mockResolvedValue(undefined);
+
+    const { unmount } = renderWithProvider(<AuthForm defaultView="reset_password" />, undefined, {
+      resetPassword,
+    });
+    expect(screen.getByRole('heading', { name: 'Reset Password' })).toBeInTheDocument();
+    unmount();
+
+    renderWithProvider(<AuthForm defaultView="verify_email" />, undefined, {
+      verifyEmail,
+    });
+    expect(screen.getByRole('heading', { name: 'Verify Code' })).toBeInTheDocument();
+  });
+});

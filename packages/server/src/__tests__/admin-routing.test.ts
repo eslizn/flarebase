@@ -28,6 +28,15 @@ describe('admin routing redirects', () => {
       .toBeNull();
     expect(resolveAdminFaviconTarget(undefined)).toBeNull();
   });
+
+  it('neutralizes protocol-relative slashes and rejects backslashes in redirect targets', () => {
+    expect(resolveAdminRedirectTarget('https://suite.example.workers.dev//evil.com/path', adminOrigin))
+      .toBe('https://room-realtime-suite-admin.pages.dev/evil.com/path');
+    expect(resolveAdminRedirectTarget('https://suite.example.workers.dev/admin//evil.com', adminOrigin))
+      .toBe('https://room-realtime-suite-admin.pages.dev/evil.com');
+    expect(resolveAdminRedirectTarget('https://suite.example.workers.dev/admin/\\evil.com', adminOrigin))
+      .toBeNull();
+  });
 });
 
 describe('isAdminEnabled', () => {

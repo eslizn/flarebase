@@ -25,15 +25,46 @@ interface FcmConfig {
   fcm?: { projectId: string; serviceAccount?: string; endpoints?: FcmEndpoints };
 }
 
+// ─── Isolate-level FCM Access Token Cache ───
+
+const MAX_FCM_TOKEN_CACHE_ENTRIES = 64;
+const fcmAccessTokenCache = new Map<string, { token: string; expiry: number }>();
+
+export function clearFcmAccessTokenCache(): void {
+  fcmAccessTokenCache.clear();
+}
+
+function getCachedFcmToken(cacheKey: string): string | null {
+  const entry = fcmAccessTokenCache.get(cacheKey);
+  if (!entry) return null;
+  if (Date.now() < entry.expiry) return entry.token;
+  fcmAccessTokenCache.delete(cacheKey);
+  return null;
+}
+
+function setCachedFcmToken(cacheKey: string, token: string, expiry: number): void {
+  const now = Date.now();
+  for (const [k, v] of fcmAccessTokenCache) {
+    if (now >= v.expiry) fcmAccessTokenCache.delete(k);
+  }
+  while (fcmAccessTokenCache.size >= MAX_FCM_TOKEN_CACHE_ENTRIES) {
+    const oldestKey = fcmAccessTokenCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    fcmAccessTokenCache.delete(oldestKey);
+  }
+  fcmAccessTokenCache.set(cacheKey, { token, expiry });
+}
+
 // ─── FCM Provider ───
 
 class FcmProvider implements PushSender {
   private accessToken: string | null = null;
   private tokenExpiry: number = 0;
   private endpoints: Required<FcmEndpoints>;
+  private readonly cacheKey: string;
 
   constructor(
-    projectId: string,
+    private projectId: string,
     private serviceAccountJson: string,
     endpoints?: FcmEndpoints,
     private useMockAccessToken: boolean = false,
@@ -43,6 +74,7 @@ class FcmProvider implements PushSender {
       fcmSendUrl: endpoints?.fcmSendUrl ?? `https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`,
       iidBaseUrl: endpoints?.iidBaseUrl ?? 'https://iid.googleapis.com',
     };
+    this.cacheKey = `${projectId}\0${this.endpoints.oauth2TokenUrl}\0${serviceAccountJson}`;
   }
 
   async send(options: PushSendOptions): Promise<PushSendResult> {
@@ -229,6 +261,8 @@ class FcmProvider implements PushSender {
     // Auth errors
     if (status === 401 || status === 403) {
       this.accessToken = null; // Force token refresh
+      this.tokenExpiry = 0;
+      fcmAccessTokenCache.delete(this.cacheKey);
       return { success: false, error: `FCM ${status}: authentication error` };
     }
 
@@ -248,6 +282,13 @@ class FcmProvider implements PushSender {
       this.accessToken = 'mock-access-token';
       this.tokenExpiry = Date.now() + 55 * 60 * 1000;
       return this.accessToken;
+    }
+
+    const isolateCached = getCachedFcmToken(this.cacheKey);
+    if (isolateCached) {
+      this.accessToken = isolateCached;
+      this.tokenExpiry = fcmAccessTokenCache.get(this.cacheKey)?.expiry ?? (Date.now() + 60_000);
+      return isolateCached;
     }
 
     try {
@@ -311,7 +352,10 @@ class FcmProvider implements PushSender {
 
       const tokenData = await tokenResp.json() as { access_token: string; expires_in: number };
       this.accessToken = tokenData.access_token;
-      this.tokenExpiry = Date.now() + (tokenData.expires_in - 60) * 1000; // 1 min buffer
+      this.tokenExpiry = Date.now() + Math.max(0, tokenData.expires_in - 60) * 1000; // 1 min buffer
+      if (this.tokenExpiry > Date.now()) {
+        setCachedFcmToken(this.cacheKey, this.accessToken, this.tokenExpiry);
+      }
       return this.accessToken;
     } catch {
       console.error('[PushProvider:FCM] Access token could not be obtained.');

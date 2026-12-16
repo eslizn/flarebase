@@ -61,7 +61,7 @@ function randomEmail() {
  * Generate a valid TOTP code from a secret (using Web Crypto API).
  * Mirrors the server-side TOTP generation for testing.
  */
-async function generateTestTOTPCode(secret: string): Promise<string> {
+async function generateTestTOTPCode(secret: string, stepOffset = 0): Promise<string> {
   const base32Decode = (encoded: string): Uint8Array => {
     const CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
     const cleaned = encoded.toUpperCase().replace(/[^A-Z2-7]/g, '');
@@ -83,7 +83,7 @@ async function generateTestTOTPCode(secret: string): Promise<string> {
 
   const key = base32Decode(secret);
   const now = Math.floor(Date.now() / 1000);
-  const counter = Math.floor(now / 30);
+  const counter = Math.floor(now / 30) + stepOffset;
 
   const counterBytes = new Uint8Array(8);
   const view = new DataView(counterBytes.buffer);
@@ -126,8 +126,9 @@ async function setupMfaUser() {
   const { data: enrollData } = await api('POST', '/mfa/totp/enroll', {}, accessToken);
   const { factorId, secret, recoveryCodes } = enrollData;
 
-  // Generate valid TOTP code and verify enrollment
-  const code = await generateTestTOTPCode(secret);
+  // Use the previous 30s step (-1, accepted within ±1 window) so immediate
+  // post-enrollment login/disable calls at offset 0 test strict monotonic step progression.
+  const code = await generateTestTOTPCode(secret, -1);
   await api('POST', '/mfa/totp/verify', { factorId, code }, accessToken);
 
   return { email, password, accessToken, userId, factorId, secret, recoveryCodes };
@@ -436,5 +437,32 @@ describe('auth-mfa — authenticated requests after MFA', () => {
     const { status, data } = await api('GET', '/sessions', undefined, verifyData.accessToken);
     expect(status).toBe(200);
     expect(Array.isArray(data.sessions)).toBe(true);
+  });
+
+  it('같은 TOTP step 코드는 다른 엔드포인트에서도 재사용 불가 → 401', async () => {
+    const email = randomEmail();
+    const password = 'Test1234!';
+    const { data: signup } = await api('POST', '/signup', { email, password });
+    const { data: enrollData } = await api('POST', '/mfa/totp/enroll', {}, signup.accessToken);
+
+    const code = await generateTestTOTPCode(enrollData.secret, 0);
+    const verifyEnroll = await api('POST', '/mfa/totp/verify', {
+      factorId: enrollData.factorId,
+      code,
+    }, signup.accessToken);
+    expect(verifyEnroll.status).toBe(200);
+
+    // Replaying the same TOTP step on login or MFA disable must fail with 401
+    const { data: signinData } = await api('POST', '/signin', { email, password });
+    expect(signinData.mfaRequired).toBe(true);
+
+    const replayVerify = await api('POST', '/mfa/verify', {
+      mfaTicket: signinData.mfaTicket,
+      code,
+    });
+    expect(replayVerify.status).toBe(401);
+
+    const replayDisable = await api('DELETE', '/mfa/totp', { code }, signup.accessToken);
+    expect(replayDisable.status).toBe(401);
   });
 });

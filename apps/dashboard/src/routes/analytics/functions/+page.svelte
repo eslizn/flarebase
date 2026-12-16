@@ -6,6 +6,7 @@
   import { onMount } from 'svelte';
   import { api } from '$lib/api';
   import { describeActionError } from '$lib/error-messages';
+  import { getAnalyticsTimeFormatter, type PresetAnalyticsRange } from '$lib/analytics-range';
   import { toastError } from '$lib/stores/toast.svelte';
   import PageShell from '$lib/components/layout/PageShell.svelte';
   import { adminDashboardAnalyticsDocs } from '$lib/docs-links';
@@ -23,9 +24,9 @@
 
   let loading = $state(true);
   let data = $state<AnalyticsData | null>(null);
-  let range = $state('24h');
+  let range = $state<PresetAnalyticsRange>('24h');
 
-  const ranges = [
+  const ranges: Array<{ value: PresetAnalyticsRange; label: string }> = [
     { value: '1h', label: '1H' },
     { value: '6h', label: '6H' },
     { value: '24h', label: '24H' },
@@ -33,21 +34,12 @@
     { value: '30d', label: '30D' },
   ];
 
-  const groupBy = $derived(() => {
-    switch (range) {
-      case '1h': return 'minute';
-      case '6h':
-      case '24h': return 'hour';
-      default: return 'day';
-    }
-  });
-
   let latestRequest = 0;
 
   async function fetchAnalytics() {
     const request = ++latestRequest;
     try {
-      const res = await api.fetch<AnalyticsData>(`data/analytics?range=${range}&category=function&metric=overview&groupBy=${groupBy()}`);
+      const res = await api.fetch<AnalyticsData>(`data/analytics?range=${range}&category=function&metric=overview`);
       if (request === latestRequest) data = res;
     } catch (err) {
       if (request === latestRequest) toastError(describeActionError(err, 'Failed to load functions analytics.'));
@@ -56,15 +48,15 @@
     }
   }
 
-  function handleRangeChange(newRange: string) {
+  function handleRangeChange(newRange: PresetAnalyticsRange) {
     range = newRange;
     loading = true;
-    fetchAnalytics();
+    void fetchAnalytics();
   }
 
   onMount(() => {
-    fetchAnalytics();
-    const interval = setInterval(fetchAnalytics, 30_000);
+    void fetchAnalytics();
+    const interval = setInterval(() => void fetchAnalytics(), 30_000);
     return () => {
       latestRequest++;
       clearInterval(interval);
@@ -80,6 +72,8 @@
   const chartData = $derived(() =>
     (data?.timeSeries || []).map(p => ({ timestamp: p.timestamp, value: p.requests ?? p.value ?? 0 }))
   );
+
+  const chartTimeFormatter = $derived(getAnalyticsTimeFormatter(range));
 
   const breakdownItems = $derived(() =>
     (data?.breakdown || []).map(b => ({ label: b.label || 'other', value: b.count }))
@@ -115,7 +109,7 @@
   </div>
 
   <div class="analytics-chart">
-    <TimeChart data={chartData()} type="bar" height={240} label="Function invocations over time" {loading} color="#dc2626" />
+    <TimeChart data={chartData()} type="bar" height={240} label="Function invocations over time" formatTime={chartTimeFormatter} {loading} color="#dc2626" />
   </div>
 
   <div class="analytics-bottom">

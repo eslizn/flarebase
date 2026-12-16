@@ -179,8 +179,8 @@ it('keeps searchRelated in trusted functions and routes chained table operations
         const query = children.limit(1).maxResponseBytes(512);
         const bounded = await query.getList();
         const after = bounded.cursor ? await query.after(bounded.cursor).getList() : null;
-        // A completely full keyset page can conservatively report another page.
-        const terminal = after?.cursor ? await query.after(after.cursor).getList() : after;
+        // Lookahead pagination reports hasMore: false on an exact terminal page while bounded cursor reaches the empty tail.
+        const terminal = after?.cursor ? await query.after(after.cursor).getList() : null;
         return { related, results, upsert, denied, restricted, oversized, hasLegacyDb, count: await children.count(), bounded, after, terminal };
       },
     },
@@ -208,7 +208,7 @@ it('keeps searchRelated in trusted functions and routes chained table operations
       upsert: { action: 'updated', item: { id: 'child-a', text: 'updated by trusted function' } },
       denied: 400, restricted: 404, oversized: 400, hasLegacyDb: false, count: 2,
       bounded: { items: [{ id: 'child-a' }], hasMore: true, returnedBytes: expect.any(Number) },
-      after: { items: [{ id: 'child-b' }], hasMore: true, returnedBytes: expect.any(Number) },
+      after: { items: [{ id: 'child-b' }], hasMore: false, cursor: expect.stringMatching(/^~flarebase-response-cursor-v1\./), returnedBytes: expect.any(Number) },
       terminal: { items: [], hasMore: false, cursor: null },
     });
     await expect((await send('GET', children + '/child-a')).json()).resolves.toMatchObject({ text: 'updated by trusted function' });

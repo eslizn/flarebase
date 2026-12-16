@@ -1,5 +1,5 @@
 import { Command, CommanderError } from 'commander';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
 import {
@@ -377,7 +377,15 @@ async function terminateChildProcessTree(
     return;
   }
 
-  if (process.platform !== 'win32' && typeof child.pid === 'number' && child.pid > 0) {
+  if (process.platform === 'win32' && typeof child.pid === 'number' && child.pid > 0) {
+    try {
+      execFileSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore' });
+      await waitForChildExit(child, WRANGLER_EXIT_GRACE_MS);
+      return;
+    } catch {
+      // Fall through to direct child termination when taskkill fails or process already exited.
+    }
+  } else if (typeof child.pid === 'number' && child.pid > 0) {
     try {
       process.kill(-child.pid, signal);
     } catch {
@@ -389,7 +397,13 @@ async function terminateChildProcessTree(
   const exited = await waitForChildExit(child, WRANGLER_EXIT_GRACE_MS);
   if (exited || signal === 'SIGKILL') return;
 
-  if (process.platform !== 'win32' && typeof child.pid === 'number' && child.pid > 0) {
+  if (process.platform === 'win32' && typeof child.pid === 'number' && child.pid > 0) {
+    try {
+      execFileSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore' });
+    } catch {
+      // Ignore if already exited.
+    }
+  } else if (typeof child.pid === 'number' && child.pid > 0) {
     try {
       process.kill(-child.pid, 'SIGKILL');
     } catch {
@@ -968,11 +982,15 @@ export const devCommand = new Command('dev')
       );
     }
 
+    let initialConfig: Record<string, unknown> | undefined;
+    let initialBundleReady = false;
+
     // Display release mode
     try {
       const envValues = readReadyRuntimeEnv();
       const config = evaluateDevConfig(configPath, projectDir, envValues);
       console.log(chalk.dim(`  State: ${persistence.persistTo}`));
+      claimPrimaryD1State(projectDir, persistence.persistTo);
       const recordTableStorage = planLocalTableStorage(projectDir, persistence.persistTo, resolveDatabaseTables(config));
       const initialBundle = syncAppBundle(projectDir, devBundleOutput, {
         configEvaluationEnv: envValues,
@@ -981,6 +999,8 @@ export const devCommand = new Command('dev')
       recordTableStorage();
       writeDevBundleVars(initialBundle.outputDir, envValues);
       devBundleDir = initialBundle.outputDir;
+      initialConfig = config;
+      initialBundleReady = true;
       if (config.release) {
         console.log(
           chalk.yellow('🔒'),
@@ -1011,7 +1031,6 @@ export const devCommand = new Command('dev')
       for (const line of message.split('\n').slice(0, 8)) {
         if (line.trim()) console.error(chalk.dim(`  ${line.trim()}`));
       }
-      console.error(chalk.dim('  → Fix the config file; dev server will retry on save.'));
     }
 
     console.log();
@@ -1056,7 +1075,12 @@ export const devCommand = new Command('dev')
         return false;
       }
     };
+    let functionsDebounce: ReturnType<typeof setTimeout> | null = null;
     let configDebounce: ReturnType<typeof setTimeout> | null = null;
+    let configPathDebounce: ReturnType<typeof setTimeout> | null = null;
+    const configDirDebounces = new Map<string, ReturnType<typeof setTimeout>>();
+    let envPathDebounce: ReturnType<typeof setTimeout> | null = null;
+    let respawnTimer: ReturnType<typeof setTimeout> | null = null;
     let wranglerProcess: ChildProcess | null = null;
     let lastConfigSignature = getPathSignature(configPath);
     const configFileSignatures = new Map<string, string | null>();
@@ -1070,15 +1094,16 @@ export const devCommand = new Command('dev')
 
     // ─── Watch: functions/ → 자동 재생성 ───
     if (existsSync(functionsDir)) {
-      let functionsDebounce: ReturnType<typeof setTimeout> | null = null;
-
       try {
         const watcher = watch(functionsDir, { recursive: true }, (_eventType, filename) => {
-          if (!filename || !filename.endsWith('.ts') || filename.startsWith('_')) return;
+          if (!filename || !filename.endsWith('.ts')) return;
+          if (filename.split(/[\\/]/).some((part) => part.startsWith('.')) || filename.endsWith('.tmp')) return;
 
           // Debounce: 파일 저장 시 여러 이벤트 발생 → 300ms 후 1번만 실행
           if (functionsDebounce) clearTimeout(functionsDebounce);
           functionsDebounce = setTimeout(() => {
+            functionsDebounce = null;
+            if (!keepRunning || sessionSettled) return;
             console.log();
             console.log(chalk.blue('🔄'), `functions/${filename} changed — refreshing app bundle...`);
             if (syncDevFunctions()) {
@@ -1105,6 +1130,30 @@ export const devCommand = new Command('dev')
     }
 
     async function releaseSessionResources(): Promise<void> {
+      if (functionsDebounce) {
+        clearTimeout(functionsDebounce);
+        functionsDebounce = null;
+      }
+      if (configDebounce) {
+        clearTimeout(configDebounce);
+        configDebounce = null;
+      }
+      if (configPathDebounce) {
+        clearTimeout(configPathDebounce);
+        configPathDebounce = null;
+      }
+      for (const timer of configDirDebounces.values()) {
+        clearTimeout(timer);
+      }
+      configDirDebounces.clear();
+      if (envPathDebounce) {
+        clearTimeout(envPathDebounce);
+        envPathDebounce = null;
+      }
+      if (respawnTimer) {
+        clearTimeout(respawnTimer);
+        respawnTimer = null;
+      }
       const activeWrangler = wranglerProcess;
       wranglerProcess = null;
       if (activeWrangler) {
@@ -1144,8 +1193,11 @@ export const devCommand = new Command('dev')
     }
 
     const onConfigChange = (label: string) => {
+      if (!keepRunning || sessionSettled) return;
       if (configDebounce) clearTimeout(configDebounce);
       configDebounce = setTimeout(() => {
+        configDebounce = null;
+        if (!keepRunning || sessionSettled) return;
         console.log();
         console.log(chalk.blue('🔄'), `${label} changed — reloading config...`);
         if (!syncDevBundle()) {
@@ -1159,7 +1211,6 @@ export const devCommand = new Command('dev')
       }, 500);
     };
 
-    let configPathDebounce: ReturnType<typeof setTimeout> | null = null;
     try {
       // Editors atomically replace the config inode; watch the parent so
       // later edits continue to be observed after the first replacement.
@@ -1167,6 +1218,8 @@ export const devCommand = new Command('dev')
         if (filename && filename !== basename(configPath)) return;
         if (configPathDebounce) clearTimeout(configPathDebounce);
         configPathDebounce = setTimeout(() => {
+          configPathDebounce = null;
+          if (!keepRunning || sessionSettled) return;
           const nextSignature = getPathSignature(configPath);
           if (!nextSignature || nextSignature === lastConfigSignature) return;
           lastConfigSignature = nextSignature;
@@ -1183,7 +1236,6 @@ export const devCommand = new Command('dev')
       for (const filePath of listConfigWatchFiles(configDir)) {
         configFileSignatures.set(filePath, getPathSignature(filePath));
       }
-      const configDirDebounces = new Map<string, ReturnType<typeof setTimeout>>();
       try {
         const watcher = watch(configDir, { recursive: true }, (_eventType, filename) => {
           if (!filename || !/\.(ts|js|mts|cts|mjs|cjs)$/.test(filename)) return;
@@ -1194,6 +1246,7 @@ export const devCommand = new Command('dev')
             changedPath,
             setTimeout(() => {
               configDirDebounces.delete(changedPath);
+              if (!keepRunning || sessionSettled) return;
               const nextSignature = getPathSignature(changedPath);
               const previousSignature = configFileSignatures.get(changedPath) ?? null;
               if (nextSignature === previousSignature) return;
@@ -1211,13 +1264,14 @@ export const devCommand = new Command('dev')
     }
 
     if (envFile) {
-      let envPathDebounce: ReturnType<typeof setTimeout> | null = null;
       let lastEnvSignature = getPathSignature(envFile);
       try {
         const watcher = watch(dirname(envFile), (_event, filename) => {
           if (filename && filename !== basename(envFile)) return;
           if (envPathDebounce) clearTimeout(envPathDebounce);
           envPathDebounce = setTimeout(() => {
+            envPathDebounce = null;
+            if (!keepRunning || sessionSettled) return;
             const nextSignature = getPathSignature(envFile);
             if (nextSignature === lastEnvSignature) return;
             lastEnvSignature = nextSignature;
@@ -1270,26 +1324,31 @@ export const devCommand = new Command('dev')
       cleanupTempWrangler();
 
       let config: Record<string, unknown> | undefined;
-      try {
-        const envValues = readReadyRuntimeEnv();
-        config = evaluateDevConfig(configPath, projectDir, envValues);
-        claimPrimaryD1State(projectDir, persistence.persistTo);
-        const recordTableStorage = planLocalTableStorage(projectDir, persistence.persistTo, resolveDatabaseTables(config));
-        const bundle = syncAppBundle(projectDir, devBundleDir, {
-          configEvaluationEnv: envValues,
-          includeFrontendAssets: options.frontend,
-        });
-        recordTableStorage();
-        writeDevBundleVars(bundle.outputDir, envValues);
-        devBundleDir = bundle.outputDir;
-      } catch (err) {
-        const detail = (err as Error).message ?? String(err);
-        const firstLine = detail.split('\n')[0];
-        throw new Error(
-          `Failed to evaluate flarebase.config.ts for dev runtime:\n  ${firstLine}` +
-          (detail.includes('\n') ? '\n  ' + detail.split('\n').slice(1, 5).map(l => l.trim()).filter(Boolean).join('\n  ') : ''),
-          { cause: err },
-        );
+      if (initialBundleReady && initialConfig) {
+        config = initialConfig;
+        initialBundleReady = false;
+      } else {
+        try {
+          const envValues = readReadyRuntimeEnv();
+          config = evaluateDevConfig(configPath, projectDir, envValues);
+          claimPrimaryD1State(projectDir, persistence.persistTo);
+          const recordTableStorage = planLocalTableStorage(projectDir, persistence.persistTo, resolveDatabaseTables(config));
+          const bundle = syncAppBundle(projectDir, devBundleDir, {
+            configEvaluationEnv: envValues,
+            includeFrontendAssets: options.frontend,
+          });
+          recordTableStorage();
+          writeDevBundleVars(bundle.outputDir, envValues);
+          devBundleDir = bundle.outputDir;
+        } catch (err) {
+          const detail = (err as Error).message ?? String(err);
+          const firstLine = detail.split('\n')[0];
+          throw new Error(
+            `Failed to evaluate flarebase.config.ts for dev runtime:\n  ${firstLine}` +
+            (detail.includes('\n') ? '\n  ' + detail.split('\n').slice(1, 5).map(l => l.trim()).filter(Boolean).join('\n  ') : ''),
+            { cause: err },
+          );
+        }
       }
 
       tempWranglerPath = generateTempWranglerToml(
@@ -1305,6 +1364,7 @@ export const devCommand = new Command('dev')
     }
 
     function startWrangler() {
+      if (!keepRunning || sessionSettled) return;
       const recentWranglerStderr: string[] = [];
       let wranglerStderrDisplayRemainder = '';
       let wranglerStderrCaptureRemainder = '';
@@ -1389,9 +1449,14 @@ export const devCommand = new Command('dev')
         flushRecentOutputRemainder(recentWranglerStderr, wranglerStderrCaptureRemainder);
         wranglerStderrCaptureRemainder = '';
         cleanupTempWrangler();
-        if (shouldRespawn) {
+        if (shouldRespawn && keepRunning && !sessionSettled) {
           // Config change triggered restart → respawn wrangler
-          setTimeout(() => startWrangler(), 500);
+          if (respawnTimer) clearTimeout(respawnTimer);
+          respawnTimer = setTimeout(() => {
+            respawnTimer = null;
+            if (!keepRunning || sessionSettled) return;
+            startWrangler();
+          }, 500);
         } else {
           if (keepRunning) {
             if (code && code !== 0) {

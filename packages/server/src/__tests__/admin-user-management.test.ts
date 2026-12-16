@@ -365,3 +365,57 @@ describe('prepareImportedPasswordHash', () => {
     await expect(prepareImportedPasswordHash({})).resolves.toBe('');
   });
 });
+
+describe('admin user management security validations', () => {
+  it('syncs status and disabled fields and rejects contradictions, invalid passwordHash, or oversized customClaims', async () => {
+    await expect(normalizeAdminUserUpdates({ status: 'suspended' })).resolves.toMatchObject({
+      status: 'suspended',
+      disabled: true,
+    });
+    await expect(normalizeAdminUserUpdates({ disabled: true })).resolves.toMatchObject({
+      disabled: true,
+      status: 'disabled',
+    });
+    await expect(normalizeAdminUserUpdates({ disabled: false })).resolves.toMatchObject({
+      disabled: false,
+      status: 'active',
+    });
+    await expect(normalizeAdminUserUpdates({ status: 'active', disabled: true })).rejects.toMatchObject({ code: 400 });
+    await expect(normalizeAdminUserUpdates({ status: 'banned', disabled: false })).rejects.toMatchObject({ code: 400 });
+    await expect(normalizeAdminUserUpdates({ passwordHash: 'not-a-valid-hash' })).rejects.toMatchObject({ code: 400 });
+    await expect(normalizeAdminUserUpdates({ customClaims: { big: 'x'.repeat(4100) } })).rejects.toMatchObject({ code: 400 });
+  });
+
+  it('revokes _sessions atomically in finalizeManagedUserUpdate when disabling or updating passwordHash', async () => {
+    const batchStatements: Array<{ sql: string; params?: unknown[] }> = [];
+    const records = bindAuthRecords({
+      async query<T = Record<string, unknown>>(): Promise<T[]> {
+        return [];
+      },
+      async first<T = Record<string, unknown>>(): Promise<T | null> {
+        return null;
+      },
+      async run(): Promise<void> {},
+      async compareAndSwapAdminSession(): Promise<boolean> {
+        return false;
+      },
+      async compareAndSwapUserSession(): Promise<boolean> {
+        return false;
+      },
+      async createSessionWithLimit(): Promise<void> {},
+      async batch(statements: { sql: string; params?: unknown[] }[]): Promise<void> {
+        batchStatements.push(...statements);
+      },
+      async batchWithLock(_lockKey: string | string[], statements: { sql: string; params?: unknown[] }[]): Promise<void> {
+        batchStatements.push(...statements);
+      },
+    });
+    await records.finalizeManagedUserUpdate({
+      userId: 'u-1',
+      expectedAuthRevision: 1,
+      updates: { disabled: true, status: 'disabled' },
+      contacts: [],
+    });
+    expect(batchStatements.some((s) => s.sql.includes('DELETE FROM _sessions'))).toBe(true);
+  });
+});

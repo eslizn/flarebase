@@ -47,6 +47,10 @@ function main() {
 
   let results;
   if (!raw.trim()) {
+    if (file) {
+      console.error('Benchmark JSON output file is empty.');
+      process.exit(1);
+    }
     console.log('No benchmark JSON output found. Skipping check.');
     process.exit(0);
   }
@@ -54,15 +58,22 @@ function main() {
   try {
     results = JSON.parse(raw);
   } catch {
+    if (file) {
+      console.error('Benchmark output file was not valid JSON.');
+      process.exit(1);
+    }
     console.log('Benchmark output was not valid JSON. Skipping check.');
     process.exit(0);
   }
 
-  // vitest bench JSON format: { testResults: [ { ... } ] }
-  // Each test result has assertionResults with benchmarks
+  // vitest bench JSON format: { files: [{ groups: [{ benchmarks: [...] }] }] } or legacy { testResults: [...] }
   const benchmarks = extractBenchmarks(results);
 
   if (benchmarks.length === 0) {
+    if (file) {
+      console.error('No benchmark results found in benchmark file.');
+      process.exit(1);
+    }
     console.log('No benchmark results found. Skipping check.');
     process.exit(0);
   }
@@ -103,7 +114,26 @@ function main() {
 function extractBenchmarks(results) {
   const benchmarks = [];
 
-  // Handle vitest bench JSON reporter format
+  // Handle current Vitest bench JSON reporter format: files[].groups[].benchmarks[]
+  if (Array.isArray(results?.files)) {
+    for (const file of results.files) {
+      for (const group of file.groups ?? []) {
+        const groupPrefix = group.fullName ? `${group.fullName} > ` : '';
+        for (const entry of group.benchmarks ?? []) {
+          if (entry && (entry.p95 != null || entry.mean != null)) {
+            benchmarks.push({
+              name: `${groupPrefix}${entry.name ?? 'unnamed'}`,
+              p95: entry.p95 ?? entry.mean ?? 0,
+              mean: entry.mean ?? 0,
+              p99: entry.p99 ?? 0,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // Handle legacy Vitest/Jest bench JSON reporter format
   if (results.testResults) {
     for (const suite of results.testResults) {
       if (suite.assertionResults) {

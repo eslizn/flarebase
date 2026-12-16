@@ -124,7 +124,7 @@ async function requestBackingTableRename(
     .setAudience('flarebase:rename-table')
     .setIssuedAt()
     .setExpirationTime('30s')
-    .sign(new TextEncoder().encode(opts.adminSecret));
+    .sign(new TextEncoder().encode(opts.readRuntimeEnv?.().JWT_ADMIN_SECRET ?? opts.adminSecret));
   const response = await callWorkerAdmin<{ renamed: boolean }>(
     opts, authorization, 'data/dev/rename-table', { proof },
   );

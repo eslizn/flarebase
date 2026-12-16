@@ -18,12 +18,14 @@
 	// ── Types ────────────────────────────────────────
 	interface TimelineEvent {
 		id?: string;
-		type: string;
+		type?: string;
+		eventName?: string;
 		category?: string;
 		userId?: string;
 		userEmail?: string;
 		timestamp: string | number;
 		metadata?: Record<string, unknown>;
+		properties?: Record<string, unknown> | null;
 		[key: string]: unknown;
 	}
 
@@ -31,9 +33,11 @@
 	let loading = $state(true);
 	let events = $state<TimelineEvent[]>([]);
 	let eventType = $state('all');
+	let eventFilter = $state('');
 	let range = $state('24h');
 	let userFilter = $state('');
 	let expandedSet = $state<Set<number>>(new Set());
+	let latestFetchRequest = 0;
 
 	const typeOptions = [
 		{ value: 'all', label: 'All Events' },
@@ -55,23 +59,31 @@
 
 	// ── Data ─────────────────────────────────────────
 	async function fetchEvents() {
+		const requestId = ++latestFetchRequest;
 		loading = true;
 		try {
 			let url = `data/analytics/events?range=${range}&limit=100`;
 			if (eventType !== 'all') {
 				url += `&type=${encodeURIComponent(eventType)}`;
 			}
+			if (eventFilter.trim()) {
+				url += `&event=${encodeURIComponent(eventFilter.trim())}`;
+			}
 			if (userFilter.trim()) {
 				url += `&userId=${encodeURIComponent(userFilter.trim())}`;
 			}
 
 			const res = await api.fetch<{ events?: TimelineEvent[]; data?: TimelineEvent[] }>(url);
+			if (requestId !== latestFetchRequest) return;
 			events = res.events ?? res.data ?? [];
 		} catch (err) {
+			if (requestId !== latestFetchRequest) return;
 			toastError(describeActionError(err, 'Failed to load analytics events.'));
 			events = [];
 		} finally {
-			loading = false;
+			if (requestId === latestFetchRequest) {
+				loading = false;
+			}
 		}
 	}
 
@@ -92,12 +104,25 @@
 
 	onMount(() => {
 		fetchEvents();
+		return () => {
+			latestFetchRequest++;
+		};
 	});
 
 	// ── Helpers ──────────────────────────────────────
+	function getEventType(event: TimelineEvent): string {
+		return String(event.eventName ?? event.type ?? 'unknown');
+	}
+
+	function getEventDetail(event: TimelineEvent): unknown {
+		return event.properties ?? event.metadata ?? event;
+	}
+
 	function formatTimestamp(ts: string | number): string {
 		try {
-			return new Date(ts).toLocaleString();
+			const date = new Date(ts);
+			if (Number.isNaN(date.getTime())) return String(ts);
+			return date.toLocaleString();
 		} catch {
 			return String(ts);
 		}
@@ -105,7 +130,9 @@
 
 	function relativeTime(ts: string | number): string {
 		try {
-			const diff = Date.now() - new Date(ts).getTime();
+			const ms = new Date(ts).getTime();
+			if (!Number.isFinite(ms)) return '';
+			const diff = Date.now() - ms;
 			if (diff < 60_000) return 'just now';
 			if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
 			if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
@@ -154,6 +181,11 @@
 				options={rangeOptions}
 			/>
 			<Input
+				label="Event Name"
+				placeholder="Filter by exact event..."
+				bind:value={eventFilter}
+			/>
+			<Input
 				label="User ID"
 				placeholder="Filter by user..."
 				bind:value={userFilter}
@@ -175,6 +207,8 @@
 		<div class="timeline">
 			{#each events as event, idx (event.id ?? idx)}
 				{@const expanded = expandedSet.has(idx)}
+				{@const eventTypeLabel = getEventType(event)}
+				{@const eventDetail = getEventDetail(event)}
 
 				<button
 					class="timeline-item"
@@ -183,7 +217,7 @@
 					type="button"
 				>
 					<div class="timeline-item__connector">
-						<span class="timeline-item__icon">{eventIcon(event.type)}</span>
+						<span class="timeline-item__icon">{eventIcon(eventTypeLabel)}</span>
 						{#if idx < events.length - 1}
 							<span class="timeline-item__line"></span>
 						{/if}
@@ -191,7 +225,7 @@
 
 					<div class="timeline-item__content">
 						<div class="timeline-item__header">
-							<Badge variant={eventBadgeVariant(event.type)}>{event.type}</Badge>
+							<Badge variant={eventBadgeVariant(eventTypeLabel)}>{eventTypeLabel}</Badge>
 							{#if event.userEmail}
 								<span class="timeline-item__user">{event.userEmail}</span>
 							{:else if event.userId}
@@ -202,10 +236,8 @@
 							</span>
 						</div>
 
-						{#if expanded && event.metadata}
-							<pre class="timeline-item__detail">{JSON.stringify(event.metadata, null, 2)}</pre>
-						{:else if expanded}
-							<pre class="timeline-item__detail">{JSON.stringify(event, null, 2)}</pre>
+						{#if expanded}
+							<pre class="timeline-item__detail">{JSON.stringify(eventDetail, null, 2)}</pre>
 						{/if}
 					</div>
 				</button>

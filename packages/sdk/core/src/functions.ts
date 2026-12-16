@@ -64,40 +64,45 @@ export class FunctionsClient {
     const method = options?.method ?? 'POST';
     const path = `/api/functions/${name}`;
 
-    if (options?.signal) {
-      return this.httpClient.requestFunction<T>(
-        method,
-        path,
-        options.body,
-        options.query,
-        options.captchaToken,
-        options.timeoutMs,
-        options.signal,
-      );
-    }
+    const needsFunctionTransport =
+      options?.captchaToken !== undefined
+      || options?.timeoutMs !== undefined
+      || options?.signal !== undefined
+      || (method !== 'GET' && options?.query !== undefined)
+      || (method === 'DELETE' && options?.body !== undefined);
 
-    if (options?.captchaToken || options?.timeoutMs !== undefined) {
+    if (needsFunctionTransport) {
+      if (options?.signal !== undefined) {
+        return this.httpClient.requestFunction<T>(
+          method,
+          path,
+          options.body,
+          options.query,
+          options.captchaToken,
+          options.timeoutMs,
+          options.signal,
+        );
+      }
       return this.httpClient.requestFunction<T>(
         method,
         path,
-        options.body,
-        options.query,
-        options.captchaToken,
-        options.timeoutMs,
+        options?.body,
+        options?.query,
+        options?.captchaToken,
+        options?.timeoutMs,
       );
     }
 
     switch (method) {
       case 'GET':
         return this.httpClient.get<T>(path, options?.query);
-      case 'POST':
-        return this.httpClient.post<T>(path, options?.body);
       case 'PUT':
         return this.httpClient.put<T>(path, options?.body);
       case 'PATCH':
         return this.httpClient.patch<T>(path, options?.body);
       case 'DELETE':
         return this.httpClient.delete<T>(path);
+      case 'POST':
       default:
         return this.httpClient.post<T>(path, options?.body);
     }

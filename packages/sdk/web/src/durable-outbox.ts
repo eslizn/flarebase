@@ -385,6 +385,7 @@ export class DurableOutbox<V = unknown> {
    * so two fresh tabs cannot claim the same entries concurrently.
    */
   async claimAbandoned(): Promise<DurableOutboxEntry<V>[]> {
+    await this.holdTab();
     const run = async () => {
       const claimed: DurableOutboxEntry<V>[] = [];
       for (const tabId of await this.adapter.listTabIds()) {

@@ -271,7 +271,7 @@ export interface AuthRecords {
   ): Promise<boolean>;
   deleteAdminSession(sessionId: string): Promise<void>;
   listAdmins(): Promise<Array<{ id: string; email: string; createdAt: string; updatedAt: string }>>;
-  deleteAdmin(id: string): Promise<void>;
+  deleteAdmin(id: string): Promise<boolean>;
   updateAdminPassword(id: string, passwordHash: string): Promise<void>;
   listUserMappings(limit: number, offset: number): Promise<{ mappings: { userId: string; shardId: number }[]; total: number }>;
   searchUserMappingsByEmail(emailQuery: string, limit: number, offset: number): Promise<{ mappings: { userId: string; shardId: number }[]; total: number }>;
@@ -369,6 +369,10 @@ export interface AuthRecords {
   completeMfaTotpChallenge(
     input: { ticket: string; userId: string; replayScope: string; counter: number },
   ): Promise<void>;
+  updateMfaFactorSecret(factorId: string, secret: string): Promise<void>;
+  consumeTotpReplayCounter(
+    input: { userId: string; replayScope: string; counter: number },
+  ): Promise<void>;
   deleteMfaFactor(factorId: string): Promise<void>;
   deleteAllMfaFactors(userId: string): Promise<void>;
   deleteUnverifiedMfaFactors(userId: string, type?: string): Promise<void>;
@@ -407,6 +411,7 @@ export interface AuthRecords {
   cleanStaleAnonymousAccounts(retentionDays: number): Promise<string[]>;
 
   getDevicesForUser(userId: string): Promise<DeviceInfo[]>;
+  getDevicesForUsers?(userIds: string[]): Promise<Array<DeviceInfo & { userId: string }>>;
   registerToken(
     userId: string,
     deviceId: string,

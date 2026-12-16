@@ -10,13 +10,15 @@ import type { AuthView } from '../context.js';
 export interface EmailOTPProps {
   /** Called after successful sign-in */
   onSuccess?: () => void;
+  /** Called when MFA challenge is required */
+  onMfaRequired?: (mfaTicket: string, factors: Array<{ id: string; type: string }>) => void;
   /** Called to switch to another view */
   onViewChange?: (view: AuthView) => void;
   /** Additional CSS class */
   className?: string;
 }
 
-export function EmailOTP({ onSuccess, onViewChange, className }: EmailOTPProps) {
+export function EmailOTP({ onSuccess, onMfaRequired, onViewChange, className }: EmailOTPProps) {
   const { client, config, labels } = useAuthContext();
   const cx = config.classPrefix;
 
@@ -45,14 +47,22 @@ export function EmailOTP({ onSuccess, onViewChange, className }: EmailOTPProps) 
     setError(null);
     setLoading(true);
     try {
-      await client.auth.verifyEmailOtp({ email, code });
+      const result = await client.auth.verifyEmailOtp({ email, code });
+      if (result && 'mfaRequired' in result && result.mfaRequired) {
+        if (onMfaRequired) {
+          onMfaRequired(result.mfaTicket, result.factors ?? []);
+        } else {
+          setError('Multi-factor authentication is required.');
+        }
+        return;
+      }
       onSuccess?.();
     } catch (err: any) {
       setError(err.message || 'Verification failed');
     } finally {
       setLoading(false);
     }
-  }, [client, email, code, onSuccess]);
+  }, [client, email, code, onSuccess, onMfaRequired]);
 
   if (step === 'code') {
     return (

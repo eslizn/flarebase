@@ -29,9 +29,58 @@ export interface WranglerResourceConfig {
   vectorizeIndexes: WranglerVectorize[];
 }
 
+function stripTomlLineComment(line: string): string {
+  let quote: '"' | "'" | null = null;
+  let escaped = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (quote) {
+      if (quote === '"' && escaped) {
+        escaped = false;
+        continue;
+      }
+      if (quote === '"' && ch === '\\') {
+        escaped = true;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === '#') return line.slice(0, i);
+  }
+  return line;
+}
+
 function getTomlBlockValues(content: string, blockName: string): string[] {
-  const pattern = new RegExp(`\\[\\[${blockName}\\]\\]([\\s\\S]*?)(?=\\n\\[\\[|\\n\\[|$)`, 'g');
-  return [...content.matchAll(pattern)].map((match) => match[1] ?? '');
+  const blocks: string[] = [];
+  let collecting = false;
+  let current: string[] = [];
+
+  for (const rawLine of content.split(/\r?\n/)) {
+    const stripped = stripTomlLineComment(rawLine).trim();
+    const arrayHeader = stripped.match(/^\[\[([^\]]+)\]\]$/);
+    if (arrayHeader) {
+      if (collecting) blocks.push(current.join('\n'));
+      collecting = arrayHeader[1].trim() === blockName;
+      current = [];
+      continue;
+    }
+    if (/^\[[^\]]+\]$/.test(stripped)) {
+      if (collecting) blocks.push(current.join('\n'));
+      collecting = false;
+      current = [];
+      continue;
+    }
+    if (collecting && stripped) {
+      current.push(stripped);
+    }
+  }
+  if (collecting) blocks.push(current.join('\n'));
+  return blocks;
 }
 
 function decodeTomlString(match: RegExpMatchArray | null): string | undefined {

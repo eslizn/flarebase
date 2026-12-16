@@ -125,6 +125,8 @@ export function bindAuthRecords(db: ReturnType<typeof createD1AuthPersistence>):
     verifyMfaFactor: records.verifyMfaFactor.bind(undefined, db),
     verifyMfaFactorWithTotpCounter: records.verifyMfaFactorWithTotpCounter.bind(undefined, db),
     completeMfaTotpChallenge: records.completeMfaTotpChallenge.bind(undefined, db),
+    updateMfaFactorSecret: records.updateMfaFactorSecret.bind(undefined, db),
+    consumeTotpReplayCounter: records.consumeTotpReplayCounter.bind(undefined, db),
     deleteMfaFactor: records.deleteMfaFactor.bind(undefined, db),
     deleteAllMfaFactors: records.deleteAllMfaFactors.bind(undefined, db),
     deleteUnverifiedMfaFactors: records.deleteUnverifiedMfaFactors.bind(undefined, db),
@@ -147,6 +149,7 @@ export function bindAuthRecords(db: ReturnType<typeof createD1AuthPersistence>):
     cleanStaleAnonymousAccounts: records.cleanStaleAnonymousAccounts.bind(undefined, db),
 
     getDevicesForUser: devices.getDevicesForUser.bind(undefined, db),
+    getDevicesForUsers: devices.getDevicesForUsers.bind(undefined, db),
     registerToken: devices.registerToken.bind(undefined, db),
     unregisterToken: devices.unregisterToken.bind(undefined, db),
     removeInvalidToken: devices.removeInvalidToken.bind(undefined, db),

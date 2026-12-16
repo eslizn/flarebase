@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount } from 'svelte';
 	import { EditorView, keymap, placeholder as phPlugin } from '@codemirror/view';
 	import { EditorState } from '@codemirror/state';
 	import { html } from '@codemirror/lang-html';
@@ -66,12 +66,15 @@
 		return extensions;
 	}
 
-	function createEditor() {
-		if (view) view.destroy();
+	function createEditor(initialDoc = value) {
+		if (view) {
+			view.destroy();
+			view = undefined;
+		}
 
 		view = new EditorView({
 			state: EditorState.create({
-				doc: value,
+				doc: initialDoc,
 				extensions: buildExtensions(),
 			}),
 			parent: container,
@@ -88,12 +91,7 @@
 			if (newDark !== isDark) {
 				isDark = newDark;
 				const currentDoc = view?.state.doc.toString() ?? value;
-				createEditor();
-				if (currentDoc !== value) {
-					view?.dispatch({
-						changes: { from: 0, to: view.state.doc.length, insert: currentDoc },
-					});
-				}
+				createEditor(currentDoc);
 			}
 		});
 		observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
@@ -101,11 +99,8 @@
 		return () => {
 			observer.disconnect();
 			view?.destroy();
+			view = undefined;
 		};
-	});
-
-	onDestroy(() => {
-		view?.destroy();
 	});
 
 	// Sync external value changes into the editor

@@ -20,7 +20,7 @@ import type { WorkerKv } from '../lib/cloudflare/binding-types.js';
  */
 import type { WorkerBackground } from '../lib/cloudflare/runtime-types.js';
 import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
-import { getPushAccess, getPushHandlers } from '@flarebase/shared';
+import { FlareBaseError, getPushAccess, getPushHandlers } from '@flarebase/shared';
 import type { AuthContext, PushHookCtx, PushSendInput, PushSendOutput } from '@flarebase/shared';
 import type { Env } from '../types.js';
 import { parseConfig } from '../lib/runtime-config.js';
@@ -121,6 +121,37 @@ function pushInvalidServiceKeyMessage(context: string): string {
   return `Invalid X-FlareBase-Service-Key for ${context}.`;
 }
 
+function validatePushServiceKey(
+  c: {
+    req: { header: (name: string) => string | undefined; raw: Request };
+    env: Env;
+    json: (data: { code: number; message: string }, status: 401 | 403) => Response;
+  },
+  scope: string,
+  requiredContext: string,
+  invalidContext: string,
+): Response | null {
+  const providedKey = c.req.header('X-FlareBase-Service-Key');
+  const { result: skResult } = validateKey(
+    providedKey,
+    scope,
+    parseConfig(c.env),
+    c.env,
+    undefined,
+    buildConstraintCtx(c.env, c.req),
+  );
+  if (providedKey !== undefined && skResult !== 'valid') {
+    return c.json({ code: 401, message: pushInvalidServiceKeyMessage(invalidContext) }, 401);
+  }
+  if (skResult === 'missing') {
+    return c.json({ code: 403, message: pushServiceKeyRequiredMessage(requiredContext) }, 403);
+  }
+  if (skResult === 'invalid') {
+    return c.json({ code: 401, message: pushInvalidServiceKeyMessage(invalidContext) }, 401);
+  }
+  return null;
+}
+
 function pushNotConfiguredMessage(action: string): string {
   return `Push notifications are not configured. Add push.fcm config with FCM credentials before trying to ${action}.`;
 }
@@ -150,8 +181,18 @@ async function runBeforeSendHook(
     waitUntil: (promise: Promise<unknown>) => waitUntilSafe(c, promise),
   };
 
-  const result = await Promise.resolve(hook(auth, input, hookCtx));
-  return result ?? input;
+  try {
+    const result = await Promise.resolve(hook(auth, input, hookCtx));
+    return result ?? input;
+  } catch (err) {
+    if (err instanceof FlareBaseError) throw err;
+    throw new FlareBaseError(
+      403,
+      err instanceof Error && err.message ? err.message : 'Push notification rejected by beforeSend hook.',
+      undefined,
+      'hook-rejected',
+    );
+  }
 }
 
 function runAfterSendHook(
@@ -329,23 +370,16 @@ const pushSend = createRoute({
 });
 
 pushRoute.openapi(pushSend, async (c) => {
-  const config = parseConfig(c.env);
   const auth = (c.get('auth' as never) as AuthContext | null | undefined) ?? null;
 
-  const { result: skResult } = validateKey(
-    c.req.header('X-FlareBase-Service-Key'),
+  const skError = validatePushServiceKey(
+    c,
     'push:notification:*:send',
-    config,
-    c.env,
-    undefined,
-    buildConstraintCtx(c.env, c.req),
+    'send a push notification',
+    'push notification send',
   );
-  if (skResult === 'missing') {
-    return c.json({ code: 403, message: pushServiceKeyRequiredMessage('send a push notification') }, 403);
-  }
-  if (skResult === 'invalid') {
-    return c.json({ code: 401, message: pushInvalidServiceKeyMessage('push notification send') }, 401);
-  }
+  if (skError) return skError;
+  const config = parseConfig(c.env);
 
   const provider = getPushSender(config.push, c.env);
   if (!provider) {
@@ -424,23 +458,16 @@ const pushSendMany = createRoute({
 });
 
 pushRoute.openapi(pushSendMany, async (c) => {
-  const config = parseConfig(c.env);
   const auth = (c.get('auth' as never) as AuthContext | null | undefined) ?? null;
 
-  const { result: skResult } = validateKey(
-    c.req.header('X-FlareBase-Service-Key'),
+  const skError = validatePushServiceKey(
+    c,
     'push:notification:*:send',
-    config,
-    c.env,
-    undefined,
-    buildConstraintCtx(c.env, c.req),
+    'send push notifications to multiple users',
+    'multi-user push send',
   );
-  if (skResult === 'missing') {
-    return c.json({ code: 403, message: pushServiceKeyRequiredMessage('send push notifications to multiple users') }, 403);
-  }
-  if (skResult === 'invalid') {
-    return c.json({ code: 401, message: pushInvalidServiceKeyMessage('multi-user push send') }, 401);
-  }
+  if (skError) return skError;
+  const config = parseConfig(c.env);
 
   const provider = getPushSender(config.push, c.env);
   if (!provider) {
@@ -500,10 +527,21 @@ pushRoute.openapi(pushSendMany, async (c) => {
   // Step 1: Collect all tokens from all userIds
   const pushDb = await getPushDb(c);
   const allTokens: Array<{ userId: string; deviceId: string; token: string; platform: string }> = [];
-  for (const uid of allowedUserIds) {
-    const devices = await pushDb.getDevicesForUser(uid);
-    for (const d of devices) {
-      allTokens.push({ userId: uid, deviceId: d.deviceId, token: d.token, platform: d.platform });
+  if (typeof pushDb.getDevicesForUsers === 'function') {
+    const USER_CHUNK_SIZE = 100;
+    for (let i = 0; i < allowedUserIds.length; i += USER_CHUNK_SIZE) {
+      const chunk = allowedUserIds.slice(i, i + USER_CHUNK_SIZE);
+      const devices = await pushDb.getDevicesForUsers(chunk);
+      for (const d of devices) {
+        allTokens.push({ userId: d.userId, deviceId: d.deviceId, token: d.token, platform: d.platform });
+      }
+    }
+  } else {
+    for (const uid of allowedUserIds) {
+      const devices = await pushDb.getDevicesForUser(uid);
+      for (const d of devices) {
+        allTokens.push({ userId: uid, deviceId: d.deviceId, token: d.token, platform: d.platform });
+      }
     }
   }
 
@@ -515,6 +553,8 @@ pushRoute.openapi(pushSendMany, async (c) => {
   let sent = 0;
   let failed = 0;
   let removed = 0;
+  const logPromises: Array<Promise<unknown>> = [];
+  const kv = requireInternalKv(c.env);
 
   for (let i = 0; i < allTokens.length; i += TOKEN_CHUNK_SIZE) {
     const chunk = allTokens.slice(i, i + TOKEN_CHUNK_SIZE);
@@ -555,8 +595,12 @@ pushRoute.openapi(pushSendMany, async (c) => {
         body: payload.body,
         target: deviceId,
       };
-      await storePushLog(requireInternalKv(c.env), userId, logEntry);
+      logPromises.push(storePushLog(kv, userId, logEntry));
     }
+  }
+
+  if (logPromises.length > 0) {
+    waitUntilSafe(c, Promise.allSettled(logPromises));
   }
 
   runAfterSendHook(
@@ -593,23 +637,16 @@ const pushSendToToken = createRoute({
 });
 
 pushRoute.openapi(pushSendToToken, async (c) => {
-  const config = parseConfig(c.env);
   const auth = (c.get('auth' as never) as AuthContext | null | undefined) ?? null;
 
-  const { result: skResult } = validateKey(
-    c.req.header('X-FlareBase-Service-Key'),
+  const skError = validatePushServiceKey(
+    c,
     'push:notification:*:send',
-    config,
-    c.env,
-    undefined,
-    buildConstraintCtx(c.env, c.req),
+    'send a push notification to a token',
+    'direct token push send',
   );
-  if (skResult === 'missing') {
-    return c.json({ code: 403, message: pushServiceKeyRequiredMessage('send a push notification to a token') }, 403);
-  }
-  if (skResult === 'invalid') {
-    return c.json({ code: 401, message: pushInvalidServiceKeyMessage('direct token push send') }, 401);
-  }
+  if (skError) return skError;
+  const config = parseConfig(c.env);
 
   const provider = getPushSender(config.push, c.env);
   if (!provider) {
@@ -717,23 +754,16 @@ const pushSendToTopic = createRoute({
 });
 
 pushRoute.openapi(pushSendToTopic, async (c) => {
-  const config = parseConfig(c.env);
   const auth = (c.get('auth' as never) as AuthContext | null | undefined) ?? null;
 
-  const { result: skResult } = validateKey(
-    c.req.header('X-FlareBase-Service-Key'),
+  const skError = validatePushServiceKey(
+    c,
     'push:notification:*:send',
-    config,
-    c.env,
-    undefined,
-    buildConstraintCtx(c.env, c.req),
+    'send a push notification to a topic',
+    'topic push send',
   );
-  if (skResult === 'missing') {
-    return c.json({ code: 403, message: pushServiceKeyRequiredMessage('send a push notification to a topic') }, 403);
-  }
-  if (skResult === 'invalid') {
-    return c.json({ code: 401, message: pushInvalidServiceKeyMessage('topic push send') }, 401);
-  }
+  if (skError) return skError;
+  const config = parseConfig(c.env);
 
   const provider = getPushSender(config.push, c.env);
   if (!provider) {
@@ -807,23 +837,16 @@ const pushBroadcast = createRoute({
 });
 
 pushRoute.openapi(pushBroadcast, async (c) => {
-  const config = parseConfig(c.env);
   const auth = (c.get('auth' as never) as AuthContext | null | undefined) ?? null;
 
-  const { result: skResult } = validateKey(
-    c.req.header('X-FlareBase-Service-Key'),
+  const skError = validatePushServiceKey(
+    c,
     'push:notification:*:send',
-    config,
-    c.env,
-    undefined,
-    buildConstraintCtx(c.env, c.req),
+    'broadcast a push notification',
+    'push broadcast',
   );
-  if (skResult === 'missing') {
-    return c.json({ code: 403, message: pushServiceKeyRequiredMessage('broadcast a push notification') }, 403);
-  }
-  if (skResult === 'invalid') {
-    return c.json({ code: 401, message: pushInvalidServiceKeyMessage('push broadcast') }, 401);
-  }
+  if (skError) return skError;
+  const config = parseConfig(c.env);
 
   const provider = getPushSender(config.push, c.env);
   if (!provider) {
@@ -886,12 +909,13 @@ const pushTopicSubscribe = createRoute({
     200: { description: 'Subscribed', content: { 'application/json': { schema: jsonResponseSchema } } },
     400: { description: 'Bad request', content: { 'application/json': { schema: errorResponseSchema } } },
     401: { description: 'Unauthorized', content: { 'application/json': { schema: errorResponseSchema } } },
+    403: { description: 'Forbidden', content: { 'application/json': { schema: errorResponseSchema } } },
     503: { description: 'Push not configured', content: { 'application/json': { schema: errorResponseSchema } } },
   },
 });
 
 pushRoute.openapi(pushTopicSubscribe, async (c) => {
-  const auth = c.get('auth' as never) as { id: string } | null | undefined;
+  const auth = c.get('auth' as never) as AuthContext | null | undefined;
   if (!auth?.id) {
     return c.json({ code: 401, message: pushAuthRequiredMessage('subscribe push tokens to a topic') }, 401);
   }
@@ -911,6 +935,25 @@ pushRoute.openapi(pushTopicSubscribe, async (c) => {
 
   if (!body.topic || typeof body.topic !== 'string') {
     return c.json({ code: 400, message: pushRequiredFieldMessage('topic', 'push topic subscription') }, 400);
+  }
+  if (!/^[a-zA-Z0-9-_.~%]{1,900}$/.test(body.topic)) {
+    return c.json({ code: 400, message: "Invalid 'topic' for push topic subscription." }, 400);
+  }
+
+  const subscribeRule = getPushAccess(config.push)?.subscribeTopic;
+  if (!subscribeRule && config.release === true) {
+    return c.json({ code: 403, message: 'Push topic subscription requires push.access.subscribeTopic in release mode.' }, 403);
+  }
+  if (subscribeRule) {
+    let allowed: boolean;
+    try {
+      allowed = Boolean(await Promise.resolve(subscribeRule(auth, { topic: body.topic })));
+    } catch {
+      allowed = false;
+    }
+    if (!allowed) {
+      return c.json({ code: 403, message: `Push topic subscription denied by push access rules for topic '${body.topic}'.` }, 403);
+    }
   }
 
   // Get user's devices and subscribe all tokens to the topic
@@ -948,12 +991,13 @@ const pushTopicUnsubscribe = createRoute({
     200: { description: 'Unsubscribed', content: { 'application/json': { schema: jsonResponseSchema } } },
     400: { description: 'Bad request', content: { 'application/json': { schema: errorResponseSchema } } },
     401: { description: 'Unauthorized', content: { 'application/json': { schema: errorResponseSchema } } },
+    403: { description: 'Forbidden', content: { 'application/json': { schema: errorResponseSchema } } },
     503: { description: 'Push not configured', content: { 'application/json': { schema: errorResponseSchema } } },
   },
 });
 
 pushRoute.openapi(pushTopicUnsubscribe, async (c) => {
-  const auth = c.get('auth' as never) as { id: string } | null | undefined;
+  const auth = c.get('auth' as never) as AuthContext | null | undefined;
   if (!auth?.id) {
     return c.json({ code: 401, message: pushAuthRequiredMessage('unsubscribe push tokens from a topic') }, 401);
   }
@@ -973,6 +1017,22 @@ pushRoute.openapi(pushTopicUnsubscribe, async (c) => {
 
   if (!body.topic || typeof body.topic !== 'string') {
     return c.json({ code: 400, message: pushRequiredFieldMessage('topic', 'push topic unsubscription') }, 400);
+  }
+  if (!/^[a-zA-Z0-9-_.~%]{1,900}$/.test(body.topic)) {
+    return c.json({ code: 400, message: "Invalid 'topic' for push topic unsubscription." }, 400);
+  }
+
+  const unsubscribeRule = getPushAccess(config.push)?.unsubscribeTopic;
+  if (unsubscribeRule) {
+    let allowed: boolean;
+    try {
+      allowed = Boolean(await Promise.resolve(unsubscribeRule(auth, { topic: body.topic })));
+    } catch {
+      allowed = false;
+    }
+    if (!allowed) {
+      return c.json({ code: 403, message: `Push topic unsubscription denied by push access rules for topic '${body.topic}'.` }, 403);
+    }
   }
 
   const devices = await (await getPushDb(c)).getDevicesForUser(auth.id);
@@ -1014,22 +1074,13 @@ const pushLogsRoute = createRoute({
 });
 
 pushRoute.openapi(pushLogsRoute, async (c) => {
-  const config = parseConfig(c.env);
-
-  const { result: skResult } = validateKey(
-    c.req.header('X-FlareBase-Service-Key'),
+  const skError = validatePushServiceKey(
+    c,
     'push:log:*:read',
-    config,
-    c.env,
-    undefined,
-    buildConstraintCtx(c.env, c.req),
+    'read push notification logs',
+    'push log reads',
   );
-  if (skResult === 'missing') {
-    return c.json({ code: 403, message: pushServiceKeyRequiredMessage('read push notification logs') }, 403);
-  }
-  if (skResult === 'invalid') {
-    return c.json({ code: 401, message: pushInvalidServiceKeyMessage('push log reads') }, 401);
-  }
+  if (skError) return skError;
 
   const userId = c.req.query('userId');
   if (!userId) {
@@ -1065,22 +1116,13 @@ const pushTokensRoute = createRoute({
 });
 
 pushRoute.openapi(pushTokensRoute, async (c) => {
-  const config = parseConfig(c.env);
-
-  const { result: skResult } = validateKey(
-    c.req.header('X-FlareBase-Service-Key'),
+  const skError = validatePushServiceKey(
+    c,
     'push:token:*:read',
-    config,
-    c.env,
-    undefined,
-    buildConstraintCtx(c.env, c.req),
+    'read registered push tokens',
+    'push token reads',
   );
-  if (skResult === 'missing') {
-    return c.json({ code: 403, message: pushServiceKeyRequiredMessage('read registered push tokens') }, 403);
-  }
-  if (skResult === 'invalid') {
-    return c.json({ code: 401, message: pushInvalidServiceKeyMessage('push token reads') }, 401);
-  }
+  if (skError) return skError;
 
   const userId = c.req.query('userId');
   if (!userId) {
@@ -1123,22 +1165,13 @@ const putPushTokens = createRoute({
 });
 
 pushRoute.openapi(putPushTokens, async (c) => {
-  const config = parseConfig(c.env);
-
-  const { result: skResult } = validateKey(
-    c.req.header('X-FlareBase-Service-Key'),
+  const skError = validatePushServiceKey(
+    c,
     'push:token:*:write',
-    config,
-    c.env,
-    undefined,
-    buildConstraintCtx(c.env, c.req),
+    'upsert a push token',
+    'push token upsert',
   );
-  if (skResult === 'missing') {
-    return c.json({ code: 403, message: pushServiceKeyRequiredMessage('upsert a push token') }, 403);
-  }
-  if (skResult === 'invalid') {
-    return c.json({ code: 401, message: pushInvalidServiceKeyMessage('push token upsert') }, 401);
-  }
+  if (skError) return skError;
 
   let body: {
     userId?: string;
@@ -1170,7 +1203,7 @@ pushRoute.openapi(putPushTokens, async (c) => {
     body.metadata,
   );
 
-  const provider = getPushSender(config.push, c.env);
+  const provider = getPushSender(parseConfig(c.env).push, c.env);
   if (provider) {
     await provider.subscribeTokenToTopic(body.token, 'all').catch(() => {});
   }
@@ -1203,22 +1236,13 @@ const patchPushTokens = createRoute({
 });
 
 pushRoute.openapi(patchPushTokens, async (c) => {
-  const config = parseConfig(c.env);
-
-  const { result: skResult } = validateKey(
-    c.req.header('X-FlareBase-Service-Key'),
+  const skError = validatePushServiceKey(
+    c,
     'push:token:*:write',
-    config,
-    c.env,
-    undefined,
-    buildConstraintCtx(c.env, c.req),
+    'update push token metadata',
+    'push token metadata updates',
   );
-  if (skResult === 'missing') {
-    return c.json({ code: 403, message: pushServiceKeyRequiredMessage('update push token metadata') }, 403);
-  }
-  if (skResult === 'invalid') {
-    return c.json({ code: 401, message: pushInvalidServiceKeyMessage('push token metadata updates') }, 401);
-  }
+  if (skError) return skError;
 
   let body: { userId?: string; deviceId?: string; metadata?: Record<string, unknown> };
   try {

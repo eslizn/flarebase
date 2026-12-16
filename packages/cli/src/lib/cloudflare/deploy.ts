@@ -277,7 +277,7 @@ export function cloudflareDeploy(options: DeploymentTransport): CloudflareDeploy
       return { id, name };
     },
     async verifyOwned({ id, name }) {
-      const response = await options.request(`${d1Url(id)}?fields=uuid,name`, { headers: headers() });
+      const response = await options.request(`${d1Url(id)}?fields=uuid,name`, { headers: headers(), redirect: 'error' });
       if (!response.ok) {
         throw new Error(`Cannot verify the owned primary DB before destroy (Cloudflare HTTP ${response.status}).`);
       }
@@ -289,8 +289,12 @@ export function cloudflareDeploy(options: DeploymentTransport): CloudflareDeploy
       }
     },
     async deleteVerified(id) {
-      const response = await options.request(d1Url(id), { method: 'DELETE', headers: headers() });
+      const response = await options.request(d1Url(id), { method: 'DELETE', headers: headers(), redirect: 'error' });
       if (!response.ok) throw new Error(`D1 delete failed (${response.status}): ${await response.text()}`);
+      const body = await response.json().catch(() => null) as { success?: unknown } | null;
+      if (body?.success !== true) {
+        throw new Error(`D1 delete did not confirm success for ${id}.`);
+      }
     },
   };
 

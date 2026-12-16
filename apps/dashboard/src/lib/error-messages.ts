@@ -67,6 +67,10 @@ export function describeActionError(
 	const message = extractMessage(error);
 	const status = extractStatus(error);
 
+	if (message && NETWORK_ERROR_PATTERNS.some((pattern) => pattern.test(message))) {
+		return `${base}. Could not reach the FlareBase server. Make sure it is running and try again.`;
+	}
+
 	if (message && !isGenericMessage(message)) {
 		if (options.prefixKnownMessage) {
 			return `${normalizeSentence(options.prefixKnownMessage)}: ${message}`;
@@ -91,10 +95,6 @@ export function describeActionError(
 	}
 	if (status === 422) {
 		return `${base}. The server rejected the request data. Review the input and try again.`;
-	}
-
-	if (message && NETWORK_ERROR_PATTERNS.some((pattern) => pattern.test(message))) {
-		return `${base}. Could not reach the FlareBase server. Make sure it is running and try again.`;
 	}
 
 	if (options.hint) {

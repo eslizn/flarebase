@@ -16,6 +16,7 @@
  * catch (e) { if (e instanceof ResumableUploadError) await bucket.resumeUpload(e.key, e.uploadId); }
  */
 
+import { parseErrorResponse } from './errors.js';
 import { throwIfAborted, type HttpClient } from './http.js';
 import type { GeneratedDbApi } from './generated/api-core.js';
 import { getMimeType } from './mime.js';
@@ -247,6 +248,10 @@ export class StorageBucket {
     return this.upload(key, data, { ...options, contentType });
   }
 
+  private get encodedBucket(): string {
+    return encodeURIComponent(this.bucketName);
+  }
+
   /**
    * Download a file.
    *
@@ -256,7 +261,7 @@ export class StorageBucket {
    */
   async download(key: string, options?: DownloadOptions): Promise<Blob | ArrayBuffer | ReadableStream | string> {
     const encodedKey = key.split('/').map(encodeURIComponent).join('/');
-    const response = await this.httpClient.getRaw(`/api/storage/${this.bucketName}/${encodedKey}`);
+    const response = await this.httpClient.getRaw(`/api/storage/${this.encodedBucket}/${encodedKey}`);
 
     const format = options?.as || 'blob';
     switch (format) {
@@ -278,7 +283,7 @@ export class StorageBucket {
    */
   getUrl(key: string): string {
     const encodedKey = key.split('/').map(encodeURIComponent).join('/');
-    return this.httpClient.getBaseUrl() + `/api/storage/${this.bucketName}/${encodedKey}`;
+    return this.httpClient.getBaseUrl() + `/api/storage/${this.encodedBucket}/${encodedKey}`;
   }
 
   /**
@@ -288,7 +293,7 @@ export class StorageBucket {
     const body = { key, expiresIn: options?.expiresIn || '1h' };
     const result = this.core
       ? await this.core.createSignedDownloadUrl(this.bucketName, body) as { url: string; expiresAt: string }
-      : await this.httpClient.post<{ url: string; expiresAt: string }>(`/api/storage/${this.bucketName}/signed-url`, body);
+      : await this.httpClient.post<{ url: string; expiresAt: string }>(`/api/storage/${this.encodedBucket}/signed-url`, body);
     return result.url;
   }
 
@@ -299,7 +304,7 @@ export class StorageBucket {
     const body = { keys, expiresIn: options?.expiresIn || '1h' };
     const result = this.core
       ? await this.core.createSignedDownloadUrls(this.bucketName, body) as { urls: SignedUrlResult[] }
-      : await this.httpClient.post<{ urls: SignedUrlResult[] }>(`/api/storage/${this.bucketName}/signed-urls`, body);
+      : await this.httpClient.post<{ urls: SignedUrlResult[] }>(`/api/storage/${this.encodedBucket}/signed-urls`, body);
     return result.urls;
   }
 
@@ -310,27 +315,29 @@ export class StorageBucket {
     const body = { key, expiresIn: options?.expiresIn || '30m', maxFileSize: options?.maxFileSize };
     return this.core
       ? await this.core.createSignedUploadUrl(this.bucketName, body) as SignedUploadUrlResult
-      : this.httpClient.post<SignedUploadUrlResult>(`/api/storage/${this.bucketName}/signed-upload-url`, body);
+      : this.httpClient.post<SignedUploadUrlResult>(`/api/storage/${this.encodedBucket}/signed-upload-url`, body);
   }
 
   /**
    * Get file metadata.
    */
   async getMetadata(key: string): Promise<FileMetadata> {
+    if (this.core) {
+      return await this.core.getFileMetadata(this.bucketName, key) as FileMetadata;
+    }
     const encodedKey = key.split('/').map(encodeURIComponent).join('/');
-    return this.core
-      ? await this.core.getFileMetadata(this.bucketName, encodedKey) as FileMetadata
-      : this.httpClient.get<FileMetadata>(`/api/storage/${this.bucketName}/${encodedKey}/metadata`);
+    return this.httpClient.get<FileMetadata>(`/api/storage/${this.encodedBucket}/${encodedKey}/metadata`);
   }
 
   /**
    * Update file metadata (custom metadata, content type).
    */
   async updateMetadata(key: string, metadata: { customMetadata?: Record<string, string>; contentType?: string }): Promise<FileMetadata> {
+    if (this.core) {
+      return await this.core.updateFileMetadata(this.bucketName, key, metadata) as FileMetadata;
+    }
     const encodedKey = key.split('/').map(encodeURIComponent).join('/');
-    return this.core
-      ? await this.core.updateFileMetadata(this.bucketName, encodedKey, metadata) as FileMetadata
-      : this.httpClient.patch<FileMetadata>(`/api/storage/${this.bucketName}/${encodedKey}/metadata`, metadata);
+    return this.httpClient.patch<FileMetadata>(`/api/storage/${this.encodedBucket}/${encodedKey}/metadata`, metadata);
   }
 
   /**
@@ -339,18 +346,18 @@ export class StorageBucket {
    */
   async exists(key: string): Promise<boolean> {
     const encodedKey = key.split('/').map(encodeURIComponent).join('/');
-    return this.httpClient.head(`/api/storage/${this.bucketName}/${encodedKey}`);
+    return this.httpClient.head(`/api/storage/${this.encodedBucket}/${encodedKey}`);
   }
 
   /**
    * Delete a file.
    */
   async delete(key: string): Promise<void> {
-    const encodedKey = key.split('/').map(encodeURIComponent).join('/');
     if (this.core) {
-      await this.core.deleteFile(this.bucketName, encodedKey);
+      await this.core.deleteFile(this.bucketName, key);
     } else {
-      await this.httpClient.delete(`/api/storage/${this.bucketName}/${encodedKey}`);
+      const encodedKey = key.split('/').map(encodeURIComponent).join('/');
+      await this.httpClient.delete(`/api/storage/${this.encodedBucket}/${encodedKey}`);
     }
   }
 
@@ -361,7 +368,7 @@ export class StorageBucket {
     const body = { keys };
     return this.core
       ? await this.core.deleteBatch(this.bucketName, body) as DeleteManyResult
-      : this.httpClient.post<DeleteManyResult>(`/api/storage/${this.bucketName}/delete-batch`, body);
+      : this.httpClient.post<DeleteManyResult>(`/api/storage/${this.encodedBucket}/delete-batch`, body);
   }
 
   /**
@@ -375,7 +382,7 @@ export class StorageBucket {
     if (options?.prefix) query.prefix = options.prefix;
     if (options?.cursor) query.cursor = options.cursor;
     if (options?.limit) query.limit = String(options.limit);
-    return this.httpClient.get<FileListResult>(`/api/storage/${this.bucketName}`, query);
+    return this.httpClient.get<FileListResult>(`/api/storage/${this.encodedBucket}`, query);
   }
 
   // ─── Private helpers ───
@@ -395,6 +402,7 @@ export class StorageBucket {
     formData: FormData,
     options?: UploadOptions,
   ): Promise<FileInfo> {
+    const uploadUrl = this.httpClient.getBaseUrl() + `/api/storage/${this.encodedBucket}/upload`;
     // Direct fetch with FormData (HttpClient doesn't support non-JSON bodies)
     const headers = await this.httpClient.getAuthHeaders();
     // Do NOT set Content-Type — browser sets it with boundary for FormData
@@ -407,15 +415,28 @@ export class StorageBucket {
       signal: options?.signal,
     };
 
-    const response = await fetch(
-      this.httpClient.getBaseUrl() + `/api/storage/${this.bucketName}/upload`,
-      fetchOptions,
-    );
+    let response = await fetch(uploadUrl, fetchOptions);
+
+    if (
+      response.status === 401
+      && typeof this.httpClient.refreshAuthHeadersAfterUnauthorized === 'function'
+    ) {
+      const refreshedHeaders = await this.httpClient.refreshAuthHeadersAfterUnauthorized(
+        headers,
+        options?.signal,
+      );
+      if (refreshedHeaders) {
+        void response.body?.cancel().catch(() => {});
+        response = await fetch(uploadUrl, {
+          ...fetchOptions,
+          headers: refreshedHeaders,
+        });
+      }
+    }
 
     if (!response.ok) {
       const body = await response.json().catch(() => null);
-      const msg = (body as Record<string, unknown>)?.message || `Upload failed: ${response.status}`;
-      throw new Error(String(msg));
+      throw parseErrorResponse(response.status, body);
     }
 
     return (await response.json()) as FileInfo;
@@ -434,7 +455,7 @@ export class StorageBucket {
     const createBody = { key, contentType, customMetadata: options?.customMetadata };
     const { uploadId } = this.core
       ? await this.core.createMultipartUpload(this.bucketName, createBody, {}) as { uploadId: string; key: string }
-      : await this.httpClient.post<{ uploadId: string; key: string }>(`/api/storage/${this.bucketName}/multipart/create`, createBody);
+      : await this.httpClient.post<{ uploadId: string; key: string }>(`/api/storage/${this.encodedBucket}/multipart/create`, createBody);
 
     // 2. Upload parts (5MB chunks)
     const PART_SIZE = 5 * 1024 * 1024;
@@ -459,7 +480,7 @@ export class StorageBucket {
       });
 
       const response = await fetch(
-        `${this.httpClient.getBaseUrl()}/api/storage/${this.bucketName}/multipart/upload-part?${params}`,
+        `${this.httpClient.getBaseUrl()}/api/storage/${this.encodedBucket}/multipart/upload-part?${params}`,
         { method: 'POST', headers, body: chunk, signal: options?.signal },
       );
 
@@ -492,7 +513,7 @@ export class StorageBucket {
     const completeBody = { uploadId, key, parts };
     return this.core
       ? await this.core.completeMultipartUpload(this.bucketName, completeBody, {}) as FileInfo
-      : this.httpClient.post<FileInfo>(`/api/storage/${this.bucketName}/multipart/complete`, completeBody);
+      : this.httpClient.post<FileInfo>(`/api/storage/${this.encodedBucket}/multipart/complete`, completeBody);
   }
 
   /**
@@ -507,7 +528,7 @@ export class StorageBucket {
     const result = this.core
       ? await this.core.createMultipartUpload(this.bucketName, createBody, {}) as { uploadId: string }
       : await this.httpClient.post<{ uploadId: string }>(
-        `/api/storage/${this.bucketName}/multipart/create`,
+        `/api/storage/${this.encodedBucket}/multipart/create`,
         createBody,
       );
 
@@ -523,7 +544,7 @@ export class StorageBucket {
    */
   async getUploadParts(key: string, uploadId: string): Promise<UploadPartsResult> {
     return this.httpClient.get<UploadPartsResult>(
-      `/api/storage/${this.bucketName}/uploads/${encodeURIComponent(uploadId)}/parts`,
+      `/api/storage/${this.encodedBucket}/uploads/${encodeURIComponent(uploadId)}/parts`,
       { key },
     );
   }
@@ -587,7 +608,7 @@ export class StorageBucket {
       });
 
       const response = await fetch(
-        `${this.httpClient.getBaseUrl()}/api/storage/${this.bucketName}/multipart/upload-part?${params}`,
+        `${this.httpClient.getBaseUrl()}/api/storage/${this.encodedBucket}/multipart/upload-part?${params}`,
         { method: 'POST', headers, body: chunk, signal: options.signal },
       );
 
@@ -617,7 +638,7 @@ export class StorageBucket {
     const completeBody = { uploadId, key, parts: allParts };
     return this.core
       ? await this.core.completeMultipartUpload(this.bucketName, completeBody, {}) as FileInfo
-      : this.httpClient.post<FileInfo>(`/api/storage/${this.bucketName}/multipart/complete`, completeBody);
+      : this.httpClient.post<FileInfo>(`/api/storage/${this.encodedBucket}/multipart/complete`, completeBody);
   }
 }
 

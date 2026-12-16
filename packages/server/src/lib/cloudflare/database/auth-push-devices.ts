@@ -45,6 +45,40 @@ export async function getDevicesForUser(authDb: AuthDb, userId: string): Promise
   }));
 }
 
+export async function getDevicesForUsers(
+  authDb: AuthDb,
+  userIds: string[],
+): Promise<Array<DeviceInfo & { userId: string }>> {
+  const uniqueIds = Array.from(new Set(userIds.filter((id) => typeof id === 'string' && id.length > 0)));
+  if (uniqueIds.length === 0) return [];
+
+  const results: Array<DeviceInfo & { userId: string }> = [];
+  const CHUNK_SIZE = 90;
+  for (let i = 0; i < uniqueIds.length; i += CHUNK_SIZE) {
+    const chunk = uniqueIds.slice(i, i + CHUNK_SIZE);
+    const placeholders = chunk.map(() => '?').join(', ');
+    const rows = await authDb.query<PushDeviceRow & { userId: string }>(
+      `SELECT userId, deviceId, token, platform, updatedAt, deviceInfo, metadata
+         FROM _push_devices
+        WHERE userId IN (${placeholders})
+        ORDER BY userId ASC, updatedAt ASC, deviceId ASC`,
+      chunk,
+    );
+    for (const row of rows) {
+      results.push({
+        userId: row.userId,
+        deviceId: row.deviceId,
+        token: row.token,
+        platform: row.platform,
+        updatedAt: row.updatedAt,
+        deviceInfo: parseJsonObject(row.deviceInfo) as DeviceInfo['deviceInfo'],
+        metadata: parseJsonObject(row.metadata),
+      });
+    }
+  }
+  return results;
+}
+
 /** Upsert a device and evict the oldest excess registrations in one D1 transaction. */
 export async function registerToken(
   authDb: AuthDb,

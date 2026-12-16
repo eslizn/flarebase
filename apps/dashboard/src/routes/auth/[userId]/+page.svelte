@@ -1,8 +1,8 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { base } from '$lib/app-base';
-	import { onMount } from 'svelte';
 	import { api } from '$lib/api';
 	import { describeActionError } from '$lib/error-messages';
 	import { toastSuccess, toastError } from '$lib/stores/toast.svelte';
@@ -28,6 +28,7 @@
 	}
 
 	let userId = $derived(page.params.userId ?? '');
+	let encodedUserId = $derived(encodeURIComponent(userId));
 
 	let notFound = $state(false);
 	let user = $state<UserBasic | null>(null);
@@ -44,6 +45,7 @@
 	let disableMfaOpen = $state(false);
 	let disablingMfa = $state(false);
 	let sendingReset = $state(false);
+	let latestLoadRequest = 0;
 
 	const statusOptions = [
 		{ value: 'active', label: 'Active' },
@@ -61,38 +63,49 @@
 		user !== null && (editStatus !== user.status || editRole !== user.role)
 	);
 
-	async function loadUser() {
+	async function loadUser(targetUserId: string) {
+		const requestId = ++latestLoadRequest;
+		const encodedTargetId = encodeURIComponent(targetUserId);
 		user = null;
 		notFound = false;
 		profile = {};
 
 		try {
-			const res = await api.fetch<{ user: UserBasic }>(`data/users/${userId}`);
+			const res = await api.fetch<{ user: UserBasic }>(`data/users/${encodedTargetId}`);
+			if (requestId !== latestLoadRequest) return;
 			user = res.user;
 			editStatus = res.user.status ?? 'active';
 			editRole = res.user.role ?? 'user';
 
 			try {
-				const profileRes = await api.fetch<Record<string, unknown>>(`data/users/${userId}/profile`);
+				const profileRes = await api.fetch<Record<string, unknown>>(`data/users/${encodedTargetId}/profile`);
+				if (requestId !== latestLoadRequest) return;
 				// Profile endpoint returns flat user profile object
 				const { id: _id, ...rest } = profileRes;
 				profile = rest;
 			} catch {
+				if (requestId !== latestLoadRequest) return;
 				profile = {};
 			}
 		} catch {
+			if (requestId !== latestLoadRequest) return;
 			notFound = true;
 		}
 	}
 
-	onMount(() => {
-		loadUser();
+	$effect(() => {
+		const currentUserId = userId;
+		if (!currentUserId) return;
+		untrack(() => void loadUser(currentUserId));
+		return () => {
+			latestLoadRequest++;
+		};
 	});
 
 	async function handleSave() {
 		saving = true;
 		try {
-			await api.fetch<{ ok: boolean }>(`data/users/${userId}`, {
+			await api.fetch<{ ok: boolean }>(`data/users/${encodedUserId}`, {
 				method: 'PUT',
 				body: { status: editStatus, role: editRole },
 			});
@@ -111,7 +124,7 @@
 		revokingOpen = false;
 		revoking = true;
 		try {
-			await api.fetch<{ ok: boolean }>(`data/users/${userId}/sessions`, {
+			await api.fetch<{ ok: boolean }>(`data/users/${encodedUserId}/sessions`, {
 				method: 'DELETE',
 			});
 			toastSuccess('All sessions revoked');
@@ -148,7 +161,7 @@
 		deleteOpen = false;
 		deletingUser = true;
 		try {
-			await api.fetch(`data/users/${userId}`, { method: 'DELETE' });
+			await api.fetch(`data/users/${encodedUserId}`, { method: 'DELETE' });
 			toastSuccess('User deleted');
 			goto(`${base}/auth`);
 		} catch (err) {
@@ -161,7 +174,7 @@
 	async function handleSendPasswordReset() {
 		sendingReset = true;
 		try {
-			await api.fetch(`data/users/${userId}/send-password-reset`, { method: 'POST' });
+			await api.fetch(`data/users/${encodedUserId}/send-password-reset`, { method: 'POST' });
 			toastSuccess('Password reset email sent');
 		} catch (err) {
 			toastError(describeActionError(err, 'Failed to send the password reset email.'));
@@ -174,7 +187,7 @@
 		disableMfaOpen = false;
 		disablingMfa = true;
 		try {
-			await api.fetch(`data/users/${userId}/mfa`, { method: 'DELETE' });
+			await api.fetch(`data/users/${encodedUserId}/mfa`, { method: 'DELETE' });
 			toastSuccess('MFA disabled');
 		} catch (err) {
 			toastError(describeActionError(err, 'Failed to disable MFA.'));

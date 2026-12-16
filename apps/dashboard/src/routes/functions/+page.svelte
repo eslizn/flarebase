@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { api } from '$lib/api';
 	import { describeActionError } from '$lib/error-messages';
+	import { getWorkerUrl } from '$lib/runtime-config';
 	import { toastError, toastSuccess } from '$lib/stores/toast.svelte';
 	import PageShell from '$lib/components/layout/PageShell.svelte';
 	import { functionsDocs } from '$lib/docs-links';
@@ -38,21 +39,33 @@
 
 	let response = $state<ExecResult | null>(null);
 	let execHistory = $state<Array<{ fn: string; method: string; status: number; time: number; timestamp: string }>>([]);
+	let latestExecRequest = 0;
 
 	// ── Load ─────────────────────────────────────────
-	onMount(async () => {
-		try {
-			const res = await api.fetch<{ functions: FunctionEntry[] }>('data/functions');
-			functions = res.functions ?? [];
-		} catch (err) {
-			toastError(describeActionError(err, 'Failed to load functions.'));
-			functions = [];
-		} finally {
-			loading = false;
-		}
+	onMount(() => {
+		let active = true;
+		(async () => {
+			try {
+				const res = await api.fetch<{ functions: FunctionEntry[] }>('data/functions');
+				if (active) functions = res.functions ?? [];
+			} catch (err) {
+				if (active) {
+					toastError(describeActionError(err, 'Failed to load functions.'));
+					functions = [];
+				}
+			} finally {
+				if (active) loading = false;
+			}
+		})();
+		return () => {
+			active = false;
+			latestExecRequest++;
+		};
 	});
 
 	function selectFn(fn: FunctionEntry) {
+		latestExecRequest++;
+		executing = false;
 		selectedFn = fn;
 		method = fn.methods[0] || 'POST';
 		requestBody = method === 'GET' ? '' : '{}';
@@ -62,13 +75,16 @@
 	// ── Execute ──────────────────────────────────────
 	async function executeFn() {
 		if (!selectedFn || selectedFn.type !== 'http') return;
+		const requestId = ++latestExecRequest;
+		const targetFn = selectedFn;
+		const requestMethod = method;
 		executing = true;
 		response = null;
 
 		const start = Date.now();
 		try {
-			const url = `/api/functions/${selectedFn.path}`;
-			const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+			const url = getWorkerUrl(`/api/functions/${targetFn.path}`);
+			const headers: Record<string, string> = {};
 
 			// Parse custom headers
 			if (requestHeaders.trim()) {
@@ -78,7 +94,7 @@
 					const colonIdx = trimmed.indexOf(':');
 					if (colonIdx === -1) {
 						toastError(`Invalid header format: "${trimmed}". Use "Key: Value" format.`);
-						executing = false;
+						if (requestId === latestExecRequest) executing = false;
 						return;
 					}
 					const key = trimmed.slice(0, colonIdx).trim();
@@ -88,32 +104,43 @@
 			}
 
 			const opts: RequestInit = {
-				method,
+				method: requestMethod,
 				headers,
 			};
 
-			if (method !== 'GET' && method !== 'HEAD' && requestBody.trim()) {
+			const hasBody = requestMethod !== 'GET' && requestMethod !== 'HEAD' && Boolean(requestBody.trim());
+			if (hasBody) {
 				// Validate JSON before sending
 				try {
 					JSON.parse(requestBody);
 				} catch {
 					toastError('Invalid JSON in request body. Example: {"key": "value"}');
-					executing = false;
+					if (requestId === latestExecRequest) executing = false;
 					return;
+				}
+				const hasExplicitContentType = Object.keys(headers).some((k) => k.toLowerCase() === 'content-type');
+				if (!hasExplicitContentType) {
+					headers['Content-Type'] = 'application/json';
 				}
 				opts.body = requestBody;
 			}
 
 			const res = await fetch(url, opts);
+			const rawText = await res.text();
+			if (requestId !== latestExecRequest) return;
+
 			const elapsed = Date.now() - start;
 			let body: string;
 			const ct = res.headers.get('content-type') || '';
 
-			if (ct.includes('json')) {
-				const json = await res.json();
-				body = JSON.stringify(json, null, 2);
+			if (ct.includes('json') && rawText.trim()) {
+				try {
+					body = JSON.stringify(JSON.parse(rawText), null, 2);
+				} catch {
+					body = rawText;
+				}
 			} else {
-				body = await res.text();
+				body = rawText;
 			}
 
 			const respHeaders: Record<string, string> = {};
@@ -128,24 +155,27 @@
 			};
 
 			execHistory = [
-				{ fn: selectedFn.path, method, status: res.status, time: elapsed, timestamp: new Date().toISOString() },
+				{ fn: targetFn.path, method: requestMethod, status: res.status, time: elapsed, timestamp: new Date().toISOString() },
 				...execHistory.slice(0, 19),
 			];
 		} catch (err) {
+			if (requestId !== latestExecRequest) return;
 			const elapsed = Date.now() - start;
 			response = {
 				status: 0,
 				statusText: 'Network Error',
 				body: describeActionError(
 					err,
-					`Failed to execute /${selectedFn.path}.`,
+					`Failed to execute /${targetFn.path}.`,
 					{ hint: 'Make sure the FlareBase server is running and the function route exists.' },
 				),
 				time: elapsed,
 				headers: {},
 			};
 		} finally {
-			executing = false;
+			if (requestId === latestExecRequest) {
+				executing = false;
+			}
 		}
 	}
 </script>

@@ -32,11 +32,11 @@ export class HttpClientAdapter implements HttpTransport {
         }
         return this.client.post<T>(path, options?.body);
       case 'PATCH':
-        return this.client.patch<T>(path, options?.body);
+        return this.client.patch<T>(path, options?.body, options?.query);
       case 'PUT':
-        return this.client.put<T>(path, options?.body);
+        return this.client.put<T>(path, options?.body, options?.query);
       case 'DELETE':
-        return this.client.delete<T>(path, options?.body);
+        return this.client.delete<T>(path, options?.body, options?.query);
       default:
         throw new Error(`Unsupported HTTP method: ${method}`);
     }
@@ -66,13 +66,13 @@ export class PublicHttpClientAdapter implements HttpTransport {
       case 'GET':
         return this.client.get<T>(path, options?.query);
       case 'POST':
-        return this.client.postPublic<T>(path, options?.body);
+        return this.client.postPublic<T>(path, options?.body, options?.query);
       case 'PATCH':
-        return this.client.patch<T>(path, options?.body);
+        return this.client.patch<T>(path, options?.body, options?.query);
       case 'PUT':
-        return this.client.put<T>(path, options?.body);
+        return this.client.put<T>(path, options?.body, options?.query);
       case 'DELETE':
-        return this.client.delete<T>(path, options?.body);
+        return this.client.delete<T>(path, options?.body, options?.query);
       default:
         throw new Error(`Unsupported HTTP method: ${method}`);
     }

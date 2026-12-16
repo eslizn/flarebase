@@ -29,6 +29,7 @@ export class CloudflareLogsQueue {
   constructor(
     private logsDO: { fetch: (input: Request) => Promise<Response> },
     private ctx?: { waitUntil: (promise: Promise<unknown>) => void },
+    private readonly flushDelayMs = 100,
   ) {}
 
   write(entry: AnalyticsLogEntry): void {
@@ -55,7 +56,11 @@ export class CloudflareLogsQueue {
   }
 
   private async scheduledFlush(): Promise<void> {
-    await new Promise(r => setTimeout(r, 100));
+    if (this.flushDelayMs > 0) {
+      await new Promise(r => setTimeout(r, this.flushDelayMs));
+    } else {
+      await Promise.resolve();
+    }
     this.flushScheduled = false;
     await this.flush();
   }

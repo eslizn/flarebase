@@ -872,6 +872,9 @@ class SlackOAuthProvider implements OAuthProvider {
     });
     if (!resp.ok) throw new Error(`Slack userinfo failed: ${resp.status}`);
     const data = await resp.json() as Record<string, unknown>;
+    if (data.ok === false) {
+      throw new Error(`Slack userinfo error: ${safeProviderErrorCode(data.error)}`);
+    }
     return {
       providerUserId: String(data.sub),
       email: (data.email as string) || null,
@@ -1072,7 +1075,9 @@ const oidcDiscoveryCache = new Map<string, { doc: OIDCDiscoveryDocument; expires
 const oidcJwksCache = new Map<string, {
   jwks: ReturnType<typeof createLocalJWKSet>;
   expiresAt: number;
+  lastFetchedAt: number;
 }>();
+const OIDC_JWKS_REFETCH_COOLDOWN_MS = 30_000;
 const OIDC_JSON_MAX_BYTES = OAUTH_RESPONSE_MAX_BYTES;
 
 async function fetchOIDCResponse(url: string, init: RequestInit = {}): Promise<Response> {
@@ -1178,6 +1183,29 @@ async function fetchOIDCDiscovery(issuer: string): Promise<OIDCDiscoveryDocument
   return doc;
 }
 
+async function fetchOIDCJwks(jwksUri: string): Promise<{
+  jwks: ReturnType<typeof createLocalJWKSet>;
+  expiresAt: number;
+  lastFetchedAt: number;
+}> {
+  const response = await fetchOIDCResponse(jwksUri, {
+    headers: { Accept: 'application/json' },
+  });
+  if (!response.ok) throw new Error(`OIDC JWKS request failed: ${response.status}`);
+  const document = await readOIDCJson<JSONWebKeySet>(response, 'JWKS');
+  if (!document || !Array.isArray(document.keys) || document.keys.length === 0) {
+    throw new Error('OIDC JWKS response does not contain keys');
+  }
+  const now = Date.now();
+  const entry = {
+    jwks: createLocalJWKSet(document),
+    expiresAt: now + 3600_000,
+    lastFetchedAt: now,
+  };
+  oidcJwksCache.set(jwksUri, entry);
+  return entry;
+}
+
 export async function verifyOIDCIdToken(
   idToken: string,
   config: OIDCProviderConfig,
@@ -1187,26 +1215,29 @@ export async function verifyOIDCIdToken(
   if (!discovery.jwks_uri) throw new Error('OIDC discovery document missing jwks_uri');
   let cachedJwks = oidcJwksCache.get(discovery.jwks_uri);
   if (!cachedJwks || cachedJwks.expiresAt <= Date.now()) {
-    const response = await fetchOIDCResponse(discovery.jwks_uri, {
-      headers: { Accept: 'application/json' },
-    });
-    if (!response.ok) throw new Error(`OIDC JWKS request failed: ${response.status}`);
-    const document = await readOIDCJson<JSONWebKeySet>(response, 'JWKS');
-    if (!document || !Array.isArray(document.keys) || document.keys.length === 0) {
-      throw new Error('OIDC JWKS response does not contain keys');
-    }
-    cachedJwks = {
-      jwks: createLocalJWKSet(document),
-      expiresAt: Date.now() + 3600_000,
-    };
-    oidcJwksCache.set(discovery.jwks_uri, cachedJwks);
+    cachedJwks = await fetchOIDCJwks(discovery.jwks_uri);
   }
-  const { payload } = await jwtVerify(idToken, cachedJwks.jwks, {
+  const verifyOptions = {
     issuer: discovery.issuer,
     audience: config.clientId,
     algorithms: OIDC_ASYMMETRIC_ALGORITHMS,
     requiredClaims: ['iss', 'aud', 'exp', 'iat', 'sub', 'nonce'],
-  });
+  };
+  let payload: JWTPayload;
+  try {
+    ({ payload } = await jwtVerify(idToken, cachedJwks.jwks, verifyOptions));
+  } catch (err) {
+    const code = (err as { code?: unknown } | null)?.code;
+    if (
+      code === 'ERR_JWKS_NO_MATCHING_KEY'
+      && Date.now() - cachedJwks.lastFetchedAt >= OIDC_JWKS_REFETCH_COOLDOWN_MS
+    ) {
+      cachedJwks = await fetchOIDCJwks(discovery.jwks_uri);
+      ({ payload } = await jwtVerify(idToken, cachedJwks.jwks, verifyOptions));
+    } else {
+      throw err;
+    }
+  }
   assertAuthorizedParty(payload, config.clientId);
   if (payload.nonce !== expectedNonce) throw new Error('OIDC id_token nonce mismatch');
   if (typeof payload.sub !== 'string' || !payload.sub) throw new Error('OIDC id_token missing sub');

@@ -269,6 +269,7 @@ export class RoomClient {
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private lastHeartbeatAckAt = Date.now();
   private disconnectResetTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private intentionallyLeft = false;
   private waitingForAuth = false;
   private joinRequested = false;
@@ -658,6 +659,7 @@ export class RoomClient {
     this.waitingForAuth = false;
     this.stopHeartbeat();
     this.clearDisconnectResetTimer();
+    this.clearReconnectTimer();
 
     // Reject all pending send() requests
     this.rejectAllPendingRequests(new FlareBaseError(499, 'Room left'));
@@ -716,12 +718,14 @@ export class RoomClient {
     this.errorHandlers.length = 0;
     this.kickedHandlers.length = 0;
     this.memberSyncHandlers.length = 0;
+    this.memberSnapshotHandlers.length = 0;
     this.memberJoinHandlers.length = 0;
     this.memberLeaveHandlers.length = 0;
     this.memberStateHandlers.length = 0;
     this.signalHandlers.clear();
     this.anySignalHandlers.length = 0;
     this.reconnectHandlers.length = 0;
+    this.recoveryFailureHandlers.length = 0;
     this.connectionStateHandlers.length = 0;
   }
 
@@ -972,15 +976,15 @@ export class RoomClient {
   }
 
   private async sendMemberState(state: Record<string, unknown>): Promise<void> {
-    const nextState = {
-      ...(this.lastLocalMemberState ?? {}),
-      ...cloneRecord(state),
-    };
+    const patch = cloneRecord(state);
     return this.sendMemberStateRequest({
       type: 'member_state',
       state,
     }, () => {
-      this.lastLocalMemberState = nextState;
+      this.lastLocalMemberState = {
+        ...(this.lastLocalMemberState ?? {}),
+        ...patch,
+      };
     });
   }
 
@@ -1057,16 +1061,18 @@ export class RoomClient {
       let settled = false;
 
       const connectionTimer = setTimeout(() => {
+        if (this.ws !== ws) return;
         if (!settled) {
           settled = true;
-          try { ws.close(); } catch (_) { /* ignore */ }
           this.ws = null;
+          try { ws.close(); } catch (_) { /* ignore */ }
           reject(new FlareBaseError(408, `Room WebSocket connection timed out after ${this.options.connectionTimeout}ms. Is the server running?`));
         }
       }, this.options.connectionTimeout);
 
       ws.onopen = () => {
         clearTimeout(connectionTimer);
+        if (this.ws !== ws) return;
         this.connected = true;
         this.startHeartbeat();
         this.connectionLifecycle.beginAuthentication();
@@ -1081,18 +1087,22 @@ export class RoomClient {
           .catch((error) => {
             if (!settled) {
               settled = true;
-              this.handleAuthenticationFailure(error);
+              if (this.ws === ws) {
+                this.handleAuthenticationFailure(error);
+              }
               reject(error);
             }
           });
       };
 
       ws.onmessage = (event: MessageEvent) => {
+        if (this.ws !== ws) return;
         this.handleMessage(event.data as string);
       };
 
       ws.onclose = (event: CloseEvent) => {
         clearTimeout(connectionTimer);
+        if (this.ws !== ws) return;
         this.connected = false;
         this.authenticated = false;
         this.joined = false;
@@ -1105,6 +1115,11 @@ export class RoomClient {
         const closeError = event.code === ROOM_AUTH_STATE_LOST_CLOSE_CODE
           ? new FlareBaseError(401, closeMessage)
           : new FlareBaseError(499, 'WebSocket connection lost');
+
+        if (!settled) {
+          settled = true;
+          reject(closeError);
+        }
 
         if (event.code === ROOM_AUTH_STATE_LOST_CLOSE_CODE && this.connectionState !== 'auth_lost') {
           this.setConnectionState('auth_lost');
@@ -1133,6 +1148,7 @@ export class RoomClient {
 
       ws.onerror = () => {
         clearTimeout(connectionTimer);
+        if (this.ws !== ws) return;
         if (!settled) {
           settled = true;
           reject(new FlareBaseError(500, 'Room WebSocket connection error'));
@@ -1145,7 +1161,6 @@ export class RoomClient {
     if (this.connectingPromise) {
       return this.connectingPromise;
     }
-
     const nextPromise = this.establishConnection().finally(() => {
       if (this.connectingPromise === nextPromise) {
         this.connectingPromise = null;
@@ -1156,6 +1171,11 @@ export class RoomClient {
   }
 
   private async authenticate(): Promise<void> {
+    const ws = this.ws;
+    if (!ws) {
+      throw new FlareBaseError(499, 'Room WebSocket is not open.');
+    }
+
     const token = await this.tokenManager.getAccessToken((refreshToken) =>
       refreshAccessToken(
         this.baseUrl,
@@ -1170,9 +1190,34 @@ export class RoomClient {
         'Room authentication requires a signed-in session. Sign in before joining the room.',
       );
     }
+    if (this.ws !== ws) {
+      throw new FlareBaseError(499, 'Room WebSocket changed before authentication.');
+    }
 
     return new Promise<void>((resolve, reject) => {
+      if (!this.ws || this.ws !== ws) {
+        reject(new FlareBaseError(499, 'Room WebSocket closed before authentication.'));
+        return;
+      }
+
+      let settled = false;
+      const originalOnMessage = ws.onmessage;
+      const originalOnClose = ws.onclose;
+
+      const cleanup = () => {
+        clearTimeout(timeout);
+        if (ws.onmessage === authOnMessage) {
+          ws.onmessage = originalOnMessage ?? null;
+        }
+        if (ws.onclose === authOnClose) {
+          ws.onclose = originalOnClose ?? null;
+        }
+      };
+
       const timeout = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup();
         reject(
           new FlareBaseError(
             401,
@@ -1181,36 +1226,58 @@ export class RoomClient {
         );
       }, 10000);
 
-      const originalOnMessage = this.ws?.onmessage;
-      if (this.ws) {
-        this.ws.onmessage = (event: MessageEvent) => {
-          const msg = JSON.parse(event.data as string) as Record<string, unknown>;
-          if (msg.type === 'auth_success' || msg.type === 'auth_refreshed') {
-            clearTimeout(timeout);
-            this.authenticated = true;
-            this.currentUserId = typeof msg.userId === 'string' ? msg.userId : this.currentUserId;
-            this.currentConnectionId = typeof msg.connectionId === 'string' ? msg.connectionId : this.currentConnectionId;
-            if (this.ws) this.ws.onmessage = originalOnMessage ?? null;
+      const authOnClose = (event: CloseEvent) => {
+        if (!settled) {
+          settled = true;
+          cleanup();
+          reject(new FlareBaseError(499, 'Room WebSocket closed during authentication.'));
+        }
+        originalOnClose?.call(ws, event);
+      };
 
-            // Send join message with last known state for eviction recovery
-                        this.connectionLifecycle.beginJoin();
-                        this.sendRaw({
-                            type: 'join',
-                            lastSharedState: this._sharedState,
-                            lastSharedVersion: this._sharedVersion,
-                            lastPlayerState: this._playerState,
-                            lastPlayerVersion: this._playerVersion,
-                            lastMemberState: this.getReconnectMemberState(),
-                        });
-                        this.joined = true;
-                        resolve();
-          } else if (msg.type === 'error') {
-            clearTimeout(timeout);
-            reject(new FlareBaseError(401, msg.message as string));
+      const authOnMessage = (event: MessageEvent) => {
+        if (this.ws !== ws) {
+          if (!settled) {
+            settled = true;
+            cleanup();
+            reject(new FlareBaseError(499, 'Room WebSocket closed during authentication.'));
           }
-        };
-      }
+          return;
+        }
 
+        let msg: Record<string, unknown>;
+        try {
+          msg = JSON.parse(event.data as string) as Record<string, unknown>;
+        } catch {
+          return;
+        }
+
+        if (msg.type === 'auth_success' || msg.type === 'auth_refreshed') {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          this.authenticated = true;
+          this.currentUserId = typeof msg.userId === 'string' ? msg.userId : this.currentUserId;
+          this.currentConnectionId = typeof msg.connectionId === 'string' ? msg.connectionId : this.currentConnectionId;
+
+          // Send join message
+          this.connectionLifecycle.beginJoin();
+          this.sendRaw({
+            type: 'join',
+            lastMemberState: this.getReconnectMemberState(),
+          });
+          this.joined = true;
+          resolve();
+        } else if (msg.type === 'error') {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(new FlareBaseError(401, msg.message as string));
+        }
+      };
+
+      ws.onclose = authOnClose;
+      ws.onmessage = authOnMessage;
       this.sendRaw({ type: 'auth', token: token ?? null, authPayload: authPayload ?? undefined });
     });
   }
@@ -1795,6 +1862,13 @@ export class RoomClient {
     }
   }
 
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
   private scheduleDisconnectReset(stateAtSchedule: RoomConnectionState): void {
     this.clearDisconnectResetTimer();
     const timeoutMs = this.options.disconnectResetTimeoutMs;
@@ -1927,6 +2001,7 @@ export class RoomClient {
   }
 
   private scheduleReconnect(): void {
+    this.clearReconnectTimer();
     const attempt = this.reconnectAttempts + 1;
     const baseDelay = this.options.reconnectBaseDelay * Math.pow(2, this.reconnectAttempts);
     const jitter = Math.random() * baseDelay * 0.25;
@@ -1934,7 +2009,8 @@ export class RoomClient {
     this.reconnectAttempts++;
     this.reconnectInfo = { attempt };
     this.setConnectionState('reconnecting');
-    setTimeout(() => {
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
       if (
         this.connectingPromise
         || !this.joinRequested

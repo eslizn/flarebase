@@ -140,23 +140,32 @@ describe('auth-disable — re-enable', () => {
 // ─── 5. disabled 유저 비밀번호 변경 차단 ──────────────────────────────────
 
 describe('auth-disable — change-password blocked', () => {
-  it('disabled 유저 비밀번호 변경 → 403', async () => {
+  it('disabled 유저 비밀번호 변경 → 기존 세션 즉시 무효화로 401 차단 및 비밀번호 미변경', async () => {
     const email = randomEmail();
     const password = 'DisChange1234!';
     const { data: signupData } = await authApi('POST', '/signup', { email, password });
     const userId = signupData.user.id;
     const token = signupData.accessToken;
 
-    // Admin: disable user
+    // Admin: disable user (atomically revokes all active sessions)
     await adminApi('PATCH', `/users/${userId}`, { disabled: true });
 
-    // Try change-password (token still valid, but user is disabled)
-    const { status, data } = await authApi('POST', '/change-password', {
+    // Try change-password with pre-disable access token → 401 (session revoked)
+    const { status } = await authApi('POST', '/change-password', {
       currentPassword: password,
       newPassword: 'NewPass1234!',
     }, token);
-    expect(status).toBe(403);
-    expect(data.message).toContain('disabled');
+    expect(status).toBe(401);
+
+    // Re-enable user and verify password was not changed
+    await adminApi('PATCH', `/users/${userId}`, { disabled: false });
+    const { status: oldPassStatus } = await authApi('POST', '/signin', { email, password });
+    const { status: newPassStatus } = await authApi('POST', '/signin', {
+      email,
+      password: 'NewPass1234!',
+    });
+    expect(oldPassStatus).toBe(200);
+    expect(newPassStatus).toBe(401);
   });
 });
 

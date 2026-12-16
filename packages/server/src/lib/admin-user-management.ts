@@ -111,11 +111,9 @@ export async function normalizeAdminUserUpdates(
     }
     updates.passwordHash = await hashPassword(updates.password);
     delete updates.password;
-  }
-
-  if (hasOwn(updates, 'passwordHash')) {
-    if (typeof updates.passwordHash !== 'string' || updates.passwordHash.length === 0) {
-      throw new FlareBaseError(400, 'Password hash must be a non-empty string.');
+  } else if (hasOwn(updates, 'passwordHash')) {
+    if (typeof updates.passwordHash !== 'string' || !isVerifiablePasswordHash(updates.passwordHash)) {
+      throw new FlareBaseError(400, 'Password hash must be a valid FlareBase password hash.');
     }
   }
 
@@ -126,6 +124,32 @@ export async function normalizeAdminUserUpdates(
   if (hasOwn(updates, 'status')) {
     if (typeof updates.status !== 'string' || !VALID_STATUSES.has(updates.status)) {
       throw new FlareBaseError(400, 'Invalid status. Must be "active", "suspended", "banned", or "disabled".');
+    }
+  }
+
+  if (hasOwn(updates, 'disabled')) {
+    if (typeof updates.disabled !== 'boolean') {
+      throw new FlareBaseError(400, 'disabled must be a boolean.');
+    }
+  }
+
+  if (hasOwn(updates, 'status') && hasOwn(updates, 'disabled')) {
+    const statusDisabled = updates.status !== 'active';
+    if (statusDisabled !== updates.disabled) {
+      throw new FlareBaseError(400, 'Conflicting status and disabled values.');
+    }
+  } else if (hasOwn(updates, 'status')) {
+    updates.disabled = updates.status !== 'active';
+  } else if (hasOwn(updates, 'disabled')) {
+    updates.status = updates.disabled ? 'disabled' : 'active';
+  }
+
+  if (hasOwn(updates, 'customClaims') && updates.customClaims !== null) {
+    if (typeof updates.customClaims !== 'object' || Array.isArray(updates.customClaims)) {
+      throw new FlareBaseError(400, 'customClaims must be a plain object or null.');
+    }
+    if (new TextEncoder().encode(JSON.stringify(updates.customClaims)).length > 4096) {
+      throw new FlareBaseError(400, 'customClaims must not exceed 4096 bytes.');
     }
   }
 

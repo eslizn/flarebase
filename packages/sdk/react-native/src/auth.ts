@@ -59,6 +59,33 @@ function isAuthResult(value: unknown): value is AuthResult {
     && Boolean(candidate.user && typeof candidate.user === 'object');
 }
 
+function toTokenUser(user: unknown): TokenUser | null {
+  if (!user || typeof user !== 'object') return null;
+  const source = user as Record<string, unknown>;
+  const id = source.id ?? source.sub;
+  if (typeof id !== 'string' && typeof id !== 'number') return null;
+
+  const custom =
+    source.custom && typeof source.custom === 'object'
+      ? (source.custom as Record<string, unknown>)
+      : source.customClaims && typeof source.customClaims === 'object'
+        ? (source.customClaims as Record<string, unknown>)
+        : undefined;
+
+  const result: TokenUser = { id: String(id) };
+  if (typeof source.email === 'string') result.email = source.email;
+  if (typeof source.displayName === 'string') result.displayName = source.displayName;
+  if (typeof source.avatarUrl === 'string') result.avatarUrl = source.avatarUrl;
+  if (typeof source.role === 'string') result.role = source.role;
+  if (typeof source.isAnonymous === 'boolean') result.isAnonymous = source.isAnonymous;
+  if (typeof source.emailVisibility === 'string') result.emailVisibility = source.emailVisibility;
+  if (custom) {
+    result.custom = custom;
+    result.customClaims = custom;
+  }
+  return result;
+}
+
 /** Returned when MFA is required during sign-in */
 export interface MfaRequiredResult {
   mfaRequired: true;
@@ -179,7 +206,7 @@ export class AuthClient {
   private baseUrl: string;
   private authTransition = 0;
   private pendingRevocationRetry: Promise<void> | null = null;
-  private readonly pendingOAuthCompletionRetries = new Map<string, Promise<AuthResult | null>>();
+  private readonly pendingOAuthCompletionRetries = new Map<string, Promise<SignInResult | null>>();
 
   constructor(
     private client: HttpClient,
@@ -238,6 +265,8 @@ export class AuthClient {
     operation: () => Promise<T>,
     authResult: (value: T) => AuthResult | null,
     preserveOAuthCompletionTicket?: string,
+    onApplied?: (value: T, adoptedResult: AuthResult | null) => void,
+    resolveUserOverride?: (value: T) => TokenUser | null | undefined,
   ): Promise<T> {
     const transition = this.beginAuthTransition();
     return this.tokenManager.runAuthMutation(async () => {
@@ -265,8 +294,9 @@ export class AuthClient {
           await this.tokenManager.setTokensPersisted({
             accessToken: result.accessToken,
             refreshToken: result.refreshToken,
-          }, authEpoch);
+          }, authEpoch, resolveUserOverride?.(value));
         }
+        onApplied?.(value, result);
       } catch (error) {
         // The server may already have created a session even though a newer
         // sign-in/sign-out won locally. Persist cleanup authority before any
@@ -348,7 +378,7 @@ export class AuthClient {
 
   private completePendingOAuthTicket(
     supplied?: PendingOAuthCompletion,
-  ): Promise<AuthResult | null> {
+  ): Promise<SignInResult | null> {
     return (async () => {
       const pending = supplied ?? await this.tokenManager.getPendingOAuthCompletion();
       if (!pending) return null;
@@ -371,7 +401,7 @@ export class AuthClient {
 
   private async performPendingOAuthTicket(
     supplied?: PendingOAuthCompletion,
-  ): Promise<AuthResult | null> {
+  ): Promise<SignInResult | null> {
     const pending = supplied ?? await this.tokenManager.getPendingOAuthCompletion();
     if (!pending) return null;
     try {
@@ -396,11 +426,11 @@ export class AuthClient {
               ticket: pending.ticket,
               oauthRecoveryNonce: pending.recoveryNonce ?? undefined,
             })
-          : this.client.postPublic<AuthResult>('/api/auth/oauth/exchange', {
+          : this.client.postPublic<SignInResult>('/api/auth/oauth/exchange', {
               ticket: pending.ticket,
               oauthRecoveryNonce: pending.recoveryNonce ?? undefined,
             }),
-        (value) => value,
+        (value) => !('mfaRequired' in value && value.mfaRequired) && isAuthResult(value) ? value : null,
         pending.ticket,
       );
       // The durable auth result is the sole winner. Remove every sibling
@@ -408,6 +438,9 @@ export class AuthClient {
       // account after relaunch.
       await this.tokenManager.clearPendingOAuthRecovery();
       await this.tokenManager.clearPendingOAuthCompletions();
+      if ('mfaRequired' in result && result.mfaRequired) {
+        return result;
+      }
       const user = this.tokenManager.getCurrentUser();
       if (!user || !result.accessToken || !result.refreshToken) return null;
       return { ...result, user };
@@ -497,10 +530,11 @@ export class AuthClient {
 
   /** Refresh the current session using the stored refresh token. */
   async refreshSession(): Promise<AuthResult> {
+    await this.tokenManager.ready();
     const refreshEpoch = await this.tokenManager.captureAuthEpoch();
-    const refreshToken = await this.tokenManager.getRefreshToken();
+    const refreshToken = this.tokenManager.getRefreshToken();
     if (!refreshToken) {
-      throw new Error('No refresh token available.');
+      throw new FlareBaseError(401, 'No refresh token available.');
     }
     return this.tokenManager.runAuthMutation(async () => {
       await this.tokenManager.assertRefreshSource(refreshToken, refreshEpoch);
@@ -510,6 +544,11 @@ export class AuthClient {
         refreshToken: result.refreshToken,
       }, refreshEpoch);
       return result;
+    }).catch(async (err) => {
+      if (err instanceof FlareBaseError && err.code === 401 && err.slug !== 'auth-state-changed') {
+        await this.tokenManager.clearTokens().catch(() => undefined);
+      }
+      throw err;
     });
   }
 
@@ -577,7 +616,7 @@ export class AuthClient {
    * // In your navigation/linking config:
    * Linking.addEventListener('url', ({ url }) => client.auth.handleOAuthCallback(url));
    */
-  async handleOAuthCallback(url?: string): Promise<AuthResult | null> {
+  async handleOAuthCallback(url?: string): Promise<SignInResult | null> {
     if (!url) {
       try {
         return await this.completePendingOAuthTicket();
@@ -639,7 +678,7 @@ export class AuthClient {
   }
 
   /** Complete a callback that launched a previously terminated app. */
-  async handleInitialOAuthCallback(): Promise<AuthResult | null> {
+  async handleInitialOAuthCallback(): Promise<SignInResult | null> {
     if (!this.linking) return null;
     const initialUrl = await this.linking.getInitialURL();
     return this.handleOAuthCallback(initialUrl ?? undefined);
@@ -703,13 +742,13 @@ export class AuthClient {
    * Verify the SMS code and sign in.
    * Called after user receives the code from signInWithPhone.
    */
-  async verifyPhone(options: { phone: string; code: string }): Promise<AuthResult> {
+  async verifyPhone(options: { phone: string; code: string }): Promise<SignInResult> {
     return this.runAuthoritativeAuthOperation(
       () => this.corePublic.authVerifyPhone({
         phone: options.phone,
         code: options.code,
-      }) as Promise<AuthResult>,
-      (result) => result,
+      }) as Promise<SignInResult>,
+      (result) => !('mfaRequired' in result && result.mfaRequired) && isAuthResult(result) ? result : null,
     );
   }
 
@@ -807,11 +846,49 @@ export class AuthClient {
   /** Update current user's profile. */
   async updateProfile(data: UpdateProfileOptions): Promise<TokenUser> {
     await this.ensureAuthenticatedRequestReady();
+    let updatedUser: TokenUser | null = null;
     await this.runAuthoritativeAuthOperation(
-      () => this.core.authUpdateProfile(data) as Promise<AuthResult>,
-      (result) => result.accessToken && result.refreshToken ? result : null,
+      () => this.core.authUpdateProfile(data) as Promise<Partial<AuthResult> & { user?: unknown }>,
+      (result) => (result.accessToken && result.refreshToken ? (result as AuthResult) : null),
+      undefined,
+      (result) => {
+        const normalizedUser = result.user ? toTokenUser(result.user) : null;
+        const prevUser = this.tokenManager.getCurrentUser();
+        const mergedUser = normalizedUser
+          ? (prevUser && prevUser.id === normalizedUser.id
+              ? { ...prevUser, ...normalizedUser }
+              : normalizedUser)
+          : undefined;
+        if (result.accessToken && result.refreshToken) {
+          updatedUser = this.tokenManager.getCurrentUser();
+          return;
+        }
+        if (result.accessToken) {
+          this.tokenManager.setAccessToken(result.accessToken, mergedUser);
+          updatedUser = this.tokenManager.getCurrentUser();
+          return;
+        }
+        if (mergedUser) {
+          this.tokenManager.setCurrentUser(mergedUser);
+          updatedUser = this.tokenManager.getCurrentUser();
+          return;
+        }
+        updatedUser = this.tokenManager.getCurrentUser();
+      },
+      (result) => {
+        const normalizedUser = result.user ? toTokenUser(result.user) : null;
+        const prevUser = this.tokenManager.getCurrentUser();
+        return normalizedUser
+          ? (prevUser && prevUser.id === normalizedUser.id
+              ? { ...prevUser, ...normalizedUser }
+              : normalizedUser)
+          : undefined;
+      },
     );
-    return this.tokenManager.getCurrentUser()!;
+    if (!updatedUser) {
+      throw new FlareBaseError(500, 'Profile update succeeded but no user data was returned.');
+    }
+    return updatedUser;
   }
 
   /** Verify email address with token. */
@@ -884,18 +961,24 @@ export class AuthClient {
   }
 
   /** Send an email OTP code for sign-in. */
-  async signInWithEmailOtp(options: { email: string }): Promise<void> {
-    await this.corePublic.authSigninEmailOtp({ email: options.email });
+  async signInWithEmailOtp(options: { email: string; captchaToken?: string }): Promise<void> {
+    const body: Record<string, unknown> = { email: options.email };
+    if (options.captchaToken) {
+      body.captchaToken = options.captchaToken;
+    }
+    await this.invalidateCaptchaConfigOnFailure(
+      () => this.corePublic.authSigninEmailOtp(body),
+    );
   }
 
   /** Verify an email OTP code and sign in. */
-  async verifyEmailOtp(options: { email: string; code: string }): Promise<AuthResult> {
+  async verifyEmailOtp(options: { email: string; code: string }): Promise<SignInResult> {
     return this.runAuthoritativeAuthOperation(
       () => this.corePublic.authVerifyEmailOtp({
         email: options.email,
         code: options.code,
-      }) as Promise<AuthResult>,
-      (result) => result,
+      }) as Promise<SignInResult>,
+      (result) => !('mfaRequired' in result && result.mfaRequired) && isAuthResult(result) ? result : null,
     );
   }
 
@@ -917,10 +1000,10 @@ export class AuthClient {
   }
 
   /** Verify a WebAuthn assertion and establish a session. */
-  async passkeysAuthenticate(response: unknown): Promise<AuthResult> {
+  async passkeysAuthenticate(response: unknown): Promise<SignInResult> {
     return this.runAuthoritativeAuthOperation(
-      () => this.corePublic.authPasskeysAuthenticate({ response }) as Promise<AuthResult>,
-      (result) => result,
+      () => this.corePublic.authPasskeysAuthenticate({ response }) as Promise<SignInResult>,
+      (result) => !('mfaRequired' in result && result.mfaRequired) && isAuthResult(result) ? result : null,
     );
   }
 

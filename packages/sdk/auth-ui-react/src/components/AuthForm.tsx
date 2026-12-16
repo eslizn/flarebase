@@ -12,7 +12,7 @@
  * </AuthProvider>
  * ```
  */
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect, type FormEvent } from 'react';
 import { useAuthContext } from '../context.js';
 import type { AuthView } from '../context.js';
 import { useAuth } from '../hooks/useAuth.js';
@@ -25,6 +25,183 @@ import { MagicLink } from './MagicLink.js';
 import { EmailOTP } from './EmailOTP.js';
 import { PhoneOTP } from './PhoneOTP.js';
 
+function getInitialTokenFromUrl(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return new URLSearchParams(window.location.search).get('token') ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function ResetPasswordView({
+  onViewChange,
+}: {
+  onViewChange: (view: AuthView) => void;
+}) {
+  const { client, config, labels } = useAuthContext();
+  const cx = config.classPrefix;
+  const [token, setToken] = useState(getInitialTokenFromUrl);
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState(false);
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = useCallback(async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (password !== confirmPassword) {
+      setError('Passwords do not match');
+      return;
+    }
+    setLoading(true);
+    try {
+      await client.auth.resetPassword(token.trim(), password);
+      setSuccess(true);
+    } catch (err: any) {
+      setError(err?.message || 'Failed to reset password');
+    } finally {
+      setLoading(false);
+    }
+  }, [client, token, password, confirmPassword]);
+
+  if (success) {
+    return (
+      <div className={`${cx}-form ${cx}-reset-password ${cx}-success`}>
+        <h2 className={`${cx}-title`}>{labels.resetPassword}</h2>
+        <p className={`${cx}-description`}>Your password has been updated. You can now sign in.</p>
+        <button type="button" className={`${cx}-link`} onClick={() => onViewChange('sign_in')}>
+          {labels.backToSignIn}
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <form className={`${cx}-form ${cx}-reset-password`} onSubmit={handleSubmit}>
+      <h2 className={`${cx}-title`}>{labels.resetPassword}</h2>
+      {error && <div className={`${cx}-error`}>{error}</div>}
+      <div className={`${cx}-field`}>
+        <label className={`${cx}-label`} htmlFor={`${cx}-reset-token`}>
+          {labels.code}
+        </label>
+        <input
+          id={`${cx}-reset-token`}
+          className={`${cx}-input`}
+          type="text"
+          value={token}
+          onChange={(e) => setToken(e.target.value)}
+          required
+          disabled={loading}
+        />
+      </div>
+      <div className={`${cx}-field`}>
+        <label className={`${cx}-label`} htmlFor={`${cx}-reset-new-password`}>
+          {labels.password}
+        </label>
+        <input
+          id={`${cx}-reset-new-password`}
+          className={`${cx}-input`}
+          type="password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          required
+          autoComplete="new-password"
+          disabled={loading}
+        />
+      </div>
+      <div className={`${cx}-field`}>
+        <label className={`${cx}-label`} htmlFor={`${cx}-reset-confirm-password`}>
+          {labels.confirmPassword}
+        </label>
+        <input
+          id={`${cx}-reset-confirm-password`}
+          className={`${cx}-input`}
+          type="password"
+          value={confirmPassword}
+          onChange={(e) => setConfirmPassword(e.target.value)}
+          required
+          autoComplete="new-password"
+          disabled={loading}
+        />
+      </div>
+      <button type="submit" className={`${cx}-button ${cx}-button-primary`} disabled={loading}>
+        {loading ? labels.loading : labels.resetPassword}
+      </button>
+      <button type="button" className={`${cx}-link`} onClick={() => onViewChange('sign_in')}>
+        {labels.backToSignIn}
+      </button>
+    </form>
+  );
+}
+
+function VerifyEmailView({
+  onViewChange,
+}: {
+  onViewChange: (view: AuthView) => void;
+}) {
+  const { client, config, labels } = useAuthContext();
+  const cx = config.classPrefix;
+  const [token, setToken] = useState(getInitialTokenFromUrl);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState(false);
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = useCallback(async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setLoading(true);
+    try {
+      await client.auth.verifyEmail(token.trim());
+      setSuccess(true);
+    } catch (err: any) {
+      setError(err?.message || 'Verification failed');
+    } finally {
+      setLoading(false);
+    }
+  }, [client, token]);
+
+  if (success) {
+    return (
+      <div className={`${cx}-form ${cx}-verify-email ${cx}-success`}>
+        <h2 className={`${cx}-title`}>{labels.verifyCode}</h2>
+        <p className={`${cx}-description`}>Your email has been verified.</p>
+        <button type="button" className={`${cx}-link`} onClick={() => onViewChange('sign_in')}>
+          {labels.backToSignIn}
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <form className={`${cx}-form ${cx}-verify-email`} onSubmit={handleSubmit}>
+      <h2 className={`${cx}-title`}>{labels.verifyCode}</h2>
+      {error && <div className={`${cx}-error`}>{error}</div>}
+      <div className={`${cx}-field`}>
+        <label className={`${cx}-label`} htmlFor={`${cx}-verify-email-token`}>
+          {labels.code}
+        </label>
+        <input
+          id={`${cx}-verify-email-token`}
+          className={`${cx}-input`}
+          type="text"
+          value={token}
+          onChange={(e) => setToken(e.target.value)}
+          required
+          disabled={loading}
+        />
+      </div>
+      <button type="submit" className={`${cx}-button ${cx}-button-primary`} disabled={loading}>
+        {loading ? labels.loading : labels.verifyCode}
+      </button>
+      <button type="button" className={`${cx}-link`} onClick={() => onViewChange('sign_in')}>
+        {labels.backToSignIn}
+      </button>
+    </form>
+  );
+}
+
 export interface AuthFormProps {
   /** Called after successful authentication */
   onSuccess?: () => void;
@@ -35,21 +212,37 @@ export interface AuthFormProps {
 }
 
 export function AuthForm({ onSuccess, defaultView, className }: AuthFormProps) {
-  const { config } = useAuthContext();
+  const { config, labels } = useAuthContext();
   const { user, loading } = useAuth();
   const cx = config.classPrefix;
+  const resetTargetView: AuthView = defaultView || config.defaultView || 'sign_in';
 
-  const [view, setView] = useState<AuthView>(defaultView || config.defaultView || 'sign_in');
+  const [view, setView] = useState<AuthView>(resetTargetView);
   const [mfaTicket, setMfaTicket] = useState<string | null>(null);
   const [mfaFactors, setMfaFactors] = useState<Array<{ id: string; type: string }>>([]);
 
+  useEffect(() => {
+    if (user) {
+      setMfaTicket(null);
+      setMfaFactors([]);
+      setView(resetTargetView);
+    }
+  }, [user, resetTargetView]);
+
   const handleViewChange = useCallback((newView: AuthView) => {
+    if (newView !== 'mfa_challenge') {
+      setMfaTicket(null);
+      setMfaFactors([]);
+    }
     setView(newView);
   }, []);
 
   const handleSuccess = useCallback(() => {
+    setMfaTicket(null);
+    setMfaFactors([]);
+    setView(resetTargetView);
     onSuccess?.();
-  }, [onSuccess]);
+  }, [onSuccess, resetTargetView]);
 
   const handleMfaRequired = useCallback((ticket: string, factors: Array<{ id: string; type: string }>) => {
     setMfaTicket(ticket);
@@ -111,6 +304,14 @@ export function AuthForm({ onSuccess, defaultView, className }: AuthFormProps) {
         <ForgotPassword onViewChange={handleViewChange} />
       )}
 
+      {view === 'reset_password' && (
+        <ResetPasswordView onViewChange={handleViewChange} />
+      )}
+
+      {view === 'verify_email' && (
+        <VerifyEmailView onViewChange={handleViewChange} />
+      )}
+
       {view === 'magic_link' && (
         <MagicLink onViewChange={handleViewChange} />
       )}
@@ -118,6 +319,7 @@ export function AuthForm({ onSuccess, defaultView, className }: AuthFormProps) {
       {view === 'email_otp' && (
         <EmailOTP
           onSuccess={handleSuccess}
+          onMfaRequired={handleMfaRequired}
           onViewChange={handleViewChange}
         />
       )}
@@ -125,18 +327,26 @@ export function AuthForm({ onSuccess, defaultView, className }: AuthFormProps) {
       {view === 'phone_otp' && (
         <PhoneOTP
           onSuccess={handleSuccess}
+          onMfaRequired={handleMfaRequired}
           onViewChange={handleViewChange}
         />
       )}
 
-      {view === 'mfa_challenge' && mfaTicket && (
+      {view === 'mfa_challenge' && (mfaTicket ? (
         <MFAChallenge
           mfaTicket={mfaTicket}
           factors={mfaFactors}
           onSuccess={handleSuccess}
           onCancel={handleMfaCancel}
         />
-      )}
+      ) : (
+        <div className={`${cx}-form ${cx}-mfa`}>
+          <p className={`${cx}-description`}>No active MFA challenge.</p>
+          <button type="button" className={`${cx}-link`} onClick={handleMfaCancel}>
+            {labels.backToSignIn}
+          </button>
+        </div>
+      ))}
 
       {/* Social buttons (shown on sign_in and sign_up views) */}
       {(view === 'sign_in' || view === 'sign_up') && (

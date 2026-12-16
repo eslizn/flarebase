@@ -4,8 +4,10 @@ import {
   defineConfig,
   defineFunction,
   FlareBaseError,
+  FunctionError,
   createErrorResponse,
   materializeConfig,
+  matchesLiveCondition,
   resolveDatabaseTables,
   getRoomActionHandlers,
   getRoomHooks,
@@ -1341,3 +1343,64 @@ describe('homepage and admin config', () => {
     })).toThrow(/cannot override content-length/);
   });
 });
+
+describe('hardened config & runtime helper invariants', () => {
+  it('rejects traversal, reserved prefixes, queries, and control chars in frontend.mountPath', () => {
+    for (const bad of ['/../../escape', '/admin', '/admin/app', '/api', '/api/v1', '/internal', '/app//sub', '/app?a=1', '/app#hash', '/app\\sub']) {
+      expect(() => defineConfig({ frontend: { directory: './web/dist', mountPath: bad } }), bad).toThrow();
+    }
+    expect(defineConfig({ frontend: { directory: './web/dist', mountPath: '/app' } }).frontend?.mountPath).toBe('/app');
+  });
+
+  it('rejects case-insensitive auto/internal column collisions and non-object schema fields', () => {
+    expect(() => defineConfig({
+      database: { tables: { posts: { schema: { ID: { type: 'string' } } } } },
+    })).toThrow(/conflicts with auto-field 'id'/);
+    expect(() => defineConfig({
+      database: { tables: { posts: { schema: { _FTS: { type: 'string' } } } } },
+    })).toThrow(/reserved for internal search state/);
+    expect(() => defineConfig({
+      database: { tables: { posts: { schema: { broken: null as never } } } },
+    })).toThrow(/must be an object or false/);
+  });
+
+  it('validates serviceKeys tier, scopes, and secretSource', () => {
+    expect(() => defineConfig({
+      serviceKeys: {
+        keys: [{ kid: 'k1', tier: 'super' as never, scopes: ['*'], secretSource: 'inline', inlineSecret: 'abc' }],
+      },
+    })).toThrow(/tier must be/);
+    expect(() => defineConfig({
+      serviceKeys: {
+        keys: [{ kid: 'k1', tier: 'scoped', scopes: 'db:table:posts:read' as never, secretSource: 'inline', inlineSecret: 'abc' }],
+      },
+    })).toThrow(/scopes/);
+    expect(() => defineConfig({
+      serviceKeys: {
+        keys: [{ kid: 'k1', tier: 'root', scopes: ['*'], secretSource: 'env' as never }],
+      },
+    })).toThrow(/secretSource must be/);
+  });
+
+  it('validates room NaN bounds and canonical state.timers handlers', () => {
+    expect(() => defineConfig({ room: { maxPlayers: Number.NaN } })).toThrow(/maxPlayers/);
+    expect(() => defineConfig({ room: { rateLimit: { actions: 10, signals: 0 } } })).toThrow(/rateLimit\.signals/);
+    expect(() => defineConfig({
+      room: { state: { timers: { tick: 'bad' as never } } },
+    })).toThrow(/timers\['tick'\]/);
+    expect(() => defineConfig({
+      room: { state: { timers: [] as never } },
+    })).toThrow(/timers must be an object/);
+  });
+
+  it('keeps FunctionError safe against Object.prototype keys and makes matchesLiveCondition fail closed', () => {
+    expect(new FunctionError('constructor', 'bad').httpStatus).toBe(400);
+    expect(new FunctionError('toString', 'bad').httpStatus).toBe(400);
+    expect(new FunctionError('not-found', 'missing').httpStatus).toBe(404);
+
+    expect(matchesLiveCondition('null', 'contains', null)).toBe(false);
+    expect(matchesLiveCondition('a', 'not-in', 'not-an-array')).toBe(false);
+    expect(matchesLiveCondition('a', 'not in', ['b'])).toBe(true);
+  });
+});
+

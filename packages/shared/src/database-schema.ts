@@ -8,6 +8,10 @@ const AUTO_FIELDS: Record<string, SchemaField> = {
   updatedAt: { type: 'datetime', onUpdate: 'now' },
 };
 
+const AUTO_FIELD_NAMES_LOWER = new Set(
+  Object.keys(AUTO_FIELDS).map((name) => name.toLowerCase()),
+);
+
 /**
  * Build the effective schema with auto fields injected.
  * AutoFields can be disabled by setting them to `false` in schema.
@@ -35,9 +39,9 @@ export function buildEffectiveSchema(
     effective[name] = { ...field };
   }
 
-  // Add user fields (excluding auto field names already handled)
+  // Add user fields (excluding auto field names already handled, case-insensitively)
   for (const [name, field] of Object.entries(userSchema)) {
-    if (name in AUTO_FIELDS) continue; // Already handled above
+    if (AUTO_FIELD_NAMES_LOWER.has(name.toLowerCase())) continue; // Already handled above
     if (field === false) continue;
     effective[name] = field;
   }

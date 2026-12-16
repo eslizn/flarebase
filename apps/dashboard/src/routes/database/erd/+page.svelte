@@ -489,21 +489,20 @@
 			: null;
 
 		const handleMouseUp = () => onMouseUp();
-		const handleMouseLeave = () => onMouseUp();
 
 		containerEl.addEventListener('wheel', onWheel, { passive: false });
 		containerEl.addEventListener('mousedown', onMouseDown);
-		containerEl.addEventListener('mousemove', onMouseMove);
-		containerEl.addEventListener('mouseleave', handleMouseLeave);
+		window.addEventListener('mousemove', onMouseMove);
 		window.addEventListener('mouseup', handleMouseUp);
+		window.addEventListener('blur', handleMouseUp);
 		resizeObserver?.observe(containerEl);
 
 		return () => {
 			containerEl?.removeEventListener('wheel', onWheel);
 			containerEl?.removeEventListener('mousedown', onMouseDown);
-			containerEl?.removeEventListener('mousemove', onMouseMove);
-			containerEl?.removeEventListener('mouseleave', handleMouseLeave);
+			window.removeEventListener('mousemove', onMouseMove);
 			window.removeEventListener('mouseup', handleMouseUp);
+			window.removeEventListener('blur', handleMouseUp);
 			resizeObserver?.disconnect();
 		};
 	});
@@ -616,7 +615,7 @@
 						<text x={table.x + 14} y={table.y + 26} class="erd-svg__table-title">{table.name}</text>
 
 						<foreignObject x={openX} y={openY} width={TABLE_OPEN_W} height={TABLE_OPEN_H}>
-							<a class="erd-open" href={`${base}/database/tables/${table.name}`}
+							<a class="erd-open" href={`${base}/database/tables/${encodeURIComponent(table.name)}`}
 								aria-label={`Open table ${table.name}`}>Open</a>
 						</foreignObject>
 

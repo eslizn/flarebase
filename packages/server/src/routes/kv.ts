@@ -105,14 +105,18 @@ kvRoute.openapi(kvOperation, async (c) => {
     : `kv:namespace:${nameParam}:write`;
 
   // Service Key validation
+  const providedKey = c.req.header('X-FlareBase-Service-Key');
   const { result: skResult } = validateKey(
-    c.req.header('X-FlareBase-Service-Key'),
+    providedKey,
     scope,
     config,
     c.env,
     undefined,
     buildConstraintCtx(c.env, c.req),
   );
+  if (providedKey !== undefined && skResult !== 'valid') {
+    return c.json({ code: 401, message: `Invalid X-FlareBase-Service-Key for KV namespace '${nameParam}'.` }, 401);
+  }
   if (skResult === 'missing') {
     return c.json({ code: 403, message: `X-FlareBase-Service-Key is required to access KV namespace '${nameParam}'.` }, 403);
   }

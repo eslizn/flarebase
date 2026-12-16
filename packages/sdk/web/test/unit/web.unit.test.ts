@@ -1556,6 +1556,57 @@ describe('AuthClient — OAuth flow helpers', () => {
     tm.destroy();
   });
 
+  it('handleOAuthCallback returns mfaRequired without persisting session tokens (C8)', async () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('window', {
+      location: { href: 'http://localhost:4173/login', origin: 'http://localhost:4173' },
+      history: { replaceState: vi.fn() },
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => store.set(key, value),
+      removeItem: (key: string) => store.delete(key),
+    });
+    const mfaChallenge = {
+      mfaRequired: true as const,
+      mfaTicket: 'mfa-web-ticket-1',
+      factors: [{ id: 'factor-1', type: 'totp' }],
+    };
+    const corePublic = {
+      authSigninEmailOtp: vi.fn().mockResolvedValue({}),
+    };
+    const tm = new TokenManager('http://localhost:8688');
+    const http = new HttpClient({ baseUrl: 'http://localhost:8688', tokenManager: tm });
+    const postPublicSpy = vi.spyOn(http, 'postPublic').mockResolvedValue(mfaChallenge);
+    const auth = new AuthClient(http, tm, {} as any, corePublic as any);
+
+    await auth.signInWithEmailOtp({ email: 'otp@example.com', captchaToken: 'explicit-web-captcha' });
+    expect(corePublic.authSigninEmailOtp).toHaveBeenCalledWith({
+      email: 'otp@example.com',
+      captchaToken: 'explicit-web-captcha',
+    });
+
+    const start = await auth.signInWithOAuth('google', { navigate: false });
+    const recoveryNonce = new URL(start.url).searchParams.get('oauth_recovery_nonce')!;
+    const ticket = 'ef'.repeat(32);
+    const result = await auth.handleOAuthCallback(
+      `http://localhost:4173/auth/callback#oauth_exchange_ticket=${ticket}&auth_transport=body&oauth_recovery_nonce=${recoveryNonce}`,
+    );
+
+    expect(postPublicSpy).toHaveBeenCalledWith('/api/auth/oauth/exchange', {
+      ticket,
+      oauthRecoveryNonce: recoveryNonce,
+    });
+    expect(result).toEqual(mfaChallenge);
+    expect(await tm.getAccessToken()).toBeNull();
+    expect(tm.getRefreshToken()).toBeNull();
+    expect(tm.getPendingOAuthCompletion()).toBeNull();
+    expect(tm.hasPendingOAuthRecovery()).toBe(false);
+    tm.destroy();
+  });
+
   it('accepts the first bound OAuth callback and invalidates sibling login flows after identity changes', async () => {
     const store = new Map<string, string>();
     vi.stubGlobal('window', {
@@ -3127,6 +3178,44 @@ describe('RoomClient — construction', () => {
     expect(originalOnMessage).not.toHaveBeenCalled();
     expect((room as any).authenticated).toBe(true);
     expect((room as any).joined).toBe(true);
+    tm.destroy();
+  });
+
+  it('authenticate join frame omits lastSharedState and lastPlayerState while retaining lastMemberState (C1)', async () => {
+    const tm = new TokenManager('http://localhost:8688');
+    const room = new RoomClient('http://localhost:8688', 'room-1', tm);
+    const sentFrames: Array<Record<string, unknown>> = [];
+    const ws = {
+      onmessage: null as ((event: MessageEvent) => void) | null,
+      readyState: 1,
+      send: vi.fn((raw: string) => {
+        const message = JSON.parse(raw) as Record<string, unknown>;
+        sentFrames.push(message);
+        if (message.type === 'auth') {
+          ws.onmessage?.({ data: JSON.stringify({ type: 'auth_success' }) } as MessageEvent);
+        }
+      }),
+    } as unknown as WebSocket;
+
+    tm.setTokens({
+      accessToken: makeValidJwt('room-join-c1-user'),
+      refreshToken: makeValidJwt('room-join-c1-user'),
+    });
+    (room as any)._sharedState = { tampered: true };
+    (room as any)._sharedVersion = 99;
+    (room as any)._playerState = { hp: 9999 };
+    (room as any)._playerVersion = 99;
+    (room as any).ws = ws;
+    (room as any).connected = true;
+
+    await (room as any).authenticate();
+
+    const joinFrame = sentFrames.find((frame) => frame.type === 'join');
+    expect(joinFrame).toBeDefined();
+    expect(joinFrame).not.toHaveProperty('lastSharedState');
+    expect(joinFrame).not.toHaveProperty('lastSharedVersion');
+    expect(joinFrame).not.toHaveProperty('lastPlayerState');
+    expect(joinFrame).not.toHaveProperty('lastPlayerVersion');
     tm.destroy();
   });
 

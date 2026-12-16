@@ -1,6 +1,6 @@
 import { Command } from 'commander';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve, join, dirname } from 'node:path';
+import { resolve, join, dirname, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import chalk from 'chalk';
 import { isJson } from '../lib/cli-context.js';
@@ -13,13 +13,28 @@ import { readFrameworkDependency } from '../lib/project-runtime.js';
  * Templates from packages/cli/src/templates/plugin/.
  */
 
+const ALLOWED_CLIENT_LANGS = new Set(['js']);
+
+function assertContainedPath(rootDir: string, candidatePath: string, label: string): string {
+  const resolvedRoot = resolve(rootDir);
+  const resolvedCandidate = resolve(candidatePath);
+  if (resolvedCandidate !== resolvedRoot && !resolvedCandidate.startsWith(resolvedRoot + sep)) {
+    throw new Error(`Invalid ${label}: path escapes target directory.`);
+  }
+  return resolvedCandidate;
+}
+
+function displayRelPath(baseDir: string, targetPath: string): string {
+  return relative(resolve(baseDir), resolve(targetPath)) || '.';
+}
+
 function readTemplate(templateDir: string, relativePath: string): string {
-  const fullPath = join(templateDir, relativePath + '.tmpl');
+  const fullPath = assertContainedPath(templateDir, join(templateDir, relativePath + '.tmpl'), 'template path');
   if (existsSync(fullPath)) {
     return readFileSync(fullPath, 'utf-8');
   }
   // Fallback: try without .tmpl extension
-  const plainPath = join(templateDir, relativePath);
+  const plainPath = assertContainedPath(templateDir, join(templateDir, relativePath), 'template path');
   if (existsSync(plainPath)) {
     return readFileSync(plainPath, 'utf-8');
   }
@@ -43,21 +58,31 @@ function safeWrite(filePath: string, content: string): 'created' | 'skipped' {
   return 'created';
 }
 
-/** Convert a plugin name to camelCase (e.g. 'my-plugin' → 'myPlugin', '@scope/plugin-name' → 'pluginName') */
+/** Convert a plugin name to a valid camelCase JS/TS identifier */
 function toCamelCase(name: string): string {
   const baseName = name.replace(/^@[^/]+\//, '');
-  return baseName.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+  const parts = baseName.split(/[^a-zA-Z0-9]+/).filter(Boolean);
+  if (parts.length === 0) return 'plugin';
+  const camel = parts
+    .map((part, index) => {
+      const normalized = index === 0 ? part.charAt(0).toLowerCase() + part.slice(1) : part.charAt(0).toUpperCase() + part.slice(1);
+      return normalized;
+    })
+    .join('');
+  return /^[0-9]/.test(camel) ? `_${camel}` : camel;
 }
 
-/** Convert a plugin name to PascalCase (e.g. 'my-plugin' → 'MyPlugin') */
+/** Convert a plugin name to a valid PascalCase JS/TS identifier */
 function toPascalCase(name: string): string {
   const camel = toCamelCase(name);
-  return camel.charAt(0).toUpperCase() + camel.slice(1);
+  const first = camel.startsWith('_') ? camel.slice(1) : camel;
+  const pascal = first.charAt(0).toUpperCase() + first.slice(1);
+  return /^[0-9]/.test(pascal) ? `Plugin${pascal}` : pascal;
 }
 
 export const createPluginCommand = new Command('create-plugin')
   .description('Create a new FlareBase plugin project')
-  .argument('<name>', 'Plugin name (e.g. my-plugin or @scope/plugin-name)')
+  .argument('<name>', 'Plugin name (e.g. my-plugin or @scope/my-plugin)')
   .option('--with-client [langs]', 'Include client SDKs (js, or "all")')
   .option('--force', 'Overwrite existing files')
   .action((name: string, options: { withClient?: string | boolean; force?: boolean }) => {
@@ -65,7 +90,9 @@ export const createPluginCommand = new Command('create-plugin')
       if (!/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name)) {
         throw new Error('Use an npm package name, such as my-plugin or @scope/my-plugin.');
       }
-      const outputDir = resolve('.', name.replace(/^@[^/]+\//, ''));
+      const cwd = resolve('.');
+      const unscopedName = name.replace(/^@[^/]+\//, '');
+      const outputDir = assertContainedPath(cwd, join(cwd, unscopedName), 'plugin directory');
       const force = !!options.force;
       const created: string[] = [];
       const skippedPaths: string[] = [];
@@ -106,29 +133,30 @@ export const createPluginCommand = new Command('create-plugin')
       ];
 
       const writeRenderedTemplate = (template: string, output: string, fallbackPlaceholder = false) => {
+        const containedOutput = assertContainedPath(outputDir, output, 'output path');
         try {
           const content = readTemplate(resolvedTemplateDir, template);
           const rendered = applyVariables(content, vars);
 
           if (force) {
-            writeFileSync(output, rendered, 'utf-8');
-            created.push(output);
+            writeFileSync(containedOutput, rendered, 'utf-8');
+            created.push(containedOutput);
             if (!isJson()) {
-              console.log(chalk.green('✓'), `Created ${output.replace(resolve('.') + '/', '')}`);
+              console.log(chalk.green('✓'), `Created ${displayRelPath(cwd, containedOutput)}`);
             }
             return;
           }
 
-          const result = safeWrite(output, rendered);
+          const result = safeWrite(containedOutput, rendered);
           if (result === 'created') {
-            created.push(output);
+            created.push(containedOutput);
             if (!isJson()) {
-              console.log(chalk.green('✓'), `Created ${output.replace(resolve('.') + '/', '')}`);
+              console.log(chalk.green('✓'), `Created ${displayRelPath(cwd, containedOutput)}`);
             }
           } else {
-            skippedPaths.push(output);
+            skippedPaths.push(containedOutput);
             if (!isJson()) {
-              console.log(chalk.yellow('⏭'), `Skipped ${output.replace(resolve('.') + '/', '')} (already exists)`);
+              console.log(chalk.yellow('⏭'), `Skipped ${displayRelPath(cwd, containedOutput)} (already exists)`);
             }
           }
         } catch (err) {
@@ -142,18 +170,18 @@ export const createPluginCommand = new Command('create-plugin')
           }
 
           const placeholder = `// ${template} - template not found\n`;
-          if (force || !existsSync(output)) {
-            writeFileSync(output, placeholder, 'utf-8');
-            created.push(output);
+          if (force || !existsSync(containedOutput)) {
+            writeFileSync(containedOutput, placeholder, 'utf-8');
+            created.push(containedOutput);
             const warning = `Created placeholder for ${template}`;
             warnings.push(warning);
             if (!isJson()) {
               console.log(chalk.yellow('⚠'), warning);
             }
           } else {
-            skippedPaths.push(output);
+            skippedPaths.push(containedOutput);
             if (!isJson()) {
-              console.log(chalk.yellow('⏭'), `Skipped placeholder ${output.replace(resolve('.') + '/', '')} (already exists)`);
+              console.log(chalk.yellow('⏭'), `Skipped placeholder ${displayRelPath(cwd, containedOutput)} (already exists)`);
             }
           }
         }
@@ -164,11 +192,14 @@ export const createPluginCommand = new Command('create-plugin')
       }
 
       if (options.withClient) {
-        const langs = options.withClient === true || options.withClient === 'all'
+        const requestedLangs = options.withClient === true || options.withClient === 'all'
           ? ['js']
-          : [options.withClient];
-        for (const lang of langs) {
-          const clientDir = join(outputDir, 'client', lang);
+          : String(options.withClient).split(',').map((item) => item.trim()).filter(Boolean);
+        for (const lang of requestedLangs) {
+          if (!ALLOWED_CLIENT_LANGS.has(lang)) {
+            throw new Error(`Unsupported --with-client target '${lang}'. Supported targets: js, all.`);
+          }
+          const clientDir = assertContainedPath(outputDir, join(outputDir, 'client', lang), 'client directory');
           mkdirSync(join(clientDir, 'src'), { recursive: true });
 
           const clientTemplates: Array<{ template: string; output: string }> = [
@@ -184,13 +215,13 @@ export const createPluginCommand = new Command('create-plugin')
         }
       }
 
-      const relativeOutputDir = outputDir.replace(resolve('.') + '/', '');
+      const relativeOutputDir = displayRelPath(cwd, outputDir);
       const nextSteps = [
         `cd ${relativeOutputDir}`,
         'cd server && npm install',
         'Edit server/src/index.ts to define tables, functions, and hooks',
         'npm run build',
-        `npm install ../${name.replace(/^@[^/]+\//, '')}/server`,
+        `npm install ../${unscopedName}/server`,
         `Import ${vars.PLUGIN_NAME_CAMEL}Plugin in flarebase.config.ts and add it to plugins`,
         'npm run flarebase -- deploy',
       ];

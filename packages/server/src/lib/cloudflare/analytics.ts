@@ -115,6 +115,9 @@ function eventQueryParams(params: AnalyticsEventQuery): URLSearchParams {
   for (const key of ['event', 'userId', 'cursor'] as const) {
     if (params[key]) search.set(key, params[key]);
   }
+  if (params.excludeEvents?.length) {
+    search.set('excludeEvents', params.excludeEvents.join(','));
+  }
   return search;
 }
 
@@ -137,7 +140,7 @@ export function cloudflareAnalytics<Id>(
   const { dataset, logs, accountId, apiToken } = options;
   if (!dataset && !logs) return undefined;
   const actorFetch = logs ? (request: Request) => logs.get(logs.idFromName(logsActor)).fetch(request) : undefined;
-  const queue = actorFetch && !dataset ? new CloudflareLogsQueue({ fetch: actorFetch }, execution) : undefined;
+  const queue = actorFetch && !dataset ? new CloudflareLogsQueue({ fetch: actorFetch }, execution, 0) : undefined;
   const queryEngine = dataset && accountId && /^[a-f0-9]{32}$/i.test(accountId) && apiToken
     ? engineClient(accountId, apiToken, options.fetch ?? fetch)
     : undefined;

@@ -31,10 +31,6 @@ const KNOWN_INDIRECT_RUNTIME_COVERAGE = new Map<string, string>([
     'routes/schema-endpoint.ts',
     'Covered via /api/schema integration tests and OpenAPI/spec checks, but the file name is not referenced directly.',
   ],
-  [
-    'durable-objects/logs-do.ts',
-    'Covered indirectly via analytics/logging flows; keep explicit until a direct file reference lands in tests.',
-  ],
 ]);
 
 function collectFiles(dir: string, predicate: (path: string) => boolean): string[] {

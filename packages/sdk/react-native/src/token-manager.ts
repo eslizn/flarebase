@@ -49,6 +49,7 @@ export interface TokenUser {
   isAnonymous?: boolean;
   emailVisibility?: string;
   custom?: Record<string, unknown>;
+  customClaims?: Record<string, unknown>;
 }
 
 export type AuthStateChangeHandler = (user: TokenUser | null) => void;
@@ -82,19 +83,39 @@ function extractUser(token: string): TokenUser | null {
   try {
     const payload = decodeJwtPayload(token);
     if (typeof payload.sub !== 'string' || !payload.sub) return null;
-    return {
-      id: payload.sub,
-      email: payload.email as string | undefined,
-      displayName: payload.displayName as string | undefined,
-      avatarUrl: payload.avatarUrl as string | undefined,
-      role: payload.role as string | undefined,
-      isAnonymous: payload.isAnonymous as boolean | undefined,
-      emailVisibility: payload.emailVisibility as string | undefined,
-      custom: payload.custom as Record<string, unknown> | undefined,
-    };
+    const custom =
+      payload.custom && typeof payload.custom === 'object'
+        ? (payload.custom as Record<string, unknown>)
+        : undefined;
+    const user: TokenUser = { id: payload.sub };
+    if (typeof payload.email === 'string') user.email = payload.email;
+    if (typeof payload.displayName === 'string') user.displayName = payload.displayName;
+    if (typeof payload.avatarUrl === 'string') user.avatarUrl = payload.avatarUrl;
+    if (typeof payload.role === 'string') user.role = payload.role;
+    if (typeof payload.isAnonymous === 'boolean') user.isAnonymous = payload.isAnonymous;
+    if (typeof payload.emailVisibility === 'string') user.emailVisibility = payload.emailVisibility;
+    if (custom) {
+      user.custom = custom;
+      user.customClaims = custom;
+    }
+    return user;
   } catch {
     return null;
   }
+}
+
+function mergeTokenUser(
+  tokenUser: TokenUser | null,
+  userOverride?: TokenUser | null,
+): TokenUser | null {
+  if (!userOverride) return tokenUser;
+  const definedOverrides: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(userOverride)) {
+    if (value !== undefined) {
+      definedOverrides[key] = value;
+    }
+  }
+  return { ...(tokenUser ?? {}), ...definedOverrides } as TokenUser;
 }
 
 // ─── Storage keys ───
@@ -504,17 +525,23 @@ export class TokenManager {
       return this.accessToken;
     }
 
-    const refreshToken = this.refreshToken;
-    if (!refreshToken) return null;
-
     // Deduplicate concurrent calls
     if (this.refreshPromise) {
       const result = await this.refreshPromise;
       return result.accessToken;
     }
 
-    const refreshEpoch = await this.captureAuthEpoch();
-    this.refreshPromise = this.runAuthMutation(async () => {
+    const refreshToken = this.refreshToken;
+    if (!refreshToken) return null;
+
+    const refresh = this.runAuthMutation(async () => {
+      if (this.accessToken && !isTokenExpired(this.accessToken)) {
+        return {
+          accessToken: this.accessToken,
+          refreshToken: this.refreshToken ?? refreshToken,
+        };
+      }
+      const refreshEpoch = await this.captureAuthEpoch();
       await this.assertRefreshSource(refreshToken, refreshEpoch);
       const tokens = await doRefresh(refreshToken);
       // Rotation and durable adoption are one auth mutation. Releasing the
@@ -530,10 +557,13 @@ export class TokenManager {
         throw err;
       })
       .finally(() => {
-        this.refreshPromise = null;
+        if (this.refreshPromise === refresh) {
+          this.refreshPromise = null;
+        }
       });
 
-    const result = await this.refreshPromise;
+    this.refreshPromise = refresh;
+    const result = await refresh;
     return result.accessToken;
   }
 
@@ -549,8 +579,12 @@ export class TokenManager {
   }
 
   /** Persist a rotated credential before making the new session observable. */
-  async setTokensPersisted(tokens: TokenPair, expectedEpoch?: number): Promise<void> {
-    const user = extractUser(tokens.accessToken);
+  async setTokensPersisted(
+    tokens: TokenPair,
+    expectedEpoch?: number,
+    userOverride?: TokenUser | null,
+  ): Promise<void> {
+    const user = mergeTokenUser(extractUser(tokens.accessToken), userOverride);
     if (!user) {
       throw new FlareBaseError(401, 'Auth response returned an invalid access token.');
     }
@@ -639,6 +673,23 @@ export class TokenManager {
       this.cachedUser = null;
       this.emitAuthStateChange(null);
     }
+  }
+
+  /** Replace only the access token while keeping the current refresh token. */
+  setAccessToken(accessToken: string, userOverride?: TokenUser | null): void {
+    const tokenUser = extractUser(accessToken);
+    const nextUser = mergeTokenUser(tokenUser ?? this.cachedUser, userOverride);
+    this.accessToken = accessToken;
+    this.cachedUser = nextUser;
+    this.emitAuthStateChange(nextUser);
+  }
+
+  /** Merge updated user fields without clearing existing JWT claims. */
+  setCurrentUser(user: Partial<TokenUser> & { id?: string }): void {
+    const nextUser = mergeTokenUser(this.cachedUser, user as TokenUser);
+    if (!nextUser) return;
+    this.cachedUser = nextUser;
+    this.emitAuthStateChange(nextUser);
   }
 
   /** Read-only access to current access token (for websocket re-auth). */

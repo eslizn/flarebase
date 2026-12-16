@@ -143,7 +143,7 @@ function ensureWranglerVars(
   if (entries.length === 0) return { normalized: wranglerToml, changed: false };
 
   const lines = wranglerToml.split(/\r?\n/);
-  const rootVarsIndex = lines.findIndex((line) => line.trim() === '[vars]');
+  const rootVarsIndex = lines.findIndex((line) => stripTomlComment(line).trim() === '[vars]');
   let changed = false;
 
   if (rootVarsIndex === -1) {
@@ -159,7 +159,7 @@ function ensureWranglerVars(
     const assignment = `${key} = ${JSON.stringify(value)}`;
     let blockEnd = lines.length;
     for (let index = rootVarsIndex + 1; index < lines.length; index += 1) {
-      if (/^\s*\[/.test(lines[index])) {
+      if (/^\s*\[/.test(stripTomlComment(lines[index]!))) {
         blockEnd = index;
         break;
       }
@@ -168,14 +168,14 @@ function ensureWranglerVars(
     const keyPattern = new RegExp(`^\\s*${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*=`);
     let existingIndex = -1;
     for (let index = rootVarsIndex + 1; index < blockEnd; index += 1) {
-      if (keyPattern.test(lines[index])) {
+      if (keyPattern.test(stripTomlComment(lines[index]!))) {
         existingIndex = index;
         break;
       }
     }
 
     if (existingIndex !== -1) {
-      if (lines[existingIndex].trim() !== assignment) {
+      if (lines[existingIndex]!.trim() !== assignment) {
         lines[existingIndex] = assignment;
         changed = true;
       }
@@ -407,9 +407,50 @@ export function assertNoProtectedWranglerRuntimeSelectors(wranglerToml: string):
   );
 }
 
+function transformTomlSections(
+  content: string,
+  headerMatcher: (headerTrimmed: string) => boolean,
+  transformSection: (sectionText: string) => string,
+): string {
+  const lines = content.split(/(?<=\n)/);
+  const output: string[] = [];
+  let inTargetSection = false;
+  let buffer: string[] = [];
+
+  const flush = () => {
+    if (!inTargetSection) return;
+    output.push(transformSection(buffer.join('')));
+    buffer = [];
+    inTargetSection = false;
+  };
+
+  for (const line of lines) {
+    const trimmedHeader = stripTomlComment(line).trim();
+    if (/^\[\[?[^[\]]+\]\]?$/.test(trimmedHeader)) {
+      flush();
+      if (headerMatcher(trimmedHeader)) {
+        inTargetSection = true;
+        buffer.push(line);
+        continue;
+      }
+    }
+    if (inTargetSection) {
+      buffer.push(line);
+    } else {
+      output.push(line);
+    }
+  }
+  flush();
+  return output.join('');
+}
+
 function readAssetsDirectory(block: string): string | null {
-  const match = block.match(/^\s*directory\s*=\s*"([^"\n]*)"\s*$/m);
-  return match?.[1] ?? null;
+  for (const line of block.split(/\r?\n/)) {
+    const stripped = stripTomlComment(line).trim();
+    const match = stripped.match(/^directory\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)')$/);
+    if (match) return match[1] ?? match[2] ?? null;
+  }
+  return null;
 }
 
 function normalizeAssetsDirectory(directory: string | null): string | null {
@@ -421,7 +462,7 @@ function normalizeAssetsDirectory(directory: string | null): string | null {
 }
 
 function hasAssetsBlock(wranglerToml: string): boolean {
-  return /\n?\[assets\][\s\S]*?(?=\n\[\[|\n\[|$)/.test(wranglerToml);
+  return wranglerToml.split(/\r?\n/).some((line) => stripTomlComment(line).trim() === '[assets]');
 }
 
 export function normalizeLegacyFlareBaseAssetsDirectory(
@@ -429,12 +470,16 @@ export function normalizeLegacyFlareBaseAssetsDirectory(
 ): { normalized: string; changed: boolean } {
   let changed = false;
 
-  const normalized = wranglerToml.replace(
-    /\n?\[assets\][\s\S]*?(?=\n\[\[|\n\[|$)/g,
+  const normalized = transformTomlSections(
+    wranglerToml,
+    (header) => header === '[assets]',
     (block) => {
       const normalizedDirectory = normalizeAssetsDirectory(readAssetsDirectory(block));
+      const hasAssetsBinding = block.split(/\r?\n/).some((line) =>
+        /^binding\s*=\s*(?:"ASSETS"|'ASSETS')$/.test(stripTomlComment(line).trim()),
+      );
       const isFlareBaseAssetsBlock =
-        /^\s*binding\s*=\s*"ASSETS"\s*$/m.test(block) ||
+        hasAssetsBinding ||
         normalizedDirectory === FLAREBASE_ASSETS_DIRECTORY ||
         normalizedDirectory === LEGACY_FLAREBASE_ASSETS_DIRECTORY;
 
@@ -443,10 +488,16 @@ export function normalizeLegacyFlareBaseAssetsDirectory(
       }
 
       changed = true;
-      return block.replace(
-        /^\s*directory\s*=\s*"([^"\n]*)"\s*$/m,
-        `directory = "${FLAREBASE_ASSETS_DIRECTORY}"`,
-      );
+      return block
+        .split(/(?<=\n)/)
+        .map((line) => {
+          const stripped = stripTomlComment(line).trim();
+          if (!/^directory\s*=\s*(?:"[^"\n]*"|'[^'\n]*')$/.test(stripped)) return line;
+          const indent = line.match(/^\s*/)?.[0] ?? '';
+          const eol = line.endsWith('\n') ? '\n' : '';
+          return `${indent}directory = "${FLAREBASE_ASSETS_DIRECTORY}"${eol}`;
+        })
+        .join('');
     },
   );
 
@@ -455,8 +506,11 @@ export function normalizeLegacyFlareBaseAssetsDirectory(
 
 function isFlareBaseAssetsBlock(block: string): boolean {
   const normalizedDirectory = normalizeAssetsDirectory(readAssetsDirectory(block));
+  const hasAssetsBinding = block.split(/\r?\n/).some((line) =>
+    /^binding\s*=\s*(?:"ASSETS"|'ASSETS')$/.test(stripTomlComment(line).trim()),
+  );
   return (
-    /^\s*binding\s*=\s*"ASSETS"\s*$/m.test(block)
+    hasAssetsBinding
     || normalizedDirectory === FLAREBASE_ASSETS_DIRECTORY
     || normalizedDirectory === LEGACY_FLAREBASE_ASSETS_DIRECTORY
   );
@@ -471,20 +525,35 @@ function normalizeAssetsRunWorkerFirst(
   } = normalizeLegacyFlareBaseAssetsDirectory(wranglerToml);
   let changed = normalizedLegacyAssetsDirectory;
 
-  const normalized = normalizedLegacyAssets.replace(
-    /\n?\[assets\][\s\S]*?(?=\n\[\[|\n\[|$)/g,
+  const normalized = transformTomlSections(
+    normalizedLegacyAssets,
+    (header) => header === '[assets]',
     (block) => {
       if (!isFlareBaseAssetsBlock(block)) return block;
-      const rewritten = block;
-      if (/^\s*run_worker_first\s*=\s*true\s*$/m.test(rewritten)) return rewritten;
+      const lines = block.split(/\r?\n/);
+      let hasRunWorkerFirstTrue = false;
+      let runWorkerFirstIndex = -1;
+      for (let i = 0; i < lines.length; i++) {
+        const stripped = stripTomlComment(lines[i]!).trim();
+        if (stripped === 'run_worker_first = true') {
+          hasRunWorkerFirstTrue = true;
+          break;
+        }
+        if (/^run_worker_first\s*=\s*(true|false)$/.test(stripped)) {
+          runWorkerFirstIndex = i;
+        }
+      }
+      if (hasRunWorkerFirstTrue) return block;
 
       changed = true;
-
-      if (/^\s*run_worker_first\s*=\s*(true|false)\s*$/m.test(rewritten)) {
-        return rewritten.replace(/^\s*run_worker_first\s*=\s*(true|false)\s*$/m, 'run_worker_first = true');
+      if (runWorkerFirstIndex >= 0) {
+        const indent = lines[runWorkerFirstIndex]!.match(/^\s*/)?.[0] ?? '';
+        lines[runWorkerFirstIndex] = `${indent}run_worker_first = true`;
+        return lines.join('\n');
       }
 
-      return `${rewritten.replace(/\s*$/, '')}\nrun_worker_first = true`;
+      const trimmed = block.replace(/\s*$/, '');
+      return `${trimmed}\nrun_worker_first = true${block.endsWith('\n') ? '\n' : ''}`;
     },
   );
 
@@ -497,8 +566,9 @@ function ensureManagedAssetsBlock(
 ): { normalized: string; changed: boolean } {
   if (!includeManagedAssets) {
     let changed = false;
-    const stripped = wranglerToml.replace(
-      /\n?\[assets\][\s\S]*?(?=\n\[\[|\n\[|$)/g,
+    const stripped = transformTomlSections(
+      wranglerToml,
+      (header) => header === '[assets]',
       (block) => {
         if (!isFlareBaseAssetsBlock(block)) return block;
         changed = true;
@@ -933,51 +1003,66 @@ export function generateTempWranglerToml(
     bindings.filter((binding) => binding.type === 'd1_database').map((binding) => binding.binding),
   );
   const rateLimitBindingNames = new Set(rateLimitBindings.map((binding) => binding.binding));
-  const hasRequiredSendEmailBinding = sendEmailBinding
-    ? [...normalizedOriginal.matchAll(
-        /(?:^|\n)\[\[send_email\]\]([\s\S]*?)(?=\n\[\[|\n\[|$)/g,
-      )].some((match) => {
-        const nameMatch = match[1].match(/^\s*name\s*=\s*["']([^"']+)["']\s*$/m);
-        return nameMatch?.[1] === sendEmailBinding;
-      })
-    : false;
-  let sanitizedOriginal =
-    rateLimitBindingNames.size > 0
-      ? normalizedOriginal.replace(/\n?\[\[unsafe\.bindings\]\][\s\S]*?(?=\n\[\[|\n\[|$)/g, (block) => {
-          const nameMatch = block.match(/^\s*name\s*=\s*"([^"]+)"/m);
-          if (nameMatch && rateLimitBindingNames.has(nameMatch[1])) {
-            return '';
-          }
-          return block;
-        })
-      : normalizedOriginal;
-  if (kvBindingNames.size > 0) {
-    sanitizedOriginal = sanitizedOriginal.replace(
-      /\n?\[\[kv_namespaces\]\][\s\S]*?(?=\n\[\[|\n\[|$)/g,
+  let hasRequiredSendEmailBinding = false;
+  if (sendEmailBinding) {
+    transformTomlSections(
+      normalizedOriginal,
+      (header) => header === '[[send_email]]',
       (block) => {
-        const bindingMatch = block.match(/^\s*binding\s*=\s*"([^"]+)"/m);
-        if (bindingMatch && kvBindingNames.has(bindingMatch[1])) {
-          return '';
+        for (const line of block.split(/\r?\n/)) {
+          const stripped = stripTomlComment(line).trim();
+          const match = stripped.match(/^name\s*=\s*(?:"([^"\n]+)"|'([^'\n]+)')$/);
+          if ((match?.[1] ?? match?.[2]) === sendEmailBinding) {
+            hasRequiredSendEmailBinding = true;
+          }
         }
         return block;
       },
     );
   }
+  const readSectionQuotedValue = (block: string, key: 'name' | 'binding'): string | null => {
+    for (const line of block.split(/\r?\n/)) {
+      const stripped = stripTomlComment(line).trim();
+      const match = stripped.match(new RegExp(`^${key}\\s*=\\s*(?:"([^"\\n]+)"|'([^'\\n]+)')$`));
+      if (match) return match[1] ?? match[2] ?? null;
+    }
+    return null;
+  };
+  let sanitizedOriginal =
+    rateLimitBindingNames.size > 0
+      ? transformTomlSections(
+          normalizedOriginal,
+          (header) => header === '[[unsafe.bindings]]',
+          (block) => {
+            const name = readSectionQuotedValue(block, 'name');
+            return name && rateLimitBindingNames.has(name) ? '' : block;
+          },
+        )
+      : normalizedOriginal;
+  if (kvBindingNames.size > 0) {
+    sanitizedOriginal = transformTomlSections(
+      sanitizedOriginal,
+      (header) => header === '[[kv_namespaces]]',
+      (block) => {
+        const binding = readSectionQuotedValue(block, 'binding');
+        return binding && kvBindingNames.has(binding) ? '' : block;
+      },
+    );
+  }
   if (replaceTriggers) {
-    sanitizedOriginal = sanitizedOriginal.replace(
-      /\n?\[triggers\][\s\S]*?(?=\n\[\[|\n\[|$)/g,
-      '',
+    sanitizedOriginal = transformTomlSections(
+      sanitizedOriginal,
+      (header) => header === '[triggers]',
+      () => '',
     );
   }
   if (d1BindingNames.size > 0) {
-    sanitizedOriginal = sanitizedOriginal.replace(
-      /\n?\[\[d1_databases\]\][\s\S]*?(?=\n\[\[|\n\[|$)/g,
+    sanitizedOriginal = transformTomlSections(
+      sanitizedOriginal,
+      (header) => header === '[[d1_databases]]',
       (block) => {
-        const bindingMatch = block.match(/^\s*binding\s*=\s*["']([^"']+)["']/m);
-        if (bindingMatch && d1BindingNames.has(bindingMatch[1])) {
-          return '';
-        }
-        return block;
+        const binding = readSectionQuotedValue(block, 'binding');
+        return binding && d1BindingNames.has(binding) ? '' : block;
       },
     );
   }

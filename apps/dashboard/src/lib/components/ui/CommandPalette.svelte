@@ -36,7 +36,7 @@
 		Object.keys($schemaStore.schema || {}).map((name) => ({
 			label: name,
 			description: `Table: ${name}`,
-			href: `${base}/database/tables/${name}`,
+			href: `${base}/database/tables/${encodeURIComponent(name)}`,
 			category: 'Tables',
 		}))
 	);
@@ -74,7 +74,7 @@
 	function handleKeydown(e: KeyboardEvent) {
 		if (e.key === 'ArrowDown') {
 			e.preventDefault();
-			selectedIndex = Math.min(selectedIndex + 1, results.length - 1);
+			selectedIndex = Math.min(selectedIndex + 1, Math.max(0, results.length - 1));
 		} else if (e.key === 'ArrowUp') {
 			e.preventDefault();
 			selectedIndex = Math.max(selectedIndex - 1, 0);
@@ -129,7 +129,6 @@
 					type="text"
 					bind:value={query}
 					placeholder="Search pages, tables..."
-					onkeydown={handleKeydown}
 				/>
 				<kbd class="palette__kbd">ESC</kbd>
 			</div>

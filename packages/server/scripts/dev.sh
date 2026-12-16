@@ -27,4 +27,4 @@ if [[ ! -f "$ROOT_DIR/flarebase.config.ts" ]]; then
 fi
 
 cd "$ROOT_DIR"
-exec pnpm exec tsx packages/cli/src/index.ts dev "$@"
+exec pnpm --dir packages/cli exec tsx src/index.ts dev "$@"

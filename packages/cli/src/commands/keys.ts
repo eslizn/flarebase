@@ -2,7 +2,7 @@ import { Command } from 'commander';
 import { execFileSync } from 'node:child_process';
 import { wranglerArgs, wranglerCommand } from '../lib/wrangler.js';
 import { randomBytes } from 'node:crypto';
-import { readFileSync, writeFileSync, mkdirSync, existsSync, chmodSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, chmodSync, renameSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import chalk from 'chalk';
 import { raiseCliError } from '../lib/agent-contract.js';
@@ -61,19 +61,46 @@ function readSecretsJson(projectDir: string): Record<string, string> | null {
   }
 }
 
-/** Write .flarebase/secrets.json (creates directory if needed, chmod 0o600) */
+function readSecretsJsonStrict(projectDir: string): Record<string, string> | null {
+  const secretsPath = join(projectDir, '.flarebase', 'secrets.json');
+  let raw: string;
+  try {
+    raw = readFileSync(secretsPath, 'utf-8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+  const parsed = JSON.parse(raw);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Expected .flarebase/secrets.json to contain a JSON object.');
+  }
+  return parsed as Record<string, string>;
+}
+
+/** Write .flarebase/secrets.json (creates directory if needed, atomic chmod 0o600) */
 function writeSecretsJson(projectDir: string, data: Record<string, string>): void {
   const flarebaseDir = join(projectDir, '.flarebase');
   if (!existsSync(flarebaseDir)) {
     mkdirSync(flarebaseDir, { recursive: true });
   }
   const secretsPath = join(flarebaseDir, 'secrets.json');
-  writeFileSync(secretsPath, JSON.stringify(data, null, 2) + '\n', 'utf-8');
-  chmodSync(secretsPath, 0o600);
+  const tmpPath = `${secretsPath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+  try {
+    writeFileSync(tmpPath, JSON.stringify(data, null, 2) + '\n', { encoding: 'utf-8', mode: 0o600 });
+    chmodSync(tmpPath, 0o600);
+    renameSync(tmpPath, secretsPath);
+  } catch (error) {
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      // Ignore cleanup failures for transient temp files.
+    }
+    throw error;
+  }
 }
 
 /** Exported for testing */
-export const _internals = { readSecretsJson, writeSecretsJson };
+export const _internals = { readSecretsJson, readSecretsJsonStrict, writeSecretsJson };
 
 export const keysCommand = new Command('keys')
   .description('Manage Service Keys');
@@ -176,8 +203,17 @@ keysCommand
       console.log();
     }
 
-    // Step 1: Read current key from .flarebase/secrets.json
-    const secrets = readSecretsJson(projectDir);
+    // Step 1: Read current key from .flarebase/secrets.json (fail loudly if malformed)
+    let secrets: Record<string, string> | null;
+    try {
+      secrets = readSecretsJsonStrict(projectDir);
+    } catch (error) {
+      raiseCliError({
+        code: 'secrets_json_invalid',
+        message: `Failed to read .flarebase/secrets.json: ${error instanceof Error ? error.message : String(error)}`,
+        hint: 'Fix or restore .flarebase/secrets.json before rotating secrets so existing keys are not silently dropped.',
+      });
+    }
     const warnings: string[] = [];
     if (!secrets?.SERVICE_KEY && !isQuiet()) {
       console.log(chalk.yellow('  ⚠ .flarebase/secrets.json not found or no current key.'));
@@ -259,8 +295,18 @@ keysCommand
       console.log();
     }
 
-    const secrets = readSecretsJson(projectDir) || {};
+    let secrets: Record<string, string>;
+    try {
+      secrets = readSecretsJsonStrict(projectDir) ?? {};
+    } catch (error) {
+      raiseCliError({
+        code: 'secrets_json_invalid',
+        message: `Failed to read .flarebase/secrets.json: ${error instanceof Error ? error.message : String(error)}`,
+        hint: 'Fix or restore .flarebase/secrets.json before rotating JWT secrets so prior secrets and grace-period keys are preserved.',
+      });
+    }
     const warnings: string[] = [];
+    const updated: Record<string, string> = { ...secrets };
 
     // ─── User JWT ───
     const currentUserSecret = secrets.JWT_USER_SECRET;
@@ -294,6 +340,20 @@ keysCommand
         message: extractCommandFailure(error),
         hint: 'Check your Wrangler login and ensure the target Worker is available before retrying.',
       });
+    }
+
+    updated.JWT_USER_SECRET = newUserSecret;
+    if (currentUserSecret) {
+      updated.JWT_USER_SECRET_OLD = currentUserSecret;
+      updated.JWT_USER_SECRET_OLD_AT = rotatedAt;
+    }
+    try {
+      writeSecretsJson(projectDir, updated);
+    } catch (err) {
+      warnings.push(`Failed to save user JWT secret incrementally to secrets.json: ${(err as Error).message}`);
+      if (!isQuiet()) {
+        console.log(chalk.yellow(`  ⚠ Failed to save user JWT secret to secrets.json: ${(err as Error).message}`));
+      }
     }
 
     // ─── Admin JWT ───
@@ -333,12 +393,6 @@ keysCommand
       console.log(chalk.dim('  Updating .flarebase/secrets.json...'));
     }
     try {
-      const updated: Record<string, string> = { ...secrets };
-      updated.JWT_USER_SECRET = newUserSecret;
-      if (currentUserSecret) {
-        updated.JWT_USER_SECRET_OLD = currentUserSecret;
-        updated.JWT_USER_SECRET_OLD_AT = rotatedAt;
-      }
       updated.JWT_ADMIN_SECRET = newAdminSecret;
       if (currentAdminSecret) {
         updated.JWT_ADMIN_SECRET_OLD = currentAdminSecret;

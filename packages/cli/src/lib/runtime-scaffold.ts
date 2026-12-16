@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
-import { basename, dirname, join, posix, resolve } from 'node:path';
+import { basename, dirname, join, posix, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { normalizeFrontendMountPath, type FrontendConfigLike } from './frontend-config.js';
 import {
@@ -266,7 +266,16 @@ function copyFrontendBuild(
     }
   }
 
-  const target = mountPath === '/' ? assetsDir : join(assetsDir, mountPath.slice(1));
+  const resolvedAssetsDir = resolve(assetsDir);
+  const target = mountPath === '/' ? resolvedAssetsDir : resolve(resolvedAssetsDir, mountPath.slice(1));
+  const reservedAdminDir = join(resolvedAssetsDir, 'admin');
+  if (
+    (target !== resolvedAssetsDir && !target.startsWith(resolvedAssetsDir + sep))
+    || target === reservedAdminDir
+    || target.startsWith(reservedAdminDir + sep)
+  ) {
+    throw new Error(`Invalid frontend.mountPath '${mountPath}': escapes app-assets or targets reserved '/admin'.`);
+  }
   mkdirSync(target, { recursive: true });
   copyRuntimeDir(source, target);
 }

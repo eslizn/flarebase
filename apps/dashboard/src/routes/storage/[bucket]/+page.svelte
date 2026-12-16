@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { api } from '$lib/api';
 	import { describeActionError } from '$lib/error-messages';
@@ -114,6 +114,10 @@
 		return prefix.endsWith('/') ? prefix : `${prefix}/`;
 	}
 
+	function stripPrefix(value: string, prefix: string): string {
+		return prefix && value.startsWith(prefix) ? value.slice(prefix.length) : value;
+	}
+
 	function syncPrefixToUrl(prefix: string) {
 		const url = new URL(window.location.href);
 		if (prefix) {
@@ -151,7 +155,7 @@
 			// Filter objects to only show files (not the prefix itself)
 			const files = (res.objects || []).filter(o => {
 				// Skip "directory marker" objects whose key is exactly the current prefix
-				const relKey = currentPrefix ? o.key.replace(currentPrefix, '') : o.key;
+				const relKey = stripPrefix(o.key, currentPrefix);
 				return relKey.length > 0;
 			});
 
@@ -209,23 +213,24 @@
 	}
 
 	async function handleDelete() {
-		if (!deleteTarget) return;
+		const target = deleteTarget;
+		if (!target) return;
+		deleteTarget = null;
 		deleting = true;
 
 		try {
 			await api.fetch<{ ok: true; deleted: string }>(
-				`data/storage/buckets/${encodedBucket}/objects/${encodeURIComponent(deleteTarget)}`,
+				`data/storage/buckets/${encodedBucket}/objects/${encodeURIComponent(target)}`,
 				{ method: 'DELETE' }
 			);
-			objects = objects.filter((o) => o.key !== deleteTarget);
-			selectedFiles.delete(deleteTarget);
+			objects = objects.filter((o) => o.key !== target);
+			selectedFiles.delete(target);
 			selectedFiles = new Set(selectedFiles);
-			toastSuccess(`Deleted ${deleteTarget}`);
+			toastSuccess(`Deleted ${target}`);
 		} catch (err) {
 			toastError(describeActionError(err, 'Failed to delete the storage object.'));
 		} finally {
 			deleting = false;
-			deleteTarget = null;
 		}
 	}
 
@@ -244,9 +249,9 @@
 	}
 
 	function formatSize(bytes: number): string {
-		if (bytes === 0) return '0 B';
+		if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
 		const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-		const i = Math.floor(Math.log(bytes) / Math.log(1024));
+		const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
 		const value = bytes / Math.pow(1024, i);
 		return `${value.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
 	}
@@ -261,15 +266,27 @@
 
 	function displayKey(key: string): string {
 		// Show only the file name, not the full prefix path
-		if (currentPrefix && key.startsWith(currentPrefix)) {
-			return key.slice(currentPrefix.length);
-		}
-		return key;
+		return stripPrefix(key, currentPrefix);
 	}
 
-	onMount(() => {
-		currentPrefix = normalizePrefix(page.url.searchParams.get('prefix') ?? '');
-		loadObjects();
+	$effect(() => {
+		const currentBucket = bucket;
+		if (!currentBucket) return;
+		objects = [];
+		folders = [];
+		cursor = null;
+		selectedFiles = new Set();
+		confirmOpen = false;
+		deleteTarget = null;
+		previewOpen = false;
+		previewTarget = null;
+		shareOpen = false;
+		shareKey = '';
+		currentPrefix = normalizePrefix(untrack(() => page.url.searchParams.get('prefix') ?? ''));
+		untrack(() => void loadObjects());
+		return () => {
+			latestLoadRequest++;
+		};
 	});
 </script>
 
@@ -345,7 +362,7 @@
 							</td>
 							<td class="col-key" colspan="4">
 								<button class="folder-btn" onclick={() => navigateToFolder(folder)}>
-									{folder.replace(currentPrefix, '').replace(/\/$/, '')}/
+									{stripPrefix(folder, currentPrefix).replace(/\/$/, '')}/
 								</button>
 							</td>
 							<td class="col-actions"></td>

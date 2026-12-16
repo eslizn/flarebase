@@ -673,6 +673,7 @@ function formatDefault(val: unknown): string {
   if (typeof val === 'string') return `'${val.replace(/'/g, "''")}'`;
   if (typeof val === 'boolean') return val ? '1' : '0';
   if (val === null) return 'NULL';
+  if (typeof val === 'object') return `'${JSON.stringify(val).replace(/'/g, "''")}'`;
   return String(val);
 }
 

@@ -23,7 +23,7 @@ import {
   registerDeploySubprocessTimeout, type DeployLease, type WranglerResourceRunner,
 } from '../lib/cloudflare/deploy.js';
 import { bindCloudflareDeploy } from '../lib/bind-cloudflare-deploy.js';
-import { wranglerHint } from '../lib/wrangler.js';
+import { readLocalWranglerConfig, wranglerHint } from '../lib/wrangler.js';
 import {
   existsSync,
   mkdirSync,
@@ -859,11 +859,7 @@ async function assertLeanCoreWranglerStorage(
 
   // Use the pinned Wrangler parser too: quoted keys, dotted TOML keys, or inline
   // values can have storage semantics the template rewriter does not recognize.
-  const { experimental_readRawConfig } = await import('wrangler');
-  const { rawConfig, redirected } = experimental_readRawConfig(
-    { config: wranglerPath },
-    { useRedirectIfAvailable: true },
-  );
+  const { rawConfig, redirected } = readLocalWranglerConfig(wranglerPath);
   if (redirected) throw new Error('Lean Core deploy does not use redirected Wrangler configuration.');
   if (expected && (rawConfig.name !== expected.workerName
     || rawConfig.account_id?.toLowerCase() !== expected.accountId.toLowerCase())) {
@@ -950,7 +946,7 @@ function provisionPrimaryD1(
 type PostScaffoldHookRunner = (
   command: string,
   args: string[],
-  options: { cwd: string; stdio: 'inherit'; timeout: number },
+  options: { cwd: string; stdio: 'inherit' | 'pipe'; timeout: number },
 ) => unknown;
 
 export function runProjectPostScaffoldHook(
@@ -961,11 +957,13 @@ export function runProjectPostScaffoldHook(
   const hookPath = join(projectDir, 'scripts', 'flarebase-post-scaffold.mjs');
   if (!existsSync(hookPath)) return;
 
-  console.log(chalk.dim(`  Running project post-scaffold hook: ${basename(hookPath)}`));
+  if (!isQuiet()) {
+    console.log(chalk.dim(`  Running project post-scaffold hook: ${basename(hookPath)}`));
+  }
   try {
     runner(process.execPath, [hookPath, '--project-dir', projectDir], {
       cwd: projectDir,
-      stdio: 'inherit',
+      stdio: isQuiet() ? 'pipe' : 'inherit',
       timeout: PROJECT_POST_SCAFFOLD_HOOK_TIMEOUT_MS,
     });
   } catch (error) {
@@ -1292,7 +1290,7 @@ export const deployCommand = new Command('deploy')
       adminResolution.enabled,
     );
     const functions = deployBundle.functions;
-    if (existsSync(functionsDir) && functions.length === 0) {
+    if (existsSync(functionsDir) && functions.length === 0 && !isQuiet()) {
       console.log(chalk.yellow('⚠'), 'functions/ directory exists but no .ts files found.');
     }
     const deployRuntimeDir = deployBundle.outputDir;
@@ -1352,19 +1350,21 @@ export const deployCommand = new Command('deploy')
         });
       }
     }
-    console.log();
+    if (!isQuiet()) {
+      console.log();
 
-    if (functions.length > 0) {
-      console.log(
-        chalk.green('✓'),
-        `Bundled ${functions.length} function(s):`,
-        functions.map((f) => chalk.cyan(f.name)).join(', '),
-      );
-    } else {
-      console.log(
-        chalk.green('✓'),
-        'Bundled 0 user function(s) — plugin functions remain available',
-      );
+      if (functions.length > 0) {
+        console.log(
+          chalk.green('✓'),
+          `Bundled ${functions.length} function(s):`,
+          functions.map((f) => chalk.cyan(f.name)).join(', '),
+        );
+      } else {
+        console.log(
+          chalk.green('✓'),
+          'Bundled 0 user function(s) — plugin functions remain available',
+        );
+      }
     }
 
     // ─── Cron Schedule Extraction ───
@@ -1473,7 +1473,9 @@ export const deployCommand = new Command('deploy')
         unlinkSync(tempWranglerPath);
         throw error;
       }
-      console.log(chalk.green('✓'), `Generated temp wrangler.toml with ${provisionedBindings.length} resource binding(s)`);
+      if (!isQuiet()) {
+        console.log(chalk.green('✓'), `Generated temp wrangler.toml with ${provisionedBindings.length} resource binding(s)`);
+      }
 
       provisionSpinner.succeed('Cloudflare resources provisioned');
     } catch (err) {
@@ -1551,7 +1553,7 @@ export const deployCommand = new Command('deploy')
         if (turnstileProvision.ownership) {
           manifestResources.push(turnstileManifestRecord(turnstileProvision.ownership, turnstileProvision.hostnames));
         }
-        console.log();
+        if (!isQuiet()) console.log();
       }
     }
 
@@ -1586,10 +1588,10 @@ export const deployCommand = new Command('deploy')
     }
 
     // ─── Deploy ───
-    if (tempWranglerPath) {
+    if (tempWranglerPath && !isQuiet()) {
       console.log(chalk.dim(`  Using generated config: ${tempWranglerPath}`));
     }
-    if (tempDeploySecretsPath) {
+    if (tempDeploySecretsPath && !isQuiet()) {
       console.log(chalk.dim('  Applying runtime secrets atomically with the Worker version'));
     }
     if (!isQuiet()) console.log(chalk.dim('  Running wrangler deploy...'));
@@ -1609,7 +1611,9 @@ export const deployCommand = new Command('deploy')
         configPath: tempWranglerPath ?? undefined,
         secretsPath: tempDeploySecretsPath ?? undefined,
       }, {
-        stdout: text => { process.stdout.write(text); },
+        stdout: text => {
+          if (!isQuiet()) process.stdout.write(text);
+        },
         stderr: text => { process.stderr.write(text); },
       }));
       if (tempWranglerPath) {
@@ -1618,11 +1622,11 @@ export const deployCommand = new Command('deploy')
         } catch {
           // The staged config may already have been removed.
         }
-        console.log(chalk.dim('  Cleaned up temp wrangler.toml'));
+        if (!isQuiet()) console.log(chalk.dim('  Cleaned up temp wrangler.toml'));
       }
       if (tempDeploySecretsPath) {
         disposeTempDeploySecretCleanup?.();
-        console.log(chalk.dim('  Removed temporary deploy secrets file'));
+        if (!isQuiet()) console.log(chalk.dim('  Removed temporary deploy secrets file'));
       }
     } catch (err) {
       disposeTempDeploySecretCleanup?.();
@@ -1749,6 +1753,22 @@ export const deployCommand = new Command('deploy')
       ? await resolveAdminUrlFromRuntime(postDeployUrl)
       : null;
 
+    // Save schema snapshot on successful deploy before emitting final JSON line
+    if (currentSnapshot) {
+      try {
+        saveSnapshot(projectDir, currentSnapshot);
+        if (!isQuiet()) {
+          console.log(chalk.dim('  Schema snapshot updated (flarebase-schema.lock.json)'));
+        }
+      } catch (err) {
+        console.warn(
+          chalk.yellow('⚠ Failed to save schema snapshot:'),
+          err instanceof Error ? err.message : err,
+        );
+        console.warn(chalk.yellow('  Next deploy may not detect destructive changes correctly.'));
+      }
+    }
+
     // ─── Post-deploy: Success ───
     if (isJson()) {
       console.log(JSON.stringify({
@@ -1775,20 +1795,6 @@ export const deployCommand = new Command('deploy')
       } else if (!adminResolution.enabled) {
         console.log();
         console.log(chalk.dim('  Admin: disabled'));
-      }
-    }
-
-    // Save schema snapshot on successful deploy
-    if (currentSnapshot) {
-      try {
-        saveSnapshot(projectDir, currentSnapshot);
-        console.log(chalk.dim('  Schema snapshot updated (flarebase-schema.lock.json)'));
-      } catch (err) {
-        console.warn(
-          chalk.yellow('⚠ Failed to save schema snapshot:'),
-          err instanceof Error ? err.message : err,
-        );
-        console.warn(chalk.yellow('  Next deploy may not detect destructive changes correctly.'));
       }
     }
   });

@@ -188,6 +188,14 @@ export async function run(args: string[]): Promise<number> {
       renderStructuredIssue(error.payload);
       return error.exitCode;
     }
+    if (json) {
+      console.log(JSON.stringify({
+        status: 'error',
+        code: 'cli_error',
+        message: error instanceof Error ? error.message : String(error),
+      }));
+      return 1;
+    }
     throw error;
   }
 }

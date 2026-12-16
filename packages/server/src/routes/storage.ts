@@ -141,15 +141,21 @@ async function executeBlockingStorageHooks(
     };
 
     let result: unknown;
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
     try {
       result = await Promise.race([
         definition.handler(hookCtx),
-        new Promise((_, reject) =>
-          setTimeout(() => reject(new Error(`Storage hook '${name}' (${event}) timed out (5s)`)), HOOK_TIMEOUT_MS),
-        ),
+        new Promise((_, reject) => {
+          timeoutId = setTimeout(
+            () => reject(new Error(`Storage hook '${name}' (${event}) timed out (5s)`)),
+            HOOK_TIMEOUT_MS,
+          );
+        }),
       ]);
     } catch (error) {
       throw normalizeStorageHookError(error, event);
+    } finally {
+      if (timeoutId !== undefined) clearTimeout(timeoutId);
     }
 
     if (result && typeof result === 'object' && event === 'beforeUpload') {
@@ -249,7 +255,8 @@ function getBucketConfig(env: Env, bucketName: string): { bucketConfig: StorageB
     throw new FlareBaseError(404, `Storage bucket '${bucketName}' is reserved for internal runtime state.`, undefined, 'not-found');
   }
   const config = parseConfig(env);
-  const bucketConfig = config.storage?.buckets?.[bucketName];
+  const buckets = config.storage?.buckets;
+  const bucketConfig = buckets && Object.hasOwn(buckets, bucketName) ? buckets[bucketName] : undefined;
   if (!bucketConfig) {
     throw new FlareBaseError(404, `Storage bucket '${bucketName}' is not configured.`, undefined, 'not-found');
   }
@@ -267,7 +274,7 @@ function checkServiceKey(env: Env, header: string | undefined, scope: string, re
   }
   const { result } = validateKey(header, scope, config, env, undefined, constraintCtx);
   if (result === 'valid') return true;
-  if (result === 'invalid') {
+  if (header !== undefined || result === 'invalid') {
     throw new FlareBaseError(401, `Invalid X-FlareBase-Service-Key for storage scope '${scope}'.`, undefined, 'unauthenticated');
   }
   return false; // 'missing' → continue to normal rules
@@ -625,6 +632,100 @@ function requestContentLength(c: Context<HonoEnv>): number | null {
   return Number.isSafeInteger(size) ? size : null;
 }
 
+function parseCustomMetadataRecord(raw: unknown): Record<string, string> {
+  if (raw === undefined) return {};
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new FlareBaseError(400, 'customMetadata must be a plain object mapping string keys to string values.', undefined, 'validation-failed');
+  }
+  const result: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v !== 'string') {
+      throw new FlareBaseError(400, `customMetadata value for '${k}' must be a string.`, undefined, 'validation-failed');
+    }
+    if (k === 'uploadedBy') continue;
+    result[k] = v;
+  }
+  return result;
+}
+
+/** Build KV key for multipart part tracking (M17). */
+export function partTrackingKey(bucket: string, key: string, uploadId: string): string {
+  return `upload:${bucket}:${key}:${uploadId}:parts`;
+}
+
+export function partTrackingPartKey(bucket: string, key: string, uploadId: string, partNumber: number): string {
+  return `${partTrackingKey(bucket, key, uploadId)}:${partNumber}`;
+}
+
+async function loadTrackedMultipartParts(
+  env: Env,
+  bucket: string,
+  key: string,
+  uploadId: string,
+): Promise<TrackedMultipartPart[]> {
+  const kv = requireInternalKv(env);
+  const baseKey = partTrackingKey(bucket, key, uploadId);
+  const byPart = new Map<number, TrackedMultipartPart>();
+
+  if (typeof kv.getJson === 'function') {
+    const legacy = await kv.getJson(baseKey) as TrackedMultipartPart[] | null;
+    if (Array.isArray(legacy)) {
+      for (const item of legacy) {
+        if (item && typeof item.partNumber === 'number') {
+          byPart.set(item.partNumber, item);
+        }
+      }
+    }
+  }
+
+  if (typeof kv.list === 'function' && typeof kv.getJson === 'function') {
+    const prefix = `${baseKey}:`;
+    let cursor: string | undefined;
+    for (let page = 0; page < 100; page++) {
+      const listed = await kv.list({ prefix, limit: 1000, ...(cursor ? { cursor } : {}) });
+      const keys = Array.isArray(listed.keys) ? listed.keys : [];
+      const loaded = await Promise.all(
+        keys.map((partKvKey) => kv.getJson(partKvKey) as Promise<TrackedMultipartPart | null>),
+      );
+      for (const item of loaded) {
+        if (item && typeof item.partNumber === 'number') {
+          byPart.set(item.partNumber, item);
+        }
+      }
+      if (!listed.cursor || keys.length === 0) break;
+      cursor = listed.cursor;
+    }
+  }
+
+  return Array.from(byPart.values()).sort((a, b) => a.partNumber - b.partNumber);
+}
+
+async function deleteTrackedMultipartParts(
+  env: Env,
+  bucket: string,
+  key: string,
+  uploadId: string,
+): Promise<void> {
+  const kv = requireInternalKv(env);
+  const baseKey = partTrackingKey(bucket, key, uploadId);
+  await kv.delete(baseKey).catch(() => { /* best effort */ });
+
+  if (typeof kv.list === 'function') {
+    const prefix = `${baseKey}:`;
+    let cursor: string | undefined;
+    for (let page = 0; page < 100; page++) {
+      const listed = await kv.list({ prefix, limit: 1000, ...(cursor ? { cursor } : {}) }).catch(() => null);
+      if (!listed) break;
+      const keys = Array.isArray(listed.keys) ? listed.keys : [];
+      if (keys.length > 0) {
+        await Promise.all(keys.map((partKvKey) => kv.delete(partKvKey).catch(() => { /* best effort */ })));
+      }
+      if (!listed.cursor || keys.length === 0) break;
+      cursor = listed.cursor;
+    }
+  }
+}
+
 async function assertSignedMultipartSizeWithinLimit(
   c: Context<HonoEnv>,
   bucketName: string,
@@ -633,10 +734,9 @@ async function assertSignedMultipartSizeWithinLimit(
   parts: Array<{ partNumber: number; etag: string }>,
   maxBytes: number,
 ) {
-  const kvKey = partTrackingKey(bucketName, key, uploadId);
-  const existing = await requireInternalKv(c.env).getJson(kvKey) as TrackedMultipartPart[] | null;
+  const existing = await loadTrackedMultipartParts(c.env, bucketName, key, uploadId);
   const tracked = new Map(
-    (existing ?? []).map((part) => [`${part.partNumber}:${part.etag}`, part] as const),
+    existing.map((part) => [`${part.partNumber}:${part.etag}`, part] as const),
   );
   let total = 0;
   for (const part of parts) {
@@ -686,11 +786,6 @@ function validateStorageKey(key: string): void {
   if (/(^|\/)\.\.(\/|$)/.test(key)) {
     throw new FlareBaseError(400, 'Storage key must not contain path traversal sequences (..).', undefined, 'validation-failed');
   }
-}
-
-/** Build KV key for multipart part tracking (M17). */
-export function partTrackingKey(bucket: string, key: string, uploadId: string): string {
-  return `upload:${bucket}:${key}:${uploadId}:parts`;
 }
 
 /** Part tracking TTL — 7 days, synced with R2 auto-abort (M17). */
@@ -809,6 +904,9 @@ function parseStorageListInteger(raw: string | undefined, name: string, fallback
   return parsed;
 }
 
+const MAX_STORAGE_LIST_OFFSET = 10_000;
+const MAX_STORAGE_LIST_ITERATIONS = 100;
+
 async function listStorageObjects(
   storage: ObjectStorage,
   options: { prefix: string; limit: number; cursor?: string; offset?: number },
@@ -833,12 +931,29 @@ async function listStorageObjects(
   const baseOffset = usesOffsetCursor
     ? parseStorageListInteger(rawCursor!.slice(STORAGE_OFFSET_CURSOR_PREFIX.length), 'storage cursor offset', 0)
     : (options.offset ?? 0);
+  if (baseOffset > MAX_STORAGE_LIST_OFFSET) {
+    throw new FlareBaseError(
+      400,
+      `Pagination offset must not exceed ${MAX_STORAGE_LIST_OFFSET}.`,
+      undefined,
+      'validation-failed',
+    );
+  }
   let remainingOffset = baseOffset;
   const collected: StorageMetadata[] = [];
   let cursor: string | undefined;
   const targetCount = limit + 1;
+  let iterations = 0;
 
   while (collected.length < targetCount) {
+    if (++iterations > MAX_STORAGE_LIST_ITERATIONS) {
+      throw new FlareBaseError(
+        400,
+        'Pagination offset exceeded maximum scan limit.',
+        undefined,
+        'validation-failed',
+      );
+    }
     const pageLimit = Math.min(1000, Math.max(1, remainingOffset + (targetCount - collected.length)));
     const listed = await storage.list({
       prefix: options.prefix,
@@ -1065,12 +1180,20 @@ storage.openapi(uploadFile, async (c) => {
   // Parse custom metadata
   let customMetadata: Record<string, string> = {};
   if (customMetadataStr) {
-    try { customMetadata = JSON.parse(customMetadataStr); } catch { /* ignore */ }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(customMetadataStr);
+    } catch {
+      throw new FlareBaseError(400, 'Invalid JSON in customMetadata.', undefined, 'validation-failed');
+    }
+    customMetadata = parseCustomMetadataRecord(parsed);
   }
 
   const auth = c.get('auth') as AuthContext | null;
   if (auth?.id) {
     customMetadata.uploadedBy = auth.id as string;
+  } else {
+    delete customMetadata.uploadedBy;
   }
 
   // Plugin blocking storage hooks (beforeUpload)
@@ -1189,41 +1312,92 @@ const handleUpdateFileMetadata = async (c: Context<HonoEnv>) => {
   const bucketName = c.req.param('bucket')!;
   const key = resolveStorageKey(c, bucketName, { suffix: '/metadata' });
   const { bucketConfig, release } = getBucketConfig(c.env, bucketName);
+  const serviceKeyBypass = checkServiceKey(c.env, c.req.header('X-FlareBase-Service-Key'), `storage:bucket:${bucketName}:write`, c.req);
 
   const fullKey = r2Key(bucketName, key);
-  const existing = await getObjectStorage(c.env).get(fullKey);
-  if (!existing || !hasStorageBody(existing)) {
+  const objectStorage = getObjectStorage(c.env);
+  const existingHead = await getStoredObject(objectStorage, fullKey);
+  if (!existingHead) {
     throw new FlareBaseError(404, 'File not found.', undefined, 'not-found');
   }
 
-  // Security: check write rule (metadata update = write)
-  const serviceKeyBypass = checkServiceKey(c.env, c.req.header('X-FlareBase-Service-Key'), `storage:bucket:${bucketName}:write`, c.req);
-  if (!serviceKeyBypass) {
-    const auth = c.get('auth') as AuthContext | null;
-    const resource = buildMetadata(existing);
-    checkStorageRule(bucketConfig.access?.write, auth, resource, 'write', bucketName, release);
+  let existingBody: StorageObject | null = hasStorageBody(existingHead) ? existingHead : null;
+  try {
+    let body: { customMetadata?: unknown; contentType?: string };
+    try {
+      body = await c.req.json<{ customMetadata?: unknown; contentType?: string }>();
+    } catch {
+      throw new FlareBaseError(400, 'Invalid JSON body for metadata update.', undefined, 'validation-failed');
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw new FlareBaseError(400, 'Invalid JSON body for metadata update.', undefined, 'validation-failed');
+    }
+
+    const validatedCustom = parseCustomMetadataRecord(body.customMetadata);
+    const newCustomMetadata: Record<string, string> = {
+      ...(existingHead.customMetadata ?? {}),
+      ...validatedCustom,
+    };
+    if (existingHead.customMetadata?.uploadedBy) {
+      newCustomMetadata.uploadedBy = existingHead.customMetadata.uploadedBy;
+    } else {
+      delete newCustomMetadata.uploadedBy;
+    }
+    const newContentType = normalizeStorageContentType(
+      typeof body.contentType === 'string' && body.contentType
+        ? body.contentType
+        : existingHead.httpMetadata?.contentType,
+    );
+
+    // Security: check write rule against target metadata/contentType before fetching full object body
+    if (!serviceKeyBypass) {
+      const auth = c.get('auth') as AuthContext | null;
+      const resource: R2FileMeta = {
+        ...buildMetadata(existingHead),
+        contentType: newContentType,
+        customMetadata: newCustomMetadata,
+      };
+      checkStorageRule(bucketConfig.access?.write, auth, resource, 'write', bucketName, release);
+    }
+
+    if (!existingBody) {
+      const fetched = await objectStorage.get(
+        fullKey,
+        existingHead.etag ? { ifMatch: existingHead.etag } : undefined,
+      );
+      if (!fetched) {
+        throw new FlareBaseError(404, 'File not found.', undefined, 'not-found');
+      }
+      if (!hasStorageBody(fetched)) {
+        throw new FlareBaseError(409, 'File changed while updating metadata. Retry the request.', undefined, 'conflict');
+      }
+      existingBody = fetched;
+    }
+
+    // R2 doesn't support metadata-only update — re-put with same body and optimistic ETag guard
+    const expectedEtag = existingBody.etag || existingHead.etag;
+    const obj = await objectStorage.put(fullKey, existingBody.body, {
+      httpMetadata: { contentType: newContentType },
+      customMetadata: newCustomMetadata,
+      ...(expectedEtag ? { condition: { kind: 'if-match' as const, etag: expectedEtag } } : {}),
+    });
+    existingBody = null;
+
+    if (!obj) {
+      if (expectedEtag) {
+        throw new FlareBaseError(409, 'File changed while updating metadata. Retry the request.', undefined, 'conflict');
+      }
+      throw new FlareBaseError(500, 'Failed to update metadata.', undefined, 'internal-error');
+    }
+
+    // onMetadataUpdate — plugin-registered storage hooks (metadata only, non-blocking)
+    executeStorageHooks('onMetadataUpdate', { ...buildMetadata(obj), bucket: bucketName }, c.get('auth') as AuthContext | null, requireRequestBackground(c), c.env, getWorkerUrl(c.req.url, c.env));
+
+    return c.json(buildMetadata(obj));
+  } catch (err) {
+    await existingBody?.body?.cancel?.().catch(() => {});
+    throw err;
   }
-
-  const body = await c.req.json<{ customMetadata?: Record<string, string>; contentType?: string }>();
-  const newCustomMetadata = { ...existing.customMetadata, ...body.customMetadata };
-  const newContentType = normalizeStorageContentType(
-    body.contentType || existing.httpMetadata?.contentType,
-  );
-
-  // R2 doesn't support metadata-only update — re-put with same body
-  const obj = await getObjectStorage(c.env).put(fullKey, existing.body, {
-    httpMetadata: { contentType: newContentType },
-    customMetadata: newCustomMetadata,
-  });
-
-  if (!obj) {
-    throw new FlareBaseError(500, 'Failed to update metadata.', undefined, 'internal-error');
-  }
-
-  // onMetadataUpdate — plugin-registered storage hooks (metadata only, non-blocking)
-  executeStorageHooks('onMetadataUpdate', { ...buildMetadata(obj), bucket: bucketName }, c.get('auth') as AuthContext | null, requireRequestBackground(c), c.env, getWorkerUrl(c.req.url, c.env));
-
-  return c.json(buildMetadata(obj));
 };
 storage.openapi(updateFileMetadata, handleUpdateFileMetadata);
 
@@ -1318,13 +1492,12 @@ storage.openapi(getUploadParts, async (c) => {
     checkStorageRule(bucketConfig.access?.write, auth, null, 'write', bucketName, release);
   }
 
-  const kvKey = partTrackingKey(bucketName, key, uploadId);
-  const parts = await requireInternalKv(c.env).getJson(kvKey) as TrackedMultipartPart[] | null;
+  const parts = await loadTrackedMultipartParts(c.env, bucketName, key, uploadId);
 
   return c.json({
     uploadId,
     key,
-    parts: parts || [],
+    parts,
   });
 });
 
@@ -1376,79 +1549,109 @@ const handleDownloadFile = async (c: Context<HonoEnv>) => {
     if (!file) {
       throw new FlareBaseError(404, 'File not found.', undefined, 'not-found');
     }
-    assertSignedDownloadObjectMatches(signedClaims, file);
-    if (!hasStorageBody(file)) throw signedDownloadPreconditionError();
-    fileMeta = buildMetadata(file);
-    bodyObj = file;
-  }
-
-  // Security: check read rule
-  if (!skipRules) {
-    const serviceKeyBypass = checkServiceKey(c.env, c.req.header('X-FlareBase-Service-Key'), `storage:bucket:${bucketName}:read`, c.req);
-    if (!serviceKeyBypass) {
-      const auth = c.get('auth') as AuthContext | null;
-      checkStorageRule(bucketConfig.access?.read, auth, fileMeta, 'read', bucketName, release);
-    }
-  }
-
-  // Plugin blocking storage hooks (beforeDownload)
-  {
-    const dlAuth = c.get('auth') as AuthContext | null;
-    await executeBlockingStorageHooks('beforeDownload', { ...fileMeta, bucket: bucketName }, dlAuth, c.env, getWorkerUrl(c.req.url, c.env));
-  }
-
-  // beforeDownload hook — blocking, throw to reject
-  const hooks = getStorageHooks(c.env, bucketName);
-  if (hooks?.beforeDownload) {
-    const auth = c.get('auth') as AuthContext | null;
-    const hookCtx = buildStorageHookCtx(c.env, requireRequestBackground(c), getWorkerUrl(c.req.url, c.env));
+    bodyObj = hasStorageBody(file) ? file : null;
     try {
-      await hooks.beforeDownload(auth, fileMeta, hookCtx);
-    } catch (error) {
-      throw normalizeStorageHookError(error, 'beforeDownload');
+      assertSignedDownloadObjectMatches(signedClaims, file);
+      if (!bodyObj) throw signedDownloadPreconditionError();
+      fileMeta = buildMetadata(file);
+    } catch (err) {
+      await bodyObj?.body?.cancel?.().catch(() => {});
+      throw err;
     }
   }
 
-  const parsedRange = parseDownloadRange(rangeHeader, fileMeta.size);
-  const headers = createDownloadHeaders(fileMeta, skipRules ? signedClaims : null);
-
-  if (parsedRange.kind === 'unsatisfiable') {
-    headers.set('Content-Range', `bytes */${fileMeta.size}`);
-    headers.set('Content-Length', '0');
-    return new Response(null, { status: 416, headers });
-  }
-
-  if (parsedRange.kind === 'partial') {
-    const expectedEtag = signedClaims?.file?.etag;
-    const rangedObj = await getObjectStorage(c.env).get(fullKey, {
-      ...(expectedEtag ? { ifMatch: expectedEtag } : {}),
-      range: { offset: parsedRange.offset, length: parsedRange.length },
-    });
-    if (!rangedObj) {
-      throw new FlareBaseError(404, 'File not found.', undefined, 'not-found');
+  try {
+    // Security: check read rule
+    if (!skipRules) {
+      const serviceKeyBypass = checkServiceKey(c.env, c.req.header('X-FlareBase-Service-Key'), `storage:bucket:${bucketName}:read`, c.req);
+      if (!serviceKeyBypass) {
+        const auth = c.get('auth') as AuthContext | null;
+        checkStorageRule(bucketConfig.access?.read, auth, fileMeta, 'read', bucketName, release);
+      }
     }
-    assertSignedDownloadObjectMatches(signedClaims, rangedObj);
-    if (!hasStorageBody(rangedObj)) throw signedDownloadPreconditionError();
-    headers.set('Content-Length', String(parsedRange.length));
-    headers.set('Content-Range', `bytes ${parsedRange.offset}-${parsedRange.end}/${fileMeta.size}`);
-    return new Response(rangedObj.body, { status: 206, headers });
-  }
 
-  if (!bodyObj) {
-    const expectedEtag = signedClaims?.file?.etag;
-    const object = await getObjectStorage(c.env).get(
-      fullKey,
-      expectedEtag ? { ifMatch: expectedEtag } : undefined,
-    );
-    if (!object) {
-      throw new FlareBaseError(404, 'File not found.', undefined, 'not-found');
+    // Plugin blocking storage hooks (beforeDownload)
+    {
+      const dlAuth = c.get('auth') as AuthContext | null;
+      await executeBlockingStorageHooks('beforeDownload', { ...fileMeta, bucket: bucketName }, dlAuth, c.env, getWorkerUrl(c.req.url, c.env));
     }
-    assertSignedDownloadObjectMatches(signedClaims, object);
-    if (!hasStorageBody(object)) throw signedDownloadPreconditionError();
-    bodyObj = object;
+
+    // beforeDownload hook — blocking, throw to reject
+    const hooks = getStorageHooks(c.env, bucketName);
+    if (hooks?.beforeDownload) {
+      const auth = c.get('auth') as AuthContext | null;
+      const hookCtx = buildStorageHookCtx(c.env, requireRequestBackground(c), getWorkerUrl(c.req.url, c.env));
+      try {
+        await hooks.beforeDownload(auth, fileMeta, hookCtx);
+      } catch (error) {
+        throw normalizeStorageHookError(error, 'beforeDownload');
+      }
+    }
+
+    const parsedRange = parseDownloadRange(rangeHeader, fileMeta.size);
+    const headers = createDownloadHeaders(fileMeta, skipRules ? signedClaims : null);
+
+    if (parsedRange.kind === 'unsatisfiable') {
+      await bodyObj?.body?.cancel?.().catch(() => {});
+      bodyObj = null;
+      headers.set('Content-Range', `bytes */${fileMeta.size}`);
+      headers.set('Content-Length', '0');
+      return new Response(null, { status: 416, headers });
+    }
+
+    if (parsedRange.kind === 'partial') {
+      await bodyObj?.body?.cancel?.().catch(() => {});
+      bodyObj = null;
+      const expectedEtag = signedClaims?.file?.etag;
+      const rangedObj = await getObjectStorage(c.env).get(fullKey, {
+        ...(expectedEtag ? { ifMatch: expectedEtag } : {}),
+        range: { offset: parsedRange.offset, length: parsedRange.length },
+      });
+      if (!rangedObj) {
+        throw new FlareBaseError(404, 'File not found.', undefined, 'not-found');
+      }
+      try {
+        assertSignedDownloadObjectMatches(signedClaims, rangedObj);
+        if (!hasStorageBody(rangedObj)) throw signedDownloadPreconditionError();
+      } catch (err) {
+        if (hasStorageBody(rangedObj)) {
+          await rangedObj.body.cancel?.().catch(() => {});
+        }
+        throw err;
+      }
+      headers.set('Content-Length', String(parsedRange.length));
+      headers.set('Content-Range', `bytes ${parsedRange.offset}-${parsedRange.end}/${fileMeta.size}`);
+      return new Response(rangedObj.body, { status: 206, headers });
+    }
+
+    if (!bodyObj) {
+      const expectedEtag = signedClaims?.file?.etag;
+      const object = await getObjectStorage(c.env).get(
+        fullKey,
+        expectedEtag ? { ifMatch: expectedEtag } : undefined,
+      );
+      if (!object) {
+        throw new FlareBaseError(404, 'File not found.', undefined, 'not-found');
+      }
+      try {
+        assertSignedDownloadObjectMatches(signedClaims, object);
+        if (!hasStorageBody(object)) throw signedDownloadPreconditionError();
+        bodyObj = object;
+      } catch (err) {
+        if (hasStorageBody(object)) {
+          await object.body.cancel?.().catch(() => {});
+        }
+        throw err;
+      }
+    }
+    headers.set('Content-Length', String(fileMeta.size));
+    const responseBody = bodyObj.body;
+    bodyObj = null;
+    return new Response(responseBody, { headers });
+  } catch (err) {
+    await bodyObj?.body?.cancel?.().catch(() => {});
+    throw err;
   }
-  headers.set('Content-Length', String(fileMeta.size));
-  return new Response(bodyObj.body, { headers });
 };
 storage.openapi(downloadFile, handleDownloadFile);
 
@@ -1832,12 +2035,7 @@ storage.openapi(createSignedUploadUrl, async (c) => {
   const bucketName = c.req.param('bucket')!;
   const { bucketConfig, release } = getBucketConfig(c.env, bucketName);
 
-  // Security: check write rule at URL generation time
   const serviceKeyBypass = checkServiceKey(c.env, c.req.header('X-FlareBase-Service-Key'), `storage:bucket:${bucketName}:write`, c.req);
-  if (!serviceKeyBypass) {
-    const auth = c.get('auth') as AuthContext | null;
-    checkStorageRule(bucketConfig.access?.write, auth, null, 'write', bucketName, release);
-  }
 
   const body = await c.req.json<{ key: string; expiresIn?: string; maxFileSize?: string }>();
   if (!body.key) {
@@ -1845,6 +2043,19 @@ storage.openapi(createSignedUploadUrl, async (c) => {
   }
   validateStorageKey(body.key);
   const maxBytes = parseByteSize(body.maxFileSize);
+
+  // Security: check write rule at URL generation time with populated file metadata
+  if (!serviceKeyBypass) {
+    const auth = c.get('auth') as AuthContext | null;
+    checkStorageRule(
+      bucketConfig.access?.write,
+      auth,
+      { key: body.key, size: maxBytes ?? 0, contentType: 'application/octet-stream' },
+      'write',
+      bucketName,
+      release,
+    );
+  }
 
   const expiresInMs = parseDuration(body.expiresIn || '30m');
   const expiresAt = Date.now() + expiresInMs;
@@ -1908,24 +2119,56 @@ storage.openapi(createMultipartUpload, async (c) => {
   }
   validateStorageKey(body.key);
 
+  const auth = c.get('auth') as AuthContext | null;
+  const contentType = normalizeStorageContentType(body.contentType);
+  const customMetadata = parseCustomMetadataRecord(body.customMetadata);
+  if (auth?.id) {
+    customMetadata.uploadedBy = auth.id as string;
+  }
+
   // Security: check signed upload token or write rule
   const signedClaims = await verifySignedUploadQuery(c, bucketName, body.key);
   const serviceKeyBypass = signedClaims
     ? false
     : checkServiceKey(c.env, c.req.header('X-FlareBase-Service-Key'), `storage:bucket:${bucketName}:write`, c.req);
   if (!signedClaims && !serviceKeyBypass) {
-    const auth = c.get('auth') as AuthContext | null;
-    checkStorageRule(bucketConfig.access?.write, auth, null, 'write', bucketName, release);
+    checkStorageRule(
+      bucketConfig.access?.write,
+      auth,
+      { key: body.key, size: 0, contentType },
+      'write',
+      bucketName,
+      release,
+    );
   }
 
-  const auth = c.get('auth') as AuthContext | null;
-  const customMetadata = body.customMetadata || {};
-  if (auth?.id) {
-    customMetadata.uploadedBy = auth.id as string;
+  // Plugin blocking storage hooks (beforeUpload)
+  const writeFileMeta: WriteFileMeta = { key: body.key, size: 0, contentType };
+  const pluginMeta = await executeBlockingStorageHooks(
+    'beforeUpload',
+    { ...writeFileMeta, bucket: bucketName },
+    auth,
+    c.env,
+    getWorkerUrl(c.req.url, c.env),
+  );
+  if (pluginMeta) Object.assign(customMetadata, pluginMeta);
+
+  // beforeUpload hook — blocking, can inject custom metadata or reject
+  const hooks = getStorageHooks(c.env, bucketName);
+  if (hooks?.beforeUpload) {
+    const hookCtx = buildStorageHookCtx(c.env, requireRequestBackground(c), getWorkerUrl(c.req.url, c.env));
+    let extraMeta: Record<string, string> | void;
+    try {
+      extraMeta = await hooks.beforeUpload(auth, writeFileMeta, hookCtx);
+    } catch (error) {
+      throw normalizeStorageHookError(error, 'beforeUpload');
+    }
+    if (extraMeta && typeof extraMeta === 'object') {
+      Object.assign(customMetadata, extraMeta);
+    }
   }
 
   const fullKey = r2Key(bucketName, body.key);
-  const contentType = normalizeStorageContentType(body.contentType);
   const grantClaim = signedClaims
     ? await claimSignedMultipartUploadGrant(getObjectStorage(c.env), signedClaims)
     : null;
@@ -2008,6 +2251,7 @@ storage.openapi(uploadPart, async (c) => {
   }
   validateStorageKey(key);
 
+  const partSize = requestContentLength(c);
   // Security: check signed upload token or write rule
   const signedClaims = await verifySignedUploadQuery(c, bucketName, key, uploadId);
   const serviceKeyBypass = signedClaims
@@ -2015,9 +2259,15 @@ storage.openapi(uploadPart, async (c) => {
     : checkServiceKey(c.env, c.req.header('X-FlareBase-Service-Key'), `storage:bucket:${bucketName}:write`, c.req);
   if (!signedClaims && !serviceKeyBypass) {
     const auth = c.get('auth') as AuthContext | null;
-    checkStorageRule(bucketConfig.access?.write, auth, null, 'write', bucketName, release);
+    checkStorageRule(
+      bucketConfig.access?.write,
+      auth,
+      { key, size: partSize ?? 0, contentType: 'application/octet-stream' },
+      'write',
+      bucketName,
+      release,
+    );
   }
-  const partSize = requestContentLength(c);
   if (signedClaims?.maxBytes != null && partSize == null) {
     throw new FlareBaseError(400, 'Signed multipart upload parts require Content-Length.', undefined, 'validation-failed');
   }
@@ -2037,28 +2287,18 @@ storage.openapi(uploadPart, async (c) => {
     );
     if (!reserved) {
       await multipartUpload.abort().catch(() => { /* Terminal grant state still blocks continuation. */ });
-      const kvKey = partTrackingKey(bucketName, key, uploadId);
-      await requireInternalKv(c.env).delete(kvKey).catch(() => { /* best effort */ });
+      await deleteTrackedMultipartParts(c.env, bucketName, key, uploadId);
       throw new FlareBaseError(413, `Signed upload exceeds maxFileSize of ${signedClaims.maxBytes} bytes.`, undefined, 'payload-too-large');
     }
   }
 
   const part = await multipartUpload.uploadPart(partNumber, c.req.raw.body!);
 
-  // M17: Save part info to KV for resume tracking
-  const kvKey = partTrackingKey(bucketName, key, uploadId);
-  const existing = await requireInternalKv(c.env).getJson(kvKey) as TrackedMultipartPart[] | null;
-  const parts = existing || [];
-  // Replace if same partNumber exists (re-upload), otherwise append
-  const idx = parts.findIndex(p => p.partNumber === part.partNumber);
+  // M17: Save part info to independent per-part KV key to avoid read-modify-write lost updates
+  const partKey = partTrackingPartKey(bucketName, key, uploadId, part.partNumber);
   const trackedPart: TrackedMultipartPart = { partNumber: part.partNumber, etag: part.etag };
   if (partSize !== null) trackedPart.size = partSize;
-  if (idx >= 0) {
-    parts[idx] = trackedPart;
-  } else {
-    parts.push(trackedPart);
-  }
-  await requireInternalKv(c.env).put(kvKey, JSON.stringify(parts), { ttlSeconds: PART_TRACKING_TTL });
+  await requireInternalKv(c.env).put(partKey, JSON.stringify(trackedPart), { ttlSeconds: PART_TRACKING_TTL });
 
   return c.json({
     partNumber: part.partNumber,
@@ -2110,7 +2350,14 @@ storage.openapi(completeMultipartUpload, async (c) => {
     : checkServiceKey(c.env, c.req.header('X-FlareBase-Service-Key'), `storage:bucket:${bucketName}:write`, c.req);
   if (!signedClaims && !serviceKeyBypass) {
     const auth = c.get('auth') as AuthContext | null;
-    checkStorageRule(bucketConfig.access?.write, auth, null, 'write', bucketName, release);
+    checkStorageRule(
+      bucketConfig.access?.write,
+      auth,
+      { key: body.key, size: 0, contentType: 'application/octet-stream' },
+      'write',
+      bucketName,
+      release,
+    );
   }
   if (signedClaims?.maxBytes != null) {
     await assertSignedMultipartSizeWithinLimit(c, bucketName, body.key, body.uploadId, body.parts, signedClaims.maxBytes);
@@ -2121,11 +2368,22 @@ storage.openapi(completeMultipartUpload, async (c) => {
   const obj = await multipartUpload.complete(body.parts);
 
   // M17: Clean up KV part tracking data after successful completion
-  const kvKey = partTrackingKey(bucketName, body.key, body.uploadId);
-  await requireInternalKv(c.env).delete(kvKey).catch(() => { /* best effort */ });
+  await deleteTrackedMultipartParts(c.env, bucketName, body.key, body.uploadId);
+
+  const auth = c.get('auth') as AuthContext | null;
+  const hooks = getStorageHooks(c.env, bucketName);
+  if (hooks?.afterUpload) {
+    const meta = buildMetadata(obj);
+    const hookCtx = buildStorageHookCtx(c.env, requireRequestBackground(c), getWorkerUrl(c.req.url, c.env));
+    requireRequestBackground(c).waitUntil(
+      Promise.resolve(hooks.afterUpload(auth, meta, hookCtx)).catch((err) => {
+        console.error('[FlareBase] afterUpload hook error:', err);
+      }),
+    );
+  }
 
   // afterUpload — plugin-registered storage hooks (multipart complete, metadata only, non-blocking)
-  executeStorageHooks('afterUpload', { ...buildMetadata(obj), bucket: bucketName }, c.get('auth') as AuthContext | null, requireRequestBackground(c), c.env, getWorkerUrl(c.req.url, c.env));
+  executeStorageHooks('afterUpload', { ...buildMetadata(obj), bucket: bucketName }, auth, requireRequestBackground(c), c.env, getWorkerUrl(c.req.url, c.env));
 
   return c.json(buildMetadata(obj));
 });
@@ -2168,15 +2426,21 @@ storage.openapi(abortMultipartUpload, async (c) => {
     : checkServiceKey(c.env, c.req.header('X-FlareBase-Service-Key'), `storage:bucket:${bucketName}:write`, c.req);
   if (!signedClaims && !serviceKeyBypass) {
     const auth = c.get('auth') as AuthContext | null;
-    checkStorageRule(bucketConfig.access?.write, auth, null, 'write', bucketName, release);
+    checkStorageRule(
+      bucketConfig.access?.write,
+      auth,
+      { key: body.key, size: 0, contentType: 'application/octet-stream' },
+      'write',
+      bucketName,
+      release,
+    );
   }
   const fullKey = r2Key(bucketName, body.key);
   const multipartUpload = getObjectStorage(c.env).resumeMultipartUpload(fullKey, body.uploadId);
   await multipartUpload.abort();
 
   // M17: Clean up KV part tracking data after abort
-  const kvKey = partTrackingKey(bucketName, body.key, body.uploadId);
-  await requireInternalKv(c.env).delete(kvKey).catch(() => { /* best effort */ });
+  await deleteTrackedMultipartParts(c.env, bucketName, body.key, body.uploadId);
 
   return c.json({ ok: true });
 });

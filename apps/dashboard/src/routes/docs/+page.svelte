@@ -12,54 +12,98 @@
 	let loading = $state(true);
 	let error = $state('');
 
+	let disposed = false;
+	let bridgePort: MessagePort | null = null;
+	let bridgeNonce = '';
+
 	// The docs iframe runs on an opaque origin (no `allow-same-origin`) and cannot
-	// read the admin session. It requests the short-lived access token over
-	// postMessage; the long-lived refresh token stays in the server-issued
-	// HttpOnly cookie and is never readable by either frame. The document prelude
-	// gives Scalar an in-memory storage and ignores history updates the opaque
-	// blob URL cannot accept, so the reference can render without sharing this origin.
-	async function respondWithToken(target: Window, refresh: boolean) {
+	// read the admin session. It receives the short-lived access token strictly
+	// over a transferred MessageChannel port after presenting a per-mount nonce;
+	// the long-lived refresh token stays in the server-issued HttpOnly cookie.
+	async function respondWithToken(port: MessagePort, refresh: boolean) {
 		if (refresh) {
 			await authStore.refresh();
 		}
+		if (disposed || bridgePort !== port) return;
 		const accessToken = get(authStore).accessToken ?? null;
-		target.postMessage({ type: 'flarebase-admin-token', accessToken }, '*');
+		port.postMessage({ type: 'flarebase-admin-token', accessToken });
 	}
 
 	function handleIframeMessage(event: MessageEvent) {
 		const frameWindow = iframeEl?.contentWindow;
-		if (!frameWindow || event.source !== frameWindow) return;
-		const data = event.data;
-		if (!data || (data.type !== 'flarebase-docs-ready' && data.type !== 'flarebase-docs-request-token')) {
+		if (!frameWindow || event.source !== frameWindow || event.origin !== 'null') return;
+		const data = event.data as { type?: unknown; nonce?: unknown } | null;
+		if (!data || data.type !== 'flarebase-docs-ready' || data.nonce !== bridgeNonce) {
 			return;
 		}
-		void respondWithToken(frameWindow, data.type === 'flarebase-docs-request-token' && data.refresh === true);
+		const port = event.ports?.[0];
+		if (!port) return;
+		if (bridgePort && bridgePort !== port) {
+			bridgePort.close();
+		}
+		bridgePort = port;
+		port.onmessage = (portEvent: MessageEvent) => {
+			const msg = portEvent.data as { type?: unknown; refresh?: unknown } | null;
+			if (!msg || msg.type !== 'flarebase-docs-request-token') return;
+			void respondWithToken(port, msg.refresh === true);
+		};
+		void respondWithToken(port, false);
 	}
 
 	onMount(() => {
+		disposed = false;
+		bridgeNonce = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+			? crypto.randomUUID()
+			: Math.random().toString(36).slice(2);
 		window.addEventListener('message', handleIframeMessage);
 
 		let objectUrl = '';
 		(async () => {
 			try {
+				let accessToken = get(authStore).accessToken;
+				if (!accessToken) {
+					await authStore.refresh();
+					accessToken = get(authStore).accessToken;
+				}
+				if (disposed) return;
+				if (!accessToken) {
+					loading = false;
+					error = 'Admin session expired. Sign in again to load API docs.';
+					return;
+				}
+
 				const apiOrigin = getAdminApiOrigin();
 				const specRes = await fetch(`${apiOrigin}/openapi.json`);
 				if (!specRes.ok) throw new Error(`Failed to fetch OpenAPI spec (${specRes.status})`);
 				const specJson = await specRes.text();
-				const html = buildScalarHtml(specJson, apiOrigin);
+				if (disposed) return;
+
+				const html = buildScalarHtml(specJson, apiOrigin, {
+					bridgeNonce,
+					parentOrigin: window.location.origin,
+				});
 
 				const blob = new Blob([html], { type: 'text/html' });
 				objectUrl = URL.createObjectURL(blob);
+				if (disposed) {
+					URL.revokeObjectURL(objectUrl);
+					objectUrl = '';
+					return;
+				}
 				iframeSrc = objectUrl;
 				loading = false;
 			} catch (err) {
+				if (disposed) return;
 				loading = false;
 				error = describeActionError(err, 'Failed to initialize API docs.');
 			}
 		})();
 
 		return () => {
+			disposed = true;
 			window.removeEventListener('message', handleIframeMessage);
+			bridgePort?.close();
+			bridgePort = null;
 			if (objectUrl) URL.revokeObjectURL(objectUrl);
 		};
 	});

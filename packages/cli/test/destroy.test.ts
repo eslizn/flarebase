@@ -189,8 +189,8 @@ describe('destroy account continuity', () => {
     });
   });
 
-  it('percent-encodes D1 IDs in deletion API paths', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+  it('percent-encodes D1 IDs in deletion API paths and confirms success', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ success: true }));
     vi.stubGlobal('fetch', fetchMock);
     const accountId = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
@@ -199,6 +199,9 @@ describe('destroy account continuity', () => {
       `https://api.cloudflare.com/client/v4/accounts/${accountId}/d1/database/db%2F..%2Fescape%3F%23`,
     );
 
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ success: false })));
+    await expect(bindCloudflareDeploy({ accountId, apiToken: 'synthetic-token' }).database.deleteVerified('db-id'))
+      .rejects.toThrow(/did not confirm success/i);
   });
 });
 

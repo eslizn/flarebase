@@ -254,6 +254,8 @@ export class RoomCollabClient {
   private status: RoomCollabStatus = 'idle';
   private mode: RoomCollabMode;
   private capabilityFingerprint: string | null = null;
+  private hasServerControlMode = false;
+  private hasServerCapabilityFingerprint = false;
   private doc: RoomCollabYDocLike | null = null;
   private docUpdateHandler: ((update: Uint8Array, origin: unknown) => void) | null = null;
   private pendingSyncRequestId: string | null = null;
@@ -497,6 +499,8 @@ export class RoomCollabClient {
     this.unbind();
     this.unsubscribeAll();
     this.room.leave();
+    this.hasServerControlMode = false;
+    this.hasServerCapabilityFingerprint = false;
     this.setStatus('idle');
   }
 
@@ -512,6 +516,9 @@ export class RoomCollabClient {
     if (currentState === 'auth_lost' || currentState === 'kicked') {
       throw new FlareBaseError(401, 'Room collab could not join because the room session is unavailable.');
     }
+    if (currentState === 'disconnected' || currentState === 'idle') {
+      throw new FlareBaseError(400, 'Room collab could not join because the room connection is closed.');
+    }
 
     await new Promise<void>((resolve, reject) => {
       const subscription = this.room.session.onConnectionStateChange((state) => {
@@ -523,6 +530,11 @@ export class RoomCollabClient {
         if (state === 'auth_lost' || state === 'kicked') {
           subscription.unsubscribe();
           reject(new FlareBaseError(401, 'Room collab lost authorization while connecting.'));
+          return;
+        }
+        if (state === 'disconnected' || state === 'idle') {
+          subscription.unsubscribe();
+          reject(new FlareBaseError(400, 'Room collab connection closed before joining.'));
         }
       });
     });
@@ -698,10 +710,12 @@ export class RoomCollabClient {
     }
 
     if (isMode(typed.mode)) {
+      this.hasServerControlMode = true;
       this.setMode(typed.mode);
     }
 
     if (typeof typed.capabilityFingerprint === 'string' || typed.capabilityFingerprint === null) {
+      this.hasServerCapabilityFingerprint = true;
       this.setCapabilityFingerprint(typed.capabilityFingerprint);
     }
 
@@ -865,8 +879,16 @@ export class RoomCollabClient {
   private refreshCapabilityState(): void {
     const currentMember = this.room.members.current();
     const scopedMeta = currentMember ? extractScopedMeta(currentMember.state, this.collabKey) : null;
-    this.setMode(scopedMeta?.mode ?? this.options.initialMode);
-    this.setCapabilityFingerprint(scopedMeta?.capabilityFingerprint ?? null);
+    if (scopedMeta?.mode !== undefined) {
+      this.setMode(scopedMeta.mode);
+    } else if (!this.hasServerControlMode) {
+      this.setMode(this.options.initialMode);
+    }
+    if (scopedMeta?.capabilityFingerprint !== undefined) {
+      this.setCapabilityFingerprint(scopedMeta.capabilityFingerprint);
+    } else if (!this.hasServerCapabilityFingerprint) {
+      this.setCapabilityFingerprint(null);
+    }
   }
 }
 

@@ -1,5 +1,8 @@
+import type { Context } from 'hono';
+import { HTTPException } from 'hono/http-exception';
 import { FlareBaseError } from '@flarebase/shared';
 import type { ErrorResponse, FieldError } from '@flarebase/shared';
+import type { HonoEnv } from './hono.js';
 
 /**
  * Create a validation error (400).
@@ -163,6 +166,68 @@ export function normalizeDatabaseError(error: unknown): FlareBaseError | null {
   }
 
   return null;
+}
+
+export interface HandleRouteErrorOptions {
+  logLabel?: string;
+  fallbackMessage?: string;
+  beforeResponse?: (c: Context<HonoEnv>) => void;
+}
+
+export function handleRouteError(
+  err: unknown,
+  c: Context<HonoEnv>,
+  options: HandleRouteErrorOptions = {},
+): Response {
+  options.beforeResponse?.(c);
+
+  if (err instanceof SyntaxError) {
+    return c.json(
+      {
+        code: 400,
+        message: 'Invalid JSON payload. Please ensure your request body is valid JSON.',
+      },
+      400,
+    );
+  }
+  if (err instanceof FlareBaseError) {
+    return c.json(err.toJSON(), err.code as 400);
+  }
+  if (err instanceof HTTPException) {
+    return c.json({ code: err.status, message: err.message }, err.status as 400);
+  }
+
+  const e = err as unknown as Record<string, unknown>;
+  if (
+    e &&
+    typeof e === 'object' &&
+    typeof e.code === 'number' &&
+    e.code >= 400 &&
+    e.code < 600 &&
+    typeof e.message === 'string'
+  ) {
+    const body: { code: number; message: string; slug?: string; data?: unknown } = {
+      code: e.code,
+      message: e.message,
+    };
+    if (typeof e.slug === 'string') body.slug = e.slug;
+    if (e.data) body.data = e.data;
+    return c.json(body, e.code as 400);
+  }
+
+  console.error(
+    options.logLabel ?? 'Unhandled error:',
+    err instanceof Error ? `${err.name}: ${err.message}\n${err.stack ?? ''}` : String(err),
+  );
+  return c.json(
+    {
+      code: 500,
+      message:
+        options.fallbackMessage
+        ?? `Internal server error while handling '${new URL(c.req.url).pathname}'. Check the worker logs for the original exception.`,
+    },
+    500,
+  );
 }
 
 export type { ErrorResponse, FieldError };

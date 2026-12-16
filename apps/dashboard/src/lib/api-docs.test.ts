@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildScalarHtml, SCALAR_API_REFERENCE_SRC } from './api-docs';
 
 function securityError(message: string): DOMException {
@@ -10,6 +10,14 @@ function shimSource(html: string): string {
 	const start = html.indexOf(marker);
 	const end = html.indexOf('</script>', start);
 	if (start === -1 || end === -1) throw new Error('docs sandbox prelude was not emitted');
+	return html.slice(start, end);
+}
+
+function bridgeSource(html: string): string {
+	const marker = 'const FLAREBASE_ORIGIN =';
+	const start = html.indexOf(marker);
+	const end = html.indexOf('</script>', start);
+	if (start === -1 || end === -1) throw new Error('docs bridge script was not emitted');
 	return html.slice(start, end);
 }
 
@@ -34,6 +42,10 @@ describe('sandboxed API docs document', () => {
 		expect(prelude).toBeGreaterThan(-1);
 		expect(bundle).toBeGreaterThan(prelude);
 		expect(html).not.toContain('allow-same-origin');
+		expect(html).not.toContain('data-proxy-url');
+		expect(html).not.toContain('proxy.scalar.com');
+		expect(html).toContain('integrity="sha384-VPR3QD7bdyIR9EHf6dRrFXz7NO0yJV7/UCVTLQ6e7a0wgzot5WaxvciVrrYOKEpU"');
+		expect(html).toContain('crossorigin="anonymous"');
 	});
 
 	it('keeps a working storage implementation when the sandbox allows it', () => {
@@ -108,6 +120,96 @@ describe('sandboxed API docs document', () => {
 			expect(() => history.replaceState({}, '', '/docs')).toThrow(/history backend failed/);
 		} finally {
 			history.replaceState = replaceState;
+		}
+	});
+
+	it('uses MessageChannel handshake, preserves init overrides on Request inputs, and upgrades refresh=false requests', async () => {
+		const originalFetch = window.fetch;
+		const originalPostMessage = window.parent.postMessage;
+		const postedToParent: Array<{ data: unknown; targetOrigin: string; transferCount: number }> = [];
+		const postedPorts: MessagePort[] = [];
+
+		window.parent.postMessage = ((data: unknown, targetOrigin: string, transfer?: Transferable[]) => {
+			postedToParent.push({
+				data,
+				targetOrigin,
+				transferCount: transfer?.length ?? 0,
+			});
+			if (transfer?.[0]) {
+				postedPorts.push(transfer[0] as MessagePort);
+			}
+		}) as typeof window.parent.postMessage;
+
+		const observedRequests: Array<{ url: string; method: string; auth: string | null; custom: string | null }> = [];
+		let requestCount = 0;
+		window.fetch = vi.fn(async (input: RequestInfo | URL) => {
+			const req = input as Request;
+			requestCount += 1;
+			observedRequests.push({
+				url: req.url,
+				method: req.method,
+				auth: req.headers.get('authorization'),
+				custom: req.headers.get('x-custom'),
+			});
+			if (requestCount === 1) {
+				return new Response(null, { status: 401 });
+			}
+			return new Response(JSON.stringify({ ok: true }), { status: 200 });
+		}) as typeof window.fetch;
+
+		try {
+			const html = buildScalarHtml('{}', 'https://clicker.eslizn.com', {
+				bridgeNonce: 'nonce-123',
+				parentOrigin: 'https://admin.example.com',
+			});
+			new Function(bridgeSource(html))();
+
+			expect(postedToParent[0]).toEqual({
+				data: { type: 'flarebase-docs-ready', nonce: 'nonce-123' },
+				targetOrigin: 'https://admin.example.com',
+				transferCount: typeof MessageChannel === 'function' ? 1 : 0,
+			});
+
+			const parentMessages: unknown[] = [];
+			if (postedPorts[0]) {
+				postedPorts[0].onmessage = (ev) => {
+					parentMessages.push(ev.data);
+					const msg = ev.data as { type?: string; refresh?: boolean };
+					if (msg.type === 'flarebase-docs-request-token') {
+						postedPorts[0].postMessage({
+							type: 'flarebase-admin-token',
+							accessToken: msg.refresh ? 'refreshed-jwt' : 'initial-jwt',
+						});
+					}
+				};
+			}
+
+			const response = await window.fetch(
+				new Request('https://clicker.eslizn.com/admin/api/data/schema', { method: 'GET' }),
+				{ method: 'POST', headers: { 'X-Custom': 'override-val' } },
+			);
+
+			expect(response.status).toBe(200);
+			expect(observedRequests[0]).toEqual({
+				url: 'https://clicker.eslizn.com/admin/api/data/schema',
+				method: 'POST',
+				auth: 'Bearer initial-jwt',
+				custom: 'override-val',
+			});
+			expect(observedRequests[1]).toEqual({
+				url: 'https://clicker.eslizn.com/admin/api/data/schema',
+				method: 'POST',
+				auth: 'Bearer refreshed-jwt',
+				custom: 'override-val',
+			});
+			expect(parentMessages).toEqual([
+				{ type: 'flarebase-docs-request-token', refresh: false },
+				{ type: 'flarebase-docs-request-token', refresh: true },
+			]);
+		} finally {
+			postedPorts.forEach((port) => port.close());
+			window.fetch = originalFetch;
+			window.parent.postMessage = originalPostMessage;
 		}
 	});
 });

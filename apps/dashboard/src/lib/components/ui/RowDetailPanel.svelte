@@ -26,7 +26,39 @@
 	);
 
 	let hasEditableFields = $derived(editableColumns.length > 0 && !!onSave);
-	let hasChanges = $derived(Boolean(collectChanges()));
+
+	interface DraftEvaluation {
+		hasAnyDraftChange: boolean;
+		changes: Record<string, unknown>;
+		invalidCol: GridColumn | null;
+	}
+
+	function evaluateDraft(): DraftEvaluation {
+		if (!baselineRow) {
+			return { hasAnyDraftChange: false, changes: {}, invalidCol: null };
+		}
+
+		const changes: Record<string, unknown> = {};
+		let hasAnyDraftChange = false;
+		let invalidCol: GridColumn | null = null;
+
+		for (const col of editableColumns) {
+			const parsedValue = parseDraftValue(col, draftValues[col.key] ?? '');
+			if (parsedValue === INVALID_VALUE) {
+				hasAnyDraftChange = true;
+				invalidCol ??= col;
+				continue;
+			}
+			if (!valuesEqual(col, parsedValue, baselineRow[col.key])) {
+				hasAnyDraftChange = true;
+				changes[col.key] = parsedValue;
+			}
+		}
+
+		return { hasAnyDraftChange, changes, invalidCol };
+	}
+
+	let hasChanges = $derived(evaluateDraft().hasAnyDraftChange);
 
 	$effect(() => {
 		if (!open || !row) return;
@@ -109,7 +141,7 @@
 		}
 		if (col.type === 'number') {
 			const value = Number(rawValue);
-			return Number.isNaN(value) ? INVALID_VALUE : value;
+			return Number.isFinite(value) ? value : INVALID_VALUE;
 		}
 		if (col.type === 'boolean') {
 			if (rawValue === '') return null;
@@ -150,22 +182,6 @@
 		return JSON.stringify(a) === JSON.stringify(b);
 	}
 
-	function collectChanges(): Record<string, unknown> | null {
-		if (!baselineRow) return null;
-
-		const changes: Record<string, unknown> = {};
-
-		for (const col of editableColumns) {
-			const parsedValue = parseDraftValue(col, draftValues[col.key] ?? '');
-			if (parsedValue === INVALID_VALUE) return null;
-			if (!valuesEqual(col, parsedValue, baselineRow[col.key])) {
-				changes[col.key] = parsedValue;
-			}
-		}
-
-		return Object.keys(changes).length > 0 ? changes : null;
-	}
-
 	function getInputType(col: GridColumn): string {
 		if (col.type === 'number') return 'number';
 		if (col.type === 'datetime') return 'datetime-local';
@@ -179,15 +195,12 @@
 	async function handleSave() {
 		if (!baselineRow || !onSave) return;
 
-		const changes = collectChanges();
-		if (!changes) return;
-
-		for (const col of editableColumns) {
-			if (parseDraftValue(col, draftValues[col.key] ?? '') === INVALID_VALUE) {
-				toastError(`Invalid ${col.type} value for ${col.label}`);
-				return;
-			}
+		const { changes, invalidCol } = evaluateDraft();
+		if (invalidCol) {
+			toastError(`Invalid ${invalidCol.type} value for ${invalidCol.label}`);
+			return;
 		}
+		if (Object.keys(changes).length === 0) return;
 
 		saving = true;
 		try {

@@ -14,11 +14,21 @@ export function getTheme(): Theme {
 export function initTheme(): void {
 	if (typeof window === 'undefined') return;
 
-	const stored = localStorage.getItem(STORAGE_KEY) as Theme | null;
-	if (stored === 'light' || stored === 'dark') {
-		currentTheme = stored;
-	} else if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
-		currentTheme = 'dark';
+	try {
+		const stored = localStorage.getItem(STORAGE_KEY) as Theme | null;
+		if (stored === 'light' || stored === 'dark') {
+			currentTheme = stored;
+		} else if (window.matchMedia?.('(prefers-color-scheme: dark)').matches) {
+			currentTheme = 'dark';
+		}
+	} catch {
+		try {
+			if (window.matchMedia?.('(prefers-color-scheme: dark)').matches) {
+				currentTheme = 'dark';
+			}
+		} catch {
+			// Ignore environment errors and use default theme.
+		}
 	}
 
 	syncTheme(currentTheme);
@@ -26,14 +36,22 @@ export function initTheme(): void {
 
 export function toggleTheme(): Theme {
 	currentTheme = currentTheme === 'light' ? 'dark' : 'light';
-	localStorage.setItem(STORAGE_KEY, currentTheme);
+	try {
+		localStorage.setItem(STORAGE_KEY, currentTheme);
+	} catch {
+		// Ignore storage access errors.
+	}
 	syncTheme(currentTheme);
 	return currentTheme;
 }
 
 export function setTheme(theme: Theme): void {
 	currentTheme = theme;
-	localStorage.setItem(STORAGE_KEY, theme);
+	try {
+		localStorage.setItem(STORAGE_KEY, theme);
+	} catch {
+		// Ignore storage access errors.
+	}
 	syncTheme(theme);
 }
 

@@ -4,6 +4,7 @@ import { resolveAuthDb, type AuthDb } from './auth-db.js';
 import { parseConfig } from './runtime-config.js';
 import { signAccessToken, signRefreshToken, parseDuration } from './jwt.js';
 import { generateId } from './uuid.js';
+import * as authView from './auth-view.js';
 
 function envAuthDb(env: Env): AuthDb {
   return resolveAuthDb(env as unknown as Record<string, unknown>);
@@ -101,7 +102,7 @@ export async function createSessionAndTokens(
       'internal-error',
     );
   }
-  if (Number(user.disabled) === 1) {
+  if (authView.isUserDisabled(user)) {
     throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
   }
 

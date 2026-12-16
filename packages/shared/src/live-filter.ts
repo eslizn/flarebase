@@ -26,7 +26,7 @@ export function matchesLiveCondition(fieldValue: unknown, op: string, value: unk
     case 'in':
       return Array.isArray(value) && value.includes(fieldValue);
     case 'contains':
-      if (typeof fieldValue === 'string') return fieldValue.includes(String(value));
+      if (typeof fieldValue === 'string') return typeof value === 'string' && fieldValue.includes(value);
       return Array.isArray(fieldValue) && fieldValue.includes(value);
     case 'contains-any':
       return Array.isArray(fieldValue) && Array.isArray(value)
@@ -34,7 +34,7 @@ export function matchesLiveCondition(fieldValue: unknown, op: string, value: unk
         : false;
     case 'not-in':
     case 'not in':
-      return Array.isArray(value) ? !value.includes(fieldValue) : true;
+      return Array.isArray(value) && !value.includes(fieldValue);
     default:
       return false;
   }

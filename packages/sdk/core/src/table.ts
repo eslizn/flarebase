@@ -102,19 +102,18 @@ type TableArguments = Parameters<FlatTableTransport['requestTable']>[2];
 
 function dispatchTable<T>(core: TableBackend, table: string, operation: TableOperation, args: TableArguments = {}): Promise<T> {
   if ('requestTable' in core) return core.requestTable<T>(table, operation, args);
-  const name = encodeURIComponent(table);
-  const id = args.id !== undefined ? encodeURIComponent(args.id) : '';
+  const id = args.id ?? '';
   const query = args.query ?? {};
   switch (operation) {
-    case 'list': return core.dbListRecords(name, query) as Promise<T>;
-    case 'get': return core.dbGetRecord(name, id, query) as Promise<T>;
-    case 'count': return core.dbCountRecords(name, query) as Promise<T>;
-    case 'search': return core.dbSearchRecords(name, query) as Promise<T>;
-    case 'insert': return core.dbInsertRecord(name, args.body, query) as Promise<T>;
-    case 'update': return core.dbUpdateRecord(name, id, args.body) as Promise<T>;
-    case 'delete': return core.dbDeleteRecord(name, id) as Promise<T>;
-    case 'batch': return core.dbBatchRecords(name, args.body, query) as Promise<T>;
-    case 'batch-by-filter': return core.dbBatchByFilter(name, args.body) as Promise<T>;
+    case 'list': return core.dbListRecords(table, query) as Promise<T>;
+    case 'get': return core.dbGetRecord(table, id, query) as Promise<T>;
+    case 'count': return core.dbCountRecords(table, query) as Promise<T>;
+    case 'search': return core.dbSearchRecords(table, query) as Promise<T>;
+    case 'insert': return core.dbInsertRecord(table, args.body, query) as Promise<T>;
+    case 'update': return core.dbUpdateRecord(table, id, args.body) as Promise<T>;
+    case 'delete': return core.dbDeleteRecord(table, id) as Promise<T>;
+    case 'batch': return core.dbBatchRecords(table, args.body, query) as Promise<T>;
+    case 'batch-by-filter': return core.dbBatchByFilter(table, args.body) as Promise<T>;
   }
 }
 

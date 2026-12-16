@@ -55,6 +55,10 @@ export default defineConfig(({ mode }) => {
                     target: apiOrigin,
                     changeOrigin: true,
                 },
+                '/api/functions': {
+                    target: apiOrigin,
+                    changeOrigin: true,
+                },
                 '/openapi.json': {
                     target: apiOrigin,
                     changeOrigin: true,

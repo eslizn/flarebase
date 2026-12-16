@@ -312,4 +312,27 @@ describe('analytics — track → query 통합', () => {
     expect(status).toBe(200);
     expect(data.totalEvents).toBe(3);
   });
+
+  it('admin analytics events type=custom excludes auth system events and supports exact event filter (C9.5)', async () => {
+    const customEvent = `purchase_${Date.now()}`;
+    await api('POST', '/api/analytics/track', {
+      events: [
+        { name: 'signin' },
+        { name: customEvent, properties: { amount: 10 } },
+      ],
+    }, { 'X-FlareBase-Service-Key': SK });
+
+    const customList = await apiSK('GET', '/admin/api/data/analytics/events?type=custom&limit=100');
+    expect(customList.status).toBe(200);
+    expect(customList.data.events.some((e: { eventName: string }) => e.eventName === customEvent)).toBe(true);
+    expect(customList.data.events.some((e: { eventName: string }) => e.eventName === 'signin')).toBe(false);
+
+    const exactList = await apiSK(
+      'GET',
+      `/admin/api/data/analytics/events?type=custom&event=${encodeURIComponent(customEvent)}`,
+    );
+    expect(exactList.status).toBe(200);
+    expect(exactList.data.events.length).toBeGreaterThanOrEqual(1);
+    expect(exactList.data.events.every((e: { eventName: string }) => e.eventName === customEvent)).toBe(true);
+  });
 });

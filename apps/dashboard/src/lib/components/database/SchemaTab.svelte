@@ -40,7 +40,12 @@
 	{:else}
 		<div class="readonly-banner">
 			{#if tableDef.managedByPlugin}
-				Managed by plugin <code>{tableDef.managedByPlugin}</code>. Table schemas are code-first and read-only in the Dashboard.
+				{#if tableDef.pluginName}
+					Managed by plugin <code>{tableDef.pluginName}</code>.
+				{:else}
+					Managed by a plugin.
+				{/if}
+				Table schemas are code-first and read-only in the Dashboard.
 			{:else}
 				Table schemas are defined in <code>flarebase.config.ts</code> and deployed via CLI. Viewing in read-only mode.
 			{/if}

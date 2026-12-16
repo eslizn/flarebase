@@ -809,6 +809,10 @@ export interface PushFcmConfig {
 export interface PushRules {
   /** Who can send push notifications. */
   send?: (auth: AuthContext | null, target: { userId: string }) => boolean;
+  /** Who can subscribe devices to a push topic. Required when release is true. */
+  subscribeTopic?: (auth: AuthContext | null, target: { topic: string }) => boolean | Promise<boolean>;
+  /** Optional rule restricting push topic unsubscription. */
+  unsubscribeTopic?: (auth: AuthContext | null, target: { topic: string }) => boolean | Promise<boolean>;
 }
 
 export type PushAccess = PushRules;
@@ -1461,8 +1465,52 @@ export interface FrontendConfig {
 
 export function normalizeFrontendMountPath(mountPath: string | undefined): string {
   if (!mountPath) return '/';
-  if (mountPath === '/') return '/';
-  return mountPath.endsWith('/') ? mountPath.slice(0, -1) : mountPath;
+  const trimmed = mountPath.trim();
+  if (!trimmed || trimmed === '/') return '/';
+  const stripped = trimmed.replace(/\/+$/, '');
+  return stripped || '/';
+}
+
+const RESERVED_FRONTEND_MOUNT_PREFIXES = ['/admin', '/api', '/internal'] as const;
+
+function hasControlOrWhitespace(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+export function validateFrontendMountPath(mountPath: string): string {
+  if (typeof mountPath !== 'string' || mountPath.trim().length === 0) {
+    throw new Error('frontend.mountPath must be a non-empty string when provided.');
+  }
+  if (!mountPath.startsWith('/')) {
+    throw new Error('frontend.mountPath must start with "/".');
+  }
+  if (mountPath !== mountPath.trim() || hasControlOrWhitespace(mountPath)) {
+    throw new Error('frontend.mountPath must not contain whitespace or control characters.');
+  }
+  if (mountPath.includes('\\') || mountPath.includes('?') || mountPath.includes('#')) {
+    throw new Error('frontend.mountPath cannot contain backslashes, query strings, or fragments.');
+  }
+  if (mountPath.includes('//')) {
+    throw new Error('frontend.mountPath must not contain repeated slashes.');
+  }
+  const normalized = normalizeFrontendMountPath(mountPath);
+  if (normalized === '/') {
+    return '/';
+  }
+  const segments = normalized.slice(1).split('/');
+  if (segments.some((segment) => segment === '' || segment === '.' || segment === '..')) {
+    throw new Error('frontend.mountPath must be a clean path without empty, ".", or ".." segments.');
+  }
+  for (const prefix of RESERVED_FRONTEND_MOUNT_PREFIXES) {
+    if (normalized === prefix || normalized.startsWith(`${prefix}/`)) {
+      throw new Error(`frontend.mountPath cannot overlap with reserved ${prefix} routes.`);
+    }
+  }
+  return normalized;
 }
 
 // ─── Top-level Config (§9) ───
@@ -1808,7 +1856,7 @@ export function resolveDatabaseTables(config: FlareBaseConfig): Record<string, T
       if (!ref) continue;
       const target = typeof ref === 'string' ? /^([^()\s]+)(?:\([^()\s]+\))?$/.exec(ref.trim())?.[1] : ref.table;
       // Auth-user references are metadata only, even when a business table has that name.
-      if (!target || ['users', '_users', '_users_public'].includes(target)) continue;
+      if (!target || ['users', '_users', '_users_public'].includes(target.toLowerCase())) continue;
       const canonical = target.toLowerCase();
       if (table.storage === 'do' ? canonical !== name.toLowerCase() : storageByName.get(canonical) === 'do') {
         throw new Error(`Table '${name}' cannot declare a foreign key to '${target}' across storage boundaries.`);
@@ -1902,6 +1950,9 @@ export function materializeConfig(config: FlareBaseConfig): FlareBaseConfig {
   assertNoLegacyConfigAliases(config);
   normalizeRoomConfig(config);
   normalizeServiceKeysShorthand(config);
+  if (config.frontend?.mountPath !== undefined) {
+    validateFrontendMountPath(config.frontend.mountPath);
+  }
 
   return config;
 }
@@ -2387,14 +2438,16 @@ const VALID_FIELD_TYPES: readonly string[] = [
 
 /** Auto-field names that cannot be type-overridden in user schema. */
 const AUTO_FIELD_NAMES: readonly string[] = ['id', 'createdAt', 'updatedAt'];
+const AUTO_FIELD_BY_LOWER = new Map(AUTO_FIELD_NAMES.map((name) => [name.toLowerCase(), name]));
 
 /** Provider-maintained columns that must never overlap user data. */
 const INTERNAL_FIELD_NAMES: readonly string[] = ['_fts', '_fts_text'];
+const INTERNAL_FIELD_NAMES_LOWER = new Set(INTERNAL_FIELD_NAMES.map((name) => name.toLowerCase()));
 
 function validateTableSchemas(tables: Record<string, TableConfig>, label: string): void {
   for (const [tableName, tableConfig] of Object.entries(tables)) {
     for (const ftsField of tableConfig.fts ?? []) {
-      if (INTERNAL_FIELD_NAMES.includes(ftsField)) {
+      if (INTERNAL_FIELD_NAMES_LOWER.has(ftsField.toLowerCase())) {
         throw new Error(
           `${label} table '${tableName}': FTS field '${ftsField}' is reserved for internal search state.`,
         );
@@ -2402,13 +2455,19 @@ function validateTableSchemas(tables: Record<string, TableConfig>, label: string
     }
     if (!tableConfig.schema) continue;
     for (const [field, def] of Object.entries(tableConfig.schema)) {
-      if (INTERNAL_FIELD_NAMES.includes(field)) {
+      if (INTERNAL_FIELD_NAMES_LOWER.has(field.toLowerCase())) {
         throw new Error(
           `${label} table '${tableName}.${field}': field name '${field}' is reserved for internal search state.`,
         );
       }
       // Auto-fields: only `false` (disable) is allowed, type override is blocked
-      if (AUTO_FIELD_NAMES.includes(field)) {
+      const canonicalAuto = AUTO_FIELD_BY_LOWER.get(field.toLowerCase());
+      if (canonicalAuto !== undefined) {
+        if (field !== canonicalAuto) {
+          throw new Error(
+            `${label} table '${tableName}.${field}': field name '${field}' conflicts with auto-field '${canonicalAuto}'.`,
+          );
+        }
         if (def !== false) {
           throw new Error(
             `${label} table '${tableName}.${field}': auto-field '${field}' cannot be type-overridden. ` +
@@ -2418,6 +2477,9 @@ function validateTableSchemas(tables: Record<string, TableConfig>, label: string
         continue;
       }
       if (def === false) continue;
+      if (!def || typeof def !== 'object' || Array.isArray(def)) {
+        throw new Error(`${label} table '${tableName}.${field}': field definition must be an object or false.`);
+      }
       if (!def.type) {
         throw new Error(`${label} table '${tableName}.${field}': 'type' is required.`);
       }
@@ -2454,6 +2516,25 @@ function validateServiceKeysConfig(serviceKeys: ServiceKeysConfig): void {
     }
     seenKids.add(entry.kid);
 
+    if (entry.tier !== 'root' && entry.tier !== 'scoped') {
+      throw new Error(
+        `serviceKeys.keys[${index}] (${entry.kid}): tier must be 'root' or 'scoped'.`,
+      );
+    }
+
+    if (entry.tier === 'scoped' && !Array.isArray(entry.scopes)) {
+      throw new Error(
+        `serviceKeys.keys[${index}] (${entry.kid}): scoped Service Key requires a scopes array.`,
+      );
+    }
+    if (entry.scopes !== undefined) {
+      if (!Array.isArray(entry.scopes) || entry.scopes.some((scope) => typeof scope !== 'string' || scope.trim().length === 0)) {
+        throw new Error(
+          `serviceKeys.keys[${index}] (${entry.kid}): scopes must be an array of non-empty strings.`,
+        );
+      }
+    }
+
     if (entry.scopes?.some((scope) => typeof scope === 'string' && (scope === 'd1' || scope.startsWith('d1:')))) {
       throw new Error(
         `serviceKeys.keys[${index}] (${entry.kid}): standalone D1 scopes were removed. Use table scopes for database access.`,
@@ -2462,6 +2543,12 @@ function validateServiceKeysConfig(serviceKeys: ServiceKeysConfig): void {
     if (entry.scopes?.some((scope) => typeof scope === 'string' && (scope === 'sql' || scope.startsWith('sql:')))) {
       throw new Error(
         `serviceKeys.keys[${index}] (${entry.kid}): application SQL scopes were removed. Use table scopes for database access.`,
+      );
+    }
+
+    if (entry.secretSource !== 'dashboard' && entry.secretSource !== 'inline') {
+      throw new Error(
+        `serviceKeys.keys[${index}] (${entry.kid}): secretSource must be 'dashboard' or 'inline'.`,
       );
     }
 
@@ -2511,12 +2598,7 @@ export function defineConfig(config: FlareBaseConfig): FlareBaseConfig {
       throw new Error('frontend.directory must be a non-empty string.');
     }
     if (config.frontend.mountPath !== undefined) {
-      if (typeof config.frontend.mountPath !== 'string' || config.frontend.mountPath.trim().length === 0) {
-        throw new Error('frontend.mountPath must be a non-empty string when provided.');
-      }
-      if (!config.frontend.mountPath.startsWith('/')) {
-        throw new Error('frontend.mountPath must start with "/".');
-      }
+      validateFrontendMountPath(config.frontend.mountPath);
     }
     if (config.frontend.spaFallback !== undefined && typeof config.frontend.spaFallback !== 'boolean') {
       throw new Error('frontend.spaFallback must be a boolean.');
@@ -2759,28 +2841,61 @@ export function defineConfig(config: FlareBaseConfig): FlareBaseConfig {
   const room = config.room;
   if (room) {
     const def = room;
-    if (def.maxPlayers !== undefined && (def.maxPlayers < 1 || def.maxPlayers > 32768)) {
+    if (def.maxPlayers !== undefined && (!Number.isFinite(def.maxPlayers) || def.maxPlayers < 1 || def.maxPlayers > 32768)) {
       throw new Error(`room: maxPlayers must be between 1 and 32768.`);
     }
-    if (def.maxStateSize !== undefined && def.maxStateSize < 1024) {
+    if (def.maxStateSize !== undefined && (!Number.isFinite(def.maxStateSize) || def.maxStateSize < 1024)) {
       throw new Error(`room: maxStateSize must be at least 1024 bytes (1KB).`);
     }
-    if (def.reconnectTimeout !== undefined && def.reconnectTimeout < 0) {
+    if (def.reconnectTimeout !== undefined && (!Number.isFinite(def.reconnectTimeout) || def.reconnectTimeout < 0)) {
       throw new Error(`room: reconnectTimeout must be non-negative.`);
     }
-    if (def.rateLimit?.actions !== undefined && def.rateLimit.actions < 1) {
-      throw new Error(`room: rateLimit.actions must be at least 1.`);
+    if (def.stateSaveInterval !== undefined && (!Number.isFinite(def.stateSaveInterval) || def.stateSaveInterval < 0)) {
+      throw new Error(`room: stateSaveInterval must be non-negative.`);
     }
-    if (def.handlers?.timers !== undefined) {
-      if (typeof def.handlers.timers !== 'object' || def.handlers.timers === null) {
+    if (def.stateTTL !== undefined && (!Number.isFinite(def.stateTTL) || def.stateTTL < 0)) {
+      throw new Error(`room: stateTTL must be non-negative.`);
+    }
+    if (def.rateLimit !== undefined) {
+      if (!def.rateLimit || typeof def.rateLimit !== 'object' || Array.isArray(def.rateLimit)) {
+        throw new Error(`room: rateLimit must be an object.`);
+      }
+      if (!Number.isFinite(def.rateLimit.actions) || def.rateLimit.actions < 1) {
+        throw new Error(`room: rateLimit.actions must be at least 1.`);
+      }
+      if (def.rateLimit.signals !== undefined && (!Number.isFinite(def.rateLimit.signals) || def.rateLimit.signals < 1)) {
+        throw new Error(`room: rateLimit.signals must be at least 1.`);
+      }
+      if (def.rateLimit.admin !== undefined && (!Number.isFinite(def.rateLimit.admin) || def.rateLimit.admin < 1)) {
+        throw new Error(`room: rateLimit.admin must be at least 1.`);
+      }
+    }
+    const timers = getRoomTimerHandlers(def);
+    if (timers !== undefined) {
+      if (typeof timers !== 'object' || timers === null || Array.isArray(timers)) {
         throw new Error(
-          `room: handlers.timers must be an object of named handlers.`,
+          `room: timers must be an object of named handlers.`,
         );
       }
-      for (const timerName of Object.keys(def.handlers.timers)) {
-        if (typeof def.handlers.timers[timerName] !== 'function') {
+      for (const timerName of Object.keys(timers)) {
+        if (typeof timers[timerName] !== 'function') {
           throw new Error(
-            `room: handlers.timers['${timerName}'] must be a function.`,
+            `room: timers['${timerName}'] must be a function.`,
+          );
+        }
+      }
+    }
+    const actions = getRoomActionHandlers(def);
+    if (actions !== undefined) {
+      if (typeof actions !== 'object' || actions === null || Array.isArray(actions)) {
+        throw new Error(
+          `room: actions must be an object of named handlers.`,
+        );
+      }
+      for (const actionName of Object.keys(actions)) {
+        if (typeof actions[actionName] !== 'function') {
+          throw new Error(
+            `room: actions['${actionName}'] must be a function.`,
           );
         }
       }

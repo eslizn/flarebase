@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { toastSuccess } from '$lib/stores/toast.svelte';
+	import { toastError, toastSuccess } from '$lib/stores/toast.svelte';
 	import { schemaStore } from '$lib/stores/schema';
 	import type { SchemaField } from '$lib/constants';
 
@@ -225,7 +225,9 @@ flow.collect { change ->
 		try {
 			await navigator.clipboard.writeText(snippet);
 			toastSuccess('Copied to clipboard');
-		} catch { /* ignore */ }
+		} catch {
+			toastError('Failed to copy snippet');
+		}
 	}
 </script>
 

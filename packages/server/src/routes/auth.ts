@@ -44,6 +44,7 @@ import {
 } from '../lib/auth-session-issuer.js';
 export { createSessionAndTokens };
 import { generateId } from '../lib/uuid.js';
+import { handleRouteError } from '../lib/errors.js';
 import { captchaMiddleware } from '../middleware/captcha-verify.js';
 import { hashPassword, isVerifiablePasswordHash, verifyPassword, needsRehash } from '../lib/password.js';
 import { validatePassword } from '../lib/password-policy.js';
@@ -54,7 +55,7 @@ import type { SmsProvider } from '../lib/sms-provider.js';
 import { renderVerifyEmail, renderPasswordReset, renderMagicLink, renderEmailOtp, renderEmailChange } from '../lib/email-templates.js';
 import { getDefaultSubject } from '../lib/email-translations.js';
 import {
-  generateTOTPSecret, generateTOTPUri, verifyTOTP, verifyTOTPWithCounter,
+  generateTOTPSecret, generateTOTPUri, verifyTOTPWithCounter,
   generateRecoveryCodes, encryptSecret, decryptSecret,
 } from '../lib/totp.js';
 import {
@@ -100,20 +101,10 @@ function envAuthDb(env: Env): AuthDb {
 export const authRoute = new OpenAPIHono<HonoEnv>({ defaultHook: zodDefaultHook });
 
 // Ensure errors propagate to parent app's error handler
-authRoute.onError((err, c) => {
-  applyAuthNoStore(c);
-  if (err instanceof FlareBaseError) {
-    return c.json(err.toJSON(), err.code as 400);
-  }
-  // Duck-type fallback
-  const e = err as unknown as Record<string, unknown>;
-  if (typeof e.code === 'number' && e.code >= 400 && e.code < 600 && typeof e.message === 'string') {
-    const body: Record<string, unknown> = { code: e.code, message: e.message };
-    if (typeof e.slug === 'string') body.slug = e.slug;
-    return c.json(body, e.code as 400);
-  }
-  throw err; // Re-throw for parent error handler
-});
+authRoute.onError((err, c) => handleRouteError(err, c, {
+  beforeResponse: applyAuthNoStore,
+  logLabel: 'Auth unhandled error:',
+}));
 
 // ─── Helpers ───
 
@@ -287,7 +278,7 @@ function getSmsConfig(env: Env): SmsConfig | undefined {
   return (config as Record<string, unknown> | null)?.sms as SmsConfig | undefined;
 }
 
-function getMfaConfig(env: Env): MfaConfig | undefined {
+export function getMfaConfig(env: Env): MfaConfig | undefined {
   const config = parseConfig(env);
   return config?.auth?.mfa;
 }
@@ -398,7 +389,7 @@ async function getIdentityState(env: Env, db: AuthDb, userId: string): Promise<{
   };
 }
 
-async function issueMfaTicket(db: AuthDb, userId: string): Promise<string> {
+export async function issueMfaTicket(db: AuthDb, userId: string): Promise<string> {
   const ticket = crypto.randomUUID();
   await db.issueAuthChallenge({
     kind: 'mfa-ticket',
@@ -416,6 +407,9 @@ async function healEmailIndexFromCanonicalUser(
 ): Promise<{ userId: string; shardId: number } | null> {
   const user = await db.getUserByEmail(email);
   if (!user || typeof user.id !== 'string') return null;
+  if (!Number(user.verified) && !user.passwordHash) {
+    return null;
+  }
   try {
     const reservationId = await db.registerEmailPending(email, user.id);
     await db.confirmEmail(email, user.id, reservationId);
@@ -649,6 +643,35 @@ async function verifyPhoneCodeWithActiveSecrets(
   return false;
 }
 
+async function verifyEmailOtpWithActiveSecrets(
+  env: Env,
+  code: string,
+  secretHash: string,
+): Promise<boolean> {
+  return verifyPhoneCodeWithActiveSecrets(env, code, secretHash);
+}
+
+async function decryptTotpFactorSecret(
+  env: Env,
+  db: AuthDb,
+  factor: Record<string, unknown>,
+): Promise<string> {
+  const encrypted = factor.secret as string;
+  const currentSecret = getUserSecret(env);
+  try {
+    return await decryptSecret(encrypted, currentSecret);
+  } catch (primaryErr) {
+    const oldSecret = env.JWT_USER_SECRET_OLD;
+    if (!oldSecret || oldSecret === currentSecret) throw primaryErr;
+    const plaintext = await decryptSecret(encrypted, oldSecret);
+    if (typeof factor.id === 'string' && typeof db.updateMfaFactorSecret === 'function') {
+      const reEncrypted = await encryptSecret(plaintext, currentSecret);
+      await db.updateMfaFactorSecret(factor.id, reEncrypted).catch(() => {});
+    }
+    return plaintext;
+  }
+}
+
 async function recoverPhoneLinkUpgrade(
   env: Env,
   db: AuthDb,
@@ -687,7 +710,7 @@ async function recoverPhoneLinkUpgrade(
   if (
     !user || user.phone !== phone ||
     Number(user.isAnonymous) !== 0 || Number(user.phoneVerified) !== 1 ||
-    Number(user.disabled) === 1
+    authView.isUserDisabled(user)
   ) {
     throw new FlareBaseError(409, 'Phone linking account state changed.', undefined, 'auth-state-changed');
   }
@@ -750,7 +773,7 @@ async function recoverEmailLinkUpgrade(
   const storedPasswordHash = typeof user?.passwordHash === 'string' ? user.passwordHash : '';
   if (
     !user || user.email !== email || Number(user.isAnonymous) !== 0 ||
-    Number(user.disabled) === 1 || !storedPasswordHash ||
+    authView.isUserDisabled(user) || !storedPasswordHash ||
     !await verifyPassword(submittedPassword, storedPasswordHash)
   ) {
     throw new FlareBaseError(409, 'Email linking account state changed.', undefined, 'auth-state-changed');
@@ -820,7 +843,7 @@ async function rotateRefreshTokenFlow(
   const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(401, 'User not found.', undefined, 'invalid-credentials');
 
-  if (user.disabled === 1) {
+  if (authView.isUserDisabled(user)) {
     throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
   }
 
@@ -1058,6 +1081,57 @@ async function sendMailWithHook(
   return result;
 }
 
+export async function dispatchAdminPasswordResetEmail(
+  env: Env,
+  ctx: WorkerBackground,
+  user: Record<string, unknown>,
+  token: string,
+  acceptLanguage?: string,
+): Promise<boolean> {
+  const email = typeof user.email === 'string' ? user.email : null;
+  const emailConfig = getEmailConfig(env);
+  const provider = getEmailSender(emailConfig, env);
+  if (!provider || !email) {
+    return false;
+  }
+
+  const fallbackResetUrl = emailConfig?.resetUrl
+    ? emailConfig.resetUrl.replace('{token}', token)
+    : `#reset-password?token=${token}`;
+  const resetUrl = buildEmailActionUrl({
+    redirectUrl: null,
+    fallbackUrl: fallbackResetUrl,
+    token,
+    type: 'password-reset',
+  });
+
+  const locale = resolveEmailLocale(
+    env,
+    (user.locale as string | null) ?? null,
+    parseAcceptLanguage(acceptLanguage),
+  );
+  const html = renderPasswordReset({
+    appName: getAppName(env),
+    resetUrl,
+    token,
+    expiresInMinutes: 60,
+  }, resolveLocalizedString(getEmailTemplates(env)?.passwordReset, locale), locale);
+
+  const defaultSubject = getDefaultSubject(locale, 'passwordReset')
+    .replace(/\{\{appName\}\}/g, getAppName(env));
+  await sendMailWithHook(
+    env,
+    ctx,
+    provider,
+    'passwordReset',
+    email,
+    resolveSubject(env, 'passwordReset', defaultSubject, locale),
+    html,
+    locale,
+  );
+  return true;
+}
+
 async function sendSmsWithHook(
   env: Env,
   ctx: WorkerBackground,
@@ -1092,7 +1166,10 @@ async function sendSmsWithHook(
     }
   }
 
-  await provider.send({ to, body: finalBody });
+  const result = await provider.send({ to, body: finalBody });
+  if (!result.success) {
+    throw new FlareBaseError(502, 'SMS delivery failed.', undefined, 'sms-delivery-failed');
+  }
 }
 
 function getClientIP(env: Env, request: Request): string {
@@ -1144,6 +1221,7 @@ authRoute.use('*', async (c, next) => {
       buildConstraintCtx((c.env ?? {}) as { ENVIRONMENT?: string }, c.req),
     );
     if (skResult === 'valid') {
+      c.set('authRateLimitBypass', true);
       await next();
       return;
     }
@@ -1177,6 +1255,7 @@ authRoute.use('/signup', captchaMiddleware('signup'));
 authRoute.use('/signin', captchaMiddleware('signin'));
 authRoute.use('/signin/anonymous', captchaMiddleware('anonymous'));
 authRoute.use('/signin/magic-link', captchaMiddleware('magic-link'));
+authRoute.use('/signin/email-otp', captchaMiddleware('email-otp'));
 authRoute.use('/signin/phone', captchaMiddleware('phone'));
 authRoute.use('/request-password-reset', captchaMiddleware('password-reset'));
 
@@ -1203,21 +1282,27 @@ const signup = createRoute({
 });
 
 authRoute.openapi(signup, async (c) => {
-  const ip = getClientIP(c.env, c.req.raw);
   const config = c.env ? parseConfig(c.env) : undefined;
-
-  // Layer 1: Software counter (config-driven)
-  const { requests, windowSec } = getLimit(config, 'authSignup');
-  const counterKey = `authSignup:${ip}`;
-  if (!counter.check(counterKey, requests, windowSec)) {
-    throw new FlareBaseError(429, 'Too many signup attempts. Please try again later.', undefined, 'rate-limited');
+  if (config?.auth?.emailAuth === false) {
+    throw new FlareBaseError(403, 'Email/password authentication is disabled.', undefined, 'auth-method-disabled');
   }
 
-  // Layer 2: Binding ceiling
-  const signupLimiter = getRateLimitCeiling(c.env, 'authSignup');
-  if (signupLimiter) {
-    if ((await signupLimiter.limit({ key: ip })).success !== true) {
+  const ip = getClientIP(c.env, c.req.raw);
+
+  // Layer 1: Software counter (config-driven)
+  if (c.get('authRateLimitBypass') !== true) {
+    const { requests, windowSec } = getLimit(config, 'authSignup');
+    const counterKey = `authSignup:${ip}`;
+    if (!counter.check(counterKey, requests, windowSec)) {
       throw new FlareBaseError(429, 'Too many signup attempts. Please try again later.', undefined, 'rate-limited');
+    }
+
+    // Layer 2: Binding ceiling
+    const signupLimiter = getRateLimitCeiling(c.env, 'authSignup');
+    if (signupLimiter) {
+      if ((await signupLimiter.limit({ key: ip })).success !== true) {
+        throw new FlareBaseError(429, 'Too many signup attempts. Please try again later.', undefined, 'rate-limited');
+      }
     }
   }
 
@@ -1370,6 +1455,11 @@ const signin = createRoute({
 });
 
 authRoute.openapi(signin, async (c) => {
+  const config = c.env ? parseConfig(c.env) : undefined;
+  if (config?.auth?.emailAuth === false) {
+    throw new FlareBaseError(403, 'Email/password authentication is disabled.', undefined, 'auth-method-disabled');
+  }
+
   const body = await c.req.json<{ email: string; password: string }>();
   if (!body.email || !body.password) {
     throw new FlareBaseError(400, 'Email and password are required.', undefined, 'invalid-input');
@@ -1385,18 +1475,19 @@ authRoute.openapi(signin, async (c) => {
   await ensureAuthActionAllowed(c, 'signIn', body as unknown as Record<string, unknown>);
 
   // Layer 1: Software counter (config-driven, email당)
-  const config = c.env ? parseConfig(c.env) : undefined;
-  const signinLimit = getLimit(config, 'authSignin');
-  const signinKey = `authSignin:${body.email}`;
-  if (!counter.check(signinKey, signinLimit.requests, signinLimit.windowSec)) {
-    throw new FlareBaseError(429, 'Too many login attempts. Try again later.', undefined, 'rate-limited');
-  }
-
-  // Layer 2: Binding ceiling
-  const signinLimiter = getRateLimitCeiling(c.env, 'authSignin');
-  if (signinLimiter) {
-    if ((await signinLimiter.limit({ key: body.email })).success !== true) {
+  if (c.get('authRateLimitBypass') !== true) {
+    const signinLimit = getLimit(config, 'authSignin');
+    const signinKey = `authSignin:${body.email}`;
+    if (!counter.check(signinKey, signinLimit.requests, signinLimit.windowSec)) {
       throw new FlareBaseError(429, 'Too many login attempts. Try again later.', undefined, 'rate-limited');
+    }
+
+    // Layer 2: Binding ceiling
+    const signinLimiter = getRateLimitCeiling(c.env, 'authSignin');
+    if (signinLimiter) {
+      if ((await signinLimiter.limit({ key: body.email })).success !== true) {
+        throw new FlareBaseError(429, 'Too many login attempts. Try again later.', undefined, 'rate-limited');
+      }
     }
   }
 
@@ -1434,7 +1525,7 @@ authRoute.openapi(signin, async (c) => {
   }
 
   // Disabled user check
-  if (user.disabled === 1) {
+  if (authView.isUserDisabled(user)) {
     throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
   }
 
@@ -1591,6 +1682,13 @@ authRoute.openapi(signinMagicLink, async (c) => {
     throw new FlareBaseError(404, 'Magic link authentication is not enabled.', undefined, 'feature-not-enabled');
   }
 
+  if (c.get('authRateLimitBypass') !== true) {
+    const emailRateKey = `magic-link-rate:${body.email}`;
+    if (!counter.check(emailRateKey, 5, 3600)) {
+      throw new FlareBaseError(429, 'Too many magic link requests for this email. Try again later.', undefined, 'rate-limited');
+    }
+  }
+
   const autoCreate = config.auth.magicLink.autoCreate !== false; // default true
 
   // Look up email in D1
@@ -1673,25 +1771,16 @@ authRoute.openapi(signinMagicLink, async (c) => {
         throw new FlareBaseError(500, 'Magic link request failed.', undefined, 'internal-error');
       }
 
-      // Create user with no password, verified = 1
+      // Create user with no password; verified remains false until link is redeemed.
       await db.createUser({
         userId,
         email: body.email,
         passwordHash: '',
         emailVisibility: 'private',
         role: 'user',
-        verified: true,
+        verified: false,
         locale: reqLocale ?? 'en',
       });
-
-      // Sync to _users_public
-      const user = await db.getUserById(userId);
-      if (user) {
-        syncUserPublic(c.env, requireRequestBackground(c), userId, authView.buildPublicUserData(user));
-        requireRequestBackground(c).waitUntil(
-          executeAuthHook(c.env, requireRequestBackground(c), 'afterSignUp', authView.sanitizeUser(user), { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
-        );
-      }
 
       await db.confirmEmail(body.email, userId, emailReservationId!);
 
@@ -1738,6 +1827,14 @@ authRoute.openapi(signinMagicLink, async (c) => {
         await sendMailWithHook(
           c.env, requireRequestBackground(c), provider, 'magicLink', body.email,
           resolveSubject(c.env, 'magicLink', defaultSubject, locale), html, locale,
+        );
+      }
+
+      const user = await db.getUserById(userId);
+      if (user) {
+        syncUserPublic(c.env, requireRequestBackground(c), userId, authView.buildPublicUserData(user));
+        requireRequestBackground(c).waitUntil(
+          executeAuthHook(c.env, requireRequestBackground(c), 'afterSignUp', authView.sanitizeUser(user), { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
         );
       }
     } catch (err) {
@@ -1791,26 +1888,39 @@ authRoute.openapi(verifyMagicLink, async (c) => {
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
 
   // Disabled user check
-  if (user.disabled === 1) {
+  if (authView.isUserDisabled(user)) {
     throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
   }
 
   // Mark email as verified if not already
+  let updatedUser = user;
   if (!user.verified) {
     await db.updateUser(userId, { verified: true });
+    updatedUser = (await db.getUserById(userId)) || { ...user, verified: 1 };
   }
 
   // beforeSignIn hook
-  await executeAuthHook(c.env, requireRequestBackground(c), 'beforeSignIn', authView.sanitizeUser(user), { blocking: true, workerUrl: getWorkerUrl(c.req.url, c.env) });
+  await executeAuthHook(c.env, requireRequestBackground(c), 'beforeSignIn', authView.sanitizeUser(updatedUser), { blocking: true, workerUrl: getWorkerUrl(c.req.url, c.env) });
+
+  // MFA Check
+  const mfaConfig = getMfaConfig(c.env);
+  if (mfaConfig?.totp) {
+    const factors = await db.listVerifiedMfaFactors(userId);
+    if (factors.length > 0) {
+      const mfaTicket = await issueMfaTicket(db, userId);
+      return c.json({
+        mfaRequired: true,
+        mfaTicket,
+        factors: factors.map((f: Record<string, unknown>) => ({ id: f.id, type: f.type })),
+      });
+    }
+  }
 
   // Lazy cleanup of expired sessions
   await db.cleanExpiredSessionsForUser(userId);
 
   // Create session
   const session = await createSessionAndTokens(c.env, userId, ip, c.req.header('user-agent') || '');
-
-  // Re-read user (verified flag may have been updated)
-  const updatedUser = await db.getUserById(userId) || user;
 
   // afterSignIn hook — non-blocking
   requireRequestBackground(c).waitUntil(
@@ -1880,9 +1990,11 @@ authRoute.openapi(signinPhone, async (c) => {
   await ensureAuthActionAllowed(c, 'signInPhone', { phone });
 
   // Rate limit per phone: max 5 OTPs per hour
-  const phoneRateKey = `phone-rate:${phone}`;
-  if (!counter.check(phoneRateKey, 5, 3600)) {
-    throw new FlareBaseError(429, 'Too many OTP requests for this phone number. Try again later.', undefined, 'rate-limited');
+  if (c.get('authRateLimitBypass') !== true) {
+    const phoneRateKey = `phone-rate:${phone}`;
+    if (!counter.check(phoneRateKey, 5, 3600)) {
+      throw new FlareBaseError(429, 'Too many OTP requests for this phone number. Try again later.', undefined, 'rate-limited');
+    }
   }
 
   // Look up phone in D1
@@ -1947,13 +2059,13 @@ authRoute.openapi(signinPhone, async (c) => {
         throw new FlareBaseError(500, 'Phone OTP request failed.', undefined, 'internal-error');
       }
 
-      // Create user with phone in D1
+      // Create user with phone in D1; verified stays false until OTP verification.
       await db.createUser({
         userId,
         email: null,
         passwordHash: '',
         role: 'user',
-        verified: true,
+        verified: false,
       });
       await db.updateUser(userId, { phone, phoneVerified: false });
 
@@ -1987,6 +2099,14 @@ authRoute.openapi(signinPhone, async (c) => {
       }
 
       await db.confirmPhone(phone, userId, phoneReservationId!);
+
+      const createdUser = await db.getUserById(userId);
+      if (createdUser) {
+        syncUserPublic(c.env, requireRequestBackground(c), userId, authView.buildPublicUserData(createdUser));
+        requireRequestBackground(c).waitUntil(
+          executeAuthHook(c.env, requireRequestBackground(c), 'afterSignUp', authView.sanitizeUser(createdUser), { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
+        );
+      }
     } catch (err) {
       if (phoneReservationId) {
         await db.deleteProvisionalUser(userId).catch(() => {});
@@ -2071,13 +2191,13 @@ authRoute.openapi(verifyPhone, async (c) => {
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
 
   // Disabled user check
-  if (user.disabled === 1) {
+  if (authView.isUserDisabled(user)) {
     throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
   }
 
-  // Mark phone as verified if not already
-  if (user.phoneVerified !== 1) {
-    await db.updateUser(userId, { phoneVerified: true });
+  // Mark phone & account as verified if not already
+  if (user.phoneVerified !== 1 || !Number(user.verified)) {
+    await db.updateUser(userId, { phoneVerified: true, verified: true });
   }
 
   // beforeSignIn hook
@@ -2537,9 +2657,11 @@ authRoute.openapi(signinEmailOtp, async (c) => {
   await ensureAuthActionAllowed(c, 'signInEmailOtp', { email });
 
   // Rate limit per email: max 5 OTPs per hour
-  const emailRateKey = `email-otp-rate:${email}`;
-  if (!counter.check(emailRateKey, 5, 3600)) {
-    throw new FlareBaseError(429, 'Too many OTP requests for this email. Try again later.', undefined, 'rate-limited');
+  if (c.get('authRateLimitBypass') !== true) {
+    const emailRateKey = `email-otp-rate:${email}`;
+    if (!counter.check(emailRateKey, 5, 3600)) {
+      throw new FlareBaseError(429, 'Too many OTP requests for this email. Try again later.', undefined, 'rate-limited');
+    }
   }
 
   // Look up email in D1
@@ -2609,13 +2731,13 @@ authRoute.openapi(signinEmailOtp, async (c) => {
         throw new FlareBaseError(500, 'Email OTP request failed.', undefined, 'internal-error');
       }
 
-      // Create user with email, verified = 1
+      // Create user with email; verified remains false until OTP is verified.
       await db.createUser({
         userId,
         email,
         passwordHash: '',
         role: 'user',
-        verified: true,
+        verified: false,
         locale: otpReqLocale ?? 'en',
       });
 
@@ -2647,6 +2769,14 @@ authRoute.openapi(signinEmailOtp, async (c) => {
       }
 
       await db.confirmEmail(email, userId, emailReservationId!);
+
+      const createdUser = await db.getUserById(userId);
+      if (createdUser) {
+        syncUserPublic(c.env, requireRequestBackground(c), userId, authView.buildPublicUserData(createdUser));
+        requireRequestBackground(c).waitUntil(
+          executeAuthHook(c.env, requireRequestBackground(c), 'afterSignUp', authView.sanitizeUser(createdUser), { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
+        );
+      }
     } catch (err) {
       if (emailReservationId) {
         await db.deleteProvisionalUser(userId).catch(() => {});
@@ -2709,7 +2839,7 @@ authRoute.openapi(verifyEmailOtp, async (c) => {
 
   const submittedCode = body.code.trim();
   const otpMatches = !!otpData.secretHash
-    && await verifyOtpSecret(submittedCode, otpData.secretHash, getUserSecret(c.env));
+    && await verifyEmailOtpWithActiveSecrets(c.env, submittedCode, otpData.secretHash);
   if (!otpMatches) {
     const failure = await db.recordAuthChallengeFailure('email-otp', email);
     if (!failure || failure.attempts >= failure.maxAttempts) {
@@ -2731,12 +2861,19 @@ authRoute.openapi(verifyEmailOtp, async (c) => {
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
 
   // Disabled user check
-  if (user.disabled === 1) {
+  if (authView.isUserDisabled(user)) {
     throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
   }
 
+  // Mark email as verified if not already
+  let effectiveUser = user;
+  if (!Number(user.verified)) {
+    await db.updateUser(userId, { verified: true });
+    effectiveUser = (await db.getUserById(userId)) || { ...user, verified: 1 };
+  }
+
   // beforeSignIn hook
-  await executeAuthHook(c.env, requireRequestBackground(c), 'beforeSignIn', authView.sanitizeUser(user), { blocking: true, workerUrl: getWorkerUrl(c.req.url, c.env) });
+  await executeAuthHook(c.env, requireRequestBackground(c), 'beforeSignIn', authView.sanitizeUser(effectiveUser), { blocking: true, workerUrl: getWorkerUrl(c.req.url, c.env) });
 
   // MFA Check
   const mfaConfig = getMfaConfig(c.env);
@@ -2757,11 +2894,11 @@ authRoute.openapi(verifyEmailOtp, async (c) => {
 
   // afterSignIn hook — non-blocking
   requireRequestBackground(c).waitUntil(
-    executeAuthHook(c.env, requireRequestBackground(c), 'afterSignIn', authView.sanitizeUser(user), { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
+    executeAuthHook(c.env, requireRequestBackground(c), 'afterSignIn', authView.sanitizeUser(effectiveUser), { workerUrl: getWorkerUrl(c.req.url, c.env) }).catch(() => {}),
   );
 
   return sessionResponse(c, {
-    user: authView.sanitizeUser(user),
+    user: authView.sanitizeUser(effectiveUser),
     accessToken: session.accessToken,
     refreshToken: session.refreshToken,
     sessionId: session.sessionId,
@@ -2874,14 +3011,14 @@ authRoute.openapi(mfaTotpVerify, async (c) => {
   if (factor.verified) throw new FlareBaseError(400, 'TOTP factor is already verified.', undefined, 'mfa-already-enrolled');
 
   // Decrypt and verify TOTP code
-  const secret = await decryptSecret(factor.secret as string, getUserSecret(c.env));
+  const secret = await decryptTotpFactorSecret(c.env, db, factor);
   const { valid, counter } = await verifyTOTPWithCounter(secret, body.code);
   if (!valid) throw new FlareBaseError(400, 'Invalid TOTP code. Please try again.', undefined, 'invalid-totp');
   try {
     await db.verifyMfaFactorWithTotpCounter({
       factorId: body.factorId,
       userId,
-      replayScope: `enroll:${userId}:${body.factorId}`,
+      replayScope: `totp:${userId}:${body.factorId}`,
       counter,
     });
   } catch (error) {
@@ -2930,6 +3067,9 @@ authRoute.openapi(mfaVerify, async (c) => {
   if (!ticketData) {
     throw new FlareBaseError(400, 'Invalid or expired MFA ticket.', undefined, 'invalid-token');
   }
+  if (ticketData.attempts >= ticketData.maxAttempts) {
+    throw new FlareBaseError(429, 'Too many failed MFA attempts. Please try again later.', undefined, 'rate-limited');
+  }
 
   const { userId } = ticketData;
   if (!userId) throw new FlareBaseError(400, 'Invalid MFA ticket owner.', undefined, 'invalid-token');
@@ -2942,12 +3082,12 @@ authRoute.openapi(mfaVerify, async (c) => {
   // Disabled check
   const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
-  if (user.disabled === 1) {
+  if (authView.isUserDisabled(user)) {
     throw new FlareBaseError(403, 'Account is disabled.', undefined, 'account-disabled');
   }
 
   // Decrypt and verify
-  const secret = await decryptSecret(factor.secret as string, getUserSecret(c.env));
+  const secret = await decryptTotpFactorSecret(c.env, db, factor);
   const { valid, counter } = await verifyTOTPWithCounter(secret, body.code);
   if (!valid) {
     await db.recordAuthChallengeFailure('mfa-ticket', body.mfaTicket);
@@ -2957,7 +3097,7 @@ authRoute.openapi(mfaVerify, async (c) => {
     await db.completeMfaTotpChallenge({
       ticket: body.mfaTicket,
       userId,
-      replayScope: `login:${userId}:${String(factor.id)}`,
+      replayScope: `totp:${userId}:${String(factor.id)}`,
       counter,
     });
   } catch (error) {
@@ -3020,6 +3160,9 @@ authRoute.openapi(mfaRecovery, async (c) => {
   if (!ticketData) {
     throw new FlareBaseError(400, 'Invalid or expired MFA ticket.', undefined, 'invalid-token');
   }
+  if (ticketData.attempts >= ticketData.maxAttempts) {
+    throw new FlareBaseError(429, 'Too many failed MFA attempts. Please try again later.', undefined, 'rate-limited');
+  }
 
   const { userId } = ticketData;
   if (!userId) throw new FlareBaseError(400, 'Invalid MFA ticket owner.', undefined, 'invalid-token');
@@ -3028,7 +3171,7 @@ authRoute.openapi(mfaRecovery, async (c) => {
   // Disabled check
   const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
-  if (user.disabled === 1) {
+  if (authView.isUserDisabled(user)) {
     throw new FlareBaseError(403, 'Account is disabled.', undefined, 'account-disabled');
   }
 
@@ -3117,19 +3260,37 @@ authRoute.openapi(mfaRecoveryCodesRegenerate, async (c) => {
 
   const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
+  if (authView.isUserDisabled(user)) {
+    throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
+  }
   const factor = await db.getMfaFactorByUser(userId, 'totp');
   if (!factor || !factor.verified) {
     throw new FlareBaseError(400, 'No verified TOTP factor found.', undefined, 'invalid-input');
   }
 
   if (body.password) {
+    if (body.password.length > 256) {
+      throw new FlareBaseError(400, 'Password must not exceed 256 characters.', undefined, 'password-too-long');
+    }
     if (!user.passwordHash) throw new FlareBaseError(400, 'This account has no password set.', undefined, 'invalid-input');
     const valid = await verifyPassword(body.password, user.passwordHash as string);
     if (!valid) throw new FlareBaseError(401, 'Invalid password.', undefined, 'invalid-password');
   } else if (body.code) {
-    const secret = await decryptSecret(factor.secret as string, getUserSecret(c.env));
-    const valid = await verifyTOTP(secret, body.code);
+    const secret = await decryptTotpFactorSecret(c.env, db, factor);
+    const { valid, counter } = await verifyTOTPWithCounter(secret, body.code);
     if (!valid) throw new FlareBaseError(401, 'Invalid TOTP code.', undefined, 'invalid-totp');
+    try {
+      await db.consumeTotpReplayCounter({
+        userId,
+        replayScope: `totp:${userId}:${String(factor.id)}`,
+        counter,
+      });
+    } catch (error) {
+      if (error instanceof Error && error.message === 'TOTP_REPLAY_CONFLICT') {
+        throw new FlareBaseError(401, 'This code was already used. Wait for the next code.', undefined, 'invalid-totp');
+      }
+      throw error;
+    }
   } else {
     throw new FlareBaseError(400, 'Either password or TOTP code is required to regenerate recovery codes.', undefined, 'invalid-input');
   }
@@ -3178,17 +3339,35 @@ authRoute.openapi(mfaTotpDelete, async (c) => {
   // Verify identity: require either password or TOTP code
   const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
+  if (authView.isUserDisabled(user)) {
+    throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
+  }
 
   if (body.password) {
+    if (body.password.length > 256) {
+      throw new FlareBaseError(400, 'Password must not exceed 256 characters.', undefined, 'password-too-long');
+    }
     if (!user.passwordHash) throw new FlareBaseError(400, 'This account has no password set.', undefined, 'invalid-input');
     const valid = await verifyPassword(body.password, user.passwordHash as string);
     if (!valid) throw new FlareBaseError(401, 'Invalid password.', undefined, 'invalid-password');
   } else if (body.code) {
     const factor = await db.getMfaFactorByUser(userId, 'totp');
     if (!factor || !factor.verified) throw new FlareBaseError(400, 'No TOTP factor found.', undefined, 'invalid-input');
-    const secret = await decryptSecret(factor.secret as string, getUserSecret(c.env));
-    const valid = await verifyTOTP(secret, body.code);
+    const secret = await decryptTotpFactorSecret(c.env, db, factor);
+    const { valid, counter } = await verifyTOTPWithCounter(secret, body.code);
     if (!valid) throw new FlareBaseError(401, 'Invalid TOTP code.', undefined, 'invalid-totp');
+    try {
+      await db.consumeTotpReplayCounter({
+        userId,
+        replayScope: `totp:${userId}:${String(factor.id)}`,
+        counter,
+      });
+    } catch (error) {
+      if (error instanceof Error && error.message === 'TOTP_REPLAY_CONFLICT') {
+        throw new FlareBaseError(401, 'This code was already used. Wait for the next code.', undefined, 'invalid-totp');
+      }
+      throw error;
+    }
   } else {
     throw new FlareBaseError(400, 'Either password or TOTP code is required to disable MFA.', undefined, 'invalid-input');
   }
@@ -3313,6 +3492,9 @@ authRoute.openapi(refresh, async (c) => {
       // Within grace period — return current tokens without re-rotation
       const user = await db.getUserById(userId);
       if (!user) throw new FlareBaseError(401, 'User not found.', undefined, 'invalid-credentials');
+      if (authView.isUserDisabled(user)) {
+        throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
+      }
       const sessionId = session.id as string;
       return sessionResponse(c, {
         user: authView.sanitizeUser(user),
@@ -3499,6 +3681,9 @@ authRoute.openapi(changePassword, async (c) => {
   if (body.newPassword.length < 8) {
     throw new FlareBaseError(400, 'Password must be at least 8 characters.', undefined, 'password-too-short');
   }
+  if (body.newPassword.length > 256) {
+    throw new FlareBaseError(400, 'Password must not exceed 256 characters.', undefined, 'password-too-long');
+  }
   await ensureAuthActionAllowed(c, 'changePassword', {
     userId,
     newPasswordLength: body.newPassword.length,
@@ -3514,7 +3699,7 @@ authRoute.openapi(changePassword, async (c) => {
 
   const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
-  if (Number(user.disabled) === 1) throw new FlareBaseError(403, 'Account is disabled.', undefined, 'account-disabled');
+  if (authView.isUserDisabled(user)) throw new FlareBaseError(403, 'Account is disabled.', undefined, 'account-disabled');
   if (!user.passwordHash) {
     throw new FlareBaseError(403, 'This account uses OAuth sign-in. Password login is not available.', undefined, 'oauth-only');
   }
@@ -3626,7 +3811,7 @@ authRoute.openapi(changeEmail, async (c) => {
   if (!user.passwordHash) {
     throw new FlareBaseError(403, 'This account uses OAuth sign-in. Password-based email change is not available.', undefined, 'oauth-only');
   }
-  if (user.disabled === 1) {
+  if (authView.isUserDisabled(user)) {
     throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
   }
 
@@ -3676,12 +3861,15 @@ authRoute.openapi(changeEmail, async (c) => {
     }, resolveLocalizedString(getEmailTemplates(c.env)?.emailChange, locale), locale);
 
     const defaultSubject = getDefaultSubject(locale, 'emailChange').replace(/\{\{appName\}\}/g, appName);
-    await sendMailWithHook(
-      c.env, requireRequestBackground(c), provider, 'emailChange', newEmail,
-      resolveSubject(c.env, 'emailChange', defaultSubject, locale), html, locale,
-    ).catch((err) => {
-      console.error('[Email Change] Failed to send verification email:', err);
-    });
+    try {
+      await sendMailWithHook(
+        c.env, requireRequestBackground(c), provider, 'emailChange', newEmail,
+        resolveSubject(c.env, 'emailChange', defaultSubject, locale), html, locale,
+      );
+    } catch (err) {
+      await db.consumeAuthChallenge('email-change', token).catch(() => {});
+      throw err;
+    }
   }
 
   if (mayReturnAuthDebugSecret(c.env, c.req.raw, !provider)) {
@@ -3754,6 +3942,9 @@ authRoute.openapi(verifyEmailChange, async (c) => {
   if (!currentUser) {
     throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
   }
+  if (authView.isUserDisabled(currentUser)) {
+    throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
+  }
   if (currentUser.email !== oldEmail) {
     throw new FlareBaseError(409, 'Email changed after this request was issued. Request a new change token.', undefined, 'conflict');
   }
@@ -3782,7 +3973,7 @@ authRoute.openapi(verifyEmailChange, async (c) => {
       expectedAuthRevision: Number(currentUser.authRevision ?? 0),
       value: newEmail,
       reservationId: emailReservationId,
-      updates: { email: newEmail },
+      updates: { email: newEmail, verified: true },
       previousValue: oldEmail,
     });
   } catch (error) {
@@ -3792,7 +3983,7 @@ authRoute.openapi(verifyEmailChange, async (c) => {
     }
     throw new FlareBaseError(
       500,
-      `Email change failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+      'Email change failed. Please try again.',
       undefined,
       'internal-error',
     );
@@ -3834,7 +4025,7 @@ authRoute.openapi(passkeysRegisterOptions, async (c) => {
 
   const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
-  if (Number(user.disabled) === 1) throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
+  if (authView.isUserDisabled(user)) throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
 
   // Gather existing credentials for exclusion
   const existingCreds = await db.listWebAuthnCredentials(userId);
@@ -3904,7 +4095,7 @@ authRoute.openapi(passkeysRegister, async (c) => {
 
   const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
-  if (Number(user.disabled) === 1) throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
+  if (authView.isUserDisabled(user)) throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
 
   const clientDataJSON = requireWebAuthnBase64Url(
     body.response.response?.clientDataJSON,
@@ -4127,7 +4318,7 @@ authRoute.openapi(passkeysAuthenticate, async (c) => {
   }
   const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
-  if (Number(user.disabled) === 1) throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
+  if (authView.isUserDisabled(user)) throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
 
   // Reconstruct Uint8Array from base64 string
   const pubKeyBinary = Uint8Array.from(atob(credRow.credentialPublicKey as string), (ch) => ch.charCodeAt(0));
@@ -4178,7 +4369,7 @@ authRoute.openapi(passkeysAuthenticate, async (c) => {
 
   // Run beforeSignIn hook
   const sanitizedUser = authView.sanitizeUser(user);
-  const hookResult = await executeAuthHook(c.env, requireRequestBackground(c), 'beforeSignIn', sanitizedUser, { ip, userAgent, workerUrl: getWorkerUrl(c.req.url, c.env) });
+  const hookResult = await executeAuthHook(c.env, requireRequestBackground(c), 'beforeSignIn', sanitizedUser, { blocking: true, ip, userAgent, workerUrl: getWorkerUrl(c.req.url, c.env) });
   if (hookResult?.blocked) {
     throw new FlareBaseError(403, 'Sign-in blocked by hook.', undefined, 'hook-rejected');
   }
@@ -4329,7 +4520,7 @@ authRoute.openapi(getMe, async (c) => {
   const user = await db.getUserById(userId);
   if (!user) return c.json({ code: 404, message: 'User not found' }, 404);
 
-  return c.json({ user: authView.sanitizeUser(user, { includeAppMetadata: true }) });
+  return c.json({ user: authView.sanitizeUser(user) });
 });
 
 const updateProfile = createRoute({
@@ -4635,6 +4826,9 @@ const linkEmail = createRoute({
 });
 
 authRoute.openapi(linkEmail, async (c) => {
+  if (parseConfig(c.env)?.auth?.emailAuth === false) {
+    throw new FlareBaseError(403, 'Email/password authentication is disabled.', undefined, 'auth-method-disabled');
+  }
   const auth = c.get('auth') as AuthContext | null;
   const userId = requireAuth(auth);
   const db = getAuthDb(c);
@@ -4724,7 +4918,7 @@ authRoute.openapi(linkEmail, async (c) => {
     if (racedCompletion) return completionResponse(racedCompletion);
     throw new FlareBaseError(400, 'User is not anonymous.', undefined, 'invalid-input');
   }
-  if (Number(user.disabled) === 1) throw new FlareBaseError(403, 'Account is disabled.', undefined, 'account-disabled');
+  if (authView.isUserDisabled(user)) throw new FlareBaseError(403, 'Account is disabled.', undefined, 'account-disabled');
 
   const policyResult = await validatePassword(body.password, getPasswordPolicyConfig(c.env));
   if (!policyResult.valid) {
@@ -4876,7 +5070,7 @@ authRoute.openapi(requestEmailVerification, async (c) => {
   if (!user) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
   if (!user.email) throw new FlareBaseError(400, 'Current user has no email address.', undefined, 'invalid-input');
   if (Number(user.isAnonymous) === 1) throw new FlareBaseError(403, 'Anonymous users cannot request verification email.', undefined, 'anonymous-not-allowed');
-  if (Number(user.disabled) === 1) throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
+  if (authView.isUserDisabled(user)) throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
 
   const rateKey = `verify-email-rate:${userId}`;
   if (!counter.check(rateKey, 3, 3600)) {
@@ -5009,6 +5203,13 @@ authRoute.openapi(requestPasswordReset, async (c) => {
 
   await ensureAuthActionAllowed(c, 'requestPasswordReset', body as unknown as Record<string, unknown>);
 
+  if (c.get('authRateLimitBypass') !== true) {
+    const emailRateKey = `password-reset-rate:${body.email}`;
+    if (!counter.check(emailRateKey, 5, 3600)) {
+      throw new FlareBaseError(429, 'Too many password reset requests for this email. Try again later.', undefined, 'rate-limited');
+    }
+  }
+
   const db = getAuthDb(c);
 
   const token = crypto.randomUUID();
@@ -5132,6 +5333,9 @@ authRoute.openapi(resetPassword, async (c) => {
   const body = await c.req.json<{ token: string; newPassword: string }>();
   if (!body.token) throw new FlareBaseError(400, 'Password reset token is required.', undefined, 'invalid-input');
   if (!body.newPassword) throw new FlareBaseError(400, 'New password is required.', undefined, 'invalid-input');
+  if (body.newPassword.length > 256) {
+    throw new FlareBaseError(400, 'Password must not exceed 256 characters.', undefined, 'password-too-long');
+  }
 
   await ensureAuthActionAllowed(c, 'resetPassword', {
     token: body.token,
@@ -5150,6 +5354,11 @@ authRoute.openapi(resetPassword, async (c) => {
   if (!row) throw new FlareBaseError(400, 'Invalid or expired password reset token.', undefined, 'invalid-token');
 
   const userId = row.userId as string;
+  const resetTarget = await db.getUserById(userId);
+  if (!resetTarget) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
+  if (authView.isUserDisabled(resetTarget)) {
+    throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
+  }
 
   await executeAuthHook(c.env, requireRequestBackground(c), 'beforePasswordReset', { userId }, {
     blocking: true,
@@ -5219,6 +5428,7 @@ authRoute.openapi(signinWeChatMiniProgram, async (c) => {
   const exchanged = await exchangeWeChatMiniProgramCode(body.code, creds);
   const db = getAuthDb(c);
   const bg = getRequestBackground(c);
+  const hookBg: WorkerBackground = bg ?? { waitUntil: (p) => { void p; } };
 
   const { user, created } = await upsertExternalIdentity(
     db,
@@ -5230,21 +5440,21 @@ authRoute.openapi(signinWeChatMiniProgram, async (c) => {
         ...(exchanged.unionid ? { unionid: exchanged.unionid } : {}),
       },
     },
-    { kv: getInternalKv(c.env), executionCtx: bg },
+    { kv: getInternalKv(c.env), executionCtx: bg, mergeCustomClaims: true },
   );
 
   const userId = String(user.id);
   const rawUser = await db.getUserById(userId);
   const effectiveUser = rawUser ?? user;
-  if (Number(effectiveUser.disabled) === 1) {
+  if (authView.isUserDisabled(effectiveUser)) {
     throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
   }
 
   const sanitizedUser = rawUser ? authView.sanitizeUser(rawUser) : authView.sanitizeUser(user);
-  if (bg) {
+  try {
     await executeAuthHook(
       c.env,
-      bg,
+      hookBg,
       created ? 'beforeSignUp' : 'beforeSignIn',
       sanitizedUser,
       {
@@ -5254,6 +5464,11 @@ authRoute.openapi(signinWeChatMiniProgram, async (c) => {
         authProvider: WECHAT_MINIPROGRAM_PROVIDER_ID,
       },
     );
+  } catch (hookErr) {
+    if (created) {
+      await db.deleteProvisionalUser?.(userId).catch(() => {});
+    }
+    throw hookErr;
   }
 
   const ip = getClientIP(c.env, c.req.raw);

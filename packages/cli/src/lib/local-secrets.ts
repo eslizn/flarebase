@@ -1,4 +1,21 @@
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { chmodSync, existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+
+function writePrivateFileAtomic(filePath: string, content: string): void {
+  const tmpPath = `${filePath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+  try {
+    writeFileSync(tmpPath, content, { encoding: 'utf-8', mode: 0o600 });
+    chmodSync(tmpPath, 0o600);
+    renameSync(tmpPath, filePath);
+  } catch (error) {
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      // Ignore cleanup errors for transient temp files.
+    }
+    throw error;
+  }
+}
 
 /**
  * Upsert `values` into an env file while preserving existing comments,
@@ -36,8 +53,7 @@ export function upsertEnvFile(filePath: string, values: Record<string, string>, 
   }
 
   const content = patched.join('\n') + (patched.length > 0 || hadTrailingNewline ? '\n' : '');
-  writeFileSync(filePath, content, 'utf-8');
-  chmodSync(filePath, 0o600);
+  writePrivateFileAtomic(filePath, content);
 }
 
 export function upsertEnvValue(
@@ -48,8 +64,7 @@ export function upsertEnvValue(
 ): void {
   if (!existsSync(filePath)) {
     const freshContent = [headerComment, '', `${key}=${value}`, ''].join('\n');
-    writeFileSync(filePath, freshContent, 'utf-8');
-    chmodSync(filePath, 0o600);
+    writePrivateFileAtomic(filePath, freshContent);
     return;
   }
 
@@ -78,8 +93,7 @@ export function upsertEnvValue(
   }
 
   updatedLines.push('');
-  writeFileSync(filePath, updatedLines.join('\n'), 'utf-8');
-  chmodSync(filePath, 0o600);
+  writePrivateFileAtomic(filePath, updatedLines.join('\n'));
 }
 
 export function removeEnvValue(filePath: string, key: string): void {
@@ -120,6 +134,5 @@ export function removeEnvValue(filePath: string, key: string): void {
     updatedLines.push('');
   }
 
-  writeFileSync(filePath, updatedLines.join('\n'), 'utf-8');
-  chmodSync(filePath, 0o600);
+  writePrivateFileAtomic(filePath, updatedLines.join('\n'));
 }

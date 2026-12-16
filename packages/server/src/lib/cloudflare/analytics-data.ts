@@ -81,6 +81,7 @@ export interface AnalyticsEventQuery {
   groupBy: string;
   limit: string;
   event?: string;
+  excludeEvents?: string[];
   userId?: string;
   cursor?: string;
 }

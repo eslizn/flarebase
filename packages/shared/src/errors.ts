@@ -212,8 +212,9 @@ export class FunctionError extends Error {
     super(message);
     this.name = 'FunctionError';
     this.code = code;
-    this.httpStatus =
-      (FunctionErrorCode as Record<string, number>)[code] ?? 400;
+    this.httpStatus = Object.hasOwn(FunctionErrorCode, code)
+      ? FunctionErrorCode[code as FunctionErrorCodeType]
+      : 400;
     this.details = details;
   }
 

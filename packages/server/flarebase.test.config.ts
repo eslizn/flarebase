@@ -338,7 +338,7 @@ export const testRoomProfiles = {
             lifecycle: {
                 onJoin(sender) {
                     // Throw to reject specific users
-                    if (sender.userId === 'blocked-user') {
+                    if (sender.userId === 'anon:blocked-user' || sender.userId === 'blocked-user') {
                         throw new Error('You are blocked');
                     }
                 },
@@ -814,6 +814,10 @@ export default defineConfig({
 
     // ─── Push Notifications ──────────────────────────────────────────────
     push: {
+        access: {
+            subscribeTopic: (auth, { topic }) => auth !== null && topic !== 'denied-topic',
+            unsubscribeTopic: (auth, { topic }) => auth !== null && topic !== 'denied-unsubscribe-topic',
+        },
         fcm: {
             projectId: 'test-project',
             // Mock endpoints for testing.

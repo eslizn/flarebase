@@ -225,7 +225,11 @@ export function prepareWranglerDevTool(
       chmodSync(stagedRuntimeDir, 0o700);
       writeFileSync(join(stagedRuntimeDir, 'wrangler-dist', 'ProxyWorker.js'), proxySource);
       rmSync(join(stagedRuntimeDir, 'node_modules'), { recursive: true, force: true });
-      symlinkSync(dependencyRoot, join(stagedRuntimeDir, 'node_modules'), 'dir');
+      symlinkSync(
+        process.platform === 'win32' ? resolve(dependencyRoot) : dependencyRoot,
+        join(stagedRuntimeDir, 'node_modules'),
+        process.platform === 'win32' ? 'junction' : 'dir',
+      );
       writeFileSync(
         join(stagedRuntimeDir, FLAREBASE_DEV_RUNTIME_MARKER),
         `${JSON.stringify({ dependencyRoot, fingerprint, version })}\n`,

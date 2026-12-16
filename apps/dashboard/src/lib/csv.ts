@@ -10,6 +10,10 @@ export interface CsvData {
 
 /** Parse CSV text into headers + rows. Handles quoted fields, commas, and newlines. */
 export function parseCSV(text: string): CsvData {
+	if (text.charCodeAt(0) === 0xfeff) {
+		text = text.slice(1);
+	}
+
 	const rows: string[][] = [];
 	let current: string[] = [];
 	let field = '';
@@ -33,7 +37,7 @@ export function parseCSV(text: string): CsvData {
 				i++;
 			}
 		} else {
-			if (ch === '"') {
+			if (ch === '"' && field.length === 0) {
 				inQuotes = true;
 				i++;
 			} else if (ch === ',') {
@@ -107,14 +111,23 @@ function serializeField(val: string): string {
 
 /**
  * Defend against CSV/spreadsheet formula injection (OWASP): a cell whose first
- * character is one of = + - @ (or a leading tab/carriage return) can be executed
- * as a formula when the file is opened in Excel/Sheets. Prefix such cells with a
- * single quote so the spreadsheet treats them as literal text.
+ * character (or first non-whitespace character) is one of = + - @ (or starts with
+ * tab/newline/carriage return) can be executed as a formula in Excel/Sheets.
+ * Prefix such cells with a single quote so the spreadsheet treats them as text.
  */
 function neutralizeFormula(val: string): string {
 	if (val.length === 0) return val;
 	const first = val[0];
-	if (first === '=' || first === '+' || first === '-' || first === '@' || first === '\t' || first === '\r') {
+	if (
+		first === '='
+		|| first === '+'
+		|| first === '-'
+		|| first === '@'
+		|| first === '\t'
+		|| first === '\r'
+		|| first === '\n'
+		|| /^[\t\r\n ]+[=+\-@]/.test(val)
+	) {
 		return `'${val}`;
 	}
 	return val;
@@ -145,7 +158,7 @@ export function inferTypes(
 			continue;
 		}
 
-		const allNumbers = values.every((v) => !isNaN(Number(v)));
+		const allNumbers = values.every((v) => v.trim() !== '' && Number.isFinite(Number(v)));
 		const allBooleans = values.every((v) => v === 'true' || v === 'false' || v === '0' || v === '1');
 
 		if (allBooleans) result[col] = 'boolean';

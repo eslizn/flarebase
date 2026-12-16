@@ -8,6 +8,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { writeFileSync, unlinkSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -91,6 +92,28 @@ function summarizeLoadConfigError(error: unknown): string {
   return `${baseMessage} | ${detail}`;
 }
 
+const MINIMAL_CONFIG_EVAL_ENV_KEYS = [
+  'PATH',
+  'PATHEXT',
+  'SYSTEMROOT',
+  'COMSPEC',
+  'WINDIR',
+  'TEMP',
+  'TMP',
+  'TMPDIR',
+] as const;
+
+function buildConfigEvalEnv(customEnv?: NodeJS.ProcessEnv): NodeJS.ProcessEnv | undefined {
+  if (!customEnv) return undefined;
+  const base: NodeJS.ProcessEnv = {};
+  for (const key of MINIMAL_CONFIG_EVAL_ENV_KEYS) {
+    if (process.env[key] !== undefined) {
+      base[key] = process.env[key];
+    }
+  }
+  return { ...base, ...customEnv };
+}
+
 /**
  * Safely evaluate flarebase.config.ts via tsx and return the config as a plain object.
  * Falls back to esbuild; never invents a partial config by parsing source text.
@@ -122,7 +145,7 @@ export function loadConfigSafe(
   // Uses a unique sentinel prefix so we can reliably extract the JSON config
   // even if imported modules write to stdout (e.g. console.log in dependencies).
   try {
-    const tmpScript = join(tmpDir, '_config_eval.mjs');
+    const tmpScript = join(tmpDir, `_config_eval_${process.pid}_${randomUUID()}.mjs`);
     const sentinel = '__FLAREBASE_CONFIG_JSON__';
     const replacer = stripFns
       ? `(_, v) => typeof v === 'function' ? '__FLAREBASE_FUNCTION__' : v`
@@ -136,12 +159,13 @@ export function loadConfigSafe(
 
     writeFileSync(tmpScript, code, 'utf-8');
     try {
+      const evalEnv = buildConfigEvalEnv(options?.env);
       const raw = execTsxSync([tmpScript], {
         cwd,
         encoding: 'utf-8',
         timeout: 15000,
         stdio: ['pipe', 'pipe', 'pipe'],
-        ...(options?.env ? { env: options.env } : {}),
+        ...(evalEnv ? { env: evalEnv } : {}),
       });
       const result = extractConfigFromOutput(raw, sentinel);
       return JSON.parse(result);
@@ -159,8 +183,9 @@ export function loadConfigSafe(
 
   // Strategy 2: async esbuild bundle (with cloudflare:* runtime stubs) + node eval
   try {
-    const tmpBundle = join(tmpDir, '_config_eval_bundle.mjs');
-    const tmpEvalScript = join(tmpDir, '_config_eval2.mjs');
+    const evalId = `${process.pid}_${randomUUID()}`;
+    const tmpBundle = join(tmpDir, `_config_eval_bundle_${evalId}.mjs`);
+    const tmpEvalScript = join(tmpDir, `_config_eval2_${evalId}.mjs`);
     const sentinel = '__FLAREBASE_CONFIG_JSON__';
     const replacer = stripFns
       ? `(_, v) => typeof v === 'function' ? '__FLAREBASE_FUNCTION__' : v`
@@ -203,12 +228,13 @@ export function loadConfigSafe(
     writeFileSync(tmpEvalScript, code, 'utf-8');
 
     try {
+      const evalEnv = buildConfigEvalEnv(options?.env);
       const raw = execFileSync(process.execPath, [tmpEvalScript], {
         cwd,
         encoding: 'utf-8',
         timeout: 10000,
         stdio: ['pipe', 'pipe', 'pipe'],
-        ...(options?.env ? { env: options.env } : {}),
+        ...(evalEnv ? { env: evalEnv } : {}),
       });
       const result = extractConfigFromOutput(raw, sentinel);
       return JSON.parse(result);

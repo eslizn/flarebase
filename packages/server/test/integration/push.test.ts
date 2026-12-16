@@ -404,6 +404,32 @@ describe('push — full flow (fetchMock)', () => {
     expect(unsub.status).toBe(200);
   });
 
+  it('topic/subscribe → 403 when subscribeTopic rule denies', async () => {
+    const { accessToken } = await getToken();
+
+    await api('POST', '/api/push/register', {
+      deviceId: 'dev-1', token: 'fcm-1', platform: 'web',
+    }, accessToken);
+
+    const sub = await api('POST', '/api/push/topic/subscribe', {
+      topic: 'denied-topic',
+    }, accessToken);
+    expect(sub.status).toBe(403);
+  });
+
+  it('topic/unsubscribe → 403 when unsubscribeTopic rule denies', async () => {
+    const { accessToken } = await getToken();
+
+    await api('POST', '/api/push/register', {
+      deviceId: 'dev-1', token: 'fcm-1', platform: 'web',
+    }, accessToken);
+
+    const unsub = await api('POST', '/api/push/topic/unsubscribe', {
+      topic: 'denied-unsubscribe-topic',
+    }, accessToken);
+    expect(unsub.status).toBe(403);
+  });
+
   it('send-to-topic → 200', async () => {
     const send = await api('POST', '/api/push/send-to-topic', {
       topic: 'news',

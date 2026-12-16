@@ -78,6 +78,14 @@ export function resolveFrontendAssetPath(
   pathname: string,
   options: ResolveFrontendAssetPathOptions = {},
 ): string | null {
+  if (
+    pathname === '/api'
+    || pathname.startsWith('/api/')
+    || pathname === '/internal'
+    || pathname.startsWith('/internal/')
+  ) {
+    return null;
+  }
   const mountPath = normalizeFrontendMountPath(options.mountPath);
   const relativePath = stripMountPath(pathname || '/', mountPath);
   if (relativePath === null) {

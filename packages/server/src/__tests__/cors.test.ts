@@ -148,6 +148,7 @@ describe('corsMiddleware', () => {
 
     expect(res.headers.get('Access-Control-Allow-Headers')).toContain('X-FlareBase-Service-Key');
     expect(res.headers.get('Access-Control-Allow-Headers')).toContain('X-FlareBase-Auth-Transport');
+    expect(res.headers.get('Access-Control-Allow-Headers')).toContain('X-FlareBase-Captcha-Token');
   });
 
   it('advertises PUT by default without widening an explicit method list', async () => {

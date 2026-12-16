@@ -475,3 +475,58 @@ export function resolveValidatedServiceKey(
   };
 }
 
+/**
+ * Resolve the required domain-scoped Service Key permission for `/admin/api/data/*`.
+ * Keeps `auth:admin:*:*` keys confined to `/api/auth/admin/*` instead of granting
+ * blanket control-plane access over tables, SQL/schema, settings, and admin accounts.
+ */
+export function resolveAdminDataScope(pathname: string, method: string): ScopeString {
+  const action = method.toUpperCase() === 'GET' || method.toUpperCase() === 'HEAD' ? 'read' : 'write';
+  let subPath = pathname;
+  if (subPath === '/admin/api/data') {
+    subPath = '/';
+  } else if (subPath.startsWith('/admin/api/data/')) {
+    subPath = subPath.slice('/admin/api/data'.length);
+  }
+  if (!subPath.startsWith('/')) subPath = `/${subPath}`;
+
+  if (
+    subPath === '/tables' || subPath.startsWith('/tables/')
+    || subPath === '/schema'
+    || subPath === '/rules-test'
+    || subPath === '/dev' || subPath.startsWith('/dev/')
+  ) {
+    return `admin:data:tables:${action}`;
+  }
+  if (subPath === '/users' || subPath.startsWith('/users/') || subPath === '/cleanup-anon') {
+    return `admin:data:users:${action}`;
+  }
+  if (subPath === '/storage' || subPath.startsWith('/storage/')) {
+    return `admin:data:storage:${action}`;
+  }
+  if (subPath === '/push' || subPath.startsWith('/push/')) {
+    return `admin:data:push:${action}`;
+  }
+  if (
+    subPath === '/logs' || subPath.startsWith('/logs/')
+    || subPath === '/monitoring'
+    || subPath === '/analytics' || subPath.startsWith('/analytics/')
+    || subPath === '/overview'
+  ) {
+    return `admin:data:observability:${action}`;
+  }
+  if (subPath === '/functions' || subPath === '/config-info') {
+    return `admin:data:config:${action}`;
+  }
+  if (
+    subPath === '/auth/settings' || subPath.startsWith('/auth/settings/')
+    || subPath === '/email/templates' || subPath.startsWith('/email/templates/')
+    || subPath === '/settings/integrations' || subPath.startsWith('/settings/integrations/')
+  ) {
+    return `admin:settings:*:${action}`;
+  }
+  if (subPath === '/admins' || subPath.startsWith('/admins/')) {
+    return `admin:admins:*:${action}`;
+  }
+  return `admin:control-plane:*:${action}`;
+}

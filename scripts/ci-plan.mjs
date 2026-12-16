@@ -120,6 +120,12 @@ function isServerSdkContract(filePath) {
   );
 }
 
+const MOCK_FCM_SCRIPTS = new Set([
+  'scripts/mock-fcm-server.ts',
+  'scripts/start-mock-fcm-server.sh',
+  'scripts/wait-for-mock-fcm-server.sh',
+]);
+
 function isSdkFile(filePath) {
   return (
     filePath.startsWith('packages/sdk/') ||
@@ -133,6 +139,7 @@ function isPackagingFile(filePath) {
   return (
     filePath === 'scripts/package-release.mjs' ||
     (filePath.startsWith('scripts/smoke-') && filePath.endsWith('.mjs')) ||
+    PACKAGING_HEAVY_EXACT.has(filePath) ||
     filePath === 'scripts/run-with-services.mjs' ||
     filePath === 'scripts/start-test-server.sh' ||
     filePath === 'scripts/wait-for-test-server.sh' ||
@@ -216,6 +223,7 @@ export function computeCiPlan(options = {}) {
   let sdkPackaged = false;
   let packaging = false;
   let packagingHeavy = false;
+  let mockFcm = false;
   let unknownCode = false;
   const integrationFileSet = new Set();
 
@@ -278,6 +286,10 @@ export function computeCiPlan(options = {}) {
         packagingHeavy = true;
       }
     }
+    if (MOCK_FCM_SCRIPTS.has(filePath)) {
+      mockFcm = true;
+      matched = true;
+    }
 
     if (!matched) {
       unknownCode = true;
@@ -334,7 +346,7 @@ export function computeCiPlan(options = {}) {
     integration_files = integrationList;
   }
 
-  const run_sdk_e2e = Boolean(sdk || serverSdkContract);
+  const run_sdk_e2e = Boolean(sdk || serverSdkContract || mockFcm);
   const run_dashboard_e2e = Boolean(dashboard);
   // The workerd template is a smoke input, not part of the published package.
   const workerdTemplate = files.some((file) => file.startsWith('examples/workerd-self-host/') && !file.endsWith('.md'));

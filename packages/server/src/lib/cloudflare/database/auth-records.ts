@@ -1650,6 +1650,23 @@ export async function finalizeManagedUserUpdate(
     )`);
     completionParams.push(contact.nextValue, input.userId);
   }
+  const shouldRevokeSessions =
+    input.updates.disabled === true
+    || Number(input.updates.disabled) === 1
+    || (typeof input.updates.status === 'string' && input.updates.status !== 'active')
+    || Object.prototype.hasOwnProperty.call(input.updates, 'passwordHash');
+  if (shouldRevokeSessions) {
+    statements.push({
+      sql: `DELETE FROM _sessions
+            WHERE userId = ?
+              AND EXISTS (
+                SELECT 1 FROM _users
+                WHERE id = ? AND authRevision = ? AND authMutationId = ?
+              )`,
+      params: [input.userId, input.userId, finalRevision, mutationId],
+    });
+  }
+
   statements.push({
     sql: `INSERT INTO ${AUTH_META_TABLE} (key, value)
           SELECT ?, NULL WHERE NOT (${completionGuards.join(' AND ')})`,
@@ -2287,6 +2304,80 @@ export async function completeMfaTotpChallenge(
     );
   } catch (error) {
     if (isMetaGuardFailure(error)) throw new Error('MFA_TOTP_CHALLENGE_CONFLICT', { cause: error });
+    throw error;
+  }
+}
+
+/**
+ * Update an MFA factor's encrypted secret (used for lazy re-encryption after secret rotation).
+ */
+export async function updateMfaFactorSecret(
+  db: AuthDb,
+  factorId: string,
+  secret: string,
+): Promise<void> {
+  await db.run(`UPDATE _mfa_factors SET secret = ? WHERE id = ?`, [secret, factorId]);
+}
+
+/**
+ * Atomically record and enforce monotonic TOTP step counter replay protection.
+ */
+export async function consumeTotpReplayCounter(
+  db: AuthDb,
+  input: { userId: string; replayScope: string; counter: number },
+): Promise<void> {
+  assertTotpCounter(input.counter);
+  const replayKey = await authChallengeKey('totp-replay', input.replayScope);
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const expiresAt = new Date(now.getTime() + 120_000).toISOString();
+  const attemptId = crypto.randomUUID();
+  try {
+    await db.batchWithLock(
+      [`auth-user:${input.userId}`, `totp-replay:${replayKey}`],
+      [
+        {
+          sql: `INSERT INTO _auth_challenges
+                  (key, kind, userId, subject, payload, attempts, maxAttempts,
+                   expiresAt, consumedAt, consumptionId, createdAt)
+                VALUES (?, 'totp-replay', ?, ?, ?, 0, 1, ?, NULL, ?, ?)
+                ON CONFLICT (key) DO UPDATE SET
+                  userId = excluded.userId,
+                  subject = excluded.subject,
+                  payload = excluded.payload,
+                  expiresAt = excluded.expiresAt,
+                  consumptionId = excluded.consumptionId,
+                  createdAt = excluded.createdAt
+                WHERE _auth_challenges.expiresAt <= ?
+                   OR CAST(COALESCE(_auth_challenges.payload, '-1') AS BIGINT) < ?`,
+          params: [
+            replayKey,
+            input.userId,
+            input.replayScope,
+            String(input.counter),
+            expiresAt,
+            attemptId,
+            nowIso,
+            nowIso,
+            input.counter,
+          ],
+        },
+        {
+          sql: `INSERT INTO ${AUTH_META_TABLE} (key, value)
+                SELECT ?, NULL WHERE NOT EXISTS (
+                  SELECT 1 FROM _auth_challenges
+                  WHERE key = ? AND kind = 'totp-replay' AND consumptionId = ?
+                )`,
+          params: [
+            `totp-replay-guard:${crypto.randomUUID()}`,
+            replayKey,
+            attemptId,
+          ],
+        },
+      ],
+    );
+  } catch (error) {
+    if (isMetaGuardFailure(error)) throw new Error('TOTP_REPLAY_CONFLICT', { cause: error });
     throw error;
   }
 }

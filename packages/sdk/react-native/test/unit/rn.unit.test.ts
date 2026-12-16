@@ -1978,6 +1978,46 @@ describe('RN AuthClient — 구조 검증', () => {
     expect(tm.getRefreshToken()).toBe(recovered.refreshToken);
     tm.destroy();
   });
+
+  it('signInWithEmailOtp forwards explicit captchaToken and recovers from captcha_required (C8)', async () => {
+    const tm = createMockTokenManager();
+    await tm.ready();
+    const corePublic = createMockCore();
+    const auth = new AuthClient(createMockHttpClient(), tm, createMockCore(), corePublic);
+
+    await auth.signInWithEmailOtp({ email: 'otp@example.com', captchaToken: 'rn-captcha-1' });
+    expect(corePublic.authSigninEmailOtp).toHaveBeenCalledWith({
+      email: 'otp@example.com',
+      captchaToken: 'rn-captcha-1',
+    });
+    tm.destroy();
+  });
+
+  it('handleOAuthCallback returns mfaRequired without persisting session tokens (C8)', async () => {
+    const tm = createMockTokenManager();
+    await tm.ready();
+    const http = createMockHttpClient();
+    const mfaResponse = {
+      mfaRequired: true as const,
+      mfaTicket: 'mfa-ticket-rn-1',
+      factors: [{ id: 'f-1', type: 'totp' }],
+    };
+    http.postPublic.mockResolvedValue(mfaResponse);
+    const auth = new AuthClient(http, tm, createMockCore(), createMockCore());
+
+    const start = await auth.signInWithOAuth('google', { redirectUrl: OAUTH_REDIRECT_URL });
+    const nonce = new URL(start.url).searchParams.get('oauth_recovery_nonce')!;
+    const ticket = 'cd'.repeat(32);
+    const url = `${OAUTH_REDIRECT_URL}#oauth_exchange_ticket=${ticket}&auth_transport=body&oauth_recovery_nonce=${nonce}`;
+
+    const result = await auth.handleOAuthCallback(url);
+    expect(result).toEqual(mfaResponse);
+    expect(await tm.getAccessToken()).toBeNull();
+    expect(tm.getRefreshToken()).toBeNull();
+    expect(await tm.getPendingOAuthCompletion()).toBeNull();
+    expect(await tm.consumePendingOAuthRecovery(nonce, await tm.captureAuthEpoch(), url)).toBe(false);
+    tm.destroy();
+  });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -2087,7 +2127,7 @@ describe('RN RoomClient — 구조 검증', () => {
       }),
     );
     const send = vi.fn();
-    const ws = { send, onmessage: null as ((event: MessageEvent) => void) | null } as unknown as WebSocket;
+    const ws = { send, readyState: 1, onmessage: null as ((event: MessageEvent) => void) | null } as unknown as WebSocket;
 
     await tm.setTokens({
       accessToken: makeValidJwt('rn-room-refresh-user'),
@@ -2122,6 +2162,7 @@ describe('RN RoomClient — 구조 검증', () => {
     const originalOnMessage = vi.fn();
     const ws = {
       onmessage: originalOnMessage as ((event: MessageEvent) => void) | null,
+      readyState: 1,
       send: vi.fn((raw: string) => {
         const message = JSON.parse(raw) as Record<string, unknown>;
         if (message.type === 'auth') {
@@ -2242,7 +2283,7 @@ describe('RN RoomClient — 구조 검증', () => {
     const send = vi.fn();
     const close = vi.fn();
 
-    (room as any).ws = { close, send };
+    (room as any).ws = { close, send, readyState: 1 };
     (room as any).connected = true;
     room.leave();
 
@@ -2328,6 +2369,45 @@ describe('RN RoomClient — 구조 검증', () => {
   it('RoomClient.getMetadata static 함수 존재', () => {
     expect(typeof RoomClient.getMetadata).toBe('function');
   });
+
+  it('authenticate join frame omits lastSharedState and lastPlayerState while retaining lastMemberState (C1)', async () => {
+    const { room, tm } = createRoomClient();
+    const sentFrames: Array<Record<string, unknown>> = [];
+    const ws = {
+      readyState: 1,
+      onmessage: null as ((event: MessageEvent) => void) | null,
+      onclose: null as ((event: CloseEvent) => void) | null,
+      send: vi.fn((raw: string) => {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        sentFrames.push(parsed);
+        if (parsed.type === 'auth') {
+          ws.onmessage?.({ data: JSON.stringify({ type: 'auth_success', userId: 'rn-u1', connectionId: 'c-1' }) } as MessageEvent);
+        }
+      }),
+      close: vi.fn(),
+    } as unknown as WebSocket;
+
+    await tm.setTokens({
+      accessToken: makeValidJwt('rn-u1'),
+      refreshToken: makeValidJwt('rn-u1'),
+    });
+    (room as any)._sharedState = { tampered: true };
+    (room as any)._sharedVersion = 99;
+    (room as any)._playerState = { hp: 9999 };
+    (room as any)._playerVersion = 99;
+    (room as any).ws = ws;
+    (room as any).connected = true;
+
+    await (room as any).authenticate();
+
+    const joinFrame = sentFrames.find((frame) => frame.type === 'join');
+    expect(joinFrame).toBeDefined();
+    expect(joinFrame).not.toHaveProperty('lastSharedState');
+    expect(joinFrame).not.toHaveProperty('lastSharedVersion');
+    expect(joinFrame).not.toHaveProperty('lastPlayerState');
+    expect(joinFrame).not.toHaveProperty('lastPlayerVersion');
+    tm.destroy();
+  });
 });
 
 describe('RN RoomClient — rooms adapter APIs', () => {
@@ -2340,7 +2420,7 @@ describe('RN RoomClient — rooms adapter APIs', () => {
     const room = new RoomClient('http://localhost:8688', roomId, tm);
     const send = vi.fn();
 
-    (room as any).ws = { send } as WebSocket;
+    (room as any).ws = { send, readyState: 1 } as unknown as WebSocket;
     (room as any).connected = true;
     (room as any).authenticated = true;
 

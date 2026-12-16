@@ -126,7 +126,11 @@ export const seedCommand = new Command('seed')
       let seedData: SeedData;
       try {
         const content = fs.readFileSync(seedPath, 'utf-8');
-        seedData = JSON.parse(content) as SeedData;
+        const parsed = JSON.parse(content) as unknown;
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('Seed file root must be a JSON object mapping table names to record arrays.');
+        }
+        seedData = parsed as SeedData;
       } catch (err) {
         raiseCliError({
           code: 'seed_file_parse_failed',

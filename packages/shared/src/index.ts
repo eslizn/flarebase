@@ -21,6 +21,7 @@ export {
   getRoomActionHandlers,
   getRoomTimerHandlers,
   normalizeFrontendMountPath,
+  validateFrontendMountPath,
   materializeConfig,
   assertSingleD1ProjectConfig,
   resolveDatabaseTables,

@@ -24,16 +24,22 @@
 	let data = $state<MonitoringData | null>(null);
 	let lastUpdated = $state<string>('');
 	let autoRefresh = $state(true);
+	let latestMonitoringRequest = 0;
 
 	async function fetchMonitoring() {
+		const requestId = ++latestMonitoringRequest;
 		try {
 			const res = await api.fetch<MonitoringData>('data/monitoring');
+			if (requestId !== latestMonitoringRequest) return;
 			data = res;
 			lastUpdated = new Date().toLocaleTimeString();
 		} catch (err) {
+			if (requestId !== latestMonitoringRequest) return;
 			toastError(describeActionError(err, 'Failed to load monitoring data.'));
 		} finally {
-			loading = false;
+			if (requestId === latestMonitoringRequest) {
+				loading = false;
+			}
 		}
 	}
 
@@ -58,6 +64,7 @@
 		}, 5000);
 
 		return () => {
+			latestMonitoringRequest++;
 			clearInterval(interval);
 		};
 	});

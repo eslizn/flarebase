@@ -317,11 +317,26 @@ test('packages/shared triggers full unit suite, sdk-unit, and release smoke', ()
 });
 
 test('heavy packaging smoke scripts enable release_smoke_full', () => {
-  const result = plan({ changedFiles: ['scripts/smoke-primary-dev.mjs'] });
-  assert.equal(result.run_release_smoke, true);
-  assert.equal(result.release_smoke_full, true);
-  assert.equal(result.run_unit, false);
-  assert.equal(result.should_publish, true);
+  for (const script of ['scripts/smoke-primary-dev.mjs', 'scripts/measure-primary-load.mjs']) {
+    const result = plan({ changedFiles: [script] });
+    assert.equal(result.run_release_smoke, true, script);
+    assert.equal(result.release_smoke_full, true, script);
+    assert.equal(result.run_unit, false, script);
+    assert.equal(result.should_publish, true, script);
+  }
+});
+
+test('mock FCM helper scripts trigger sdk-e2e without publishing a new package', () => {
+  for (const script of [
+    'scripts/mock-fcm-server.ts',
+    'scripts/start-mock-fcm-server.sh',
+    'scripts/wait-for-mock-fcm-server.sh',
+  ]) {
+    const result = plan({ changedFiles: [script] });
+    assert.equal(result.run_sdk_e2e, true, script);
+    assert.equal(result.run_release_smoke, false, script);
+    assert.equal(result.should_publish, false, script);
+  }
 });
 
 test('unrecognized code path falls back conservatively to full unit and core release smoke', () => {

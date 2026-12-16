@@ -66,8 +66,8 @@ export default {
     if (!publicOrigin) return app.fetch(request, env, ctx);
     const url = new URL(request.url);
     const expected = new URL(publicOrigin);
-    if (url.host !== expected.host) return new Response('Unexpected Host', { status: 421 });
     url.protocol = expected.protocol;
+    if (url.host !== expected.host) return new Response('Unexpected Host', { status: 421 });
     return app.fetch(new Request(url, request), env, ctx);
   },
 };
@@ -127,9 +127,12 @@ function runtimeConfig(context, envFile, output) {
   }
   const config = readJson(join(image, 'wrangler.json'));
   const vars = parseEnv(readFileSync(envFile, 'utf8'));
+  if (vars.FLAREBASE_RUNTIME_MODE !== undefined) {
+    throw new Error('Do not set FLAREBASE_RUNTIME_MODE in self-hosted workerd runtime config.');
+  }
   const required = ['JWT_USER_SECRET', 'JWT_ADMIN_SECRET', 'SERVICE_KEY'];
-  const values = required.map((key) => vars[key]);
-  if (values.some((value) => !value || value.trim().length < 32) || new Set(values).size !== required.length) {
+  const values = required.map((key) => vars[key]?.trim() ?? '');
+  if (values.some((value) => value.length < 32) || new Set(values).size !== required.length) {
     throw new Error(`Supply independent secrets of at least 32 characters: ${required.join(', ')}.`);
   }
   const origin = vars.FLAREBASE_WORKERD_PUBLIC_ORIGIN;

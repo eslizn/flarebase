@@ -62,7 +62,8 @@ import {
   verifyOAuthStateCookie,
   verifyOAuthBrowserGeneration,
 } from '../lib/auth-session-cookie.js';
-import { createSessionAndTokens, executeAuthHook } from './auth.js';
+import { handleRouteError } from '../lib/errors.js';
+import { createSessionAndTokens, executeAuthHook, getMfaConfig, issueMfaTicket } from './auth.js';
 
 /** Resolve AuthDb from Hono context. Defaults to D1 (DB binding). */
 function getAuthDb(c: { env: unknown }): AuthDb {
@@ -94,14 +95,11 @@ export const oauthRoute = new OpenAPIHono<HonoEnv>({ defaultHook: zodDefaultHook
 oauthRoute.use('*', runtimeSettingsMiddleware);
 
 // Error handler for OAuth sub-app
-oauthRoute.onError((err, c) => {
-  applyAuthNoStore(c);
-  if (err instanceof FlareBaseError) {
-    return c.json(err.toJSON(), err.code as 400);
-  }
-  console.error('OAuth unhandled error:', err);
-  return c.json({ code: 500, message: 'OAuth flow failed unexpectedly. Check the worker logs for the original exception.' }, 500);
-});
+oauthRoute.onError((err, c) => handleRouteError(err, c, {
+  beforeResponse: applyAuthNoStore,
+  logLabel: 'OAuth unhandled error:',
+  fallbackMessage: 'OAuth flow failed unexpectedly. Check the worker logs for the original exception.',
+}));
 
 // ─── Helpers ───
 
@@ -471,7 +469,7 @@ async function completionStorageKey(prefix: string, components: Array<string | n
 interface CachedOAuthCompletionResult {
   version: 1;
   kind: 'signin' | 'link';
-  result: OAuthResult;
+  result: OAuthCallbackResult;
   status: 200 | 201;
   acceptedBrowserGenerations?: string[];
   acceptedLinkSessionIds?: string[];
@@ -549,7 +547,22 @@ function parseCachedCompletion(raw: string, expectedKind: 'signin' | 'link'): Ca
     || cached.kind !== expectedKind
     || (cached.status !== 200 && cached.status !== 201)
     || !cached.result
-    || typeof cached.result.accessToken !== 'string'
+  ) {
+    throw new FlareBaseError(500, 'Invalid cached OAuth completion result.', undefined, 'internal-error');
+  }
+  if (isOAuthMfaRequired(cached.result)) {
+    if (
+      expectedKind !== 'signin'
+      || cached.status !== 200
+      || typeof cached.result.mfaTicket !== 'string'
+      || !Array.isArray(cached.result.factors)
+    ) {
+      throw new FlareBaseError(500, 'Invalid cached OAuth completion result.', undefined, 'internal-error');
+    }
+    return cached;
+  }
+  if (
+    typeof cached.result.accessToken !== 'string'
     || typeof cached.result.refreshToken !== 'string'
   ) {
     throw new FlareBaseError(500, 'Invalid cached OAuth completion result.', undefined, 'internal-error');
@@ -575,6 +588,10 @@ function oauthCompletionResponse(
   c: Context<HonoEnv>,
   cached: CachedOAuthCompletionResult,
 ): Response {
+  if (isOAuthMfaRequired(cached.result)) {
+    const { created: _created, ...challengePayload } = cached.result;
+    return c.json(challengePayload, 200);
+  }
   if (cached.acceptedBrowserGenerations) {
     const finalGeneration = cached.acceptedBrowserGenerations.at(-1);
     if (!finalGeneration) {
@@ -1013,30 +1030,39 @@ oauthRoute.openapi(oauthExchange, async (c) => {
       newUserId,
       lifecycleHooks,
     );
-    const status = result.created ? 201 : 200;
-    const finalBrowserGeneration = completion.authTransport === 'cookie' ? generateState() : undefined;
+    const mfaRequired = isOAuthMfaRequired(result);
+    const status = !mfaRequired && result.created ? 201 : 200;
+    const finalBrowserGeneration = !mfaRequired && completion.authTransport === 'cookie'
+      ? generateState()
+      : undefined;
     const cached: CachedOAuthCompletionResult = {
       version: 1,
       kind: 'signin',
       result,
       status,
-      ...(completion.browserGeneration && finalBrowserGeneration
-        ? { acceptedBrowserGenerations: [completion.browserGeneration, finalBrowserGeneration] }
+      ...(completion.authTransport === 'cookie' && completion.browserGeneration
+        ? {
+            acceptedBrowserGenerations: finalBrowserGeneration
+              ? [completion.browserGeneration, finalBrowserGeneration]
+              : [completion.browserGeneration],
+          }
         : {}),
     };
     await heartbeat.assertAndRenew();
     await getOAuthStateCoordinator(c.env).complete(
-    storageKey,
+      storageKey,
       claim.claimId,
       JSON.stringify(cached),
       OAUTH_COMPLETION_TTL_SECONDS,
     );
-    scheduleOAuthAfterLifecycleHook(
-      c,
-      result.created ? 'signUp' : 'signIn',
-      result.user,
-      completion.provider,
-    );
+    if (!mfaRequired) {
+      scheduleOAuthAfterLifecycleHook(
+        c,
+        result.created ? 'signUp' : 'signIn',
+        result.user,
+        completion.provider,
+      );
+    }
     return oauthCompletionResponse(c, cached);
   } catch (error) {
     await heartbeat.stop();
@@ -1242,6 +1268,10 @@ async function handleOAuthCallback(c: Context<HonoEnv>, input: OAuthCallbackInpu
     newUserId,
     createOAuthLifecycleHooks(c, undefined, undefined, providerName),
   );
+  if (isOAuthMfaRequired(result)) {
+    const { created: _created, ...challengePayload } = result;
+    return c.json(challengePayload, 200);
+  }
   scheduleOAuthAfterLifecycleHook(c, result.created ? 'signUp' : 'signIn', result.user, providerName);
   return authTransport === 'cookie'
     ? cookieSessionResponse(c, result, result.created ? 201 : 200)
@@ -1320,7 +1350,7 @@ oauthRoute.openapi(oauthLinkStart, async (c) => {
   if (!currentUser) {
     throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
   }
-  if (Number(currentUser.disabled) === 1) {
+  if (authView.isUserDisabled(currentUser)) {
     throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
   }
 
@@ -1582,7 +1612,7 @@ oauthRoute.openapi(oauthLinkComplete, async (c) => {
       && recoverableFinalizedMutation;
     if (
       !currentUser
-      || Number(currentUser.disabled) === 1
+      || authView.isUserDisabled(currentUser)
       || (currentAnonymous !== expectedAnonymous && !completedAnonymousUpgrade)
     ) {
       throw new FlareBaseError(
@@ -1859,6 +1889,36 @@ interface OAuthResult {
   created: boolean;
 }
 
+interface OAuthMfaRequiredResult {
+  mfaRequired: true;
+  mfaTicket: string;
+  factors: Array<{ id: unknown; type: unknown }>;
+  created?: false;
+}
+
+type OAuthCallbackResult = OAuthResult | OAuthMfaRequiredResult;
+
+function isOAuthMfaRequired(result: OAuthCallbackResult): result is OAuthMfaRequiredResult {
+  return 'mfaRequired' in result && result.mfaRequired === true;
+}
+
+async function maybeIssueOAuthMfaChallenge(
+  env: Env,
+  db: AuthDb,
+  userId: string,
+): Promise<OAuthMfaRequiredResult | null> {
+  const mfaConfig = getMfaConfig(env);
+  if (!mfaConfig?.totp) return null;
+  const factors = await db.listVerifiedMfaFactors(userId);
+  if (factors.length === 0) return null;
+  const mfaTicket = await issueMfaTicket(db, userId);
+  return {
+    mfaRequired: true,
+    mfaTicket,
+    factors: factors.map((f: Record<string, unknown>) => ({ id: f.id, type: f.type })),
+  };
+}
+
 async function syncOAuthPublicProjection(
   db: AuthDb,
   user: Record<string, unknown>,
@@ -1874,6 +1934,41 @@ function isOAuthReservationUnavailable(error: unknown): boolean {
   return message === 'OAUTH_ALREADY_LINKED' || message === 'OAUTH_RESERVATION_CONFLICT';
 }
 
+function isOAuthConflictError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return message === 'AUTH_STATE_CONFLICT'
+    || message === 'OAUTH_FINALIZATION_CONFLICT'
+    || message === 'EMAIL_ALREADY_REGISTERED'
+    || isOAuthReservationUnavailable(error);
+}
+
+async function healEmailIndexFromCanonicalUser(
+  db: AuthDb,
+  email: string,
+  existingUserId?: string,
+): Promise<{ userId: string; shardId: number } | null> {
+  const userId = existingUserId ?? (await db.getCanonicalUserIdByEmail(email))?.id;
+  if (!userId) return null;
+  const canonicalUser = await db.getUserById(userId);
+  if (!canonicalUser) return null;
+  if (authView.isUserDisabled(canonicalUser)) {
+    throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
+  }
+  // Never heal unverified OAuth-only rows that intentionally stay out of _email_index.
+  if (!Number(canonicalUser.verified) && !canonicalUser.passwordHash) {
+    return null;
+  }
+  try {
+    const emailReservationId = await db.registerEmailPending(email, userId);
+    await db.confirmEmail(email, userId, emailReservationId);
+  } catch (err) {
+    if ((err as Error).message !== 'EMAIL_ALREADY_REGISTERED') {
+      throw err;
+    }
+  }
+  return { userId, shardId: 0 };
+}
+
 async function processOAuthCallback(
   env: Env,
   providerName: SupportedProvider,
@@ -1882,7 +1977,7 @@ async function processOAuthCallback(
   completionSessionId?: string,
   newUserId?: string,
   lifecycleHooks?: OAuthLifecycleHooks,
-): Promise<OAuthResult> {
+): Promise<OAuthCallbackResult> {
   const db = getAuthDbFromEnv(env);
   // Step 1: Check _oauth_index in D1 for existing OAuth account
   const oauthRecord = await db.lookupOAuth(providerName, userInfo.providerUserId);
@@ -1892,11 +1987,15 @@ async function processOAuthCallback(
     const { userId } = oauthRecord;
     const user = await db.getUserById(userId);
     if (!user) throw new FlareBaseError(500, 'User not found for OAuth account.', undefined, 'internal-error');
-    if (Number(user.disabled) === 1) {
+    if (authView.isUserDisabled(user)) {
       throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
     }
     await lifecycleHooks?.beforeSignIn(user);
     await syncOAuthPublicProjection(db, user);
+    const mfaChallenge = await maybeIssueOAuthMfaChallenge(env, db, userId);
+    if (mfaChallenge) {
+      return mfaChallenge;
+    }
     const { accessToken, refreshToken, sessionId } = await createOAuthSessionAndTokens(
       env,
       user,
@@ -1928,21 +2027,15 @@ async function processOAuthCallback(
     } else {
       const existingUser = await db.getCanonicalUserIdByEmail(userInfo.email);
       if (existingUser) {
-        if (userInfo.emailVerified) {
-          const existingUserId = String(existingUser.id);
-          try {
-            const emailReservationId = await db.registerEmailPending(userInfo.email, existingUserId);
-            await db.confirmEmail(userInfo.email, existingUserId, emailReservationId);
-          } catch (err) {
-            if ((err as Error).message !== 'EMAIL_ALREADY_REGISTERED') {
-              throw err;
-            }
-          }
+        const healed = userInfo.emailVerified
+          ? await healEmailIndexFromCanonicalUser(db, userInfo.email, String(existingUser.id))
+          : null;
+        if (healed) {
           return autoLinkOAuth(
             env,
             providerName,
             userInfo,
-            { userId: existingUserId, shardId: 0 },
+            healed,
             request,
             completionSessionId,
             lifecycleHooks,
@@ -1982,7 +2075,7 @@ async function processLinkOAuthCallback(
   const db = getAuthDbFromEnv(env);
   const currentUser = await db.getUserById(linkUserId);
   if (!currentUser) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
-  if (Number(currentUser.disabled) === 1) {
+  if (authView.isUserDisabled(currentUser)) {
     throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
   }
   const oauthRecord = await db.lookupOAuth(providerName, userInfo.providerUserId);
@@ -2091,7 +2184,10 @@ async function processLinkOAuthCallback(
       await db.deleteEmailPending(reservedEmail, linkUserId, emailReservationId).catch(() => {});
     }
     if (err instanceof FlareBaseError) throw err;
-    throw new FlareBaseError(500, `Link failed: ${(err as Error).message}`, undefined, 'internal-error');
+    if (isOAuthConflictError(err)) {
+      throw new FlareBaseError(409, 'Authentication state changed during OAuth flow. Please retry.', undefined, 'auth-state-changed');
+    }
+    throw new FlareBaseError(500, 'OAuth linking failed. Check worker logs for details.', undefined, 'internal-error');
   }
 
   const user = await db.getUserById(linkUserId);
@@ -2121,7 +2217,7 @@ async function processAttachOAuthCallback(
   const db = getAuthDbFromEnv(env);
   const currentUser = await db.getUserById(linkUserId);
   if (!currentUser) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
-  if (Number(currentUser.disabled) === 1) {
+  if (authView.isUserDisabled(currentUser)) {
     throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
   }
 
@@ -2240,7 +2336,10 @@ async function processAttachOAuthCallback(
       await db.deleteEmailPending(pendingEmail, linkUserId, emailReservationId).catch(() => {});
     }
     if (err instanceof FlareBaseError) throw err;
-    throw new FlareBaseError(500, `Link failed: ${(err as Error).message}`, undefined, 'internal-error');
+    if (isOAuthConflictError(err)) {
+      throw new FlareBaseError(409, 'Authentication state changed during OAuth flow. Please retry.', undefined, 'auth-state-changed');
+    }
+    throw new FlareBaseError(500, 'OAuth linking failed. Check worker logs for details.', undefined, 'internal-error');
   }
 
   const user = await db.getUserById(linkUserId);
@@ -2267,7 +2366,7 @@ async function autoLinkOAuth(
   request: Request,
   completionSessionId?: string,
   lifecycleHooks?: OAuthLifecycleHooks,
-): Promise<OAuthResult> {
+): Promise<OAuthCallbackResult> {
   const { userId } = emailRecord;
   const db = getAuthDbFromEnv(env);
 
@@ -2275,8 +2374,16 @@ async function autoLinkOAuth(
   // targets must not leave a fresh five-minute pending reservation behind.
   const currentUser = await db.getUserById(userId);
   if (!currentUser) throw new FlareBaseError(404, 'User not found.', undefined, 'user-not-found');
-  if (Number(currentUser.disabled) === 1) {
+  if (authView.isUserDisabled(currentUser)) {
     throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
+  }
+  if (!Number(currentUser.verified)) {
+    throw new FlareBaseError(
+      409,
+      'An account with this email already exists and has not been verified. Verify your email or sign in with your password to link this provider.',
+      undefined,
+      'email-unverified',
+    );
   }
 
   let oauthReservationId: string;
@@ -2315,9 +2422,6 @@ async function autoLinkOAuth(
   if (!currentUser.email && userInfo.email) {
     updates.email = userInfo.email;
   }
-  if (userInfo.emailVerified && !currentUser.verified) {
-    updates.verified = 1;
-  }
 
   try {
     await lifecycleHooks?.beforeSignIn(currentUser);
@@ -2345,13 +2449,20 @@ async function autoLinkOAuth(
       oauthReservationId,
     ).catch(() => {});
     if (err instanceof FlareBaseError) throw err;
-    throw new FlareBaseError(500, `OAuth auto-link failed: ${(err as Error).message}`, undefined, 'internal-error');
+    if (isOAuthConflictError(err)) {
+      throw new FlareBaseError(409, 'Authentication state changed during OAuth flow. Please retry.', undefined, 'auth-state-changed');
+    }
+    throw new FlareBaseError(500, 'OAuth auto-link failed. Check worker logs for details.', undefined, 'internal-error');
   }
 
   // Get user and create session
   const user = await db.getUserById(userId);
   if (!user) throw new FlareBaseError(500, 'User not found.', undefined, 'internal-error');
   await syncOAuthPublicProjection(db, user);
+  const mfaChallenge = await maybeIssueOAuthMfaChallenge(env, db, userId);
+  if (mfaChallenge) {
+    return mfaChallenge;
+  }
   const { accessToken, refreshToken, sessionId } = await createOAuthSessionAndTokens(
     env,
     user,
@@ -2373,7 +2484,7 @@ async function createOAuthUser(
   completionSessionId?: string,
   plannedUserId?: string,
   lifecycleHooks?: OAuthLifecycleHooks,
-): Promise<OAuthResult> {
+): Promise<OAuthCallbackResult> {
   const userId = plannedUserId ?? crypto.randomUUID();
   const db = getAuthDbFromEnv(env);
   const reservedEmail = userInfo.email && userInfo.emailVerified ? userInfo.email : null;
@@ -2460,7 +2571,7 @@ async function createOAuthUser(
         mode: 'create',
         input: {
           userId,
-          email: userInfo.email ?? null,
+          email: reservedEmail,
           passwordHash: '',
           displayName: userInfo.displayName,
           avatarUrl: userInfo.avatarUrl,
@@ -2482,24 +2593,17 @@ async function createOAuthUser(
       await db.deleteEmailPending(reservedEmail, userId, emailReservationId).catch(() => {});
     }
     if (reservedEmail && userInfo.emailVerified && /_users\.email|idx_users_email|unique/i.test(message)) {
-      const existingUser = await db.getCanonicalUserIdByEmail(reservedEmail);
-      if (existingUser) {
-        try {
-          const healingReservationId = await db.registerEmailPending(reservedEmail, existingUser.id);
-          await db.confirmEmail(reservedEmail, existingUser.id, healingReservationId);
-        } catch (healingErr) {
-          if ((healingErr as Error).message !== 'EMAIL_ALREADY_REGISTERED') {
-            throw healingErr;
-          }
-        }
-        return autoLinkOAuth(env, providerName, userInfo, {
-          userId: existingUser.id,
-          shardId: 0,
-        }, request, completionSessionId, lifecycleHooks);
+      const healed = await healEmailIndexFromCanonicalUser(db, reservedEmail);
+      if (healed) {
+        return autoLinkOAuth(env, providerName, userInfo, healed, request, completionSessionId, lifecycleHooks);
       }
+      throw new FlareBaseError(409, 'Authentication state changed during OAuth flow. Please retry.', undefined, 'auth-state-changed');
     }
     if (err instanceof FlareBaseError) throw err;
-    throw new FlareBaseError(500, `OAuth user creation failed: ${(err as Error).message}`, undefined, 'internal-error');
+    if (isOAuthConflictError(err)) {
+      throw new FlareBaseError(409, 'Authentication state changed during OAuth flow. Please retry.', undefined, 'auth-state-changed');
+    }
+    throw new FlareBaseError(500, 'OAuth user creation failed. Check worker logs for details.', undefined, 'internal-error');
   }
 
   const user = await db.getUserById(userId);

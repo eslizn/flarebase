@@ -639,16 +639,16 @@ export class DatabaseLiveDO extends DurableObject<DOEnv> {
         if (!tableSub && !subscribed.has(docTopic)) continue;
         const mayRead = (row: Record<string, unknown>) =>
           this.evaluatePrimaryRow(rule, config.release === true, meta.authContext, row);
-        if (!(await mayRead(data))) continue;
+        const dataReadable = await mayRead(data);
         let beforeReadable: Promise<boolean> | undefined;
         const delivery = async (channel: string): Promise<Delivery | null> => {
           const filters = meta.channelFilters.get(channel) ?? [];
           const or = meta.channelOrFilters.get(channel) ?? [];
           const matches = (row: Record<string, unknown>) => evaluateDatabaseLiveFilters(row, filters, or);
-          if (matches(data)) {
+          if (dataReadable && matches(data)) {
             // A newly authorized reader must not learn whether a previously
             // unreadable row matched the filter from the event type.
-            const entered = type === 'modified' && before && (filters.length > 0 || or.length > 0)
+            const entered = type === 'modified' && before
               && (!matches(before) || !await (beforeReadable ??= mayRead(before)));
             return { type: entered ? 'added' : type, docId, data, timestamp };
           }

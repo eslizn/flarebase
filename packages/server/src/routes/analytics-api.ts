@@ -31,11 +31,14 @@ function requireServiceKey(c: { env: Env; req: { header: (name: string) => strin
   const provided = resolveServiceKeyCandidate(c.req);
   const constraintCtx = buildConstraintCtx(c.env as never, c.req);
   const { result } = validateKey(provided, 'analytics:*:*:*', config, c.env as never, undefined, constraintCtx);
+  if (provided !== undefined && result !== 'valid') {
+    throw new FlareBaseError(401, 'Invalid X-FlareBase-Service-Key for analytics queries.', undefined, 'unauthenticated');
+  }
   if (result === 'missing') {
     throw new FlareBaseError(403, 'X-FlareBase-Service-Key is required for analytics queries.');
   }
   if (result === 'invalid') {
-    throw new FlareBaseError(401, 'Invalid X-FlareBase-Service-Key for analytics queries.');
+    throw new FlareBaseError(401, 'Invalid X-FlareBase-Service-Key for analytics queries.', undefined, 'unauthenticated');
   }
 }
 
@@ -81,6 +84,13 @@ analyticsApi.openapi(queryAnalytics, async (c) => {
   const start = c.req.query('start') || undefined;
   const end = c.req.query('end') || undefined;
   const excludeCategory = c.req.query('excludeCategory') || undefined;
+  const categoryPattern = /^[a-zA-Z0-9_-]{1,64}$/;
+  if (category && !categoryPattern.test(category)) {
+    throw new FlareBaseError(400, 'Invalid category filter.', undefined, 'validation-failed');
+  }
+  if (excludeCategory && !categoryPattern.test(excludeCategory)) {
+    throw new FlareBaseError(400, 'Invalid excludeCategory filter.', undefined, 'validation-failed');
+  }
   const groupBy = resolveAnalyticsGroupBy(range, start, end, c.req.query('groupBy') || undefined);
 
   const result = await executeAnalyticsQuery(getAnalytics(c.env), { range, category, metric, groupBy, start, end, excludeCategory });

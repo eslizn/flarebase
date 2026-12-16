@@ -5,7 +5,7 @@ import {
   raiseCliError,
   raiseNeedsInput,
 } from './agent-contract.js';
-import { isNonInteractive } from './cli-context.js';
+import { isJson, isNonInteractive } from './cli-context.js';
 
 export interface AdminAccount {
   id: string;
@@ -97,7 +97,7 @@ export function promptValue(
   hidden = false,
   options?: PromptOptions,
 ): Promise<string> {
-  if (!process.stdin.isTTY || isNonInteractive()) {
+  if (!process.stdin.isTTY || isNonInteractive() || isJson()) {
     raiseNeedsInput({
       code: 'admin_input_required',
       field: options?.field,
@@ -106,7 +106,7 @@ export function promptValue(
     });
   }
 
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const rl = readline.createInterface({
       input: process.stdin,
       output: process.stdout,
@@ -120,22 +120,47 @@ export function promptValue(
       let input = '';
       stdin.resume();
       stdin.on('data', function handler(ch: Buffer) {
-        const c = ch.toString('utf8');
-        if (c === '\n' || c === '\r' || c === '\u0004') {
-          stdin.setRawMode(oldRawMode ?? false);
-          stdin.removeListener('data', handler);
-          stdin.pause();
-          rl.close();
-          process.stdout.write('\n');
-          resolve(input);
-        } else if (c === '\u007F' || c === '\b') {
-          if (input.length > 0) input = input.slice(0, -1);
-        } else {
+        const raw = ch.toString('utf8');
+        for (const c of raw) {
+          if (c === '\u0003') {
+            stdin.setRawMode(oldRawMode ?? false);
+            stdin.removeListener('data', handler);
+            stdin.pause();
+            rl.close();
+            process.stdout.write('\n');
+            reject(new Error('Prompt cancelled.'));
+            return;
+          }
+          if (c === '\n' || c === '\r' || c === '\u0004') {
+            stdin.setRawMode(oldRawMode ?? false);
+            stdin.removeListener('data', handler);
+            stdin.pause();
+            rl.close();
+            process.stdout.write('\n');
+            resolve(input);
+            return;
+          }
+          if (c === '\u007F' || c === '\b') {
+            const chars = Array.from(input);
+            if (chars.length > 0) {
+              chars.pop();
+              input = chars.join('');
+            }
+            continue;
+          }
+          if (c.charCodeAt(0) < 0x20) continue;
           input += c;
         }
       });
     } else {
+      const onSigint = () => {
+        rl.close();
+        process.stdout.write('\n');
+        reject(new Error('Prompt cancelled.'));
+      };
+      rl.once('SIGINT', onSigint);
       rl.question(question, (answer) => {
+        rl.removeListener('SIGINT', onSigint);
         rl.close();
         resolve(answer);
       });
@@ -149,7 +174,7 @@ async function readSecretFromStdin(): Promise<string> {
       code: 'admin_password_stdin_required',
       field: 'password',
       message: 'Password stdin mode requires piped input.',
-      hint: 'Pipe the password into stdin or omit --bootstrap-admin-password-stdin to use an interactive prompt.',
+      hint: 'Pipe the password into stdin or omit --password-stdin to use an interactive prompt.',
     });
   }
 

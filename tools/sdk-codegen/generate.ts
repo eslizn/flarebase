@@ -359,7 +359,10 @@ function tsBuildPath(m: MethodDef): string {
   if (m.params.length === 0) return `'${m.path}'`;
   let path = m.path;
   for (const param of m.params) {
-    path = path.replace(`{${param}}`, `\${${param}}`);
+    const encodedExpr = param === 'key' && m.path.includes('/storage/')
+      ? `${param}.split('/').map(encodeURIComponent).join('/')`
+      : `encodeURIComponent(${param})`;
+    path = path.replace(`{${param}}`, `\${${encodedExpr}}`);
   }
   return `\`${path}\``;
 }

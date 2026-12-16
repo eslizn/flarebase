@@ -1,4 +1,4 @@
-import { getInternalKv, requireInternalKv, getAnalytics, getPushSender, requireRequestBackground } from '../lib/worker-bindings.js';
+import { getInternalKv, requireInternalKv, getAnalytics, getPushSender, getRequestBackground, requireRequestBackground } from '../lib/worker-bindings.js';
 /**
  * Admin Dashboard routes — M12
  *
@@ -29,12 +29,14 @@ import {
 import { getRegisteredFunctions, getRegistryName } from '../lib/functions.js';
 import { hashPassword, verifyPassword } from '../lib/password.js';
 import { generateId } from '../lib/uuid.js';
-import { validateKey, buildConstraintCtx, extractBearerToken, resolveServiceKeyCandidate } from '../lib/service-key.js';
+import { validateKey, resolveAdminDataScope, buildConstraintCtx, extractBearerToken, resolveServiceKeyCandidate } from '../lib/service-key.js';
+import { handleRouteError } from '../lib/errors.js';
 import { parseBaseConfig, parseConfig } from '../lib/runtime-config.js';
 import { mayReturnAuthDebugSecret } from '../lib/auth-debug.js';
 import {
   deleteRuntimeSettings,
   getCachedRuntimeSettings,
+  hydrateRuntimeSettings,
   runtimeSettingsMiddleware,
   saveRuntimeSetting,
   type RuntimeCaptchaSettingsData,
@@ -65,6 +67,7 @@ import {
 } from '../lib/storage-content-security.js';
 import { resolvePublicRequestOrigin } from '../lib/public-origin.js';
 import { getPushLogs } from '../lib/push-token.js';
+import { clearFcmAccessTokenCache } from '../lib/cloudflare/push-provider.js';
 import { RATE_LIMIT_DEFAULTS, counter, getLimit } from '../middleware/rate-limit.js';
 import { getTrustedClientIp } from '../lib/client-ip.js';
 import {
@@ -84,6 +87,7 @@ import {
   readAdminRefreshCookie,
 } from '../lib/admin-session-cookie.js';
 import { resolveAdminJwtAuthority } from '../lib/admin-auth-authority.js';
+import { dispatchAdminPasswordResetEmail } from './auth.js';
 
 const BUILT_IN_RATE_LIMIT_GROUPS = [
   'global',
@@ -313,17 +317,10 @@ function getAuthDb(c: { env: Env }): AuthDb {
 export const adminRoute = new OpenAPIHono<HonoEnv>({ defaultHook: zodDefaultHook });
 
 // Error handler
-adminRoute.onError((err, c) => {
-  if (err instanceof FlareBaseError) {
-    return c.json(err.toJSON(), err.code as 400);
-  }
-  // workerd runtime errors can lose their message when logged as raw objects.
-  console.error(
-    'Admin Dashboard unhandled error:',
-    err instanceof Error ? `${err.name}: ${err.message}\n${err.stack ?? ''}` : String(err),
-  );
-  return c.json({ code: 500, message: 'Admin dashboard request failed unexpectedly. Check the worker logs for the original exception.' }, 500);
-});
+adminRoute.onError((err, c) => handleRouteError(err, c, {
+  logLabel: 'Admin Dashboard unhandled error:',
+  fallbackMessage: 'Admin dashboard request failed unexpectedly. Check the worker logs for the original exception.',
+}));
 
 // ─────────────────────────────────────────────
 // 1. Auth Routes — No JWT required
@@ -392,6 +389,17 @@ adminRoute.openapi(adminSetup, async (c) => {
 
   const adminSecret = c.env.JWT_ADMIN_SECRET;
   if (!adminSecret) throw new FlareBaseError(500, 'JWT_ADMIN_SECRET not configured.', undefined, 'internal-error');
+
+  const config = c.env ? parseConfig(c.env) : undefined;
+  const { requests, windowSec } = getLimit(config, 'authSignin');
+  const ip = getTrustedClientIp(c.env, c.req) ?? 'unknown';
+  if (!counter.check(`admin-setup-ip:${ip}`, requests, windowSec)) {
+    throw new FlareBaseError(429, 'Too many setup attempts. Try again later.', undefined, 'rate-limited');
+  }
+
+  if (await getAuthDb(c).adminExists()) {
+    throw new FlareBaseError(400, 'Admin account already exists. Use login instead.', undefined, 'already-exists');
+  }
 
   const adminId = generateId();
   const passwordHash = await hashPassword(body.password);
@@ -675,6 +683,7 @@ const adminLogout = createRoute({
 adminRoute.openapi(adminLogout, async (c) => {
   assertAdminAuthTransportAllowed(c);
   applyAdminAuthNoStore(c);
+  await getAuthDb(c).ensureAuthSchema();
   const body = await c.req.json<{ refreshToken?: string }>()
     .catch((): { refreshToken?: string } => ({}));
   const cookieTransport = isAdminCookieAuthTransport(c);
@@ -753,7 +762,7 @@ const adminResetPassword = createRoute({
 adminRoute.openapi(adminResetPassword, async (c) => {
   const config = parseConfig(c.env);
   const provided = resolveServiceKeyCandidate(c.req);
-  const { result } = validateKey(provided, 'auth:admin:*:*', config, c.env, undefined, buildConstraintCtx(c.env, c.req));
+  const { result } = validateKey(provided, 'admin:admins:*:write', config, c.env, undefined, buildConstraintCtx(c.env, c.req));
   if (result === 'missing') {
     throw new FlareBaseError(403, 'Service Key required for admin operations.', undefined, 'forbidden');
   }
@@ -787,7 +796,7 @@ const api = new OpenAPIHono<HonoEnv>({ defaultHook: zodDefaultHook });
 api.use('*', runtimeSettingsMiddleware);
 
 // Admin JWT or Service Key middleware — verifies Admin JWT with separate signing key,
-// OR accepts service key for programmatic/server admin access
+// OR accepts a Service Key with domain scope for programmatic/server admin access
 api.use('*', async (c, next) => {
   const config = parseConfig(c.env);
 
@@ -800,7 +809,8 @@ api.use('*', async (c, next) => {
   const provided = explicitServiceKey ?? resolveServiceKeyCandidate(c.req, extractBearerToken(c.req));
 
   if (provided !== undefined) {
-    const { result } = validateKey(provided, 'auth:admin:*:*', config, c.env, undefined, buildConstraintCtx(c.env, c.req));
+    const requiredScope = resolveAdminDataScope(new URL(c.req.url).pathname, c.req.method);
+    const { result } = validateKey(provided, requiredScope, config, c.env, undefined, buildConstraintCtx(c.env, c.req));
     if (result === 'valid') {
       // Valid service key — allow access
       await next();
@@ -1391,13 +1401,24 @@ api.openapi(adminGetSchema, (c) => {
   assertFlatAdminQuery(c.req.url);
   const config = parseConfig(c.env);
   const tables = resolveDatabaseTables(config);
-  const schema = Object.fromEntries(Object.entries(tables).map(([name, table]) => [name, {
-    fields: table.schema ?? {},
-    storage: table.storage ?? 'd1',
-    indexes: table.indexes ?? [],
-    fts: table.fts ?? [],
-    ...(!Object.hasOwn(config.database?.tables ?? {}, name) ? { managedByPlugin: true } : {}),
-  }]));
+  const pluginByTable = new Map<string, string>();
+  for (const plugin of config.plugins ?? []) {
+    if (!plugin?.tables || typeof plugin.tables !== 'object') continue;
+    for (const tableName of Object.keys(plugin.tables)) {
+      pluginByTable.set(tableName.toLowerCase(), plugin.name);
+    }
+  }
+  const schema = Object.fromEntries(Object.entries(tables).map(([name, table]) => {
+    const isAppTable = Object.hasOwn(config.database?.tables ?? {}, name);
+    const pluginName = isAppTable ? undefined : pluginByTable.get(name.toLowerCase());
+    return [name, {
+      fields: table.schema ?? {},
+      storage: table.storage ?? 'd1',
+      indexes: table.indexes ?? [],
+      fts: table.fts ?? [],
+      ...(!isAppTable ? { managedByPlugin: true, ...(pluginName ? { pluginName } : {}) } : {}),
+    }];
+  }));
   return c.json({ schema });
 });
 
@@ -1525,9 +1546,12 @@ const adminGetAnalyticsEvents = createRoute({
   },
 });
 
+const AUTH_SYSTEM_EVENTS = ['signup', 'signin', 'signout', 'password_reset', 'oauth'];
+
 api.openapi(adminGetAnalyticsEvents, async (c) => {
   const range = c.req.query('range') || '24h';
   const type = c.req.query('type') || '';
+  const event = (c.req.query('event') || '').trim();
   const userId = c.req.query('userId') || '';
   const metric = c.req.query('metric') || 'list';
   const groupBy = c.req.query('groupBy') || 'hour';
@@ -1536,7 +1560,14 @@ api.openapi(adminGetAnalyticsEvents, async (c) => {
 
   const { queryAnalyticsEvents } = await import('../lib/analytics-query.js');
   const result = await queryAnalyticsEvents(getAnalytics(c.env), {
-    range, event: type === 'all' ? undefined : type, userId, metric, groupBy, limit, cursor,
+    range,
+    event: event || (type && type !== 'all' && type !== 'custom' ? type : undefined),
+    excludeEvents: !event && type === 'custom' ? AUTH_SYSTEM_EVENTS : undefined,
+    userId,
+    metric,
+    groupBy,
+    limit,
+    cursor,
   });
   return c.json(result);
 });
@@ -2354,7 +2385,7 @@ api.openapi(adminUpdateAuthSettings, async (c) => {
   const body = await c.req.json<AuthSettingsUpdateInput>();
   const currentConfig = parseConfig(c.env);
   const release = currentConfig.release === true;
-  const snapshot = getCachedRuntimeSettings(c.env);
+  const snapshot = await hydrateRuntimeSettings(c.env, { force: true });
   const existingAuth = snapshot?.auth ?? {};
   const existingOAuth = snapshot?.authOAuth ?? {};
 
@@ -2737,7 +2768,7 @@ const adminUpdateEmailTemplates = createRoute({
 api.openapi(adminUpdateEmailTemplates, async (c) => {
   const body = await c.req.json<EmailTemplatesUpdateInput>();
   const baseConfig = parseBaseConfig(c.env);
-  const snapshot = getCachedRuntimeSettings(c.env);
+  const snapshot = await hydrateRuntimeSettings(c.env, { force: true });
   const prevTpl: RuntimeEmailTemplatesSettingsData = snapshot?.emailTemplates
     ? {
         ...snapshot.emailTemplates,
@@ -2995,7 +3026,7 @@ const adminUpdateIntegrationsSettings = createRoute({
 api.openapi(adminUpdateIntegrationsSettings, async (c) => {
   const body = await c.req.json<IntegrationsUpdateInput>();
   const effectiveConfig = parseConfig(c.env);
-  const snapshot = getCachedRuntimeSettings(c.env);
+  const snapshot = await hydrateRuntimeSettings(c.env, { force: true });
 
   let nextEmailProvider: RuntimeEmailProviderSettingsData | null = null;
   if (body.email) {
@@ -3149,7 +3180,10 @@ api.openapi(adminUpdateIntegrationsSettings, async (c) => {
   }
 
   if (nextEmailProvider) await saveRuntimeSetting(c.env, 'email.provider', nextEmailProvider, true);
-  if (nextPush) await saveRuntimeSetting(c.env, 'push', nextPush, true);
+  if (nextPush) {
+    await saveRuntimeSetting(c.env, 'push', nextPush, true);
+    clearFcmAccessTokenCache();
+  }
   if (nextSms) await saveRuntimeSetting(c.env, 'sms', nextSms, true);
   if (nextCaptcha) await saveRuntimeSetting(c.env, 'captcha', nextCaptcha, true);
 
@@ -3185,6 +3219,9 @@ api.openapi(adminResetIntegrationsSettings, async (c) => {
           ? (['captcha'] as const)
           : (['email.provider', 'push', 'sms', 'captcha'] as const);
   await deleteRuntimeSettings(c.env, keysToDelete);
+  if (!section || section === 'push') {
+    clearFcmAccessTokenCache();
+  }
   return c.json({ ok: true, ...buildIntegrationsResponse(c.env) });
 });
 
@@ -3325,15 +3362,23 @@ api.openapi(adminSendPasswordReset, async (c) => {
   // Create email token in D1
   const token = generateId();
   const expiresAt = new Date(Date.now() + 3600 * 1000).toISOString(); // 1 hour
-  await getAuthDb(c).createEmailToken({
+  await getAuthDb(c).replaceEmailToken({
     token,
     userId,
-    type: 'password_reset',
+    type: 'password-reset',
     expiresAt,
   });
 
+  const delivered = await dispatchAdminPasswordResetEmail(
+    c.env,
+    getRequestBackground(c) ?? { waitUntil: () => {} },
+    user,
+    token,
+    c.req.header('accept-language'),
+  );
+
   const body = { ok: true, message: 'Password reset token created.' };
-  const debug = parseConfig(c.env).release !== true && mayReturnAuthDebugSecret(c.env, c.req.raw, true);
+  const debug = parseConfig(c.env).release !== true && mayReturnAuthDebugSecret(c.env, c.req.raw, !delivered);
   return c.json(debug ? { ...body, token } : body);
 });
 
@@ -3414,12 +3459,23 @@ const adminGetPushTokens = createRoute({
   },
 });
 
+function maskPushToken(token: unknown): string {
+  if (typeof token !== 'string' || token.length === 0) return '****';
+  if (token.length <= 12) return '****';
+  return `${token.slice(0, 6)}...${token.slice(-4)}`;
+}
+
 api.openapi(adminGetPushTokens, async (c) => {
   await getAuthDb(c).ensureAuthSchema();
   const userId = c.req.query('userId');
   if (!userId) throw new FlareBaseError(400, 'userId query parameter is required.', undefined, 'validation-failed');
   const devices = await getAuthDb(c).getDevicesForUser(userId);
-  return c.json({ items: devices });
+  return c.json({
+    items: devices.map((device) => ({
+      ...device,
+      token: maskPushToken(device.token),
+    })),
+  });
 });
 
 // GET /admin/api/data/push/logs — get push notification logs
@@ -3558,7 +3614,7 @@ const adminCreateAdmin = createRoute({
   summary: 'Create an admin account',
   request: {
     body: {
-      content: { 'application/json': { schema: z.object({ email: z.string().email(), password: z.string().min(8) }) } },
+      content: { 'application/json': { schema: z.object({ email: z.string().email(), password: z.string().min(8).max(256) }) } },
       required: true,
     },
   },
@@ -3570,16 +3626,23 @@ const adminCreateAdmin = createRoute({
 api.openapi(adminCreateAdmin, async (c) => {
   await getAuthDb(c).ensureAuthSchema();
   const body = await c.req.json<{ email: string; password: string }>();
+  const email = body.email.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new FlareBaseError(400, 'Invalid email format.', undefined, 'invalid-email');
+  }
+  if (body.password.length > 256) {
+    throw new FlareBaseError(400, 'Password must not exceed 256 characters.', undefined, 'password-too-long');
+  }
 
-  const existing = await getAuthDb(c).getAdminByEmail(body.email);
+  const existing = await getAuthDb(c).getAdminByEmail(email);
   if (existing) {
     return c.json({ code: 409, message: 'An admin with this email already exists' }, 409);
   }
 
   const id = generateId();
   const hash = await hashPassword(body.password);
-  await getAuthDb(c).createAdmin(id, body.email, hash);
-  return c.json({ id, email: body.email });
+  await getAuthDb(c).createAdmin(id, email, hash);
+  return c.json({ id, email });
 });
 
 // DELETE /admin/api/data/admins/:id — delete an admin account
@@ -3609,7 +3672,10 @@ api.openapi(adminDeleteAdmin, async (c) => {
     return c.json({ code: 403, message: 'Cannot delete the last admin account' }, 403);
   }
 
-  await getAuthDb(c).deleteAdmin(id);
+  const deleted = await getAuthDb(c).deleteAdmin(id);
+  if (!deleted) {
+    return c.json({ code: 403, message: 'Cannot delete the last admin account' }, 403);
+  }
   return c.json({ success: true });
 });
 
@@ -3623,7 +3689,7 @@ const adminChangePassword = createRoute({
   request: {
     params: z.object({ id: z.string() }),
     body: {
-      content: { 'application/json': { schema: z.object({ password: z.string().min(8) }) } },
+      content: { 'application/json': { schema: z.object({ password: z.string().min(8).max(256) }) } },
       required: true,
     },
   },
@@ -3636,6 +3702,9 @@ api.openapi(adminChangePassword, async (c) => {
   await getAuthDb(c).ensureAuthSchema();
   const id = c.req.param('id')!;
   const body = await c.req.json<{ password: string }>();
+  if (body.password.length > 256) {
+    throw new FlareBaseError(400, 'Password must not exceed 256 characters.', undefined, 'password-too-long');
+  }
   const hash = await hashPassword(body.password);
   await getAuthDb(c).updateAdminPassword(id, hash);
   return c.json({ success: true });

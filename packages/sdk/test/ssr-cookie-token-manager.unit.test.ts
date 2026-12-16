@@ -152,4 +152,46 @@ describe('CookieTokenManager', () => {
     expect(refreshWrite!.options!.maxAge as number).toBeGreaterThan(0);
     expect(refreshWrite!.options!.maxAge as number).toBeLessThanOrEqual(654);
   });
+
+  it('skips cookies.delete when getAccessToken is called without refreshFn and reflects intra-request overlay', async () => {
+    const { ServerFlareBase } = await import('../ssr/src/server-client.js');
+    const cookies = new MockCookieStore();
+    cookies.values.set('eb_access_token', makeJwt({
+      sub: 'u-ro',
+      exp: Math.floor(Date.now() / 1000) - 60,
+    }));
+
+    const manager = new CookieTokenManager(cookies);
+    expect(manager.getAccessToken()).toBeNull();
+    expect(cookies.deletes).toHaveLength(0);
+
+    // Simulate a read-only request CookieStore whose get() does not reflect writes
+    const readOnlyStore = {
+      get: (name: string) => (name === 'eb_access_token' ? 'initial-stale' : null),
+      set: vi.fn(),
+      delete: vi.fn(),
+    };
+    const roManager = new CookieTokenManager(readOnlyStore);
+    const freshAccess = makeJwt({ sub: 'u-new', exp: Math.floor(Date.now() / 1000) + 600 });
+    roManager.setTokens({ accessToken: freshAccess, refreshToken: 'r-new' });
+    expect(roManager.getAccessToken()).toBe(freshAccess);
+    expect(roManager.getRefreshToken()).toBe('r-new');
+
+    roManager.invalidateAccessToken();
+    expect(roManager.getAccessToken()).toBeNull();
+    expect(roManager.getRefreshToken()).toBe('r-new');
+
+    roManager.clearTokens();
+    expect(roManager.getRefreshToken()).toBeNull();
+
+    // decodeJwtPayload in ServerFlareBase returns null for tokens lacking non-empty string sub/id
+    const invalidSubCookies = new MockCookieStore();
+    invalidSubCookies.values.set('eb_access_token', makeJwt({
+      sub: '',
+      email: 'anon@example.com',
+      exp: Math.floor(Date.now() / 1000) + 600,
+    }));
+    const ssr = new ServerFlareBase('http://localhost:8688', { cookies: invalidSubCookies });
+    expect(ssr.getUser()).toBeNull();
+  });
 });

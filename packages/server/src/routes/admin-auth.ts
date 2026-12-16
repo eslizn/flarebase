@@ -11,6 +11,7 @@ import { executeAuthHook } from './auth.js';
 import * as authView from '../lib/auth-view.js';
 import { hashPassword } from '../lib/password.js';
 import { resolveAuthDb, type AuthDb } from '../lib/auth-db.js';
+import { handleRouteError } from '../lib/errors.js';
 import {
   createManagedAdminUser,
   deleteManagedAdminUser,
@@ -44,13 +45,10 @@ function normalizeOptionalRole(role: unknown): string | undefined {
 }
 
 // Error handler for admin sub-app — ensures FlareBaseError returns correct status
-adminAuthRoute.onError((err, c) => {
-  if (err instanceof FlareBaseError) {
-    return c.json(err.toJSON(), err.code as 400);
-  }
-  console.error('Admin Auth unhandled error:', err);
-  return c.json({ code: 500, message: 'Admin auth request failed unexpectedly. Check the worker logs for the original exception.' }, 500);
-});
+adminAuthRoute.onError((err, c) => handleRouteError(err, c, {
+  logLabel: 'Admin Auth unhandled error:',
+  fallbackMessage: 'Admin auth request failed unexpectedly. Check the worker logs for the original exception.',
+}));
 
 // Service Key middleware — scoped validation
 adminAuthRoute.use('*', async (c, next) => {
@@ -62,11 +60,14 @@ adminAuthRoute.use('*', async (c, next) => {
     c.req.raw.headers.get('x-flarebase-service-key');
   const provided = explicitServiceKey ?? resolveServiceKeyCandidate(c.req, extractBearerToken(c.req));
   const { result } = validateKey(provided, 'auth:admin:*:*', config, c.env, undefined, buildConstraintCtx(c.env, c.req));
+  if (provided !== undefined && result !== 'valid') {
+    throw new FlareBaseError(401, 'Invalid X-FlareBase-Service-Key for admin auth operations.', undefined, 'unauthenticated');
+  }
   if (result === 'missing') {
     throw new FlareBaseError(403, 'X-FlareBase-Service-Key is required for admin auth operations.');
   }
   if (result === 'invalid') {
-    throw new FlareBaseError(401, 'Invalid X-FlareBase-Service-Key for admin auth operations.');
+    throw new FlareBaseError(401, 'Invalid X-FlareBase-Service-Key for admin auth operations.', undefined, 'unauthenticated');
   }
   await getAuthDb(c).ensureAuthSchema();
   await next();

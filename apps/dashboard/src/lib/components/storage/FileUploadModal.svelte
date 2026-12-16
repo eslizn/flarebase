@@ -57,8 +57,8 @@
 		if (files.length === 0) return;
 		uploading = true;
 
+		const failedFiles: File[] = [];
 		let successCount = 0;
-		let failCount = 0;
 
 		for (const file of files) {
 			try {
@@ -73,7 +73,7 @@
 				});
 				successCount++;
 			} catch (err) {
-				failCount++;
+				failedFiles.push(file);
 				toastError(describeActionError(err, `Failed to upload ${file.name}.`, {
 					prefixKnownMessage: `Failed to upload ${file.name}`,
 				}));
@@ -83,16 +83,21 @@
 		uploading = false;
 		if (successCount > 0) {
 			toastSuccess(`Uploaded ${successCount} file${successCount > 1 ? 's' : ''}`);
+			onUploaded();
+		}
+		if (failedFiles.length === 0 && successCount > 0) {
 			open = false;
 			reset();
-			onUploaded();
+		} else if (failedFiles.length > 0 && successCount > 0) {
+			files = failedFiles;
+			customKey = '';
 		}
 	}
 
 	function formatSize(bytes: number): string {
-		if (bytes === 0) return '0 B';
-		const units = ['B', 'KB', 'MB', 'GB'];
-		const i = Math.floor(Math.log(bytes) / Math.log(1024));
+		if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+		const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+		const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
 		return `${(bytes / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
 	}
 </script>
@@ -124,7 +129,7 @@
 
 	{#if files.length > 0}
 		<div class="file-list">
-			{#each files as file, i (i)}
+			{#each files as file, i (`${file.name}-${file.size}-${file.lastModified}-${i}`)}
 				<div class="file-item">
 					{#if file.type.startsWith('image/')}
 						<img {@attach previewImage(file)} alt={file.name} class="file-item__thumb" />

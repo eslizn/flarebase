@@ -145,6 +145,17 @@ export class RoomRuntime extends RoomRuntimeBase {
     this.blockedMembers.clear();
     this.memberRoles.clear();
 
+    if (this.actor?.storage?.get) {
+      const savedBlocked = await this.actor.storage.get<string[]>('__blocked_members');
+      if (Array.isArray(savedBlocked)) {
+        for (const id of savedBlocked) {
+          if (typeof id === 'string' && id) {
+            this.blockedMembers.add(id);
+          }
+        }
+      }
+    }
+
     for (const ws of this.actor.getWebSockets()) {
       const meta = this.getWSMeta(ws);
       if (!meta?.authenticated || !meta.userId) {
@@ -169,10 +180,11 @@ export class RoomRuntime extends RoomRuntimeBase {
         };
       }
 
+      const isAnonymousSocket = meta.auth?.isAnonymous === true || meta.sessionAuthority === 'tokenless-anonymous';
       const role = typeof extra.role === 'string' && extra.role.trim()
         ? extra.role.trim()
         : meta.role;
-      if (role) {
+      if (!isAnonymousSocket && role) {
         this.memberRoles.set(meta.userId, role);
       }
     }
@@ -517,6 +529,9 @@ export class RoomRuntime extends RoomRuntimeBase {
 
   protected override buildAuthFromMeta(meta: RoomWSMeta): SharedAuthContext {
     const auth = super.buildAuthFromMeta(meta);
+    if (auth.isAnonymous || meta.sessionAuthority === 'tokenless-anonymous') {
+      return auth;
+    }
     const role = meta.userId ? this.memberRoles.get(meta.userId) ?? auth.role : auth.role;
     return role === auth.role ? auth : { ...auth, role };
   }
@@ -587,6 +602,9 @@ export class RoomRuntime extends RoomRuntimeBase {
           break;
         case 'block':
           this.blockedMembers.add(memberId);
+          if (this.actor?.storage?.put) {
+            await this.actor.storage.put('__blocked_members', Array.from(this.blockedMembers));
+          }
           await this.kickPlayer(memberId);
           break;
         case 'setRole': {
@@ -679,7 +697,18 @@ export class RoomRuntime extends RoomRuntimeBase {
       includeSelf: msg.includeSelf === true,
       meta: this.buildSignalFrameMeta(sender, false),
     };
-    const transformedPayload = await this.applySignalBeforeSend(signalCtx);
+    let transformedPayload: unknown | typeof SIGNAL_DENIED;
+    try {
+      transformedPayload = await this.applySignalBeforeSend(signalCtx);
+    } catch (err) {
+      this.safeSend(ws, {
+        type: 'signal_error',
+        event,
+        message: err instanceof Error ? err.message : 'Rejected by room signal hook',
+        requestId,
+      });
+      return;
+    }
     if (transformedPayload === SIGNAL_DENIED) {
       this.safeSend(ws, {
         type: 'signal_error',

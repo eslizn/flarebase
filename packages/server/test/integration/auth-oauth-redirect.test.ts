@@ -353,6 +353,9 @@ describe('auth-oauth redirect flow', () => {
     });
     expect(signup.status).toBe(201);
     const existingUserId = signup.data.user.id;
+    await (globalThis as any).env.DB.prepare(
+      `UPDATE _users SET verified = 1 WHERE id = ?`,
+    ).bind(existingUserId).run();
     const providerUserId = `oauth-hook-signin-${suffix}`;
     const ticket = await createGoogleCompletionTicket(providerUserId, email);
 
@@ -387,6 +390,9 @@ describe('auth-oauth redirect flow', () => {
       password: 'FlareBase!1234',
     });
     expect(signup.status).toBe(201);
+    await (globalThis as any).env.DB.prepare(
+      `UPDATE _users SET verified = 1 WHERE id = ?`,
+    ).bind(signup.data.user.id).run();
     const ticket = await createGoogleCompletionTicket(`oauth-hook-context-${suffix}`, email);
 
     const exchange = await fetchJson('POST', '/api/auth/oauth/exchange', {
@@ -657,6 +663,12 @@ describe('auth-oauth redirect flow', () => {
     const existingUserId = signup.data.user.id as string;
 
     await (globalThis as any).env.DB.prepare(
+      `UPDATE _users SET verified = 1 WHERE id = ?`,
+    )
+      .bind(existingUserId)
+      .run();
+
+    await (globalThis as any).env.DB.prepare(
       `DELETE FROM _email_index WHERE email = ?`,
     )
       .bind(existingEmail)
@@ -787,5 +799,112 @@ describe('auth-oauth redirect flow', () => {
     );
     expect(complete.status).toBe(200);
     expect(complete.data.user.isAnonymous).toBe(false);
+  });
+
+  it('rejects OAuth auto-link when matching local user email is unverified (C4)', async () => {
+    const email = `oauth-unverified-${crypto.randomUUID()}@example.com`;
+    const signup = await fetchJson('POST', '/api/auth/signup', {
+      email,
+      password: 'FlareBase!1234',
+    });
+    expect([200, 201]).toContain(signup.status);
+    const localUserId = signup.data.user.id as string;
+
+    await (globalThis as any).env.DB.prepare(
+      `UPDATE _users SET verified = 0 WHERE id = ?`,
+    )
+      .bind(localUserId)
+      .run();
+
+    const providerUserId = `google-unverified-${crypto.randomUUID()}`;
+    const ticket = await createGoogleCompletionTicket(providerUserId, email);
+    const exchange = await fetchJson('POST', '/api/auth/oauth/exchange', {
+      ticket,
+      oauthRecoveryNonce: RECOVERY_NONCE,
+    });
+    expect(exchange.status).toBe(409);
+    expect(exchange.data).toMatchObject({ slug: 'email-unverified' });
+
+    const oauthAccount = await (globalThis as any).env.DB.prepare(
+      `SELECT userId FROM _oauth_accounts WHERE provider = ? AND providerUserId = ?`,
+    )
+      .bind('google', providerUserId)
+      .first<{ userId: string }>();
+    expect(oauthAccount).toBeNull();
+  });
+
+  it('returns mfaRequired without issuing tokens or cookies on OAuth sign-in when TOTP MFA is enabled (C8c)', async () => {
+    setConfig({
+      ...testConfig,
+      baseUrl: BASE,
+      auth: {
+        ...(testConfig.auth ?? {}),
+        mfa: { totp: true },
+        allowedRedirectUrls: [APP_CALLBACK],
+        allowedOAuthProviders: ['google'],
+        oauth: {
+          google: {
+            clientId: 'google-client-id',
+            clientSecret: 'google-client-secret',
+          },
+        },
+      },
+    });
+
+    const email = `oauth-mfa-${crypto.randomUUID()}@example.com`;
+    const signup = await fetchJson('POST', '/api/auth/signup', {
+      email,
+      password: 'FlareBase!1234',
+    });
+    expect([200, 201]).toContain(signup.status);
+    const userId = signup.data.user.id as string;
+    const factorId = `totp-${crypto.randomUUID()}`;
+
+    await (globalThis as any).env.DB.prepare(
+      `UPDATE _users SET verified = 1 WHERE id = ?`,
+    )
+      .bind(userId)
+      .run();
+    await (globalThis as any).env.DB.prepare(
+      `INSERT INTO _mfa_factors (id, userId, type, secret, verified, createdAt) VALUES (?, ?, 'totp', ?, 1, ?)`,
+    )
+      .bind(factorId, userId, 'encrypted-totp-secret', new Date().toISOString())
+      .run();
+
+    const beforeCounts = getOAuthLifecycleEventCounts();
+    const providerUserId = `google-mfa-${crypto.randomUUID()}`;
+
+    // Auto-link first OAuth sign-in must return mfaRequired without session or afterSignIn
+    const autoLinkTicket = await createGoogleCompletionTicket(providerUserId, email);
+    const autoLinkExchange = await fetchJson('POST', '/api/auth/oauth/exchange', {
+      ticket: autoLinkTicket,
+      oauthRecoveryNonce: RECOVERY_NONCE,
+    });
+    expect(autoLinkExchange.status).toBe(200);
+    expect(autoLinkExchange.data).toMatchObject({
+      mfaRequired: true,
+      mfaTicket: expect.any(String),
+      factors: [{ id: factorId, type: 'totp' }],
+    });
+    expect(autoLinkExchange.data.accessToken).toBeUndefined();
+    expect(autoLinkExchange.data.refreshToken).toBeUndefined();
+    expect(autoLinkExchange.headers.get('set-cookie')).toBeNull();
+    expect(getOAuthLifecycleEventCounts().afterSignIn).toBe(beforeCounts.afterSignIn);
+
+    // Subsequent OAuth sign-in (Case A) must also require MFA
+    const existingTicket = await createGoogleCompletionTicket(providerUserId, email);
+    const existingExchange = await fetchJson('POST', '/api/auth/oauth/exchange', {
+      ticket: existingTicket,
+      oauthRecoveryNonce: RECOVERY_NONCE,
+    });
+    expect(existingExchange.status).toBe(200);
+    expect(existingExchange.data).toMatchObject({
+      mfaRequired: true,
+      mfaTicket: expect.any(String),
+      factors: [{ id: factorId, type: 'totp' }],
+    });
+    expect(existingExchange.data.accessToken).toBeUndefined();
+    expect(existingExchange.data.refreshToken).toBeUndefined();
+    expect(getOAuthLifecycleEventCounts().afterSignIn).toBe(beforeCounts.afterSignIn);
   });
 });

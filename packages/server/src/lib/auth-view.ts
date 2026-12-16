@@ -94,3 +94,9 @@ export function buildPublicUserData(user: Record<string, unknown>): Record<strin
 
   return data;
 }
+
+export function isUserDisabled(user: Record<string, unknown> | null | undefined): boolean {
+  if (!user) return false;
+  if (Number(user.disabled) === 1 || user.disabled === true) return true;
+  return typeof user.status === 'string' && user.status !== 'active';
+}

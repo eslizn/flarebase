@@ -34,6 +34,7 @@ declare module 'hono' {
   interface ContextVariableMap {
     auth: AuthContext | null;
     serviceKeyToken: string | null;
+    authRateLimitBypass?: boolean;
     rateLimitAccessToken: {
       token: string;
       payload: VerifiedToken;
@@ -73,16 +74,19 @@ export async function enrichAuthContext(
   const enrich = getAuthEnrichHandler(config);
   if (!enrich) return auth;
 
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const meta = await Promise.race([
       Promise.resolve(enrich(auth, request)),
-      new Promise<Record<string, unknown>>((_, reject) =>
-        setTimeout(() => reject(new Error('auth.handlers.hooks.enrich timeout')), 50),
-      ),
+      new Promise<Record<string, unknown>>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('auth.handlers.hooks.enrich timeout')), 50);
+      }),
     ]);
     auth.meta = meta ?? {};
   } catch {
     auth.meta = {};
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 
   return auth;

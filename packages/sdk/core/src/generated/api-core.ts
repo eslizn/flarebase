@@ -322,7 +322,7 @@ export class DefaultDbApi implements GeneratedDbApi {
   }
 
   async authPasskeysDelete(credentialId: string): Promise<unknown> {
-    return this.transport.request('DELETE', `/api/auth/passkeys/${credentialId}`);
+    return this.transport.request('DELETE', `/api/auth/passkeys/${encodeURIComponent(credentialId)}`);
   }
 
   async authGetMe(): Promise<unknown> {
@@ -338,7 +338,7 @@ export class DefaultDbApi implements GeneratedDbApi {
   }
 
   async authDeleteSession(id: string): Promise<unknown> {
-    return this.transport.request('DELETE', `/api/auth/sessions/${id}`);
+    return this.transport.request('DELETE', `/api/auth/sessions/${encodeURIComponent(id)}`);
   }
 
   async authGetIdentities(): Promise<unknown> {
@@ -346,7 +346,7 @@ export class DefaultDbApi implements GeneratedDbApi {
   }
 
   async authDeleteIdentity(identityId: string): Promise<unknown> {
-    return this.transport.request('DELETE', `/api/auth/identities/${identityId}`);
+    return this.transport.request('DELETE', `/api/auth/identities/${encodeURIComponent(identityId)}`);
   }
 
   async authLinkEmail(body: unknown): Promise<unknown> {
@@ -375,8 +375,8 @@ export class DefaultDbApi implements GeneratedDbApi {
 
   async oauthRedirect(provider: string, query?: Record<string, string>): Promise<unknown> {
     return query === undefined
-      ? this.transport.request('GET', `/api/auth/oauth/${provider}`)
-      : this.transport.request('GET', `/api/auth/oauth/${provider}`, { query });
+      ? this.transport.request('GET', `/api/auth/oauth/${encodeURIComponent(provider)}`)
+      : this.transport.request('GET', `/api/auth/oauth/${encodeURIComponent(provider)}`, { query });
   }
 
   async oauthExchange(body: unknown): Promise<unknown> {
@@ -384,21 +384,21 @@ export class DefaultDbApi implements GeneratedDbApi {
   }
 
   async oauthCallback(provider: string, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('GET', `/api/auth/oauth/${provider}/callback`, { query });
+    return this.transport.request('GET', `/api/auth/oauth/${encodeURIComponent(provider)}/callback`, { query });
   }
 
   async oauthCallbackPost(provider: string, body: unknown): Promise<unknown> {
-    return this.transport.request('POST', `/api/auth/oauth/${provider}/callback`, { body });
+    return this.transport.request('POST', `/api/auth/oauth/${encodeURIComponent(provider)}/callback`, { body });
   }
 
   async oauthLinkStart(provider: string, body?: unknown): Promise<unknown> {
     return body === undefined
-      ? this.transport.request('POST', `/api/auth/oauth/link/${provider}`)
-      : this.transport.request('POST', `/api/auth/oauth/link/${provider}`, { body });
+      ? this.transport.request('POST', `/api/auth/oauth/link/${encodeURIComponent(provider)}`)
+      : this.transport.request('POST', `/api/auth/oauth/link/${encodeURIComponent(provider)}`, { body });
   }
 
   async oauthLinkContinue(provider: string, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('GET', `/api/auth/oauth/link/${provider}/continue`, { query });
+    return this.transport.request('GET', `/api/auth/oauth/link/${encodeURIComponent(provider)}/continue`, { query });
   }
 
   async oauthLinkComplete(body: unknown): Promise<unknown> {
@@ -406,47 +406,47 @@ export class DefaultDbApi implements GeneratedDbApi {
   }
 
   async oauthLinkCallback(provider: string, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('GET', `/api/auth/oauth/link/${provider}/callback`, { query });
+    return this.transport.request('GET', `/api/auth/oauth/link/${encodeURIComponent(provider)}/callback`, { query });
   }
 
   async oauthLinkCallbackPost(provider: string, body: unknown): Promise<unknown> {
-    return this.transport.request('POST', `/api/auth/oauth/link/${provider}/callback`, { body });
+    return this.transport.request('POST', `/api/auth/oauth/link/${encodeURIComponent(provider)}/callback`, { body });
   }
 
   async dbListRecords(table: string, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('GET', `/api/db/tables/${table}`, { query });
+    return this.transport.request('GET', `/api/db/tables/${encodeURIComponent(table)}`, { query });
   }
 
   async dbInsertRecord(table: string, body: unknown, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('POST', `/api/db/tables/${table}`, { body, query });
+    return this.transport.request('POST', `/api/db/tables/${encodeURIComponent(table)}`, { body, query });
   }
 
   async dbCountRecords(table: string, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('GET', `/api/db/tables/${table}/count`, { query });
+    return this.transport.request('GET', `/api/db/tables/${encodeURIComponent(table)}/count`, { query });
   }
 
   async dbSearchRecords(table: string, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('GET', `/api/db/tables/${table}/search`, { query });
+    return this.transport.request('GET', `/api/db/tables/${encodeURIComponent(table)}/search`, { query });
   }
 
   async dbGetRecord(table: string, id: string, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('GET', `/api/db/tables/${table}/${id}`, { query });
+    return this.transport.request('GET', `/api/db/tables/${encodeURIComponent(table)}/${encodeURIComponent(id)}`, { query });
   }
 
   async dbUpdateRecord(table: string, id: string, body: unknown): Promise<unknown> {
-    return this.transport.request('PATCH', `/api/db/tables/${table}/${id}`, { body });
+    return this.transport.request('PATCH', `/api/db/tables/${encodeURIComponent(table)}/${encodeURIComponent(id)}`, { body });
   }
 
   async dbDeleteRecord(table: string, id: string): Promise<unknown> {
-    return this.transport.request('DELETE', `/api/db/tables/${table}/${id}`);
+    return this.transport.request('DELETE', `/api/db/tables/${encodeURIComponent(table)}/${encodeURIComponent(id)}`);
   }
 
   async dbBatchRecords(table: string, body: unknown, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('POST', `/api/db/tables/${table}/batch`, { body, query });
+    return this.transport.request('POST', `/api/db/tables/${encodeURIComponent(table)}/batch`, { body, query });
   }
 
   async dbBatchByFilter(table: string, body: unknown): Promise<unknown> {
-    return this.transport.request('POST', `/api/db/tables/${table}/batch-by-filter`, { body });
+    return this.transport.request('POST', `/api/db/tables/${encodeURIComponent(table)}/batch-by-filter`, { body });
   }
 
   async checkDatabaseSubscriptionConnection(query: Record<string, string>): Promise<unknown> {
@@ -462,67 +462,67 @@ export class DefaultDbApi implements GeneratedDbApi {
   }
 
   async uploadFile(bucket: string, body: unknown, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('POST', `/api/storage/${bucket}/upload`, { body, query });
+    return this.transport.request('POST', `/api/storage/${encodeURIComponent(bucket)}/upload`, { body, query });
   }
 
   async getFileMetadata(bucket: string, key: string): Promise<unknown> {
-    return this.transport.request('GET', `/api/storage/${bucket}/${key}/metadata`);
+    return this.transport.request('GET', `/api/storage/${encodeURIComponent(bucket)}/${key.split('/').map(encodeURIComponent).join('/')}/metadata`);
   }
 
   async updateFileMetadata(bucket: string, key: string, body: unknown): Promise<unknown> {
-    return this.transport.request('PATCH', `/api/storage/${bucket}/${key}/metadata`, { body });
+    return this.transport.request('PATCH', `/api/storage/${encodeURIComponent(bucket)}/${key.split('/').map(encodeURIComponent).join('/')}/metadata`, { body });
   }
 
   async checkFileExists(bucket: string, key: string): Promise<boolean> {
-    return this.transport.head(`/api/storage/${bucket}/${key}`);
+    return this.transport.head(`/api/storage/${encodeURIComponent(bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`);
   }
 
   async downloadFile(bucket: string, key: string): Promise<unknown> {
-    return this.transport.request('GET', `/api/storage/${bucket}/${key}`);
+    return this.transport.request('GET', `/api/storage/${encodeURIComponent(bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`);
   }
 
   async deleteFile(bucket: string, key: string): Promise<unknown> {
-    return this.transport.request('DELETE', `/api/storage/${bucket}/${key}`);
+    return this.transport.request('DELETE', `/api/storage/${encodeURIComponent(bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`);
   }
 
   async getUploadParts(bucket: string, uploadId: string, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('GET', `/api/storage/${bucket}/uploads/${uploadId}/parts`, { query });
+    return this.transport.request('GET', `/api/storage/${encodeURIComponent(bucket)}/uploads/${encodeURIComponent(uploadId)}/parts`, { query });
   }
 
   async listFiles(bucket: string): Promise<unknown> {
-    return this.transport.request('GET', `/api/storage/${bucket}`);
+    return this.transport.request('GET', `/api/storage/${encodeURIComponent(bucket)}`);
   }
 
   async deleteBatch(bucket: string, body: unknown): Promise<unknown> {
-    return this.transport.request('POST', `/api/storage/${bucket}/delete-batch`, { body });
+    return this.transport.request('POST', `/api/storage/${encodeURIComponent(bucket)}/delete-batch`, { body });
   }
 
   async createSignedDownloadUrl(bucket: string, body: unknown): Promise<unknown> {
-    return this.transport.request('POST', `/api/storage/${bucket}/signed-url`, { body });
+    return this.transport.request('POST', `/api/storage/${encodeURIComponent(bucket)}/signed-url`, { body });
   }
 
   async createSignedDownloadUrls(bucket: string, body: unknown): Promise<unknown> {
-    return this.transport.request('POST', `/api/storage/${bucket}/signed-urls`, { body });
+    return this.transport.request('POST', `/api/storage/${encodeURIComponent(bucket)}/signed-urls`, { body });
   }
 
   async createSignedUploadUrl(bucket: string, body: unknown): Promise<unknown> {
-    return this.transport.request('POST', `/api/storage/${bucket}/signed-upload-url`, { body });
+    return this.transport.request('POST', `/api/storage/${encodeURIComponent(bucket)}/signed-upload-url`, { body });
   }
 
   async createMultipartUpload(bucket: string, body: unknown, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('POST', `/api/storage/${bucket}/multipart/create`, { body, query });
+    return this.transport.request('POST', `/api/storage/${encodeURIComponent(bucket)}/multipart/create`, { body, query });
   }
 
   async uploadPart(bucket: string, body: unknown, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('POST', `/api/storage/${bucket}/multipart/upload-part`, { body, query });
+    return this.transport.request('POST', `/api/storage/${encodeURIComponent(bucket)}/multipart/upload-part`, { body, query });
   }
 
   async completeMultipartUpload(bucket: string, body: unknown, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('POST', `/api/storage/${bucket}/multipart/complete`, { body, query });
+    return this.transport.request('POST', `/api/storage/${encodeURIComponent(bucket)}/multipart/complete`, { body, query });
   }
 
   async abortMultipartUpload(bucket: string, body: unknown, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('POST', `/api/storage/${bucket}/multipart/abort`, { body, query });
+    return this.transport.request('POST', `/api/storage/${encodeURIComponent(bucket)}/multipart/abort`, { body, query });
   }
 
   async getConfig(): Promise<unknown> {

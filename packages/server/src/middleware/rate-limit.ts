@@ -6,8 +6,10 @@ import {
   buildKeymap,
   extractBearerToken,
   extractServiceKeyHeader,
-  validateConfiguredKey,
+  resolveAdminDataScope,
+  validateKey,
   type ConstraintContext,
+  type ScopeString,
 } from '../lib/service-key.js';
 import { parseConfig } from '../lib/runtime-config.js';
 import { counter } from '../lib/rate-limit-counter.js';
@@ -15,7 +17,7 @@ import { getTrustedClientIp } from '../lib/client-ip.js';
 import { isAdminEnabled } from '../lib/admin-routing.js';
 import { resolveFrontendAssetPath } from '../lib/frontend-assets.js';
 import { normalizeFrontendMountPath } from '../lib/frontend-config.js';
-import { usesCustomBearerAuth } from '../lib/functions.js';
+import { matchRoute, usesCustomBearerAuth } from '../lib/functions.js';
 import { verifyAccessToken } from '../lib/jwt.js';
 
 export { counter, FixedWindowCounter } from '../lib/rate-limit-counter.js';
@@ -212,6 +214,127 @@ export function getGroup(path: string): string {
   return 'global';
 }
 
+function safeDecodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+export function resolveRateLimitBypassScopes(path: string, method: string): ScopeString[] {
+  const normalizedMethod = method.toUpperCase();
+  const isRead = normalizedMethod === 'GET' || normalizedMethod === 'HEAD';
+  const scopes: ScopeString[] = ['rate-limit:*:*:bypass'];
+
+  if (isPathAtOrBelow(path, '/api/auth/admin')) {
+    scopes.push('auth:admin:*:*');
+    return scopes;
+  }
+  if (isPathAtOrBelow(path, '/api/auth')) {
+    scopes.push('auth:*:*:bypass');
+    return scopes;
+  }
+  if (path === '/api/db/broadcast' || path === '/api/db/subscribe' || path === '/api/db/connect-check') {
+    scopes.push('db:channel:*:broadcast');
+    return scopes;
+  }
+  if (path.startsWith('/api/db/')) {
+    const segments = path.split('/').filter(Boolean);
+    const tableRaw = segments[2] === 'tables'
+      ? segments[3]
+      : segments[3] === 'tables'
+        ? segments[4]
+        : undefined;
+    if (tableRaw) {
+      const table = safeDecodeSegment(tableRaw);
+      const isReadSuffix =
+        path.endsWith('/count')
+        || path.endsWith('/search')
+        || path.endsWith('/search-related');
+      if (isRead || isReadSuffix) {
+        scopes.push(`db:table:${table}:read`);
+      }
+      if (!isRead) {
+        scopes.push(`db:table:${table}:write`);
+      }
+    }
+    return scopes;
+  }
+  if (path.startsWith('/api/storage/')) {
+    const segments = path.split('/').filter(Boolean);
+    const bucketRaw = segments[2];
+    if (bucketRaw) {
+      const bucket = safeDecodeSegment(bucketRaw);
+      if (normalizedMethod === 'DELETE' || path.endsWith('/delete-batch')) {
+        scopes.push(`storage:bucket:${bucket}:delete`);
+      } else if (isRead || path.endsWith('/signed-url') || path.endsWith('/signed-urls')) {
+        scopes.push(`storage:bucket:${bucket}:read`);
+      } else {
+        scopes.push(`storage:bucket:${bucket}:write`);
+      }
+    }
+    return scopes;
+  }
+  if (path.startsWith('/api/kv/')) {
+    const segments = path.split('/').filter(Boolean);
+    if (segments[2]) {
+      const ns = safeDecodeSegment(segments[2]);
+      scopes.push(`kv:namespace:${ns}:read`, `kv:namespace:${ns}:write`);
+    }
+    return scopes;
+  }
+  if (path.startsWith('/api/vectorize/')) {
+    const segments = path.split('/').filter(Boolean);
+    if (segments[2]) {
+      const index = safeDecodeSegment(segments[2]);
+      scopes.push(`vectorize:index:${index}:query`, `vectorize:index:${index}:write`);
+    }
+    return scopes;
+  }
+  if (isPathAtOrBelow(path, '/api/push/tokens')) {
+    scopes.push(isRead ? 'push:token:*:read' : 'push:token:*:write');
+    return scopes;
+  }
+  if (isPathAtOrBelow(path, '/api/push/logs')) {
+    scopes.push('push:logs:*:read');
+    return scopes;
+  }
+  if (isPathAtOrBelow(path, '/api/push')) {
+    scopes.push('push:send:*:*');
+    return scopes;
+  }
+  if (isPathAtOrBelow(path, '/api/analytics')) {
+    scopes.push('analytics:*:*:*');
+    return scopes;
+  }
+  if (isPathAtOrBelow(path, '/api/schema')) {
+    scopes.push('schema:endpoint:*:read');
+    return scopes;
+  }
+  if (path.startsWith('/api/functions/')) {
+    const fnPath = path.slice('/api/functions/'.length);
+    if (fnPath) {
+      const matched = matchRoute(fnPath, normalizedMethod, { decodeParams: false });
+      if (matched) {
+        scopes.push(`functions:function:${matched.route.name}:execute`);
+      }
+      scopes.push(`functions:function:${fnPath}:execute`);
+    }
+    scopes.push('functions:*:*:*');
+    return scopes;
+  }
+  if (isPathAtOrBelow(path, '/admin/api/data')) {
+    scopes.push(resolveAdminDataScope(path, normalizedMethod));
+    return scopes;
+  }
+  if (path === '/admin/api/internal/reset-password') {
+    scopes.push('admin:admins:*:write');
+    return scopes;
+  }
+  return scopes;
+}
+
 /**
  * Rate Limiting middleware — 2-layer architecture.
  *
@@ -219,7 +342,7 @@ export function getGroup(path: string): string {
  * 2. Binding: ceiling safety net (wrangler.toml, 10M/60s)
  *
  * Auth routes are included in global group.
- * Valid Service Key requests bypass app-level rate limits.
+ * Valid Service Key requests authorized for the requested domain bypass app-level rate limits.
  * Identifier: stable signed user ID for standard authenticated APIs; trusted
  * client IP for anonymous, invalid, auth/control, and custom-bearer traffic.
  */
@@ -255,7 +378,12 @@ export const rateLimitMiddleware: MiddlewareHandler<HonoEnv> = async (c, next) =
       ip: ip !== 'unknown' ? ip : undefined,
     };
     const keymap = c.env ? buildKeymap(config ?? {}, c.env as never) : null;
-    isServiceKey = validateConfiguredKey(serviceKeyHeader, keymap, constraintCtx) === 'valid';
+    if (keymap !== null) {
+      const candidateScopes = resolveRateLimitBypassScopes(path, c.req.method);
+      isServiceKey = candidateScopes.some(
+        (scope) => validateKey(serviceKeyHeader, scope, config ?? {}, c.env as never, keymap, constraintCtx).result === 'valid',
+      );
+    }
   }
 
   if (isServiceKey) {

@@ -19,17 +19,6 @@ const FIELD_TYPE_MAP: Record<string, string> = {
   json: 'unknown',
 };
 
-// ─── System fields added to every table ───
-
-const SYSTEM_FIELDS = [
-  '  /** System-generated unique ID */',
-  '  id: string;',
-  '  /** ISO 8601 creation timestamp */',
-  '  createdAt: string;',
-  '  /** ISO 8601 last-update timestamp */',
-  '  updatedAt: string;',
-];
-
 // ─── Config types (subset for typegen) ───
 
 interface SchemaField {
@@ -119,12 +108,29 @@ function getReferenceLabel(reference: SchemaField['references']): string | null 
   return null;
 }
 
-function generateInterface(name: string, config: TableConfig): string {
-  const typeName = toPascalCase(name);
+const SYSTEM_FIELD_DEFINITIONS: Array<{
+  name: 'id' | 'createdAt' | 'updatedAt';
+  comment: string;
+  tsType: string;
+}> = [
+  { name: 'id', comment: '  /** System-generated unique ID */', tsType: 'string' },
+  { name: 'createdAt', comment: '  /** ISO 8601 creation timestamp */', tsType: 'string' },
+  { name: 'updatedAt', comment: '  /** ISO 8601 last-update timestamp */', tsType: 'string' },
+];
+
+function generateInterface(name: string, typeName: string, config: TableConfig): string {
   const lines: string[] = [];
   lines.push(`/** Table: ${name} */`);
   lines.push(`export interface ${typeName} {`);
-  lines.push(...SYSTEM_FIELDS);
+
+  for (const sysField of SYSTEM_FIELD_DEFINITIONS) {
+    const override = config.schema && Object.prototype.hasOwnProperty.call(config.schema, sysField.name)
+      ? config.schema[sysField.name]
+      : undefined;
+    if (override !== undefined) continue;
+    lines.push(sysField.comment);
+    lines.push(`  ${sysField.name}: ${sysField.tsType};`);
+  }
 
   if (config.schema) {
     for (const [fieldName, fieldDef] of Object.entries(config.schema)) {
@@ -167,8 +173,21 @@ export function generateTypes(config: ParsedConfig): string {
     return lines.join('\n');
   }
 
+  const usedTypeNames = new Set<string>();
+  const tableTypeNames = new Map<string, string>();
+  for (const name of Object.keys(allTables)) {
+    const base = toPascalCase(name);
+    let candidate = base;
+    let suffix = 2;
+    while (usedTypeNames.has(candidate)) {
+      candidate = `${base}${suffix++}`;
+    }
+    usedTypeNames.add(candidate);
+    tableTypeNames.set(name, candidate);
+  }
+
   for (const [name, tableConfig] of Object.entries(allTables)) {
-    lines.push(generateInterface(name, tableConfig));
+    lines.push(generateInterface(name, tableTypeNames.get(name)!, tableConfig));
     lines.push('');
   }
 
@@ -176,8 +195,7 @@ export function generateTypes(config: ParsedConfig): string {
   lines.push('/** Table name → Type mapping */');
   lines.push('export interface FlareBaseTables {');
   for (const name of Object.keys(allTables)) {
-    const typeName = toPascalCase(name);
-    lines.push(`  ${renderPropertyName(name)}: ${typeName};`);
+    lines.push(`  ${renderPropertyName(name)}: ${tableTypeNames.get(name)!};`);
   }
   lines.push('}');
   lines.push('');

@@ -23,7 +23,6 @@
     },
     "files": [
         "src",
-        "admin-build",
         "openapi.json"
     ],
     "scripts": {

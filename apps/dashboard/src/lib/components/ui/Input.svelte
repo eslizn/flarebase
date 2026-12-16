@@ -15,6 +15,7 @@
 		placeholder = '',
 		error,
 		disabled = false,
+		oninput,
 		...rest
 	}: Props = $props();
 
@@ -34,7 +35,11 @@
 		{placeholder}
 		{disabled}
 		{...rest}
-		bind:value
+		value={value ?? ''}
+		oninput={(e) => {
+			value = e.currentTarget.value;
+			oninput?.(e);
+		}}
 	/>
 	{#if error}
 		<p class="field__error">{error}</p>

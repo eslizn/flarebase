@@ -58,6 +58,9 @@ export const initCommand = new Command('init')
       const config = productName ? CONFIG_TEMPLATE.replace(
         '  database: {',
         "  frontend: { directory: '../web/dist', spaFallback: true },\n\n  database: {",
+      ).replace(
+        "origin: 'http://localhost:5173',",
+        "origin: ['http://127.0.0.1:5173', 'http://localhost:5173'],",
       ) : CONFIG_TEMPLATE;
       writeFileSync(configPath, config.replace('@flarebase/shared', configImport));
       console.log(chalk.green('  ✓'), 'flarebase.config.ts');
@@ -152,12 +155,13 @@ export const initCommand = new Command('init')
           : '.gitignore (already exists)',
     );
 
+    const guidanceDir = options.fullstack ? target : projectDir;
     logManagedMarkdownStatus('AGENTS.md', ensureScaffoldManagedMarkdown(
-      join(projectDir, 'AGENTS.md'),
+      join(guidanceDir, 'AGENTS.md'),
       FLAREBASE_AGENTS_GUIDANCE,
     ));
     logManagedMarkdownStatus('.github/copilot-instructions.md', ensureScaffoldManagedMarkdown(
-      join(projectDir, '.github', 'copilot-instructions.md'),
+      join(guidanceDir, '.github', 'copilot-instructions.md'),
       FLAREBASE_COPILOT_GUIDANCE,
     ));
 
@@ -561,7 +565,8 @@ function upsertManagedBlock(existing: string, block: string): string {
   if (startIndex !== -1 && endIndex !== -1 && endIndex > startIndex) {
     const before = existing.slice(0, startIndex);
     const after = existing.slice(endIndex + FLAREBASE_GUIDANCE_END.length);
-    return `${before}${block}${after.startsWith('\n') || after.length === 0 ? '' : '\n'}${after}`;
+    const normalizedAfter = after.startsWith('\n') ? after.slice(1) : after;
+    return `${before}${block}${normalizedAfter}`;
   }
 
   if (existing.length === 0) {

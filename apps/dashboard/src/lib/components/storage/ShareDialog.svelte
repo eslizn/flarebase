@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import { api } from '$lib/api';
 	import { describeActionError } from '$lib/error-messages';
 	import { toastSuccess, toastError } from '$lib/stores/toast.svelte';
@@ -23,6 +24,8 @@
 	let signedUrl = $state('');
 	let loading = $state(false);
 	let copied = $state<'public' | 'signed' | null>(null);
+	let copiedTimer: ReturnType<typeof setTimeout> | null = null;
+	let latestSignRequest = 0;
 
 	const expiryOptions = [
 		{ value: '1h', label: '1 hour' },
@@ -39,7 +42,15 @@
 		fileKey.includes('/') ? fileKey.split('/').pop() ?? fileKey : fileKey
 	);
 
+	function clearCopiedTimer() {
+		if (copiedTimer) {
+			clearTimeout(copiedTimer);
+			copiedTimer = null;
+		}
+	}
+
 	async function generateSignedUrl() {
+		const requestId = ++latestSignRequest;
 		loading = true;
 		signedUrl = '';
 		try {
@@ -50,31 +61,50 @@
 					body: { key: fileKey, expiresIn },
 				},
 			);
+			if (requestId !== latestSignRequest) return;
 			signedUrl = res.url;
 		} catch (err) {
+			if (requestId !== latestSignRequest) return;
 			toastError(describeActionError(err, 'Failed to create signed URL.'));
 		} finally {
-			loading = false;
+			if (requestId === latestSignRequest) {
+				loading = false;
+			}
 		}
 	}
 
 	async function copyToClipboard(url: string, type: 'public' | 'signed') {
 		try {
 			await navigator.clipboard.writeText(url);
+			clearCopiedTimer();
 			copied = type;
 			toastSuccess('URL copied to clipboard');
-			setTimeout(() => { copied = null; }, 2000);
+			copiedTimer = setTimeout(() => {
+				copied = null;
+				copiedTimer = null;
+			}, 2000);
 		} catch {
 			toastError('Failed to copy URL');
 		}
 	}
 
-	// Reset state when dialog opens
+	// Reset state when dialog target or visibility changes
 	$effect(() => {
-		if (open) {
+		const _open = open;
+		const _bucket = bucket;
+		const _fileKey = fileKey;
+		latestSignRequest++;
+		clearCopiedTimer();
+		if (_open || _bucket || _fileKey) {
 			signedUrl = '';
 			copied = null;
+			loading = false;
 		}
+	});
+
+	onDestroy(() => {
+		latestSignRequest++;
+		clearCopiedTimer();
 	});
 </script>
 

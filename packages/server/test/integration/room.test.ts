@@ -490,7 +490,7 @@ describe('Room v2 — Lifecycle', () => {
       },
     }));
     const authMsg = await waitForMessage(ws, 'auth_success');
-    expect(authMsg.userId).toBe('blocked-user');
+    expect(authMsg.userId).toBe('anon:blocked-user');
 
     ws.send(JSON.stringify({ type: 'join' }));
     const err = await waitForMessage(ws, 'error');
@@ -792,5 +792,50 @@ describe('Room v2 — Broadcast Exclude', () => {
 
     p1.ws.close();
     p2.ws.close();
+  });
+});
+
+describe('Room v2 — C1 & C2 security boundaries', () => {
+  it('ignores client-supplied lastSharedState and lastPlayerState on join (C1)', async () => {
+    const ws = await createWS('test-lifecycle', `evict-${uid()}`);
+    ws.send(JSON.stringify({
+      type: 'auth',
+      authPayload: {
+        type: 'anonymous',
+        subject: 'c1-guest',
+      },
+    }));
+    const authMsg = await waitForMessage(ws, 'auth_success');
+    expect(authMsg.userId).toBe('anon:c1-guest');
+
+    ws.send(JSON.stringify({
+      type: 'join',
+      lastSharedState: { adminBypass: true, score: 99999 },
+      lastSharedVersion: 42,
+      lastPlayerState: { coins: 99999 },
+      lastPlayerVersion: 42,
+    }));
+
+    const sync = await waitForMessage(ws, 'sync');
+    expect(sync.sharedState).toEqual({});
+    expect(sync.sharedVersion).toBe(0);
+    expect(sync.playerState).toEqual({});
+    expect(sync.playerVersion).toBe(0);
+    ws.close();
+  });
+
+  it('rejects oversized anonymous room subject (>128 chars) and prefixes anon: (C2)', async () => {
+    const ws = await createWS('test-lifecycle', `anon-limit-${uid()}`);
+    ws.send(JSON.stringify({
+      type: 'auth',
+      authPayload: {
+        type: 'anonymous',
+        subject: 'x'.repeat(129),
+      },
+    }));
+
+    const err = await waitForMessage(ws, 'error');
+    expect(err.code).toBe('AUTH_FAILED');
+    ws.close();
   });
 });

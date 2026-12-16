@@ -138,8 +138,14 @@ const DOCS_SANDBOX_COMPAT_SCRIPT = `/* flarebase-docs-sandbox */
  *   from the parent window and kept in memory only. The long-lived refresh token
  *   stays in an HttpOnly cookie; refreshes are performed by the parent.
  */
-export function buildScalarHtml(specJson: string, origin: string): string {
+export function buildScalarHtml(
+	specJson: string,
+	origin: string,
+	options?: { bridgeNonce?: string; parentOrigin?: string },
+): string {
 	const escapedSpecJson = escapeInlineJson(specJson);
+	const bridgeNonce = options?.bridgeNonce ?? '';
+	const parentOrigin = options?.parentOrigin ?? '';
 
 	return `<!DOCTYPE html>
 <html>
@@ -154,6 +160,8 @@ ${DOCS_SANDBOX_COMPAT_SCRIPT}
 <body>
 <script>
 const FLAREBASE_ORIGIN = ${JSON.stringify(origin)};
+const BRIDGE_NONCE = ${JSON.stringify(bridgeNonce)};
+const PARENT_ORIGIN = ${JSON.stringify(parentOrigin)};
 const ADMIN_API_PREFIX = '/admin/api/';
 const ADMIN_AUTH_SKIP_PATHS = new Set([
 \t'/admin/api/auth/login',
@@ -170,32 +178,69 @@ const MSG_TOKEN = 'flarebase-admin-token';
 // bundle cannot exfiltrate the admin session.
 let adminAccessToken = null;
 let pendingTokenRequest = null;
+const bridgeChannel = typeof MessageChannel === 'function' ? new MessageChannel() : null;
 
-window.addEventListener('message', (event) => {
-\tif (event.source !== window.parent) return;
-\tconst data = event.data;
-\tif (!data || data.type !== MSG_TOKEN) return;
+function handleTokenMessage(data) {
 \tadminAccessToken = typeof data.accessToken === 'string' ? data.accessToken : null;
 \tif (pendingTokenRequest) {
-\t\tpendingTokenRequest.resolve(adminAccessToken);
+\t\tconst active = pendingTokenRequest;
 \t\tpendingTokenRequest = null;
+\t\tclearTimeout(active.timer);
+\t\tactive.resolve(adminAccessToken);
 \t}
-});
+}
+
+if (bridgeChannel) {
+\tbridgeChannel.port1.onmessage = (event) => {
+\t\tconst data = event.data;
+\t\tif (!data || data.type !== MSG_TOKEN) return;
+\t\thandleTokenMessage(data);
+\t};
+} else {
+\twindow.addEventListener('message', (event) => {
+\t\tif (event.source !== window.parent) return;
+\t\tif (PARENT_ORIGIN && event.origin !== PARENT_ORIGIN) return;
+\t\tconst data = event.data;
+\t\tif (!data || data.type !== MSG_TOKEN) return;
+\t\thandleTokenMessage(data);
+\t});
+}
 
 function requestAdminToken(refresh) {
-\tif (pendingTokenRequest) return pendingTokenRequest.promise;
-\tlet resolve;
-\tconst promise = new Promise((r) => { resolve = r; });
-\tpendingTokenRequest = { resolve, promise };
-\twindow.parent.postMessage({ type: MSG_REQUEST_TOKEN, refresh: Boolean(refresh) }, '*');
+\tconst wantsRefresh = Boolean(refresh);
+\tif (pendingTokenRequest && (!wantsRefresh || pendingTokenRequest.refresh)) {
+\t\treturn pendingTokenRequest.promise;
+\t}
+\tconst priorEntry = pendingTokenRequest;
+\tif (priorEntry) {
+\t\tclearTimeout(priorEntry.timer);
+\t}
+\tconst entry = { resolve: null, promise: null, refresh: wantsRefresh, timer: null };
+\tentry.promise = new Promise((r) => {
+\t\tentry.resolve = (token) => {
+\t\t\tr(token);
+\t\t\tif (priorEntry && priorEntry.resolve) {
+\t\t\t\tpriorEntry.resolve(token);
+\t\t\t}
+\t\t};
+\t});
+\tpendingTokenRequest = entry;
+\tif (bridgeChannel) {
+\t\tbridgeChannel.port1.postMessage({ type: MSG_REQUEST_TOKEN, refresh: wantsRefresh });
+\t} else {
+\t\twindow.parent.postMessage(
+\t\t\t{ type: MSG_REQUEST_TOKEN, nonce: BRIDGE_NONCE, refresh: wantsRefresh },
+\t\t\tPARENT_ORIGIN || '*',
+\t\t);
+\t}
 \t// Fail open after a short wait so a silent parent cannot hang every request.
-\tsetTimeout(() => {
-\t\tif (pendingTokenRequest) {
-\t\t\tpendingTokenRequest.resolve(adminAccessToken);
+\tentry.timer = setTimeout(() => {
+\t\tif (pendingTokenRequest === entry) {
 \t\t\tpendingTokenRequest = null;
+\t\t\tentry.resolve(adminAccessToken);
 \t\t}
 \t}, 5000);
-\treturn promise;
+\treturn entry.promise;
 }
 
 function hasExplicitAuthorization(headers) {
@@ -226,7 +271,7 @@ function withAdminToken(request, accessToken) {
 const originalFetch = window.fetch.bind(window);
 
 window.fetch = async (input, init) => {
-\tconst baseRequest = input instanceof Request ? input : new Request(input, init);
+\tconst baseRequest = input instanceof Request && init === undefined ? input : new Request(input, init);
 \tconst requestUrl = new URL(baseRequest.url, FLAREBASE_ORIGIN);
 \tif (!shouldAttachAdminAuth(requestUrl, baseRequest.headers)) {
 \t\treturn originalFetch(baseRequest);
@@ -244,10 +289,14 @@ window.fetch = async (input, init) => {
 };
 
 // Let the parent know the iframe is ready to receive the initial access token.
-window.parent.postMessage({ type: MSG_READY }, '*');
+window.parent.postMessage(
+\t{ type: MSG_READY, nonce: BRIDGE_NONCE },
+\tPARENT_ORIGIN || '*',
+\tbridgeChannel ? [bridgeChannel.port2] : undefined,
+);
 </script>
-<script id="api-reference" data-proxy-url="https://proxy.scalar.com" type="application/json">${escapedSpecJson}<\/script>
-<script src=${JSON.stringify(SCALAR_API_REFERENCE_SRC)}><\/script>
+<script id="api-reference" type="application/json">${escapedSpecJson}<\/script>
+<script src=${JSON.stringify(SCALAR_API_REFERENCE_SRC)} integrity="sha384-VPR3QD7bdyIR9EHf6dRrFXz7NO0yJV7/UCVTLQ6e7a0wgzot5WaxvciVrrYOKEpU" crossorigin="anonymous"><\/script>
 </body>
 </html>`;
 }

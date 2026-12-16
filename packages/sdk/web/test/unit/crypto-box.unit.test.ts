@@ -217,4 +217,19 @@ describe('SecretBox', () => {
     const listed = await enc.listEntries('fresh');
     expect(listed.map((entry) => entry.entryKey)).toEqual(['create:1']);
   });
+
+  it('encryptRecordCacheAdapter prevents AAD delimiter collisions between (table, id) pairs', async () => {
+    const { encryptRecordCacheAdapter } = await import('../../src/crypto-box.js');
+    const { createMemoryRecordCacheAdapter } = await import('../../src/record-cache.js');
+    const box = await createSecretBox(`box-${Math.random().toString(36).slice(2)}`);
+    const inner = createMemoryRecordCacheAdapter();
+    const enc = encryptRecordCacheAdapter(inner, box);
+
+    await enc.putRecords('a:b', [{ id: 'c', value: { secret: 1 } }]);
+    const raw = (await inner.listTable('a:b'))[0];
+    await inner.putRecords('a', [{ id: 'b:c', value: raw.value }]);
+
+    expect(await enc.listTable('a:b')).toEqual([{ id: 'c', value: { secret: 1 } }]);
+    expect(await enc.listTable('a')).toEqual([]);
+  });
 });

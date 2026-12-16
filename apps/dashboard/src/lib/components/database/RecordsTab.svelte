@@ -13,7 +13,7 @@
 	import DataGrid, { type GridColumn } from '$lib/components/ui/DataGrid.svelte';
 	import { buildRecordsQuery } from '$lib/components/database/records-query';
 	import RowDetailPanel from '$lib/components/ui/RowDetailPanel.svelte';
-	import { parseCSV, generateCSV } from '$lib/csv';
+	import { parseCSV } from '$lib/csv';
 
 	let {
 		tableName,
@@ -151,9 +151,9 @@
 		const currentTableName = tableName;
 		if (currentTableName) {
 			const table = $schemaStore.schema[tableName];
-			if (table) {
-				fields = table.fields as Record<string, SchemaField>;
-			}
+			fields = table ? (table.fields as Record<string, SchemaField>) : {};
+			detailOpen = false;
+			detailRow = null;
 			pageNum = 1;
 			search = initialSearch;
 			searchInput = initialSearch;
@@ -196,12 +196,20 @@
 	}
 
 	async function handleDelete(rowIds: string[]) {
-		for (const id of rowIds) {
-			await api.fetch(buildRecordPath(id), {
-				method: 'DELETE',
-			});
+		const results = await Promise.allSettled(
+			rowIds.map((id) => api.fetch(buildRecordPath(id), { method: 'DELETE' })),
+		);
+		const succeeded = results.filter((r) => r.status === 'fulfilled').length;
+		const failedResults = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+
+		if (succeeded === 0 && failedResults.length > 0) {
+			throw failedResults[0].reason;
 		}
-		toastSuccess(`${rowIds.length} record${rowIds.length > 1 ? 's' : ''} deleted`);
+		if (failedResults.length > 0) {
+			toastError(`Deleted ${succeeded} record${succeeded > 1 ? 's' : ''}, ${failedResults.length} failed.`);
+		} else {
+			toastSuccess(`${succeeded} record${succeeded > 1 ? 's' : ''} deleted`);
+		}
 		await loadRecords();
 	}
 
@@ -286,7 +294,8 @@
 			const parsed = parseCSV(text);
 
 			const importRecords: Record<string, unknown>[] = [];
-			for (const row of parsed.rows) {
+			for (let ri = 0; ri < parsed.rows.length; ri++) {
+				const row = parsed.rows[ri];
 				const record: Record<string, unknown> = {};
 				for (let ci = 0; ci < parsed.headers.length; ci++) {
 					const csvHeader = parsed.headers[ci];
@@ -298,9 +307,15 @@
 
 					const fieldDef = fields[fieldName];
 					if (fieldDef?.type === 'number' || fieldDef?.type === 'integer' || fieldDef?.type === 'float') {
-						record[fieldName] = Number(val);
+						const num = Number(val);
+						if (!Number.isFinite(num)) {
+							csvError = `Row ${ri + 1} (${fieldName}): "${val}" is not a valid number.`;
+							return;
+						}
+						record[fieldName] = num;
 					} else if (fieldDef?.type === 'boolean') {
-						record[fieldName] = val === 'true' || val === '1';
+						const normalized = val.trim().toLowerCase();
+						record[fieldName] = normalized === 'true' || normalized === '1';
 					} else if (fieldDef?.type === 'json') {
 						try { record[fieldName] = JSON.parse(val); } catch { record[fieldName] = val; }
 					} else {

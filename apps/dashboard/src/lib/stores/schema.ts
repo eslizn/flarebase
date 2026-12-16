@@ -14,6 +14,7 @@ import { buildAdminRecordsPath } from '$lib/database-target';
 
 export interface TableDef {
   managedByPlugin?: boolean;
+  pluginName?: string;
   storage?: 'd1' | 'do';
   fields: Record<string, SchemaField>;
   indexes?: IndexConfig[];
@@ -36,16 +37,20 @@ const store = writable<SchemaState>({
   error: null,
 });
 
+let latestLoadRequest = 0;
+
 /**
  * Fetch schema from the server and update the store.
  */
 async function loadSchema(options: { silent?: boolean } = {}): Promise<Schema | null> {
+  const requestId = ++latestLoadRequest;
   if (!options.silent) {
     store.update((s) => ({ ...s, loading: true, error: null }));
   }
 
   try {
     const data = await api.fetch<{ schema: Schema }>('data/schema');
+    if (requestId !== latestLoadRequest) return null;
     store.set({
       schema: data.schema,
       loading: false,
@@ -53,10 +58,20 @@ async function loadSchema(options: { silent?: boolean } = {}): Promise<Schema | 
     });
     return data.schema;
   } catch (err) {
+    if (requestId !== latestLoadRequest) return null;
     const message = describeActionError(err, 'Failed to load schema.');
     store.update((s) => ({ ...s, loading: false, error: message }));
     return null;
   }
+}
+
+function reset(): void {
+  ++latestLoadRequest;
+  store.set({
+    schema: {},
+    loading: false,
+    error: null,
+  });
 }
 
 function sleep(ms: number): Promise<void> {
@@ -149,6 +164,7 @@ export const tableNames = derived(store, ($state) => {
 export const schemaStore = {
   subscribe: store.subscribe,
   loadSchema,
+  reset,
   waitForSchema,
   waitForTableReady,
 };

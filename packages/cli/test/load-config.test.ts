@@ -445,4 +445,36 @@ export default defineConfig({
     expect(actors['tcp-proxy'].onCall).toBe('__FLAREBASE_FUNCTION__');
     expect(actors['tcp-proxy'].onAlarm).toBe('__FLAREBASE_FUNCTION__');
   });
+
+  it('exposes only minimal OS bootstrap env vars alongside explicit env when evaluating config', () => {
+    const configFile = join(tmpDir, 'flarebase.config.ts');
+    writeFileSync(
+      configFile,
+      `
+import { defineConfig } from '@flarebase/shared';
+
+export default defineConfig({
+  baseUrl: process.env.ALLOWED_BASE_URL ?? 'https://missing.example',
+  appName: process.env.HOST_SECRET_SHOULD_NOT_LEAK ?? 'isolated',
+});
+`,
+      'utf-8',
+    );
+
+    const prevSecret = process.env.HOST_SECRET_SHOULD_NOT_LEAK;
+    process.env.HOST_SECRET_SHOULD_NOT_LEAK = 'top-secret-token';
+    try {
+      const result = loadConfigSafe(configFile, tmpDir, {
+        env: { ALLOWED_BASE_URL: 'https://explicit.example' },
+      });
+      expect(result.baseUrl).toBe('https://explicit.example');
+      expect(result.appName).toBe('isolated');
+    } finally {
+      if (prevSecret === undefined) {
+        delete process.env.HOST_SECRET_SHOULD_NOT_LEAK;
+      } else {
+        process.env.HOST_SECRET_SHOULD_NOT_LEAK = prevSecret;
+      }
+    }
+  });
 });

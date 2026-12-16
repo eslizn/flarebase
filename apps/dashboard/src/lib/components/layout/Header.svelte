@@ -19,9 +19,17 @@
 		void authStore.logout();
 	}
 
+	function safeDecodeSegment(seg: string): string {
+		try {
+			return decodeURIComponent(seg);
+		} catch {
+			return seg;
+		}
+	}
+
 	function computeBreadcrumbs(pathname: string): Array<{ label: string; href: string }> {
 		const crumbs: Array<{ label: string; href: string }> = [];
-		const stripped = pathname.replace(base, '');
+		const stripped = base && pathname.startsWith(base) ? pathname.slice(base.length) : pathname;
 		const segments = stripped.split('/').filter(Boolean);
 
 		const labelMap: Record<string, string> = {
@@ -39,7 +47,7 @@
 		let path = base;
 		for (const [index, seg] of segments.entries()) {
 			path += `/${seg}`;
-			const decoded = decodeURIComponent(seg);
+			const decoded = safeDecodeSegment(seg);
 			// Truncate UUID-like segments (8-4-4-4-12 or 32+ hex chars)
 			const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(decoded)
 				|| (/^[0-9a-f]{20,}$/i.test(decoded));

@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync, mkdirSync, chmodSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, chmodSync, renameSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import chalk from 'chalk';
 import { raiseCliError, raiseNeedsUserAction } from './agent-contract.js';
-import { isJson, isNonInteractive } from './cli-context.js';
+import { isJson, isNonInteractive, isQuiet } from './cli-context.js';
 import { buildDefaultWranglerToml, deriveProjectSlug } from './runtime-scaffold.js';
 import { wranglerArgs, wranglerCommand, wranglerHint } from './wrangler.js';
 
@@ -37,16 +38,20 @@ export async function ensureCloudflareAuth(
   projectDir: string,
   isTTY: boolean,
 ): Promise<CloudflareAuth> {
-  console.log(chalk.blue('☁️  Checking Cloudflare authentication...'));
+  if (!isQuiet()) {
+    console.log(chalk.blue('☁️  Checking Cloudflare authentication...'));
+  }
 
   // 1. Check existing auth
   let auth = checkWranglerAuth(projectDir);
 
   if (auth) {
-    console.log(
-      chalk.green('✓'),
-      `Authenticated as ${chalk.cyan(auth.accountName)} (${auth.accountId.slice(0, 8)}...)`,
-    );
+    if (!isQuiet()) {
+      console.log(
+        chalk.green('✓'),
+        `Authenticated as ${chalk.cyan(auth.accountName)} (${auth.accountId.slice(0, 8)}...)`,
+      );
+    }
     return auth;
   }
 
@@ -70,8 +75,10 @@ export async function ensureCloudflareAuth(
   }
 
   // 3. Interactive: auto-trigger login
-  console.log(chalk.yellow('⚠'), 'Not authenticated with Cloudflare.');
-  console.log();
+  if (!isQuiet()) {
+    console.log(chalk.yellow('⚠'), 'Not authenticated with Cloudflare.');
+    console.log();
+  }
   const success = triggerWranglerLogin(projectDir);
 
   if (!success) {
@@ -92,10 +99,12 @@ export async function ensureCloudflareAuth(
     });
   }
 
-  console.log(
-    chalk.green('✓'),
-    `Authenticated as ${chalk.cyan(auth.accountName)} (${auth.accountId.slice(0, 8)}...)`,
-  );
+  if (!isQuiet()) {
+    console.log(
+      chalk.green('✓'),
+      `Authenticated as ${chalk.cyan(auth.accountName)} (${auth.accountId.slice(0, 8)}...)`,
+    );
+  }
 
   // 5. Cache for future runs
   saveCachedAccountId(projectDir, auth.accountId, auth.accountName);
@@ -257,30 +266,45 @@ export function ensureWranglerToml(projectDir: string, accountId: string): strin
   const wranglerPath = join(projectDir, 'wrangler.toml');
 
   if (existsSync(wranglerPath)) {
-    let content = readFileSync(wranglerPath, 'utf-8');
+    const raw = readFileSync(wranglerPath, 'utf-8');
+    const newline = raw.includes('\r\n') ? '\r\n' : '\n';
+    const lines = raw.split(/\r?\n/);
+    let replacedAccountId = false;
+    let inTopLevel = true;
 
-    if (/^account_id\s*=/m.test(content)) {
-      // Update existing account_id
-      content = content.replace(
-        /^account_id\s*=\s*"[^"]*"/m,
-        `account_id = "${accountId}"`,
-      );
+    for (let i = 0; i < lines.length; i++) {
+      const stripped = lines[i]!.replace(/#.*$/, '').trim();
+      if (!stripped) continue;
+      if (/^\[/.test(stripped)) {
+        inTopLevel = false;
+        continue;
+      }
+      if (!inTopLevel) continue;
+      if (/^account_id\s*=\s*(?:"[^"\n]*"|'[^'\n]*')\s*$/.test(stripped)) {
+        const leading = lines[i]!.match(/^\s*/)?.[0] ?? '';
+        lines[i] = `${leading}account_id = ${JSON.stringify(accountId)}`;
+        replacedAccountId = true;
+        break;
+      }
+    }
+
+    let content: string;
+    if (replacedAccountId) {
+      content = lines.join(newline);
     } else {
-      // Insert account_id after the name line (or at the top)
-      const nameMatch = content.match(/^name\s*=\s*"[^"]*"\n/m);
-      if (nameMatch && nameMatch.index !== undefined) {
-        const insertPos = nameMatch.index + nameMatch[0].length;
-        content =
-          content.slice(0, insertPos) +
-          `account_id = "${accountId}"\n` +
-          content.slice(insertPos);
+      const nameIdx = lines.findIndex((line) => /^\s*name\s*=\s*(?:"[^"\n]*"|'[^'\n]*')/.test(line.replace(/#.*$/, '')));
+      if (nameIdx >= 0) {
+        lines.splice(nameIdx + 1, 0, `account_id = ${JSON.stringify(accountId)}`);
+        content = lines.join(newline);
       } else {
-        content = `account_id = "${accountId}"\n` + content;
+        content = `account_id = ${JSON.stringify(accountId)}${newline}${raw}`;
       }
     }
 
     writeFileSync(wranglerPath, content, 'utf-8');
-    console.log(chalk.green('✓'), 'wrangler.toml updated with account_id');
+    if (!isQuiet()) {
+      console.log(chalk.green('✓'), 'wrangler.toml updated with account_id');
+    }
     return wranglerPath;
   }
 
@@ -289,7 +313,9 @@ export function ensureWranglerToml(projectDir: string, accountId: string): strin
     .replace(/^id = "local"$/m, 'id = "placeholder"');
 
   writeFileSync(wranglerPath, template, 'utf-8');
-  console.log(chalk.green('✓'), 'wrangler.toml created with account_id');
+  if (!isQuiet()) {
+    console.log(chalk.green('✓'), 'wrangler.toml created with account_id');
+  }
   return wranglerPath;
 }
 
@@ -323,12 +349,20 @@ export function saveCachedAccountId(
     mkdirSync(flarebaseDir, { recursive: true });
   }
 
-  writeFileSync(
-    cachePath,
-    JSON.stringify({ accountId, accountName, updatedAt: new Date().toISOString() }, null, 2),
-    'utf-8',
-  );
-  chmodSync(cachePath, 0o600);
+  const payload = JSON.stringify({ accountId, accountName, updatedAt: new Date().toISOString() }, null, 2);
+  const tmpPath = `${cachePath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+  try {
+    writeFileSync(tmpPath, payload, { encoding: 'utf-8', mode: 0o600 });
+    chmodSync(tmpPath, 0o600);
+    renameSync(tmpPath, cachePath);
+  } catch (error) {
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      // Ignore cleanup failures for transient temp files.
+    }
+    throw error;
+  }
 }
 
 // ─── API Token Resolution ───
@@ -390,7 +424,13 @@ function extractAccountIdFromToml(projectDir: string): string | null {
   const wranglerPath = join(projectDir, 'wrangler.toml');
   if (!existsSync(wranglerPath)) return null;
 
-  const content = readFileSync(wranglerPath, 'utf-8');
-  const match = content.match(/^account_id\s*=\s*"([^"]+)"/m);
-  return match?.[1] ?? null;
+  const lines = readFileSync(wranglerPath, 'utf-8').split(/\r?\n/);
+  for (const line of lines) {
+    const stripped = line.replace(/#.*$/, '').trim();
+    if (!stripped) continue;
+    if (/^\[/.test(stripped)) break;
+    const match = stripped.match(/^account_id\s*=\s*(?:"([^"\n]+)"|'([^'\n]+)')\s*$/);
+    if (match) return match[1] ?? match[2] ?? null;
+  }
+  return null;
 }

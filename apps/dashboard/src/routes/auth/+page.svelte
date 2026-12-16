@@ -132,10 +132,11 @@
 		const ids = [...selectedUsers];
 		const results = await Promise.allSettled(
 			ids.map(async (id) => {
+				const encodedId = encodeURIComponent(id);
 				if (action === 'delete') {
-					await api.fetch(`data/users/${id}`, { method: 'DELETE' });
+					await api.fetch(`data/users/${encodedId}`, { method: 'DELETE' });
 				} else if (action === 'ban') {
-					await api.fetch(`data/users/${id}`, {
+					await api.fetch(`data/users/${encodedId}`, {
 						method: 'PUT',
 						body: { status: 'banned' },
 					});
@@ -188,6 +189,13 @@
 
 	onMount(() => {
 		fetchUsers();
+		return () => {
+			latestFetchRequest++;
+			if (searchTimer) {
+				clearTimeout(searchTimer);
+				searchTimer = null;
+			}
+		};
 	});
 
 	function handleSearchInput() {
@@ -205,7 +213,7 @@
 	}
 
 	function navigateToUser(userId: string) {
-		goto(`${base}/auth/${userId}`);
+		goto(`${base}/auth/${encodeURIComponent(userId)}`);
 	}
 
 	function truncateId(id: string): string {
@@ -348,6 +356,8 @@
 									<input
 										type="checkbox"
 										checked={selectedUsers.has(user.id)}
+										onclick={(e) => e.stopPropagation()}
+										onkeydown={(e) => e.stopPropagation()}
 										onchange={(e) => { e.stopPropagation(); toggleUser(user.id); }}
 										aria-label="Select user {user.email}"
 									/>

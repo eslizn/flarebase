@@ -95,6 +95,9 @@ function isTokenExpired(token: string): boolean {
 export class CookieTokenManager implements ITokenManager {
   private cookieOptions: CookieOptions;
   private cookieNames: CookieTokenNames;
+  // Request-local overlay ensures intra-request reads reflect setTokens/invalidate/clear
+  // even when backed by read-only SSR request cookies.
+  private readonly cookieOverlay = new Map<string, string | null>();
   // Never share refresh work between SSR clients (each owns a request's cookies).
   private refreshing?: { token: string; result: Promise<string> };
 
@@ -115,14 +118,22 @@ export class CookieTokenManager implements ITokenManager {
     this.cookieNames = buildCookieTokenNames(options.authNamespace);
   }
 
+  private readCookie(name: string): string | null {
+    if (this.cookieOverlay.has(name)) {
+      return this.cookieOverlay.get(name) ?? null;
+    }
+    return this.cookies.get(name) ?? null;
+  }
+
   getAccessToken(
     refreshFn?: (refreshToken: string) => Promise<ITokenPair>,
   ): Promise<string | null> | string | null {
-    const accessToken = this.cookies.get(this.cookieNames.accessToken) ?? null;
+    const accessToken = this.readCookie(this.cookieNames.accessToken);
 
     // If we have an access token, return it directly
     if (accessToken && !isTokenExpired(accessToken)) return accessToken;
-    if (accessToken) {
+    if (accessToken && refreshFn) {
+      this.cookieOverlay.set(this.cookieNames.accessToken, null);
       this.cookies.delete(this.cookieNames.accessToken);
     }
 
@@ -151,10 +162,11 @@ export class CookieTokenManager implements ITokenManager {
   }
 
   getRefreshToken(): string | null {
-    return this.cookies.get(this.cookieNames.refreshToken) ?? null;
+    return this.readCookie(this.cookieNames.refreshToken);
   }
 
   invalidateAccessToken(): void {
+    this.cookieOverlay.set(this.cookieNames.accessToken, null);
     this.cookies.delete(this.cookieNames.accessToken);
   }
 
@@ -162,6 +174,9 @@ export class CookieTokenManager implements ITokenManager {
     this.refreshing = undefined;
     const accessMaxAge = getTokenMaxAge(tokens.accessToken) ?? 900;
     const refreshMaxAge = getTokenMaxAge(tokens.refreshToken) ?? 60 * 60 * 24 * 28;
+
+    this.cookieOverlay.set(this.cookieNames.accessToken, tokens.accessToken);
+    this.cookieOverlay.set(this.cookieNames.refreshToken, tokens.refreshToken);
 
     this.cookies.set(this.cookieNames.accessToken, tokens.accessToken, {
       ...this.cookieOptions,
@@ -175,6 +190,8 @@ export class CookieTokenManager implements ITokenManager {
 
   clearTokens(): void {
     this.refreshing = undefined;
+    this.cookieOverlay.set(this.cookieNames.accessToken, null);
+    this.cookieOverlay.set(this.cookieNames.refreshToken, null);
     this.cookies.delete(this.cookieNames.accessToken);
     this.cookies.delete(this.cookieNames.refreshToken);
   }

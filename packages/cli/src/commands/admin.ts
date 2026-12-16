@@ -5,6 +5,7 @@
  *   reset-password — Reset admin password via Service Key or Cloudflare D1 direct access
  */
 import { Command } from 'commander';
+import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { webcrypto } from 'node:crypto';
 import chalk from 'chalk';
@@ -109,7 +110,9 @@ async function resetViaD1Direct(
   }
 
   const configDir = readProjectWranglerContext(projectDir).dir;
-  const localFlag = local ? ['--local'] : [];
+  const d1ScopeArgs = local
+    ? ['--local', '--persist-to', join(projectDir, '.flarebase', 'dev', 'primary-state')]
+    : ['--remote'];
 
   if (!isQuiet()) {
     console.log('🔄 Hashing password...');
@@ -127,7 +130,7 @@ async function resetViaD1Direct(
       wranglerCommand(),
       wranglerArgs([
         'wrangler', 'd1', 'execute', dbName,
-        ...localFlag,
+        ...d1ScopeArgs,
         '--command', `SELECT id, email FROM _admins WHERE LOWER(TRIM(email)) = ${toSqliteStringLiteral(normalizedEmail)}`,
         '--json',
       ]),
@@ -160,7 +163,7 @@ async function resetViaD1Direct(
       wranglerCommand(),
       wranglerArgs([
         'wrangler', 'd1', 'execute', dbName,
-        ...localFlag,
+        ...d1ScopeArgs,
         '--command', `UPDATE _admins SET passwordHash = ${toSqliteStringLiteral(passwordHash)}, updatedAt = ${toSqliteStringLiteral(now)} WHERE id = ${toSqliteStringLiteral(adminId)}`,
       ]),
       {
@@ -175,7 +178,7 @@ async function resetViaD1Direct(
       wranglerCommand(),
       wranglerArgs([
         'wrangler', 'd1', 'execute', dbName,
-        ...localFlag,
+        ...d1ScopeArgs,
         '--command', `DELETE FROM _admin_sessions WHERE adminId = ${toSqliteStringLiteral(adminId)}`,
       ]),
       {
@@ -347,7 +350,7 @@ adminCommand
 
     const serviceKey = resolveOptionalServiceKey(options);
 
-    if (serviceKey) {
+    if (!options.local && serviceKey) {
       const url = resolveServerUrl({ url: options.url }, false) || 'http://localhost:8787';
       if (!isQuiet()) {
         console.log('\n🔄 Resetting admin password...');

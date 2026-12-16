@@ -12,7 +12,12 @@ export function resolveAdminRedirectTarget(
   const origin = normalizeOrigin(adminOrigin);
   if (!origin) return null;
 
+  const rawPath = requestUrl.replace(/^[a-zA-Z][a-zA-Z\d+\-.]*:\/\/[^/?#]*/, '').split(/[?#]/)[0] ?? '';
+  if (rawPath.includes('\\')) return null;
+
   const request = new URL(requestUrl);
+  if (request.pathname.includes('\\')) return null;
+
   let pathname = request.pathname;
   if (pathname === '/' || pathname === '') {
     pathname = '/';
@@ -21,8 +26,13 @@ export function resolveAdminRedirectTarget(
   } else if (pathname.startsWith('/admin/')) {
     pathname = pathname.slice('/admin'.length) || '/';
   }
+  if (pathname.includes('\\')) return null;
+  pathname = `/${pathname.replace(/^\/+/, '')}`;
 
+  const expected = new URL(origin);
   const target = new URL(pathname, `${origin}/`);
+  if (target.origin !== expected.origin) return null;
+
   target.search = request.search;
   target.hash = request.hash;
   return target.toString();

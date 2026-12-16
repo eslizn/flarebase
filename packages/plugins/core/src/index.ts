@@ -37,11 +37,14 @@
 
 import { CURRENT_PLUGIN_API_VERSION, FlareBaseError } from '@flarebase/shared';
 import type {
+  AdminAuthContext,
+  D1DatabaseLike,
+  FunctionActorProxy,
+  FunctionSqlProxy,
   PluginInstance,
   PluginManifest,
   TableConfig,
   FunctionDefinition,
-  FunctionTrigger,
   AuthTrigger,
   StorageTrigger,
 } from '@flarebase/shared';
@@ -67,23 +70,7 @@ export interface PluginTableProxy extends PluginTableQuery {
 
 // ─── Admin Auth Context (matches server AdminAuthContext 1:1) ───
 
-export interface PluginAdminAuthContext {
-  getUser(userId: string): Promise<Record<string, unknown>>;
-  listUsers(options?: {
-    limit?: number;
-    cursor?: string;
-  }): Promise<{ users: Record<string, unknown>[]; cursor?: string }>;
-  createUser(data: {
-    email: string;
-    password: string;
-    displayName?: string;
-    role?: string;
-  }): Promise<Record<string, unknown>>;
-  updateUser(userId: string, data: Record<string, unknown>): Promise<Record<string, unknown>>;
-  deleteUser(userId: string): Promise<void>;
-  setCustomClaims(userId: string, claims: Record<string, unknown>): Promise<void>;
-  revokeAllSessions(userId: string): Promise<void>;
-}
+export type PluginAdminAuthContext = AdminAuthContext;
 
 // ─── Full Plugin Admin Context (shared across function, auth hook, and storage hook contexts) ───
 
@@ -94,6 +81,10 @@ export interface PluginAdminAuthContext {
 export interface PluginAdminContext {
   /** Access a configured table in the primary database. */
   table(name: string): PluginTableProxy;
+  /** Raw primary Cloudflare D1 binding. */
+  readonly d1: D1DatabaseLike;
+  /** Lightweight parameterized SQL helper backed by the primary D1 binding. */
+  readonly sql: FunctionSqlProxy;
   /** Admin user management. */
   auth: PluginAdminAuthContext;
   /** Server-side broadcast to a realtime channel. */
@@ -104,6 +95,8 @@ export interface PluginAdminContext {
   kv(namespace: string): PluginKvProxy;
   /** Vectorize index access. */
   vector(index: string): PluginVectorProxy;
+  /** Address a keyed stateful actor declared under config.actors. */
+  actor(name: string): FunctionActorProxy;
   /** Push notification management. */
   push: PluginPushProxy;
 }
@@ -382,8 +375,7 @@ export interface PluginDefinition<TConfig = Record<string, unknown>> {
   /** Functions in the project's function registry, using their declared names. */
   functions?: Record<
     string,
-    {
-      trigger: FunctionTrigger;
+    Omit<FunctionDefinition, 'handler'> & {
       handler: (ctx: PluginFunctionContext<TConfig>) => Promise<Response | unknown>;
     }
   >;
@@ -426,15 +418,18 @@ export function definePlugin<TConfig>(
     throw new Error(`Plugin '${definition.name}': dbBlock and provider have been removed. Plugin tables use the primary database.`);
   }
   return (userConfig: TConfig): PluginInstance => {
-    // Wrap function handlers with pluginConfig closure
+    // Wrap function handlers with pluginConfig closure while preserving all security/trigger fields.
     const functions: Record<string, FunctionDefinition> = {};
     if (definition.functions) {
       for (const [name, def] of Object.entries(definition.functions)) {
         functions[name] = {
-          trigger: def.trigger,
+          ...def,
           handler: async (ctx: unknown) => {
-            (ctx as Record<string, unknown>).pluginConfig = userConfig;
-            return def.handler(ctx as PluginFunctionContext<TConfig>);
+            const scopedCtx =
+              ctx && typeof ctx === 'object'
+                ? { ...(ctx as Record<string, unknown>), pluginConfig: userConfig }
+                : { pluginConfig: userConfig };
+            return def.handler(scopedCtx as PluginFunctionContext<TConfig>);
           },
         };
       }
@@ -446,8 +441,11 @@ export function definePlugin<TConfig>(
       for (const [event, hookFn] of Object.entries(definition.hooks)) {
         if (hookFn) {
           hooks[event as AuthTrigger['event'] | StorageTrigger['event']] = async (ctx: unknown) => {
-            (ctx as Record<string, unknown>).pluginConfig = userConfig;
-            return (hookFn as (ctx: unknown) => Promise<unknown>)(ctx);
+            const scopedCtx =
+              ctx && typeof ctx === 'object'
+                ? { ...(ctx as Record<string, unknown>), pluginConfig: userConfig }
+                : { pluginConfig: userConfig };
+            return (hookFn as (ctx: unknown) => Promise<unknown>)(scopedCtx);
           };
         }
       }
@@ -581,6 +579,18 @@ export function createMockContext<TConfig = Record<string, unknown>>(options?: {
     async deleteUser() {},
     async setCustomClaims() {},
     async revokeAllSessions() {},
+    async getUserByExternalIdentity() {
+      return null;
+    },
+    async upsertExternalIdentity() {
+      return { user: {}, created: false };
+    },
+    async createSession(userId) {
+      return { user: { id: userId }, accessToken: '', refreshToken: '', sessionId: '' };
+    },
+    async exchangeWeChatMiniProgramCode() {
+      return { openid: '' };
+    },
   };
 
   const mockPush: PluginPushProxy = {
@@ -609,6 +619,26 @@ export function createMockContext<TConfig = Record<string, unknown>>(options?: {
 
   const mockAdmin: PluginAdminContext = {
     table: createTableProxy,
+    d1: {
+      prepare() {
+        const stmt = {
+          bind: () => stmt,
+          first: async () => null,
+          run: async () => ({ success: true, meta: {}, results: [] }),
+          all: async () => ({ results: [], success: true, meta: {} }),
+          raw: async () => [],
+        };
+        return stmt;
+      },
+      batch: async () => [],
+      exec: async () => ({ count: 0, duration: 0 }),
+    },
+    sql: {
+      query: async () => [],
+      first: async () => null,
+      run: async () => ({ changes: 0 }),
+      batch: async () => [],
+    },
     auth: mockAuth,
     async broadcast() {},
     functions: {
@@ -650,6 +680,17 @@ export function createMockContext<TConfig = Record<string, unknown>>(options?: {
         },
         async describe() {
           return { vectorCount: 0, dimensions: 0, metric: 'cosine' };
+        },
+      };
+    },
+    actor() {
+      return {
+        id() {
+          return {
+            async call<TResult = unknown>() {
+              return undefined as TResult;
+            },
+          };
         },
       };
     },

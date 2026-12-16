@@ -36,7 +36,7 @@ import type {
   HttpTrigger,
   PluginInstance,
 } from '@flarebase/shared';
-import { getOptionalAuthRecords, type AuthDb } from './auth-db.js';
+import { getOptionalAuthRecords, resolveAuthDb, type AuthDb } from './auth-db.js';
 import { createActorProxy } from './actor-transport.js';
 import {
   getUserByExternalIdentity as lookupUserByExternalIdentity,
@@ -53,7 +53,9 @@ import type { Env } from '../types.js';
 import { hasStorageBody, type ObjectStorage, type StorageListOptions, type StoragePutOptions } from './cloudflare/r2-types.js';
 import { type WorkerKv } from './cloudflare/binding-types.js';
 import { getObjectStorage } from './worker-storage.js';
-import { getEmailSender, getInternalKv, getNamedKv, getVectorIndex } from './worker-bindings.js';
+import { getEmailSender, getInternalKv, getNamedKv, getPushSender, getVectorIndex, requireInternalKv } from './worker-bindings.js';
+import { getPushLogs, storePushLog, type PushLogEntry } from './push-token.js';
+import type { PushPayload } from './cloudflare/push-types.js';
 import type { VectorQueryOptions, VectorRecord } from './cloudflare/vector-types.js';
 import {
   createManagedAdminUser,
@@ -579,7 +581,7 @@ function calculateSpecificity(name: string): number {
   for (const seg of segments) {
     if (seg.match(/^\[\.\.\.([^\]]+)\]$/)) {
       score -= 50; // Catch-all is least specific
-    } else if (seg.match(/^\[([^\]]+)\]$/)) {
+    } else if (seg.match(/^\[([^\]]+)\]$/) || seg.startsWith(':')) {
       score -= 10; // Dynamic param
     } else {
       score += 10; // Static segment bonus
@@ -636,6 +638,7 @@ export function rebuildCompiledRoutes(): void {
 export function matchRoute(
   path: string,
   method: string,
+  options?: { decodeParams?: boolean },
 ): { route: CompiledRoute; params: Record<string, string> } | null {
   for (const route of compiledRoutes) {
     // Method check (skip if method doesn't match)
@@ -647,7 +650,16 @@ export function matchRoute(
     // Extract params
     const params: Record<string, string> = {};
     for (let i = 0; i < route.paramNames.length; i++) {
-      params[route.paramNames[i]] = decodeURIComponent(match[i + 1]);
+      const rawValue = match[i + 1];
+      if (options?.decodeParams === false) {
+        params[route.paramNames[i]] = rawValue;
+      } else {
+        try {
+          params[route.paramNames[i]] = decodeURIComponent(rawValue);
+        } catch {
+          params[route.paramNames[i]] = rawValue;
+        }
+      }
     }
 
     return { route, params };
@@ -678,7 +690,7 @@ export function usesCustomBearerAuth(pathname: string, method: string): boolean 
     return false;
   }
 
-  return matchRoute(functionPath, method)?.route.definition.customBearerAuth === true;
+  return matchRoute(functionPath, method, { decodeParams: false })?.route.definition.customBearerAuth === true;
 }
 
 /**
@@ -958,7 +970,7 @@ export function buildRoomHandlerContext(options: {
   executionCtx?: WorkerBackground;
   serviceKey?: string;
 }): RoomHandlerContext {
-  const push = buildFunctionPushProxy(undefined, options.serviceKey);
+  const push = buildFunctionPushProxy(undefined, options.serviceKey, options.env, options.executionCtx);
   const resolvedConfig = () => options.config ?? parseConfig(options.env);
   const auth = buildAdminAuthContext({
     resolveAuthRecords: () => getOptionalAuthRecords(options.env),
@@ -1406,7 +1418,7 @@ export function buildFunctionContext(options: BuildFunctionContextOptions): Func
         }
 
         if (options.env) {
-          const matched = matchRoute(name, 'POST');
+          const matched = matchRoute(name, 'POST', { decodeParams: false });
           if (!matched) {
             throw new Error(`Function call '${name}' failed`);
           }
@@ -1506,7 +1518,7 @@ export function buildFunctionContext(options: BuildFunctionContextOptions): Func
     },
 
     // Push notification management
-    push: buildFunctionPushProxy(options.workerUrl, options.serviceKey),
+    push: buildFunctionPushProxy(options.workerUrl, options.serviceKey, options.env, options.executionCtx),
   };
 
   const background = options.executionCtx;
@@ -2056,7 +2068,282 @@ export function buildFunctionStorageProxy(
 
 // ─── Push Proxy Builder ───
 
-export function buildFunctionPushProxy(workerUrl?: string, serviceKey?: string): FunctionPushProxy {
+export function buildFunctionPushProxy(
+  workerUrl?: string,
+  serviceKey?: string,
+  env?: Env,
+  executionCtx?: WorkerBackground,
+): FunctionPushProxy {
+  const runWaitUntil = (promise: Promise<unknown>): void => {
+    if (executionCtx) {
+      try {
+        executionCtx.waitUntil(promise);
+        return;
+      } catch {
+        // Ignore background scheduling failures outside active request lifetime
+      }
+    }
+    void promise.catch((err) => {
+      console.error('[Push] background task failed:', err);
+    });
+  };
+
+  const normalizePushPayload = (rawPayload: Record<string, unknown>): PushPayload => {
+    const notification = rawPayload.notification && typeof rawPayload.notification === 'object'
+      ? rawPayload.notification as Record<string, unknown>
+      : undefined;
+    const asStr = (v: unknown) => (typeof v === 'string' && v.length > 0 ? v : undefined);
+    return {
+      ...(rawPayload as unknown as PushPayload),
+      title: asStr(rawPayload.title) ?? asStr(notification?.title),
+      body: asStr(rawPayload.body) ?? asStr(notification?.body),
+      image: asStr(rawPayload.image) ?? asStr(notification?.image),
+    };
+  };
+
+  const traceValue = (payload: PushPayload, key: 'runId' | 'probeId'): string | undefined => {
+    const val = payload.data?.[key];
+    return typeof val === 'string' && val.length > 0 ? val : undefined;
+  };
+
+  const useInProcess = env !== undefined && (!workerUrl || !serviceKey);
+  if (useInProcess) {
+    const requireProvider = () => {
+      const config = parseConfig(env);
+      const provider = getPushSender(config.push, env);
+      if (!provider) {
+        throw new Error('Push notifications are not configured.');
+      }
+      return provider;
+    };
+
+    const resolveDb = async () => {
+      const db = resolveAuthDb(env as unknown as Record<string, unknown>);
+      await db.ensureAuthSchema();
+      return db;
+    };
+
+    return {
+      async send(userId, rawPayload) {
+        const provider = requireProvider();
+        const db = await resolveDb();
+        const devices = await db.getDevicesForUser(userId);
+        if (devices.length === 0) return { sent: 0, failed: 0, removed: 0 };
+
+        const payload = normalizePushPayload(rawPayload);
+        const results = await Promise.allSettled(
+          devices.map(async (device) => {
+            const result = await provider.send({
+              token: device.token,
+              platform: device.platform,
+              payload,
+            });
+            return { device, result };
+          }),
+        );
+
+        let sent = 0;
+        let failed = 0;
+        let removed = 0;
+        const kv = getInternalKv(env);
+        const logPromises: Array<Promise<unknown>> = [];
+
+        for (const settled of results) {
+          if (settled.status === 'rejected') {
+            failed++;
+            continue;
+          }
+          const { device: { deviceId, token, platform }, result } = settled.value;
+          const wasRemoved = !result.success && result.remove && await db.removeInvalidToken(userId, deviceId, token);
+          if (result.success) sent++;
+          else if (wasRemoved) removed++;
+          else failed++;
+
+          if (kv) {
+            const logEntry: PushLogEntry = {
+              sentAt: new Date().toISOString(),
+              userId,
+              platform,
+              status: result.success ? 'sent' : (wasRemoved ? 'removed' : 'failed'),
+              collapseId: payload.collapseId,
+              error: result.error,
+              runId: traceValue(payload, 'runId'),
+              probeId: traceValue(payload, 'probeId'),
+              title: payload.title,
+              body: payload.body,
+              target: deviceId,
+            };
+            logPromises.push(storePushLog(kv, userId, logEntry));
+          }
+        }
+        if (logPromises.length > 0) runWaitUntil(Promise.allSettled(logPromises));
+        return { sent, failed, removed };
+      },
+
+      async sendMany(userIds, rawPayload) {
+        const provider = requireProvider();
+        if (userIds.length === 0) return { sent: 0, failed: 0, removed: 0 };
+
+        const db = await resolveDb();
+        const payload = normalizePushPayload(rawPayload);
+        const allTokens: Array<{ userId: string; deviceId: string; token: string; platform: string }> = [];
+        if (typeof db.getDevicesForUsers === 'function') {
+          for (let i = 0; i < userIds.length; i += 100) {
+            const devices = await db.getDevicesForUsers(userIds.slice(i, i + 100));
+            for (const d of devices) {
+              allTokens.push({ userId: d.userId, deviceId: d.deviceId, token: d.token, platform: d.platform });
+            }
+          }
+        } else {
+          for (const uid of userIds) {
+            const devices = await db.getDevicesForUser(uid);
+            for (const d of devices) {
+              allTokens.push({ userId: uid, deviceId: d.deviceId, token: d.token, platform: d.platform });
+            }
+          }
+        }
+        if (allTokens.length === 0) return { sent: 0, failed: 0, removed: 0 };
+
+        let sent = 0;
+        let failed = 0;
+        let removed = 0;
+        const kv = getInternalKv(env);
+        const logPromises: Array<Promise<unknown>> = [];
+
+        for (let i = 0; i < allTokens.length; i += 500) {
+          const chunk = allTokens.slice(i, i + 500);
+          const results = await Promise.allSettled(
+            chunk.map(async (entry) => {
+              const result = await provider.send({ token: entry.token, platform: entry.platform, payload });
+              return { ...entry, result };
+            }),
+          );
+          for (const settled of results) {
+            if (settled.status === 'rejected') {
+              failed++;
+              continue;
+            }
+            const { userId, deviceId, token, platform, result } = settled.value;
+            const wasRemoved = !result.success && result.remove && await db.removeInvalidToken(userId, deviceId, token);
+            if (result.success) sent++;
+            else if (wasRemoved) removed++;
+            else failed++;
+
+            if (kv) {
+              const logEntry: PushLogEntry = {
+                sentAt: new Date().toISOString(),
+                userId,
+                platform,
+                status: result.success ? 'sent' : (wasRemoved ? 'removed' : 'failed'),
+                collapseId: payload.collapseId,
+                error: result.error,
+                runId: traceValue(payload, 'runId'),
+                probeId: traceValue(payload, 'probeId'),
+                title: payload.title,
+                body: payload.body,
+                target: deviceId,
+              };
+              logPromises.push(storePushLog(kv, userId, logEntry));
+            }
+          }
+        }
+        if (logPromises.length > 0) runWaitUntil(Promise.allSettled(logPromises));
+        return { sent, failed, removed };
+      },
+
+      async sendToToken(token, rawPayload, platform = 'web') {
+        const provider = requireProvider();
+        const payload = normalizePushPayload(rawPayload);
+        const result = await provider.send({ token, platform, payload });
+        const kv = getInternalKv(env);
+        if (kv) {
+          const logEntry: PushLogEntry = {
+            sentAt: new Date().toISOString(),
+            userId: '__direct-token__',
+            platform,
+            status: result.success ? 'sent' : (result.remove ? 'removed' : 'failed'),
+            collapseId: payload.collapseId,
+            error: result.error,
+            runId: traceValue(payload, 'runId'),
+            probeId: traceValue(payload, 'probeId'),
+            title: payload.title,
+            body: payload.body,
+            target: token,
+          };
+          runWaitUntil(storePushLog(kv, '__direct-token__', logEntry));
+        }
+        return {
+          sent: result.success ? 1 : 0,
+          failed: result.success ? 0 : 1,
+          ...(result.error ? { error: result.error } : {}),
+        };
+      },
+
+      async sendToTopic(topic, rawPayload) {
+        const provider = requireProvider();
+        const payload = normalizePushPayload(rawPayload);
+        const result = await provider.sendToTopic(topic, payload);
+        const kv = getInternalKv(env);
+        if (kv) {
+          const logEntry: PushLogEntry = {
+            sentAt: new Date().toISOString(),
+            userId: `topic:${topic}`,
+            platform: 'topic',
+            status: result.success ? 'sent' : 'failed',
+            collapseId: payload.collapseId,
+            error: result.error,
+            runId: traceValue(payload, 'runId'),
+            probeId: traceValue(payload, 'probeId'),
+            title: payload.title,
+            body: payload.body,
+            topic,
+          };
+          runWaitUntil(storePushLog(kv, `topic:${topic}`, logEntry));
+        }
+        return { success: result.success, ...(result.error ? { error: result.error } : {}) };
+      },
+
+      async broadcast(rawPayload) {
+        const provider = requireProvider();
+        const payload = normalizePushPayload(rawPayload);
+        const result = await provider.broadcast(payload);
+        const kv = getInternalKv(env);
+        if (kv) {
+          const logEntry: PushLogEntry = {
+            sentAt: new Date().toISOString(),
+            userId: 'broadcast:all',
+            platform: 'broadcast',
+            status: result.success ? 'sent' : 'failed',
+            collapseId: payload.collapseId,
+            error: result.error,
+            runId: traceValue(payload, 'runId'),
+            probeId: traceValue(payload, 'probeId'),
+            title: payload.title,
+            body: payload.body,
+          };
+          runWaitUntil(storePushLog(kv, 'broadcast:all', logEntry));
+        }
+        return { success: result.success, ...(result.error ? { error: result.error } : {}) };
+      },
+
+      async getTokens(userId) {
+        const db = await resolveDb();
+        const devices = await db.getDevicesForUser(userId);
+        return devices.map(({ deviceId, platform, updatedAt, deviceInfo, metadata }) => ({
+          deviceId,
+          platform,
+          updatedAt,
+          ...(deviceInfo ? { deviceInfo } : {}),
+          ...(metadata ? { metadata } : {}),
+        }));
+      },
+
+      async getLogs(userId, limit = 50) {
+        return getPushLogs(requireInternalKv(env), userId, Math.min(limit, 100));
+      },
+    };
+  }
+
   const postPush = async (path: string, body: Record<string, unknown>, label: string) => {
     const { url, key: sk } = requireWorkerUrl(label, workerUrl, serviceKey);
     const res = await fetch(`${url}/api/push/${path}`, {

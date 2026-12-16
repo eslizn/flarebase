@@ -15,7 +15,7 @@
  *   packages/server/test/integration/generated/smoke-*.test.ts
  */
 
-import { readFileSync, writeFileSync, mkdirSync } from 'fs';
+import { readFileSync, writeFileSync, mkdirSync, readdirSync, unlinkSync } from 'fs';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
@@ -158,7 +158,6 @@ function sampleBody(operationId: string): string {
     authPasskeysAuthBegin: '{}',
     authPasskeysAuthFinish: '{ credential: {} }',
     authMfaEnroll: '{ type: "totp" }',
-    authMfaVerify: '{ factorId: "smoke-factor", code: "123456" }',
     authMfaChallenge: '{ factorId: "smoke-factor" }',
 
     // Admin Auth
@@ -185,7 +184,6 @@ function sampleBody(operationId: string): string {
     uploadPart: '{ uploadId: "smoke-upload", partNumber: 1 }',
     completeMultipartUpload: '{ uploadId: "smoke-upload", parts: [] }',
     abortMultipartUpload: '{ uploadId: "smoke-upload" }',
-    adminUploadFile: '{}',
 
     // SQL / KV / D1 / Vectorize
     kvOperation: '{ action: "get", key: "smoke-key" }',
@@ -222,7 +220,6 @@ function sampleBody(operationId: string): string {
     // Admin data
     adminCreateUser: '{ email: `smoke-admin-${Date.now()}@test.com`, password: "Admin1234!" }',
     adminUpdateUser: '{ email: "smoke-updated@test.com" }',
-    adminRulesTest: '{ rules: "true", method: "GET", path: "/api/test" }',
 
     // Admin panel auth
     adminLogin: '{ email: "admin@test.com", password: "Admin1234!" }',
@@ -234,7 +231,6 @@ function sampleBody(operationId: string): string {
     // Backup
 
     // Client auth (additional)
-    authSigninAnonymous: '{}',
     authSignout: '{}',
     authLinkPhone: '{ phone: "+15551234567" }',
     authChangeEmail: '{ email: "smoke-change@test.com" }',
@@ -696,6 +692,15 @@ function main() {
 
   const skipReport = buildSkipReport(routes);
   writeFileSync(SKIP_REPORT_PATH, `${JSON.stringify(skipReport, null, 2)}\n`, 'utf-8');
+
+  const expectedFileNames = new Set(
+    Array.from(byTag.keys(), (tag) => `smoke-${tag.toLowerCase().replace(/[^a-z0-9]/g, '-')}.test.ts`),
+  );
+  for (const existing of readdirSync(OUTPUT_DIR)) {
+    if (/^smoke-.+\.test\.ts$/.test(existing) && !expectedFileNames.has(existing)) {
+      unlinkSync(resolve(OUTPUT_DIR, existing));
+    }
+  }
 
   let totalTests = 0;
   for (const [tag, tagRoutes] of byTag) {

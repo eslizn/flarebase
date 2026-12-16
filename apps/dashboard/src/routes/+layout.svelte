@@ -8,7 +8,9 @@
 	import { authStore } from '$lib/stores/auth';
 	import { buildLoginPath, consumeManualLogout } from '$lib/login-redirect';
 	import { fetchSetupStatus } from '$lib/setup-status';
+	import { schemaStore } from '$lib/stores/schema';
 	import { initTheme } from '$lib/stores/theme';
+	import { clearHistory, clearToasts } from '$lib/stores/toast.svelte';
 	import Sidebar from '$lib/components/layout/Sidebar.svelte';
 	import Header from '$lib/components/layout/Header.svelte';
 	import Toast from '$lib/components/ui/Toast.svelte';
@@ -21,6 +23,8 @@
 	let authReady = $state(false);
 	let setupChecked = $state(false);
 	let cmdPaletteOpen = $state(false);
+	let lastSessionKey: string | null = null;
+	let hasObservedSession = false;
 
 	// Initialize theme on mount
 	$effect(() => {
@@ -46,6 +50,7 @@
 
 	// Determine if we're on the login page
 	let isLoginPage = $derived(page.url.pathname === `${base}/login` || page.url.pathname === `${base}/login/`);
+	let canUseCommandPalette = $derived(Boolean(authReady && !isLoginPage && $authStore.accessToken));
 
 	onMount(() => {
 		let active = true;
@@ -55,6 +60,19 @@
 		return () => {
 			active = false;
 		};
+	});
+
+	// Reset cached session UI state when signing out or switching admin accounts.
+	$effect(() => {
+		const nextSessionKey = $authStore.accessToken ? ($authStore.admin?.id ?? '__authed__') : null;
+		if (hasObservedSession && lastSessionKey !== nextSessionKey) {
+			schemaStore.reset();
+			clearToasts();
+			clearHistory();
+			cmdPaletteOpen = false;
+		}
+		hasObservedSession = true;
+		lastSessionKey = nextSessionKey;
 	});
 
 	// On app start, verify session is still valid against server setup state.
@@ -89,7 +107,7 @@
 	// Auth gate: redirect to login if not authenticated (except on login page)
 	$effect(() => {
 		if (authReady && !isLoginPage && !$authStore.accessToken) {
-			const loginPath = consumeManualLogout() ? `${base}/login` : buildLoginPath(page.url.href);
+			const loginPath = consumeManualLogout() ? `${base}/login` : buildLoginPath(page.url);
 			goto(loginPath, { replaceState: true });
 		}
 	});
@@ -139,10 +157,12 @@
 <Toast />
 
 <!-- Command Palette (Cmd+K) -->
-<CommandPalette bind:open={cmdPaletteOpen} />
+{#if canUseCommandPalette}
+	<CommandPalette bind:open={cmdPaletteOpen} />
+{/if}
 
 <svelte:window onkeydown={(e) => {
-	if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+	if (canUseCommandPalette && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
 		e.preventDefault();
 		cmdPaletteOpen = !cmdPaletteOpen;
 	}

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { getWorkerUrl } from '$lib/runtime-config';
 
 const mocks = vi.hoisted(() => ({
 	apiFetch: vi.fn(),
@@ -90,7 +91,7 @@ describe('functions page', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Execute' }));
 
 		await waitFor(() => {
-			expect(fetchMock).toHaveBeenCalledWith('/api/functions/hello', expect.objectContaining({
+			expect(fetchMock).toHaveBeenCalledWith(getWorkerUrl('/api/functions/hello'), expect.objectContaining({
 				method: 'POST',
 				headers: expect.objectContaining({
 					'Content-Type': 'application/json',

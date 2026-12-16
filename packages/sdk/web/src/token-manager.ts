@@ -87,6 +87,20 @@ function extractUser(token: string): TokenUser | null {
   }
 }
 
+function mergeTokenUser(
+  tokenUser: TokenUser | null,
+  userOverride?: TokenUser | null,
+): TokenUser | null {
+  if (!userOverride) return tokenUser;
+  const definedOverrides: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(userOverride)) {
+    if (value !== undefined) {
+      definedOverrides[key] = value;
+    }
+  }
+  return { ...(tokenUser ?? {}), ...definedOverrides } as TokenUser;
+}
+
 function extractSessionId(token: string): string | null {
   try {
     const payload = decodeJwtPayload(token);
@@ -444,6 +458,10 @@ export class TokenManager {
   private storage: StorageAdapter;
   private refreshCoordinationPromise: Promise<string> | null = null;
   private refreshPromise: Promise<TokenPair> | null = null;
+  private readonly fallbackRefreshWaiters = new Set<{
+    resolve: (token: string) => void;
+    reject: (error: Error) => void;
+  }>();
   private authStateListeners: AuthStateChangeHandler[] = [];
   private broadcastChannel: BroadcastChannel | null = null;
   private storageListener: ((e: StorageEvent) => void) | null = null;
@@ -659,6 +677,9 @@ export class TokenManager {
             // Signed out in another tab
             this.accessToken = null;
             this.cachedUser = null;
+            for (const waiter of Array.from(this.fallbackRefreshWaiters)) {
+              waiter.reject(new FlareBaseError(401, 'Not authenticated'));
+            }
             this.emitAuthStateChange(null);
           } else {
             // Token updated in another tab via fallback
@@ -1192,24 +1213,52 @@ export class TokenManager {
         this.broadcastChannel.addEventListener('message', handler);
         cleanup = () => this.broadcastChannel?.removeEventListener('message', handler);
       } else {
+        if (this.accessToken && !isTokenExpired(this.accessToken)) {
+          settled = true;
+          clearTimeout(timeout);
+          resolve(this.accessToken);
+          return;
+        }
+        const settleSuccess = (accessToken: string) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timeout);
+          cleanup();
+          resolve(accessToken);
+        };
+        const settleError = (error: Error) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timeout);
+          cleanup();
+          reject(error);
+        };
+        const waiter = { resolve: settleSuccess, reject: settleError };
+        this.fallbackRefreshWaiters.add(waiter);
+
         // Fallback: poll storage for a fresh, valid result.
-        const interval = setInterval(() => {
+        const pollFallback = () => {
           if (!this.storage.getItem(this.keys.refreshTokenKey)) {
             rejectSignedOut();
+            return;
+          }
+          if (this.accessToken && !isTokenExpired(this.accessToken)) {
+            settleSuccess(this.accessToken);
             return;
           }
           const accessToken = this.consumeFallbackRefreshResult(
             this.storage.getItem(this.keys.refreshResultKey),
           );
           if (accessToken) {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timeout);
-            clearInterval(interval);
-            resolve(accessToken);
+            settleSuccess(accessToken);
           }
-        }, 100);
-        cleanup = () => clearInterval(interval);
+        };
+        const interval = setInterval(pollFallback, 100);
+        cleanup = () => {
+          clearInterval(interval);
+          this.fallbackRefreshWaiters.delete(waiter);
+        };
+        pollFallback();
       }
     });
   }
@@ -1279,15 +1328,16 @@ export class TokenManager {
     this.storage.removeItem(this.keys.refreshResultKey);
     this.accessToken = parsed.accessToken;
     this.updateUser(parsed.accessToken);
+    for (const waiter of Array.from(this.fallbackRefreshWaiters)) {
+      waiter.resolve(parsed.accessToken);
+    }
     return parsed.accessToken;
   }
 
   /** Set tokens after successful auth */
   setTokens(tokens: TokenPair, userOverride?: TokenUser | null): void {
     const tokenUser = extractUser(tokens.accessToken);
-    const nextUser = userOverride
-      ? { ...(tokenUser ?? {}), ...userOverride }
-      : tokenUser;
+    const nextUser = mergeTokenUser(tokenUser, userOverride);
     // A server-validated cookie refresh completes post-callback recovery. Do
     // not clear a still-pending flow nonce here: an unrelated background token
     // refresh may occur while a popup or account-link redirect is in flight.
@@ -1329,9 +1379,7 @@ export class TokenManager {
   /** Replace only the access token while keeping the current refresh token. */
   setAccessToken(accessToken: string, userOverride?: TokenUser | null): void {
     const tokenUser = extractUser(accessToken);
-    const nextUser = userOverride
-      ? { ...(tokenUser ?? {}), ...userOverride }
-      : tokenUser;
+    const nextUser = mergeTokenUser(tokenUser, userOverride);
     this.persistCookieSessionMarkerFor(nextUser);
     this.accessToken = accessToken;
     this.cachedUser = nextUser;

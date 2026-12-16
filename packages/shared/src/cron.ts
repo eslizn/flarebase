@@ -158,6 +158,9 @@ function findCalendarFireTime(
   if (!Number.isFinite(fromTime)) throw new Error('Cron reference time must be finite');
 
   const startYear = from.getUTCFullYear();
+  const startMonth = from.getUTCMonth() + 1;
+  const startDay = from.getUTCDate();
+  const startHour = from.getUTCHours();
   const months = sortedCronValues(schedule.months, direction);
   const days = sortedCronValues(schedule.daysOfMonth, direction);
   const hours = sortedCronValues(schedule.hours, direction);
@@ -169,11 +172,20 @@ function findCalendarFireTime(
   // cycle away.
   for (let yearOffset = 0; yearOffset <= GREGORIAN_CALENDAR_CYCLE_YEARS; yearOffset += 1) {
     const year = startYear + direction * yearOffset;
+    const isStartYear = yearOffset === 0;
     for (const month of months) {
+      if (isStartYear && (direction === 1 ? month < startMonth : month > startMonth)) {
+        continue;
+      }
+      const isStartMonth = isStartYear && month === startMonth;
       for (const day of days) {
+        if (isStartMonth && (direction === 1 ? day < startDay : day > startDay)) {
+          continue;
+        }
         const calendarDay = utcCalendarDay(year, month, day);
+        const dayTime = calendarDay.getTime();
         if (
-          !Number.isFinite(calendarDay.getTime())
+          !Number.isFinite(dayTime)
           || calendarDay.getUTCFullYear() !== year
           || calendarDay.getUTCMonth() + 1 !== month
           || calendarDay.getUTCDate() !== day
@@ -181,11 +193,14 @@ function findCalendarFireTime(
         ) {
           continue;
         }
+        const isStartDay = isStartMonth && day === startDay;
         for (const hour of hours) {
+          if (isStartDay && (direction === 1 ? hour < startHour : hour > startHour)) {
+            continue;
+          }
+          const hourBaseTime = dayTime + hour * 3_600_000;
           for (const minute of minutes) {
-            const candidate = new Date(calendarDay.getTime());
-            candidate.setUTCHours(hour, minute, 0, 0);
-            const candidateTime = candidate.getTime();
+            const candidateTime = hourBaseTime + minute * 60_000;
             if (
               Number.isFinite(candidateTime)
               && (direction === 1 ? candidateTime > fromTime : candidateTime <= fromTime)

@@ -9,5 +9,5 @@ export function downloadBlob(blob: Blob, filename: string): void {
 	anchor.remove();
 	setTimeout(() => {
 		URL.revokeObjectURL(url);
-	}, 0);
+	}, 10_000);
 }

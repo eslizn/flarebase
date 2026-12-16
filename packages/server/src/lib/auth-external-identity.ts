@@ -10,6 +10,7 @@ import { generateId } from './uuid.js';
 export interface ExternalIdentitySyncOptions {
   kv?: WorkerKv;
   executionCtx?: WorkerBackground;
+  mergeCustomClaims?: boolean;
 }
 
 const RESERVATION_CONTENTION_RETRIES = 6;
@@ -162,6 +163,22 @@ async function applyUpdatesToExistingUser(
   options?: ExternalIdentitySyncOptions,
 ): Promise<Record<string, unknown>> {
   const updates = buildUserUpdateFields(normalized);
+  if (options?.mergeCustomClaims && normalized.customClaims !== undefined) {
+    let existingClaims: Record<string, unknown> = {};
+    if (typeof user.customClaims === 'string' && user.customClaims) {
+      try {
+        const parsed = JSON.parse(user.customClaims) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          existingClaims = parsed as Record<string, unknown>;
+        }
+      } catch {
+        // Ignore malformed persisted claims and write fresh object.
+      }
+    } else if (user.customClaims && typeof user.customClaims === 'object' && !Array.isArray(user.customClaims)) {
+      existingClaims = user.customClaims as Record<string, unknown>;
+    }
+    updates.customClaims = { ...existingClaims, ...normalized.customClaims };
+  }
   if (Object.keys(updates).length === 0) {
     return user;
   }

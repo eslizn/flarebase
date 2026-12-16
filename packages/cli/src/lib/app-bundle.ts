@@ -433,7 +433,11 @@ function prepareAppBundlePublication(outputDir: string): void {
     parent,
     `.${outputName}.current-${process.pid}-${randomBytes(6).toString('hex')}`,
   );
-  symlinkSync(relative(parent, legacy), recoveryPointer, 'dir');
+  symlinkSync(
+    process.platform === 'win32' ? resolve(legacy) : relative(parent, legacy),
+    recoveryPointer,
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
   renameSync(recoveryPointer, outputDir);
   syncFileOrDirectory(parent);
 }
@@ -541,7 +545,11 @@ function publishAppBundleGeneration(
     syncFileOrDirectory(generationsDir);
     faultInjector?.('after-generation-fsync');
 
-    symlinkSync(relative(parent, generationDir), pointerPath, 'dir');
+    symlinkSync(
+      process.platform === 'win32' ? resolve(generationDir) : relative(parent, generationDir),
+      pointerPath,
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
     syncFileOrDirectory(parent);
     faultInjector?.('before-current-pointer-rename');
 

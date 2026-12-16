@@ -53,7 +53,8 @@ beforeAll(async () => {
     } },
     serviceKeys: { keys: [
       ...(originalConfig.serviceKeys?.keys ?? []),
-      { kid: 'admin-scope-probe', tier: 'scoped' as const, scopes: ['auth:admin:*:*'], secretSource: 'inline', inlineSecret: 'jb_admin-scope-probe_adminonly' },
+      { kid: 'admin-scope-probe', tier: 'scoped' as const, scopes: ['admin:data:tables:*', 'admin:data:config:read'], secretSource: 'inline', inlineSecret: 'jb_admin-scope-probe_adminonly' },
+      { kid: 'auth-scope-probe', tier: 'scoped' as const, scopes: ['auth:admin:*:*'], secretSource: 'inline', inlineSecret: 'jb_auth-scope-probe_authonly' },
       { kid: 'table-scope-probe', tier: 'scoped' as const, scopes: ['db:table:admin_scope_probe:read'], secretSource: 'inline', inlineSecret: 'jb_table-scope-probe_tableonly' },
     ] },
   });
@@ -2437,9 +2438,11 @@ describe('admin — single primary table boundaries', () => {
     return { status: response.status, data: await response.json() };
   }
 
-  it('requires admin authority and does not treat a client header or table key as trusted', async () => {
+  it('requires admin authority and does not treat a client header, table key, or auth:admin key as trusted', async () => {
+    const authOnly = 'jb_auth-scope-probe_authonly';
     expect((await send('POST', records, undefined, { id: 'denied' })).status).toBe(401);
     expect((await send('GET', records, tableOnly)).status).toBe(401);
+    expect((await send('GET', records, authOnly)).status).toBe(401);
     expect((await send('GET', `/api/db/tables/${applicationOnlyTable}`, adminOnly)).status).toBe(401);
     const created = await send('POST', records, adminOnly, { id: 'admin-created', owner: 'alice', text: 'from the dashboard' });
     expect(created.status).toBe(201);
@@ -2483,7 +2486,7 @@ describe('admin — single primary table boundaries', () => {
     for (const selector of ['instance', 'dbKey', 'instanceId', 'namespace']) {
       expect((await send('GET', records + '?' + selector + '=old', adminOnly)).status).toBe(400);
     }
-    expect((await send('GET', '/admin/api/data/namespaces/shared/instances', adminOnly)).status).toBe(404);
+    expect((await send('GET', '/admin/api/data/namespaces/shared/instances', SK)).status).toBe(404);
     const path = target + '/import';
     expect((await send('POST', path + '?dbKey=shared', adminOnly, { records: [{ id: 'unexpected' }] })).status).toBe(400);
     expect((await send('POST', path, adminOnly, { namespace: 'shared', records: [{ id: 'unexpected' }] })).status).toBe(400);

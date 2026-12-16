@@ -188,16 +188,18 @@ function toTokenUser(user: unknown): TokenUser | null {
         ? source.customClaims as Record<string, unknown>
         : undefined;
 
-  return {
-    id: String(id),
-    email: typeof source.email === 'string' ? source.email : undefined,
-    displayName: typeof source.displayName === 'string' ? source.displayName : undefined,
-    avatarUrl: typeof source.avatarUrl === 'string' ? source.avatarUrl : undefined,
-    role: typeof source.role === 'string' ? source.role : undefined,
-    isAnonymous: typeof source.isAnonymous === 'boolean' ? source.isAnonymous : undefined,
-    emailVisibility: typeof source.emailVisibility === 'string' ? source.emailVisibility : undefined,
-    custom,
-  };
+  const result: TokenUser = { id: String(id) };
+  if (typeof source.email === 'string') result.email = source.email;
+  if (typeof source.displayName === 'string') result.displayName = source.displayName;
+  if (typeof source.avatarUrl === 'string') result.avatarUrl = source.avatarUrl;
+  if (typeof source.role === 'string') result.role = source.role;
+  if (typeof source.isAnonymous === 'boolean') result.isAnonymous = source.isAnonymous;
+  if (typeof source.emailVisibility === 'string') result.emailVisibility = source.emailVisibility;
+  if (custom) {
+    result.custom = custom;
+    result.customClaims = custom;
+  }
+  return result;
 }
 
 const PENDING_SIGN_OUT_RETRY_DELAYS_MS = [250, 1_000, 4_000] as const;
@@ -209,7 +211,7 @@ export class AuthClient {
   private pendingSignOutRetryAttempt = 0;
   private lastPendingSignOutError: unknown = null;
   private pendingLegacyRevocationToken: string | null = null;
-  private readonly pendingOAuthCompletionRetries = new Map<string, Promise<AuthResult | null>>();
+  private readonly pendingOAuthCompletionRetries = new Map<string, Promise<SignInResult | null>>();
   private readonly onlineHandler = () => {
     this.cancelScheduledSignOutRetry();
     void this.retryPendingSignOut();
@@ -291,11 +293,14 @@ export class AuthClient {
       result.sessionTransport = 'cookie';
     }
     const normalizedUser = result.user ? toTokenUser(result.user) : null;
+    const prevUser = !authoritativeIdentityTransition ? this.tokenManager.getCurrentUser() : null;
     const mergedUser = normalizedUser
-      ? {
-          ...(this.tokenManager.getCurrentUser() ?? {}),
-          ...normalizedUser,
-        }
+      ? (prevUser && prevUser.id === normalizedUser.id
+          ? {
+              ...prevUser,
+              ...normalizedUser,
+            }
+          : normalizedUser)
       : undefined;
 
     if (result.accessToken && (result.refreshToken || this.tokenManager.usesHttpOnlyCookie)) {
@@ -321,7 +326,7 @@ export class AuthClient {
 
   private completePendingOAuthTicket(
     supplied?: PendingOAuthCompletion,
-  ): Promise<AuthResult | null> {
+  ): Promise<SignInResult | null> {
     const pending = supplied ?? this.tokenManager.getPendingOAuthCompletion();
     if (!pending) return Promise.resolve(null);
     const existing = this.pendingOAuthCompletionRetries.get(pending.ticket);
@@ -342,7 +347,7 @@ export class AuthClient {
 
   private async performPendingOAuthTicket(
     supplied?: PendingOAuthCompletion,
-  ): Promise<AuthResult | null> {
+  ): Promise<SignInResult | null> {
     const pending = supplied ?? this.tokenManager.getPendingOAuthCompletion();
     if (!pending) return null;
     if (!this.tokenManager.storePendingOAuthCompletion(pending)) {
@@ -376,17 +381,25 @@ export class AuthClient {
               ticket: pending.ticket,
               oauthRecoveryNonce: pending.recoveryNonce ?? undefined,
             })
-          : this.client.postPublic<AuthResult>(endpoint, {
+          : this.client.postPublic<SignInResult>(endpoint, {
               ticket: pending.ticket,
               oauthRecoveryNonce: pending.recoveryNonce ?? undefined,
             }),
-        (value) => { this.syncAuthResult(value); },
+        (value) => {
+          if (!isMfaRequired(value)) {
+            this.syncAuthResult(value);
+          }
+        },
         completionEpoch,
       );
       // A successful authoritative completion is the explicit winner. Older
       // sibling callbacks must never adopt a different account on a later
       // reload merely because they were also pending locally.
       this.tokenManager.clearPendingOAuthRecovery();
+      if (isMfaRequired(validated)) {
+        this.tokenManager.clearPendingOAuthCompletion(pending.ticket);
+        return validated;
+      }
       const user = this.tokenManager.getCurrentUser();
       if (!user || !validated.accessToken) return null;
       return {
@@ -739,7 +752,7 @@ export class AuthClient {
    * Handle an OAuth callback URL, persist tokens, and update auth state.
    * When called without arguments in the browser, it reads from window.location.href.
    */
-  async handleOAuthCallback(url?: string): Promise<AuthResult | null> {
+  async handleOAuthCallback(url?: string): Promise<SignInResult | null> {
     const callbackUrl = url
       ?? (typeof window !== 'undefined' ? window.location.href : '');
     if (!callbackUrl) return null;
@@ -1019,14 +1032,18 @@ export class AuthClient {
    * Verify the SMS code and sign in.
    * Called after user receives the code from signInWithPhone.
    */
-  async verifyPhone(options: { phone: string; code: string }): Promise<AuthResult> {
+  async verifyPhone(options: { phone: string; code: string }): Promise<SignInResult> {
     await this.ensurePendingSignOutResolved();
     const result = await this.tokenManager.runAuthMutation(
       () => this.corePublic.authVerifyPhone({
         phone: options.phone,
         code: options.code,
-      }) as Promise<AuthResult>,
-      (value) => { this.syncAuthResult(value, true); },
+      }) as Promise<SignInResult>,
+      (value) => {
+        if (!('mfaRequired' in value && value.mfaRequired)) {
+          this.syncAuthResult(value as AuthResult, true);
+        }
+      },
     );
     return result;
   }
@@ -1285,22 +1302,33 @@ export class AuthClient {
    * Send an email OTP code for sign-in.
    * If the email is not registered and autoCreate is enabled (server config), a new account is created on verify.
    */
-  async signInWithEmailOtp(options: { email: string }): Promise<void> {
-    await this.corePublic.authSigninEmailOtp({ email: options.email });
+  async signInWithEmailOtp(options: { email: string; captchaToken?: string }): Promise<void> {
+    await this.runCaptchaProtected(
+      'email-otp',
+      options.captchaToken,
+      (captchaToken) => this.corePublic.authSigninEmailOtp({
+        email: options.email,
+        ...(captchaToken ? { captchaToken } : {}),
+      }),
+    );
   }
 
   /**
    * Verify the email OTP code and sign in.
    * Called after user receives the code from signInWithEmailOtp.
    */
-  async verifyEmailOtp(options: { email: string; code: string }): Promise<AuthResult> {
+  async verifyEmailOtp(options: { email: string; code: string }): Promise<SignInResult> {
     await this.ensurePendingSignOutResolved();
     const result = await this.tokenManager.runAuthMutation(
       () => this.corePublic.authVerifyEmailOtp({
         email: options.email,
         code: options.code,
-      }) as Promise<AuthResult>,
-      (value) => { this.syncAuthResult(value, true); },
+      }) as Promise<SignInResult>,
+      (value) => {
+        if (!('mfaRequired' in value && value.mfaRequired)) {
+          this.syncAuthResult(value as AuthResult, true);
+        }
+      },
     );
     return result;
   }
@@ -1348,11 +1376,15 @@ export class AuthClient {
   }
 
   /** Verify a WebAuthn assertion and establish a session. */
-  async passkeysAuthenticate(response: unknown): Promise<AuthResult> {
+  async passkeysAuthenticate(response: unknown): Promise<SignInResult> {
     await this.ensurePendingSignOutResolved();
     const result = await this.tokenManager.runAuthMutation(
-      () => this.corePublic.authPasskeysAuthenticate({ response }) as Promise<AuthResult>,
-      (value) => { this.syncAuthResult(value, true); },
+      () => this.corePublic.authPasskeysAuthenticate({ response }) as Promise<SignInResult>,
+      (value) => {
+        if (!('mfaRequired' in value && value.mfaRequired)) {
+          this.syncAuthResult(value as AuthResult, true);
+        }
+      },
     );
     return result;
   }

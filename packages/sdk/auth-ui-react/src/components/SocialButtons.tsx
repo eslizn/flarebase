@@ -4,7 +4,7 @@
  * Renders a button for each configured provider.
  * Uses signInWithOAuth which redirects the browser.
  */
-import React, { useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
 import { useAuthContext } from '../context.js';
 
 /** Display labels for well-known OAuth providers */
@@ -33,11 +33,17 @@ export function SocialButtons({ className }: SocialButtonsProps) {
   const { client, config, labels } = useAuthContext();
   const cx = config.classPrefix;
   const providers = config.providers;
+  const [error, setError] = useState<string | null>(null);
 
-  const handleOAuth = useCallback((provider: string) => {
-    client.auth.signInWithOAuth(provider, {
-      redirectUrl: config.oauthRedirectUrl,
-    });
+  const handleOAuth = useCallback(async (provider: string) => {
+    setError(null);
+    try {
+      await Promise.resolve(client.auth.signInWithOAuth(provider, {
+        redirectUrl: config.oauthRedirectUrl,
+      }));
+    } catch (err: any) {
+      setError(err?.message || 'OAuth sign-in failed');
+    }
   }, [client, config.oauthRedirectUrl]);
 
   if (!providers || providers.length === 0) return null;
@@ -47,6 +53,8 @@ export function SocialButtons({ className }: SocialButtonsProps) {
       <div className={`${cx}-divider`}>
         <span>{labels.orContinueWith}</span>
       </div>
+
+      {error && <div className={`${cx}-error`}>{error}</div>}
 
       <div className={`${cx}-social-buttons`}>
         {providers.map((provider) => (

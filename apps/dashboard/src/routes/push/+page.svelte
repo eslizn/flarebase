@@ -22,21 +22,28 @@
 	let tokenUserId = $state('');
 	let tokens = $state<Array<Record<string, unknown>>>([]);
 	let tokensLoading = $state(false);
+	let latestTokensRequest = 0;
 
 	async function fetchTokens() {
+		const requestId = ++latestTokensRequest;
 		if (!tokenUserId.trim()) {
 			tokens = [];
+			tokensLoading = false;
 			return;
 		}
 		tokensLoading = true;
 		try {
 			const res = await api.fetch<{ items: Array<Record<string, unknown>> }>(`data/push/tokens?userId=${encodeURIComponent(tokenUserId.trim())}`);
+			if (requestId !== latestTokensRequest) return;
 			tokens = res.items;
 		} catch (err) {
+			if (requestId !== latestTokensRequest) return;
 			toastError(describeActionError(err, 'Failed to load push tokens.'));
 			tokens = [];
 		} finally {
-			tokensLoading = false;
+			if (requestId === latestTokensRequest) {
+				tokensLoading = false;
+			}
 		}
 	}
 
@@ -60,13 +67,20 @@
 				body: sendBody.trim(),
 			};
 			if (sendData.trim()) {
+				let parsed: unknown;
 				try {
-					payload.data = JSON.parse(sendData.trim());
+					parsed = JSON.parse(sendData.trim());
 				} catch {
 					toastError('Invalid JSON in data field. Example: {"key": "value"}');
 					sending = false;
 					return;
 				}
+				if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+					toastError('Data field must be a JSON object. Example: {"key": "value"}');
+					sending = false;
+					return;
+				}
+				payload.data = parsed;
 			}
 			const res = await api.fetch<Record<string, unknown>>('data/push/test-send', {
 				method: 'POST',
@@ -85,29 +99,59 @@
 	let logUserId = $state('');
 	let logs = $state<Array<Record<string, unknown>>>([]);
 	let logsLoading = $state(false);
+	let latestLogsRequest = 0;
 
 	async function fetchLogs() {
+		const requestId = ++latestLogsRequest;
 		logsLoading = true;
 		try {
 			let path = 'data/push/logs?limit=50';
 			if (logUserId.trim()) path += `&userId=${encodeURIComponent(logUserId.trim())}`;
 			const res = await api.fetch<{ items: Array<Record<string, unknown>> }>(path);
+			if (requestId !== latestLogsRequest) return;
 			logs = res.items;
 		} catch (err) {
+			if (requestId !== latestLogsRequest) return;
 			toastError(describeActionError(err, 'Failed to load push logs.'));
 			logs = [];
 		} finally {
-			logsLoading = false;
+			if (requestId === latestLogsRequest) {
+				logsLoading = false;
+			}
 		}
 	}
 
 	onMount(() => {
 		fetchLogs();
+		return () => {
+			latestTokensRequest++;
+			latestLogsRequest++;
+		};
 	});
 
 	function formatDate(d: unknown): string {
 		if (!d) return '-';
-		try { return new Date(d as string).toLocaleString(); } catch { return String(d); }
+		try {
+			const date = new Date(d as string);
+			return Number.isNaN(date.getTime()) ? String(d) : date.toLocaleString();
+		} catch {
+			return String(d);
+		}
+	}
+
+	function logStatusVariant(status: unknown): 'success' | 'warning' | 'danger' {
+		if (status === 'sent' || status === 'success') return 'success';
+		if (status === 'partial' || status === 'removed') return 'warning';
+		return 'danger';
+	}
+
+	function formatLogPayload(log: Record<string, unknown>): string {
+		if (log.payload !== undefined) return JSON.stringify(log.payload);
+		const summary: Record<string, unknown> = {};
+		for (const key of ['title', 'body', 'topic', 'target', 'error', 'collapseId']) {
+			if (log[key] !== undefined) summary[key] = log[key];
+		}
+		return JSON.stringify(summary);
 	}
 
 	function truncate(s: string, len = 24): string {
@@ -139,12 +183,12 @@
 							</tr>
 						</thead>
 						<tbody>
-							{#each tokens as t (t.deviceId ?? Math.random())}
+							{#each tokens as t, idx (t.deviceId ? `${String(t.deviceId)}-${idx}` : idx)}
 								<tr>
 									<td class="mono">{truncate(String(t.deviceId ?? ''), 16)}</td>
 									<td><Badge variant="primary" text={String(t.platform ?? 'unknown')} /></td>
 									<td class="mono" title={String(t.token ?? '')}>{truncate(String(t.token ?? ''), 30)}</td>
-									<td class="secondary">{formatDate(t.registeredAt)}</td>
+									<td class="secondary">{formatDate(t.updatedAt ?? t.registeredAt)}</td>
 								</tr>
 							{/each}
 						</tbody>
@@ -195,23 +239,23 @@
 								<th>Time</th>
 								<th>User</th>
 								<th>Status</th>
-								<th>Sent/Failed</th>
+								<th>Platform / Count</th>
 								<th>Payload</th>
 							</tr>
 						</thead>
 						<tbody>
-							{#each logs as log (log.sentAt ?? Math.random())}
+							{#each logs as log, idx (`${String(log.sentAt ?? '')}-${String(log.userId ?? '')}-${idx}`)}
 								<tr>
 									<td class="secondary">{formatDate(log.sentAt)}</td>
 									<td class="mono">{truncate(String(log.userId ?? ''), 16)}</td>
 									<td>
 										<Badge
-											variant={log.status === 'success' ? 'success' : log.status === 'partial' ? 'warning' : 'danger'}
+											variant={logStatusVariant(log.status)}
 											text={String(log.status ?? '-')}
 										/>
 									</td>
-									<td>{log.tokensSent ?? 0} / {log.tokensFailed ?? 0}</td>
-									<td class="secondary">{truncate(JSON.stringify(log.payload ?? {}), 40)}</td>
+									<td>{log.tokensSent !== undefined || log.tokensFailed !== undefined ? `${log.tokensSent ?? 0} / ${log.tokensFailed ?? 0}` : String(log.platform ?? '-')}</td>
+									<td class="secondary">{truncate(formatLogPayload(log), 40)}</td>
 								</tr>
 							{/each}
 						</tbody>

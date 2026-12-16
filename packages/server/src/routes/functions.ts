@@ -137,7 +137,7 @@ functionsRoute.all('/:functionName{.+}', async (c) => {
   const method = c.req.method.toUpperCase();
 
   // Match route with pattern matching (handles [param], [...slug], static routes)
-  const matched = matchRoute(functionName, method);
+  const matched = matchRoute(functionName, method, { decodeParams: false });
 
   if (!matched) {
     // Check if route exists but method is wrong → 405

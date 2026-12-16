@@ -45,6 +45,7 @@ export function resolveRoomClientIp(env: RoomRuntimeEnv, request: Request): stri
 
 export interface RoomWSMeta {
   authenticated: boolean;
+  joined?: boolean;
   authStateLost?: boolean;
   userId?: string;
   sessionId?: string;
@@ -68,31 +69,31 @@ export interface RoomWSMeta {
 //     non-anonymous account. Access rules that must exclude anonymous actors
 //     should check `auth.isAnonymous` (a client-supplied `subject` is still
 //     free-form, so do not treat `auth.id` alone as proof of identity here).
-// `custom`/`meta` are preserved only as non-authoritative display metadata.
+//   - `subject` is isolated under an `anon:` prefix and bounded in length so
+//     unverified client payloads cannot collide with authenticated user IDs;
+//     client `custom`/`meta` are dropped rather than trusted.
 function normalizeAnonymousRoomAuthPayload(value: unknown): SharedAuthContext | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return null;
   }
 
   const typed = value as Record<string, unknown>;
-  if (typed.type !== 'anonymous' || typeof typed.subject !== 'string' || typed.subject.trim().length === 0) {
+  if (typed.type !== 'anonymous' || typeof typed.subject !== 'string') {
     return null;
   }
 
   const subject = typed.subject.trim();
+  if (subject.length === 0 || subject.length > 128) {
+    return null;
+  }
+
   return {
-    id: subject,
+    id: `anon:${subject}`,
     role: undefined,
     email: undefined,
     isAnonymous: true,
-    custom:
-      typed.custom && typeof typed.custom === 'object' && !Array.isArray(typed.custom)
-        ? (typed.custom as Record<string, unknown>)
-        : undefined,
-    meta:
-      typed.meta && typeof typed.meta === 'object' && !Array.isArray(typed.meta)
-        ? (typed.meta as Record<string, unknown>)
-        : undefined,
+    custom: undefined,
+    meta: undefined,
   };
 }
 
@@ -240,6 +241,7 @@ function cloneState(obj: Record<string, unknown>): Record<string, unknown> {
 function cloneRoomWSMeta(meta: RoomWSMeta): RoomWSMeta {
   return {
     authenticated: meta.authenticated,
+    joined: meta.joined === true,
     authStateLost: meta.authStateLost === true,
     userId: meta.userId,
     sessionId: meta.sessionId,
@@ -485,6 +487,7 @@ export class RoomRuntimeBase {
     const connectionId = crypto.randomUUID();
     const meta: RoomWSMeta = {
       authenticated: false,
+      joined: false,
       authStateLost: false,
       connectionId,
       lastSeenAt: Date.now(),
@@ -914,6 +917,7 @@ export class RoomRuntimeBase {
       }
       meta.authenticated = true;
       meta.authStateLost = false;
+      meta.joined = isReAuth ? Boolean(meta.joined) : false;
       meta.lastSeenAt = Date.now();
       meta.userId = anonymousAuth.id;
       meta.sessionId = undefined;
@@ -925,14 +929,6 @@ export class RoomRuntimeBase {
       if (this.pendingAuth.delete(meta.connectionId)) {
         this.syncEphemeralTimersToStorage();
         this._scheduleNextAlarm();
-      }
-
-      if (!isReAuth && meta.userId) {
-        if (this.disconnectTimers.delete(meta.userId)) {
-          this.syncEphemeralTimersToStorage();
-          this._scheduleNextAlarm();
-        }
-        this.addPlayer(meta.connectionId, meta.userId);
       }
 
       this.safeSend(ws, {
@@ -972,6 +968,7 @@ export class RoomRuntimeBase {
       }
       meta.authenticated = true;
       meta.authStateLost = false;
+      meta.joined = isReAuth ? Boolean(meta.joined) : false;
       meta.lastSeenAt = Date.now();
       meta.userId = auth.id;
       meta.sessionId = auth.sessionId;
@@ -991,17 +988,6 @@ export class RoomRuntimeBase {
       if (this.pendingAuth.delete(meta.connectionId)) {
         this.syncEphemeralTimersToStorage();
         this._scheduleNextAlarm();
-      }
-
-      // Register player (only on first auth)
-      if (!isReAuth && meta.userId) {
-        // Cancel disconnect timer if this user is reconnecting
-        if (this.disconnectTimers.delete(meta.userId)) {
-          this.syncEphemeralTimersToStorage();
-          this._scheduleNextAlarm();
-        }
-
-        this.addPlayer(meta.connectionId, meta.userId);
       }
 
       // Send auth response
@@ -1055,7 +1041,7 @@ export class RoomRuntimeBase {
   protected async handleJoin(
     ws: WebSocket,
     meta: RoomWSMeta,
-    msg: Record<string, unknown>,
+    _msg: Record<string, unknown>,
   ): Promise<void> {
     if (!meta.authenticated || !meta.userId) {
       this.handleUnauthenticatedSocket(ws, meta);
@@ -1143,30 +1129,14 @@ export class RoomRuntimeBase {
       }
     }
 
-    // Eviction recovery (DO was evicted, state empty, client has state)
-    const lastSharedState = msg.lastSharedState as Record<string, unknown> | undefined;
-    const lastSharedVersion = (msg.lastSharedVersion as number) ?? 0;
-    const lastPlayerState = msg.lastPlayerState as Record<string, unknown> | undefined;
-    const lastPlayerVersion = (msg.lastPlayerVersion as number) ?? 0;
-
-    if (
-      Object.keys(this.sharedState).length === 0 &&
-      this.sharedVersion === 0 &&
-      lastSharedState &&
-      Object.keys(lastSharedState).length > 0 &&
-      lastSharedVersion > 0
-    ) {
-      this.sharedState = lastSharedState;
-      this.sharedVersion = lastSharedVersion;
-    }
-
-    // Restore player state if provided (e.g. after reconnect)
-    if (lastPlayerState && Object.keys(lastPlayerState).length > 0 && lastPlayerVersion > 0) {
-      const currentVer = this.playerVersions.get(meta.userId) ?? 0;
-      if (currentVer === 0) {
-        this.playerStates.set(meta.userId, lastPlayerState);
-        this.playerVersions.set(meta.userId, lastPlayerVersion);
+    if (!meta.joined) {
+      if (this.disconnectTimers.delete(meta.userId)) {
+        this.syncEphemeralTimersToStorage();
+        this._scheduleNextAlarm();
       }
+      meta.joined = true;
+      this.setWSMeta(ws, meta);
+      this.addPlayer(meta.connectionId, meta.userId);
     }
 
     // Initialize player state if not exists
@@ -1219,6 +1189,15 @@ export class RoomRuntimeBase {
       });
       return;
     }
+    if (!meta.joined) {
+      this.safeSend(ws, {
+        type: 'action_error',
+        actionType,
+        message: 'Join the room before sending actions',
+        requestId,
+      });
+      return;
+    }
 
     const actionAccess = this.roomConfig?.access?.action;
     if (this.roomId && !actionAccess) {
@@ -1266,7 +1245,10 @@ export class RoomRuntimeBase {
     }
 
     // Resolve handler from config
-    const handler = getRoomActionHandlers(this.roomConfig ?? undefined)?.[actionType];
+    const handlers = getRoomActionHandlers(this.roomConfig ?? undefined);
+    const handler = handlers && Object.hasOwn(handlers, actionType) && typeof handlers[actionType] === 'function'
+      ? handlers[actionType]
+      : undefined;
     if (!handler) {
       this.safeSend(ws, {
         type: 'action_error',
@@ -1281,12 +1263,13 @@ export class RoomRuntimeBase {
     const roomApi = this.buildRoomServerAPI();
     const ctx = await this.buildHandlerContext();
 
+    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
     try {
       const result = await Promise.race([
         handler(payload, roomApi, sender, ctx),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('Action timeout')), ACTION_TIMEOUT_MS),
-        ),
+        new Promise<never>((_, reject) => {
+          timeoutHandle = setTimeout(() => reject(new Error('Action timeout')), ACTION_TIMEOUT_MS);
+        }),
       ]);
 
       // Flush any pending shared delta immediately so clients receive
@@ -1308,6 +1291,10 @@ export class RoomRuntimeBase {
         message: err instanceof Error ? err.message : 'Action execution failed',
         requestId,
       });
+    } finally {
+      if (timeoutHandle !== undefined) {
+        clearTimeout(timeoutHandle);
+      }
     }
   }
 
@@ -1699,7 +1686,7 @@ export class RoomRuntimeBase {
     // Find WebSocket(s) for this userId
     for (const ws of this.actor.getWebSockets()) {
       const meta = this.getWSMeta(ws);
-      if (meta?.authenticated && meta.userId === userId) {
+      if (meta?.authenticated && meta.joined && meta.userId === userId) {
         this.safeSendRaw(ws, msg);
       }
     }
@@ -1711,7 +1698,7 @@ export class RoomRuntimeBase {
     const json = JSON.stringify(msg);
     for (const ws of this.actor.getWebSockets()) {
       const meta = this.getWSMeta(ws);
-      if (meta?.authenticated && meta.userId === userId) {
+      if (meta?.authenticated && meta.joined && meta.userId === userId) {
         this.safeSendRaw(ws, json);
       }
     }
@@ -2124,6 +2111,7 @@ export class RoomRuntimeBase {
       const meta = this.getWSMeta(ws);
       if (
         meta?.authenticated &&
+        meta.joined &&
         meta.connectionId !== excludeConnectionId &&
         (!excludeSet || !excludeSet.has(meta.userId!))
       ) {
@@ -2238,6 +2226,7 @@ export class RoomRuntimeBase {
 
       const meta: RoomWSMeta = {
         authenticated: false, // Must re-auth after hibernation
+        joined: false,
         authStateLost: true,
         connectionId,
         ip,
@@ -2307,7 +2296,7 @@ export class RoomRuntimeBase {
     let clearedPendingAuth = false;
     for (const ws of this.actor.getWebSockets()) {
       const meta = this.getWSMeta(ws);
-      if (!meta?.authenticated || !meta.userId) {
+      if (!meta?.authenticated || !meta.joined || !meta.userId) {
         continue;
       }
       this.addPlayer(meta.connectionId, meta.userId);

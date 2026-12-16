@@ -43,7 +43,7 @@ describe('admin data routes', () => {
     await expect(schema.json()).resolves.toEqual({
       schema: {
         posts: { fields: { title: { type: 'string' } }, storage: 'd1', indexes: [], fts: ['title'] },
-        events: { fields: {}, storage: 'do', indexes: [], fts: [], managedByPlugin: true },
+        events: { fields: {}, storage: 'do', indexes: [], fts: [], managedByPlugin: true, pluginName: 'audit' },
       },
     });
   });

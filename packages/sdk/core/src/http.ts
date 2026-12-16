@@ -195,6 +195,8 @@ interface HttpRequestOptions {
   signal?: AbortSignal;
   /** Return a successful response before reading its caller-owned body. */
   preserveSuccessfulBody?: boolean;
+  /** Allow 404 responses without throwing (used by StorageBucket.exists). */
+  allowNotFound?: boolean;
 }
 
 function validateFunctionCaptchaToken(captchaToken?: string): void {
@@ -258,11 +260,12 @@ export class HttpClient {
   private async buildHeaders(
     skipAuth = false,
     signal?: AbortSignal,
+    includeContentType = true,
   ): Promise<Record<string, string>> {
     throwIfAborted(signal);
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
+    const headers: Record<string, string> = includeContentType
+      ? { 'Content-Type': 'application/json' }
+      : {};
 
     // Service Key header
     if (this.serviceKey) {
@@ -459,16 +462,14 @@ export class HttpClient {
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       throwIfAborted(options.signal);
-      const headers = await this.buildHeaders(options.skipAuth, options.signal);
+      const hasBody = body !== undefined;
+      const headers = await this.buildHeaders(options.skipAuth, options.signal, hasBody);
       if (options.captchaToken) {
         headers['X-FlareBase-Captcha-Token'] = options.captchaToken;
       }
-      if (body === undefined) {
-        delete headers['Content-Type'];
-      }
       const fetchOptions: RequestInit = { method, headers };
       this.applyAuthTransport(url, headers, fetchOptions);
-      if (body !== undefined) {
+      if (hasBody) {
         fetchOptions.body = JSON.stringify(body);
       }
 
@@ -564,7 +565,7 @@ export class HttpClient {
         }
       }
 
-      if (!response.ok) {
+      if (!response.ok && !(options.allowNotFound && response.status === 404)) {
         let errorBody: unknown = null;
         try {
           errorBody = await readBoundedErrorBody(response, options.signal);
@@ -624,18 +625,18 @@ export class HttpClient {
   }
 
   /** PATCH request */
-  async patch<T>(path: string, body?: unknown): Promise<T> {
-    return this.request<T>('PATCH', path, body);
+  async patch<T>(path: string, body?: unknown, query?: Record<string, string>): Promise<T> {
+    return this.request<T>('PATCH', path, body, query ? { query } : undefined);
   }
 
   /** PUT request */
-  async put<T>(path: string, body?: unknown): Promise<T> {
-    return this.request<T>('PUT', path, body);
+  async put<T>(path: string, body?: unknown, query?: Record<string, string>): Promise<T> {
+    return this.request<T>('PUT', path, body, query ? { query } : undefined);
   }
 
   /** DELETE request */
-  async delete<T>(path: string, body?: unknown): Promise<T> {
-    return this.request<T>('DELETE', path, body);
+  async delete<T>(path: string, body?: unknown, query?: Record<string, string>): Promise<T> {
+    return this.request<T>('DELETE', path, body, query ? { query } : undefined);
   }
 
   /** App Function request with a Turnstile token in the dedicated header. */
@@ -683,13 +684,34 @@ export class HttpClient {
   }
 
   /** POST request without auth (for signup, signin) */
-  async postPublic<T>(path: string, body?: unknown): Promise<T> {
-    return this.request<T>('POST', path, body, { skipAuth: true });
+  async postPublic<T>(path: string, body?: unknown, query?: Record<string, string>): Promise<T> {
+    return this.request<T>('POST', path, body, {
+      skipAuth: true,
+      ...(query ? { query } : {}),
+    });
   }
 
   /** Get auth headers (for raw fetch calls, e.g. file uploads) */
   async getAuthHeaders(): Promise<Record<string, string>> {
     return this.buildHeaders(false);
+  }
+
+  /** Invalidate any cached access token and attempt one coordinated refresh for FormData retries. */
+  async refreshAuthHeadersAfterUnauthorized(
+    baseHeaders: Record<string, string>,
+    signal?: AbortSignal,
+  ): Promise<Record<string, string> | null> {
+    if (!baseHeaders.Authorization || !this.tokenManager || this.serviceKey) {
+      return null;
+    }
+    this.tokenManager.invalidateAccessToken();
+    const token = await waitForPromiseOrAbort(
+      Promise.resolve(this.tokenManager.getAccessToken((refreshToken) => this.refreshToken(refreshToken))),
+      signal,
+    );
+    throwIfAborted(signal);
+    if (!token) return null;
+    return { ...baseHeaders, Authorization: `Bearer ${token}` };
   }
 
   /** Get base URL */
@@ -699,20 +721,20 @@ export class HttpClient {
 
   /** Raw GET request (returns Response, for file downloads) */
   async getRaw(path: string): Promise<Response> {
-    const url = new URL(path, this.baseUrl);
-    const headers = await this.buildHeaders(false);
-    const response = await fetch(url.toString(), { method: 'GET', headers });
-    if (!response.ok) {
-      const body = await response.json().catch(() => null);
-      throw parseErrorResponse(response.status, body);
-    }
-    return response;
+    return this.requestResponse('GET', path, undefined, { preserveSuccessfulBody: true });
   }
 
   private async requestHead(path: string, allowNotFound = false): Promise<Response> {
     const url = new URL(path, this.baseUrl);
-    const headers = await this.buildHeaders(false);
-    const response = await fetch(url.toString(), { method: 'HEAD', headers });
+    const headers = await this.buildHeaders(false, undefined, false);
+    let response = await fetch(url.toString(), { method: 'HEAD', headers });
+    if (response.status === 401) {
+      const refreshedHeaders = await this.refreshAuthHeadersAfterUnauthorized(headers);
+      if (refreshedHeaders) {
+        void response.body?.cancel().catch(() => {});
+        response = await fetch(url.toString(), { method: 'HEAD', headers: refreshedHeaders });
+      }
+    }
     if (!response.ok && !(allowNotFound && response.status === 404)) {
       const body = await response.json().catch(() => null);
       throw parseErrorResponse(response.status, body);

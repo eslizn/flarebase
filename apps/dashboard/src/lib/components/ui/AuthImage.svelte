@@ -19,6 +19,11 @@
 		blobUrl = null;
 		failed = false;
 
+		if (!currentPath) {
+			failed = true;
+			return;
+		}
+
 		api.fetchResponse(currentPath)
 			.then((res) => {
 				return cancelled ? null : res.blob();

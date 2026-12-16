@@ -442,8 +442,9 @@
 		try {
 			const res = await api.fetch<{ admins: AdminAccount[] }>('data/admins');
 			admins = res.admins;
-		} catch {
+		} catch (err) {
 			admins = [];
+			toastError(describeActionError(err, 'Failed to load admin accounts.'));
 		} finally {
 			adminsLoading = false;
 		}
@@ -474,7 +475,7 @@
 		const target = deleteTarget;
 		deleteTarget = null;
 		try {
-			await api.fetch(`data/admins/${target.id}`, { method: 'DELETE' });
+			await api.fetch(`data/admins/${encodeURIComponent(target.id)}`, { method: 'DELETE' });
 			toastSuccess('Admin account deleted');
 			await fetchAdmins();
 		} catch (err) {
@@ -486,7 +487,7 @@
 		if (!passwordTarget || !newPassword.trim()) return;
 		changingPassword = true;
 		try {
-			await api.fetch(`data/admins/${passwordTarget.id}/password`, {
+			await api.fetch(`data/admins/${encodeURIComponent(passwordTarget.id)}/password`, {
 				method: 'PUT',
 				body: { password: newPassword },
 			});

@@ -140,18 +140,23 @@ function decodeJwtPayload(token: string): ServerUser | null {
       (c: string) => c.charCodeAt(0),
     );
     const json = new TextDecoder().decode(bytes);
-    const data = JSON.parse(json);
+    const data = JSON.parse(json) as Record<string, unknown>;
+    if (!data || typeof data !== 'object') return null;
 
-    return {
-      id: data.sub ?? data.id,
-      email: data.email,
-      displayName: data.displayName,
-      avatarUrl: data.avatarUrl,
-      role: data.role,
-      isAnonymous: data.isAnonymous,
-      emailVisibility: data.emailVisibility,
-      custom: data.custom,
-    };
+    const id = data.sub ?? data.id;
+    if (typeof id !== 'string' || id.length === 0) return null;
+
+    const user: ServerUser = { id };
+    if (typeof data.email === 'string') user.email = data.email;
+    if (typeof data.displayName === 'string') user.displayName = data.displayName;
+    if (typeof data.avatarUrl === 'string') user.avatarUrl = data.avatarUrl;
+    if (typeof data.role === 'string') user.role = data.role;
+    if (typeof data.isAnonymous === 'boolean') user.isAnonymous = data.isAnonymous;
+    if (typeof data.emailVisibility === 'string') user.emailVisibility = data.emailVisibility;
+    if (data.custom && typeof data.custom === 'object') {
+      user.custom = data.custom as Record<string, unknown>;
+    }
+    return user;
   } catch {
     return null;
   }

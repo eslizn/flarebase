@@ -1,11 +1,10 @@
 import { Hono } from 'hono';
-import { HTTPException } from 'hono/http-exception';
 import {
-  FlareBaseError,
   type HomepageConfig,
   type HomepageHandler,
 } from '@flarebase/shared';
 import type { HonoEnv } from './lib/hono.js';
+import { handleRouteError } from './lib/errors.js';
 import type { OpenApiSpec } from './lib/openapi.js';
 import type { Env } from './types.js';
 import type { FrontendConfigLike } from './lib/frontend-config.js';
@@ -207,9 +206,17 @@ async function serveFrontendAsset(c: { env: Env; req: { raw: Request } }): Promi
   }
 
   const assetResponse = await fetchFrontendAssetResponse(assets, assetRequest);
+  let headerPathname = new URL(assetRequest.url).pathname;
+  if (assetResponse.url) {
+    try {
+      headerPathname = new URL(assetResponse.url).pathname;
+    } catch {
+      // Keep original pathname when response URL is empty or opaque.
+    }
+  }
   return applyFrontendAssetHeaders(
     assetResponse,
-    new URL(assetRequest.url).pathname,
+    headerPathname,
     frontend.headers,
   );
 }
@@ -241,42 +248,7 @@ function finalizeApp(app: Hono<HonoEnv>): Hono<HonoEnv> {
 
   app.notFound((c) => notFoundResponse(c));
 
-  app.onError((err, c) => {
-    if (err instanceof SyntaxError) {
-      return c.json(
-        {
-          code: 400,
-          message: 'Invalid JSON payload. Please ensure your request body is valid JSON.',
-        },
-        400,
-      );
-    }
-    if (err instanceof FlareBaseError) {
-      return c.json(err.toJSON(), err.code as 400);
-    }
-    if (err instanceof HTTPException) {
-      return c.json({ code: err.status, message: err.message }, err.status as 400);
-    }
-    const e = err as unknown as Record<string, unknown>;
-    if (
-      typeof e.code === 'number' &&
-      e.code >= 400 &&
-      e.code < 600 &&
-      typeof e.message === 'string'
-    ) {
-      const body: { code: number; message: string; data?: unknown } = {
-        code: e.code as number,
-        message: e.message as string,
-      };
-      if (e.data) body.data = e.data;
-      return c.json(body, e.code as number as 400);
-    }
-    console.error('Unhandled error:', err);
-    return c.json({
-      code: 500,
-      message: `Internal server error while handling '${new URL(c.req.url).pathname}'. Check the worker logs for the original exception.`,
-    }, 500);
-  });
+  app.onError((err, c) => handleRouteError(err, c));
 
   return app;
 }

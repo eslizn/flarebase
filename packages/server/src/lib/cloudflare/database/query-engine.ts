@@ -937,15 +937,16 @@ function buildLimitClause(
   }
 
   const limit = Math.min(pagination.limit ?? pagination.perPage ?? 100, maximum);
+  const sqlLimit = pagination.lookahead ? limit + 1 : limit;
 
   // Cursor-based: no offset
   if (forceCursorMode || pagination.after || pagination.before) {
-    return { limitClause: `LIMIT ?`, limitParams: [limit] };
+    return { limitClause: `LIMIT ?`, limitParams: [sqlLimit] };
   }
 
   // Offset-based
   const offset = pagination.offset ?? ((pagination.page ?? 1) - 1) * limit;
-  return { limitClause: `LIMIT ? OFFSET ?`, limitParams: [limit, offset] };
+  return { limitClause: `LIMIT ? OFFSET ?`, limitParams: [sqlLimit, offset] };
 }
 
 // ─── Utility ───

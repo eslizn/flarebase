@@ -178,15 +178,15 @@ export class DefaultAdminApi implements GeneratedAdminApi {
   constructor(private readonly transport: HttpTransport) {}
 
   async adminAuthGetUser(id: string): Promise<unknown> {
-    return this.transport.request('GET', `/api/auth/admin/users/${id}`);
+    return this.transport.request('GET', `/api/auth/admin/users/${encodeURIComponent(id)}`);
   }
 
   async adminAuthUpdateUser(id: string, body: unknown): Promise<unknown> {
-    return this.transport.request('PATCH', `/api/auth/admin/users/${id}`, { body });
+    return this.transport.request('PATCH', `/api/auth/admin/users/${encodeURIComponent(id)}`, { body });
   }
 
   async adminAuthDeleteUser(id: string): Promise<unknown> {
-    return this.transport.request('DELETE', `/api/auth/admin/users/${id}`);
+    return this.transport.request('DELETE', `/api/auth/admin/users/${encodeURIComponent(id)}`);
   }
 
   async adminAuthListUsers(query: Record<string, string>): Promise<unknown> {
@@ -198,15 +198,15 @@ export class DefaultAdminApi implements GeneratedAdminApi {
   }
 
   async adminAuthDeleteUserMfa(id: string): Promise<unknown> {
-    return this.transport.request('DELETE', `/api/auth/admin/users/${id}/mfa`);
+    return this.transport.request('DELETE', `/api/auth/admin/users/${encodeURIComponent(id)}/mfa`);
   }
 
   async adminAuthSetClaims(id: string, body: unknown): Promise<unknown> {
-    return this.transport.request('PUT', `/api/auth/admin/users/${id}/claims`, { body });
+    return this.transport.request('PUT', `/api/auth/admin/users/${encodeURIComponent(id)}/claims`, { body });
   }
 
   async adminAuthRevokeUserSessions(id: string): Promise<unknown> {
-    return this.transport.request('POST', `/api/auth/admin/users/${id}/revoke`);
+    return this.transport.request('POST', `/api/auth/admin/users/${encodeURIComponent(id)}/revoke`);
   }
 
   async adminAuthImportUsers(body: unknown): Promise<unknown> {
@@ -218,11 +218,11 @@ export class DefaultAdminApi implements GeneratedAdminApi {
   }
 
   async kvOperation(namespace: string, body: unknown): Promise<unknown> {
-    return this.transport.request('POST', `/api/kv/${namespace}`, { body });
+    return this.transport.request('POST', `/api/kv/${encodeURIComponent(namespace)}`, { body });
   }
 
   async vectorizeOperation(index: string, body: unknown): Promise<unknown> {
-    return this.transport.request('POST', `/api/vectorize/${index}`, { body });
+    return this.transport.request('POST', `/api/vectorize/${encodeURIComponent(index)}`, { body });
   }
 
   async pushSend(body: unknown): Promise<unknown> {
@@ -298,19 +298,19 @@ export class DefaultAdminApi implements GeneratedAdminApi {
   }
 
   async adminGetTableRecords(name: string, query: Record<string, string>): Promise<unknown> {
-    return this.transport.request('GET', `/admin/api/data/tables/${name}/records`, { query });
+    return this.transport.request('GET', `/admin/api/data/tables/${encodeURIComponent(name)}/records`, { query });
   }
 
   async adminCreateTableRecord(name: string, body: unknown): Promise<unknown> {
-    return this.transport.request('POST', `/admin/api/data/tables/${name}/records`, { body });
+    return this.transport.request('POST', `/admin/api/data/tables/${encodeURIComponent(name)}/records`, { body });
   }
 
   async adminUpdateTableRecord(name: string, id: string, body: unknown): Promise<unknown> {
-    return this.transport.request('PUT', `/admin/api/data/tables/${name}/records/${id}`, { body });
+    return this.transport.request('PUT', `/admin/api/data/tables/${encodeURIComponent(name)}/records/${encodeURIComponent(id)}`, { body });
   }
 
   async adminDeleteTableRecord(name: string, id: string): Promise<unknown> {
-    return this.transport.request('DELETE', `/admin/api/data/tables/${name}/records/${id}`);
+    return this.transport.request('DELETE', `/admin/api/data/tables/${encodeURIComponent(name)}/records/${encodeURIComponent(id)}`);
   }
 
   async adminListUsers(): Promise<unknown> {
@@ -322,23 +322,23 @@ export class DefaultAdminApi implements GeneratedAdminApi {
   }
 
   async adminGetUser(id: string): Promise<unknown> {
-    return this.transport.request('GET', `/admin/api/data/users/${id}`);
+    return this.transport.request('GET', `/admin/api/data/users/${encodeURIComponent(id)}`);
   }
 
   async adminUpdateUser(id: string, body: unknown): Promise<unknown> {
-    return this.transport.request('PUT', `/admin/api/data/users/${id}`, { body });
+    return this.transport.request('PUT', `/admin/api/data/users/${encodeURIComponent(id)}`, { body });
   }
 
   async adminDeleteUser(id: string): Promise<unknown> {
-    return this.transport.request('DELETE', `/admin/api/data/users/${id}`);
+    return this.transport.request('DELETE', `/admin/api/data/users/${encodeURIComponent(id)}`);
   }
 
   async adminGetUserProfile(id: string): Promise<unknown> {
-    return this.transport.request('GET', `/admin/api/data/users/${id}/profile`);
+    return this.transport.request('GET', `/admin/api/data/users/${encodeURIComponent(id)}/profile`);
   }
 
   async adminDeleteUserSessions(id: string): Promise<unknown> {
-    return this.transport.request('DELETE', `/admin/api/data/users/${id}/sessions`);
+    return this.transport.request('DELETE', `/admin/api/data/users/${encodeURIComponent(id)}/sessions`);
   }
 
   async adminCleanupAnon(): Promise<unknown> {
@@ -350,23 +350,23 @@ export class DefaultAdminApi implements GeneratedAdminApi {
   }
 
   async adminListBucketObjects(name: string): Promise<unknown> {
-    return this.transport.request('GET', `/admin/api/data/storage/buckets/${name}/objects`);
+    return this.transport.request('GET', `/admin/api/data/storage/buckets/${encodeURIComponent(name)}/objects`);
   }
 
   async adminGetBucketObject(name: string, key: string): Promise<unknown> {
-    return this.transport.request('GET', `/admin/api/data/storage/buckets/${name}/objects/${key}`);
+    return this.transport.request('GET', `/admin/api/data/storage/buckets/${encodeURIComponent(name)}/objects/${key.split('/').map(encodeURIComponent).join('/')}`);
   }
 
   async adminDeleteBucketObject(name: string, key: string): Promise<unknown> {
-    return this.transport.request('DELETE', `/admin/api/data/storage/buckets/${name}/objects/${key}`);
+    return this.transport.request('DELETE', `/admin/api/data/storage/buckets/${encodeURIComponent(name)}/objects/${key.split('/').map(encodeURIComponent).join('/')}`);
   }
 
   async adminGetBucketStats(name: string): Promise<unknown> {
-    return this.transport.request('GET', `/admin/api/data/storage/buckets/${name}/stats`);
+    return this.transport.request('GET', `/admin/api/data/storage/buckets/${encodeURIComponent(name)}/stats`);
   }
 
   async adminCreateSignedUrl(name: string, body: unknown): Promise<unknown> {
-    return this.transport.request('POST', `/admin/api/data/storage/buckets/${name}/signed-url`, { body });
+    return this.transport.request('POST', `/admin/api/data/storage/buckets/${encodeURIComponent(name)}/signed-url`, { body });
   }
 
   async adminGetSchema(): Promise<unknown> {
@@ -394,7 +394,7 @@ export class DefaultAdminApi implements GeneratedAdminApi {
   }
 
   async adminImportTable(name: string, body: unknown): Promise<unknown> {
-    return this.transport.request('POST', `/admin/api/data/tables/${name}/import`, { body });
+    return this.transport.request('POST', `/admin/api/data/tables/${encodeURIComponent(name)}/import`, { body });
   }
 
   async adminRulesTest(body: unknown): Promise<unknown> {
@@ -450,15 +450,15 @@ export class DefaultAdminApi implements GeneratedAdminApi {
   }
 
   async adminDeleteUserMfa(id: string): Promise<unknown> {
-    return this.transport.request('DELETE', `/admin/api/data/users/${id}/mfa`);
+    return this.transport.request('DELETE', `/admin/api/data/users/${encodeURIComponent(id)}/mfa`);
   }
 
   async adminSendPasswordReset(id: string): Promise<unknown> {
-    return this.transport.request('POST', `/admin/api/data/users/${id}/send-password-reset`);
+    return this.transport.request('POST', `/admin/api/data/users/${encodeURIComponent(id)}/send-password-reset`);
   }
 
   async adminUploadFile(name: string, body: unknown): Promise<unknown> {
-    return this.transport.request('POST', `/admin/api/data/storage/buckets/${name}/upload`, { body });
+    return this.transport.request('POST', `/admin/api/data/storage/buckets/${encodeURIComponent(name)}/upload`, { body });
   }
 
   async adminGetPushTokens(): Promise<unknown> {
@@ -482,11 +482,11 @@ export class DefaultAdminApi implements GeneratedAdminApi {
   }
 
   async adminDeleteAdmin(id: string): Promise<unknown> {
-    return this.transport.request('DELETE', `/admin/api/data/admins/${id}`);
+    return this.transport.request('DELETE', `/admin/api/data/admins/${encodeURIComponent(id)}`);
   }
 
   async adminChangePassword(id: string, body: unknown): Promise<unknown> {
-    return this.transport.request('PUT', `/admin/api/data/admins/${id}/password`, { body });
+    return this.transport.request('PUT', `/admin/api/data/admins/${encodeURIComponent(id)}/password`, { body });
   }
 
 }

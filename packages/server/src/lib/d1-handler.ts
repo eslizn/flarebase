@@ -33,8 +33,7 @@ import { isTrustedInternalContext } from './internal-request.js';
 import { executeDbTriggerBatch, type DbTriggerBatchItem } from './functions.js';
 import { forbiddenError, hookRejectedError, normalizeDatabaseError } from './errors.js';
 import { buildTableHookRuntimeServices } from './table-hook-runtime.js';
-import { getTrustedClientIp } from './client-ip.js';
-import { resolveServiceKeyCandidate, validateKey } from './service-key.js';
+import { buildConstraintCtx, resolveServiceKeyCandidate, validateKey } from './service-key.js';
 import {
   buildBoundedPageResponse,
   prepareBoundedQuery,
@@ -87,7 +86,7 @@ export async function handlePrimaryD1Table(
   let checkExpansionScope: ((target: string) => boolean) | undefined;
   if (!privileged) {
     const provided = resolveServiceKeyCandidate(c.req, c.get('serviceKeyToken') as string | null | undefined);
-    const constraints = { ip: getTrustedClientIp(c.env, c.req) };
+    const constraints = buildConstraintCtx(c.env, c.req);
     const { result, keymap } = validateKey(provided, `db:table:${tableName}:${action}`, config, c.env, undefined, constraints);
     if (provided !== undefined && result !== 'valid') {
       return c.json({ code: 401, message: 'Invalid Service Key for this table operation.' }, 401);
@@ -226,12 +225,12 @@ function buildHookCtx(
       async get(table: string, id: string): Promise<Record<string, unknown> | null> {
         const store = await getStore(table);
         const row = await withTableStorageErrors(() => store.readRecord(table, id));
-        return row ? stripInternalFields(row) : null;
+        return row ? normalizeRow(stripInternalFields(row), allowedTables[table]) : null;
       },
       async list(table: string, filter?: Record<string, unknown>): Promise<Array<Record<string, unknown>>> {
         const store = await getStore(table);
         const rows = await withTableStorageErrors(() => store.readEqualRecords(table, filter ?? {}, 100));
-        return rows.map(stripInternalFields);
+        return rows.map((row) => normalizeRow(stripInternalFields(row), allowedTables[table]));
       },
       async exists(table: string, filter: Record<string, unknown>): Promise<boolean> {
         const store = await getStore(table);
@@ -322,9 +321,7 @@ function serializeJsonFields(
 ): void {
   for (const [key, field] of Object.entries(schema)) {
     if (field.type === 'json' && data[key] !== undefined && data[key] !== null) {
-      if (typeof data[key] !== 'string') {
-        data[key] = JSON.stringify(data[key]);
-      }
+      data[key] = JSON.stringify(data[key]);
     } else if (field.type === 'boolean' && data[key] !== undefined && data[key] !== null) {
       data[key] = data[key] === true || data[key] === 'true' || data[key] === 1 || data[key] === '1'
         ? 1
@@ -581,9 +578,20 @@ async function handlePrimaryList(
     if (includeTotal) total = visibleCount;
   } else if (!rule) {
     if (perPage) {
-      const candidates = await withTableStorageErrors(() => query.read(options));
-      rows = candidates.map(row => normalizeRow(stripInternalFields(row), table));
-      hasMore = rows.length === perPage;
+      const candidates = await withTableStorageErrors(() =>
+        query.read({
+          ...options,
+          pagination: {
+            ...options.pagination,
+            limit: perPage,
+            lookahead: !includeTotal,
+          },
+        }),
+      );
+      hasMore = candidates.length > perPage;
+      rows = candidates
+        .slice(0, perPage)
+        .map(row => normalizeRow(stripInternalFields(row), table));
     }
     if (includeTotal) total = await withTableStorageErrors(() => query.count(options));
   }
@@ -1078,10 +1086,24 @@ async function* filterBatchCandidates(
   });
   const query = await withTableStorageErrors(() => store.query(tableName));
   let after: string | undefined;
+  let scanned = 0;
+  const deadline = Date.now() + PRIMARY_POLICY_SCAN_TIME_MS;
+  const budgetExceeded = () => new FlareBaseError(
+    503,
+    'Could not evaluate every matching row within the mutation budget. Narrow the filters and retry.',
+  );
   for (;;) {
-    const rows = await withTableStorageErrors(() => query.read({ ...options, pagination: { limit: PRIMARY_BATCH_READ_WINDOW, after } }));
-    yield* rows;
-    if (rows.length < PRIMARY_BATCH_READ_WINDOW) return;
+    const rows = await withTableStorageErrors(() => query.read({
+      ...options,
+      pagination: { limit: PRIMARY_POLICY_SCAN_CHUNK, after },
+    }));
+    if (Date.now() >= deadline) throw budgetExceeded();
+    for (const row of rows) {
+      if (++scanned > PRIMARY_POLICY_SCAN_LIMIT) throw budgetExceeded();
+      yield row;
+      if (Date.now() >= deadline) throw budgetExceeded();
+    }
+    if (rows.length < PRIMARY_POLICY_SCAN_CHUNK) return;
     const id = rows.at(-1)?.id;
     if (typeof id !== 'string' || !id || id === after) {
       throw new FlareBaseError(500, 'Could not advance filtered mutation scan.');

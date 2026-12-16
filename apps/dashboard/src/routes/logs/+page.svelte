@@ -251,7 +251,11 @@
 
 	function exportCSV() {
 		if (logs.length === 0) return;
-		const columns = Object.keys(logs[0]);
+		const columnSet = new Set<string>();
+		for (const entry of logs) {
+			for (const key of Object.keys(entry)) columnSet.add(key);
+		}
+		const columns = [...columnSet];
 		const csv = generateCSV(columns, logs as unknown as Record<string, unknown>[]);
 		const blob = new Blob([csv], { type: 'text/csv' });
 		downloadBlob(blob, `logs-${new Date().toISOString().slice(0, 10)}.csv`);
@@ -269,6 +273,7 @@
 		fetchLogs();
 
 		return () => {
+			latestLogRequest++;
 			if (liveInterval) {
 				clearInterval(liveInterval);
 			}

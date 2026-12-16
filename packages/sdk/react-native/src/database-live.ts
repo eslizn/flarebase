@@ -45,6 +45,7 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
   private waitingForAuth = false;
   private authRecoveryPromise: Promise<void> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private unsubAuthState: (() => void) | null = null;
 
   private options: Required<DatabaseLiveOptions>;
@@ -166,10 +167,35 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
     this.connect(firstChannel).catch(() => {});
   }
 
+  suspend(): void {
+    for (const sibling of this.filterConnections.siblings(this)) sibling.suspend();
+    this.options.autoReconnect = false;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.stopHeartbeat();
+    if (this.ws) {
+      try {
+        this.ws.close(1000, 'App backgrounded');
+      } catch {
+        // Socket may already be closing.
+      }
+      this.ws = null;
+    }
+    this.connected = false;
+    this.authenticated = false;
+    this.connectingPromise = null;
+  }
+
   disconnect(): void {
     for (const sibling of this.filterConnections.siblings(this)) sibling.disconnect();
     this.filterConnections.clear();
     this.options.autoReconnect = false;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     this.stopHeartbeat();
     if (this.ws) {
       this.ws.close(1000, 'Client disconnect');
@@ -191,31 +217,50 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
     return new Promise<void>((resolve, reject) => {
       const ws = new WebSocket(this.buildWsUrl(channel));
       this.ws = ws;
+      let settled = false;
+      const rejectOnce = (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        reject(error);
+      };
 
       ws.onopen = () => {
+        if (this.ws !== ws) return;
         this.connected = true;
         this.reconnectAttempts = 0;
         this.startHeartbeat();
         this.authenticate()
           .then(() => {
+            if (this.ws !== ws) {
+              rejectOnce(new FlareBaseError(499, 'Database live WebSocket closed during authentication.'));
+              return;
+            }
             this.waitingForAuth = false;
-            resolve();
+            if (!settled) {
+              settled = true;
+              resolve();
+            }
           })
           .catch((error) => {
-            this.handleAuthenticationFailure(error);
-            reject(error);
+            if (this.ws === ws) {
+              this.handleAuthenticationFailure(error);
+            }
+            rejectOnce(error);
           });
       };
 
       ws.onmessage = (event) => {
+        if (this.ws !== ws) return;
         this.handleMessage(event.data as string);
       };
 
       ws.onclose = () => {
+        if (this.ws !== ws) return;
         this.connected = false;
         this.authenticated = false;
         this.ws = null;
         this.stopHeartbeat();
+        rejectOnce(new FlareBaseError(499, 'Database live WebSocket closed before authentication completed.'));
         if (
           this.options.autoReconnect
           && !this.waitingForAuth
@@ -226,29 +271,86 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
       };
 
       ws.onerror = () => {
-        reject(new FlareBaseError(500, 'Database live WebSocket connection error'));
+        if (this.ws !== ws) return;
+        rejectOnce(new FlareBaseError(500, 'Database live WebSocket connection error'));
       };
     });
   }
 
   private async authenticate(): Promise<void> {
+    const ws = this.ws;
+    if (!ws) {
+      throw new FlareBaseError(499, 'Database live WebSocket is not open.');
+    }
+
     const token = await this.tokenManager.getAccessToken((refreshToken) =>
       refreshAccessToken(this.baseUrl, refreshToken),
     );
     if (!token) throw new FlareBaseError(401, 'No access token available. Sign in first.');
-    this.sendRaw({ type: 'auth', token, sdkVersion: '1.0.0' });
+    if (this.ws !== ws) {
+      throw new FlareBaseError(499, 'Database live WebSocket changed before authentication.');
+    }
 
     return new Promise<void>((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new FlareBaseError(401, 'Auth timeout')), 10000);
-      const original = this.ws?.onmessage;
-      if (!this.ws) return;
+      if (!this.ws || this.ws !== ws) {
+        reject(new FlareBaseError(499, 'Database live WebSocket closed before authentication.'));
+        return;
+      }
 
-      this.ws.onmessage = (event) => {
-        const msg = JSON.parse(event.data as string) as Record<string, unknown>;
+      let settled = false;
+      const originalOnMessage = ws.onmessage;
+      const originalOnClose = ws.onclose;
+      const messageQueue: MessageEvent[] = [];
+
+      const cleanup = () => {
+        clearTimeout(timeout);
+        if (ws.onmessage === authOnMessage) {
+          ws.onmessage = originalOnMessage ?? null;
+        }
+        if (ws.onclose === authOnClose) {
+          ws.onclose = originalOnClose ?? null;
+        }
+      };
+
+      const timeout = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new FlareBaseError(401, 'Auth timeout'));
+      }, 10000);
+
+      const authOnClose = (event: CloseEvent) => {
+        if (!settled) {
+          settled = true;
+          cleanup();
+          reject(new FlareBaseError(499, 'Database live WebSocket closed during authentication.'));
+        }
+        originalOnClose?.call(ws, event);
+      };
+
+      const authOnMessage = (event: MessageEvent) => {
+        if (this.ws !== ws) {
+          if (!settled) {
+            settled = true;
+            cleanup();
+            reject(new FlareBaseError(499, 'Database live WebSocket closed during authentication.'));
+          }
+          return;
+        }
+
+        let msg: Record<string, unknown>;
+        try {
+          msg = JSON.parse(event.data as string) as Record<string, unknown>;
+        } catch {
+          return;
+        }
+
         if (msg.type === 'auth_success' || msg.type === 'auth_refreshed') {
-          clearTimeout(timeout);
+          if (settled) return;
+          settled = true;
+          cleanup();
           this.authenticated = true;
-          if (this.ws) this.ws.onmessage = original ?? null;
+
           if (msg.type === 'auth_refreshed') {
             const revoked = (msg.revokedChannels as string[] | undefined) ?? [];
             for (const channel of revoked) {
@@ -258,13 +360,32 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
               this.connectedChannels.delete(channel);
             }
           }
+
           this.resubscribeAll();
           resolve();
-        } else if (msg.type === 'error') {
-          clearTimeout(timeout);
-          reject(new FlareBaseError(401, msg.message as string));
+
+          for (const queued of messageQueue) {
+            if (this.ws === ws && ws.onmessage) {
+              ws.onmessage(queued);
+            }
+          }
+          return;
         }
+
+        if (msg.type === 'error') {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(new FlareBaseError(401, msg.message as string));
+          return;
+        }
+
+        messageQueue.push(event);
       };
+
+      ws.onclose = authOnClose;
+      ws.onmessage = authOnMessage;
+      this.sendRaw({ type: 'auth', token, sdkVersion: '1.0.0' });
     });
   }
 
@@ -446,11 +567,16 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
   }
 
   private scheduleReconnect(channel: string): void {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     const baseDelay = this.options.reconnectBaseDelay * Math.pow(2, this.reconnectAttempts);
     const jitter = Math.random() * baseDelay * 0.25;
     const delay = baseDelay + jitter;
     this.reconnectAttempts++;
-    setTimeout(() => {
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
       const next = this.connectedChannels.has(channel) ? channel : this.connectedChannels.values().next().value;
       if (this.options.autoReconnect && next) this.connect(next).catch(() => {});
     }, Math.min(delay, 30000));

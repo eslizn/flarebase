@@ -4,7 +4,13 @@ const APP_ORIGIN = 'http://flarebase.local';
 const LOGIN_PATH = `${base}/login`;
 const MANUAL_LOGOUT_FLAG = 'flarebase_admin_manual_logout';
 
-function toPath(url: URL): string {
+export interface RedirectUrlLike {
+	pathname: string;
+	search: string;
+	hash: string;
+}
+
+function toPath(url: RedirectUrlLike): string {
 	return `${url.pathname}${url.search}${url.hash}`;
 }
 
@@ -13,11 +19,22 @@ function isAppPath(pathname: string): boolean {
 	return pathname === base || pathname.startsWith(`${base}/`);
 }
 
-export function normalizePostLoginPath(input: string | URL | null | undefined): string | null {
+export function normalizePostLoginPath(input: string | RedirectUrlLike | null | undefined): string | null {
 	if (!input) return null;
 
 	try {
-		const url = typeof input === 'string' ? new URL(input, APP_ORIGIN) : input;
+		let url: RedirectUrlLike;
+		if (typeof input === 'string') {
+			if (!input.startsWith('/') || input.startsWith('//') || input.includes('\\') || /[\r\n\t]/.test(input)) {
+				return null;
+			}
+			const parsed = new URL(input, APP_ORIGIN);
+			if (parsed.origin !== APP_ORIGIN || parsed.pathname.startsWith('//')) return null;
+			url = parsed;
+		} else {
+			if (input.pathname.startsWith('//') || input.pathname.includes('\\')) return null;
+			url = input;
+		}
 		if (!isAppPath(url.pathname)) return null;
 		if (url.pathname === LOGIN_PATH || url.pathname === `${LOGIN_PATH}/`) return null;
 		return toPath(url);
@@ -26,7 +43,7 @@ export function normalizePostLoginPath(input: string | URL | null | undefined): 
 	}
 }
 
-export function buildLoginPath(input: string | URL | null | undefined): string {
+export function buildLoginPath(input: string | RedirectUrlLike | null | undefined): string {
 	const next = normalizePostLoginPath(input);
 	if (!next) return LOGIN_PATH;
 

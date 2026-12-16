@@ -740,9 +740,19 @@ export async function listAdmins(
 export async function deleteAdmin(
   db: AuthDb,
   id: string,
-): Promise<void> {
-  await db.run(`DELETE FROM _admin_sessions WHERE adminId = ?`, [id]);
-  await db.run(`DELETE FROM _admins WHERE id = ?`, [id]);
+): Promise<boolean> {
+  await db.batchWithLock('admins', [
+    {
+      sql: `DELETE FROM _admins WHERE id = ? AND (SELECT COUNT(*) FROM _admins) > 1`,
+      params: [id],
+    },
+    {
+      sql: `DELETE FROM _admin_sessions WHERE adminId = ? AND NOT EXISTS (SELECT 1 FROM _admins WHERE id = ?)`,
+      params: [id, id],
+    },
+  ]);
+  const remaining = await db.first<{ id: string }>(`SELECT id FROM _admins WHERE id = ?`, [id]);
+  return remaining === null;
 }
 
 export async function updateAdminPassword(

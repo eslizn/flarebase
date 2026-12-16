@@ -85,6 +85,21 @@ describe('portable cron grammar', () => {
     )).toThrow(/400-year Gregorian calendar cycle/);
   });
 
+  it('finds year-boundary fire times without scanning the entire year', () => {
+    const everyMinute = parseCron('* * * * *');
+    const start = performance.now();
+    expect(getNextFireTime(everyMinute, new Date('2026-12-31T23:59:59.000Z'))).toBe(
+      Date.parse('2027-01-01T00:00:00.000Z'),
+    );
+    expect(getPreviousFireTime(everyMinute, new Date('2026-01-01T00:00:00.000Z'))).toBe(
+      Date.parse('2026-01-01T00:00:00.000Z'),
+    );
+    expect(getPreviousFireTime(everyMinute, new Date(Date.parse('2026-01-01T00:00:00.000Z') - 1))).toBe(
+      Date.parse('2025-12-31T23:59:00.000Z'),
+    );
+    expect(performance.now() - start).toBeLessThan(25);
+  });
+
   it.each([
     '60 * * * *',
     '* 24 * * *',

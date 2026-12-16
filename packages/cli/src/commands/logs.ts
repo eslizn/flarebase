@@ -95,8 +95,8 @@ export const logsCommand = new Command('logs')
         reject(err);
       });
 
-      child.on('exit', (code) => {
-        if (code === 0) {
+      child.on('exit', (code, signal) => {
+        if (code === 0 || signal === 'SIGINT' || signal === 'SIGTERM' || code === 130) {
           resolve();
           return;
         }

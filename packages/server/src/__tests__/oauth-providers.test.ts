@@ -620,3 +620,87 @@ describe('getAllowedOAuthProviders', () => {
     expect(getAllowedOAuthProviders(config)).toEqual(['google', 'github', 'oidc:okta']);
   });
 });
+
+describe('Wave 2 provider hardening', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('throws when Slack userinfo returns HTTP 200 with ok: false', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      new Response(JSON.stringify({ ok: false, error: 'token_revoked' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    ));
+    const provider = createOAuthProvider('slack', { clientId: 'cid', clientSecret: 'csec' });
+    await expect(provider.getUserInfo('bad-token')).rejects.toThrow('Slack userinfo error: token_revoked');
+  });
+
+  it('refetches OIDC JWKS on ERR_JWKS_NO_MATCHING_KEY after 30s cooldown', async () => {
+    const { publicKey: pub1 } = await generateKeyPair('RS256');
+    const { privateKey: priv2, publicKey: pub2 } = await generateKeyPair('RS256');
+    const jwk1 = { ...(await exportJWK(pub1)), kid: 'kid-1', use: 'sig', alg: 'RS256' };
+    const jwk2 = { ...(await exportJWK(pub2)), kid: 'kid-2', use: 'sig', alg: 'RS256' };
+
+    const issuer = 'https://cooldown-issuer.example.test';
+    const jwksUri = `${issuer}/jwks.json`;
+    let jwksFetchCount = 0;
+
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url === `${issuer}/.well-known/openid-configuration`) {
+        return Response.json({
+          issuer,
+          authorization_endpoint: `${issuer}/authorize`,
+          token_endpoint: `${issuer}/token`,
+          jwks_uri: jwksUri,
+        });
+      }
+      if (url === jwksUri) {
+        jwksFetchCount += 1;
+        return Response.json({ keys: [jwksFetchCount === 1 ? jwk1 : jwk2] });
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    }));
+
+    const t0 = Date.now();
+    const nowSpy = vi.spyOn(Date, 'now');
+    nowSpy.mockReturnValue(t0);
+
+    const tokenOld = await new SignJWT({ nonce: 'n-1' })
+      .setProtectedHeader({ alg: 'RS256', kid: 'kid-unknown' })
+      .setIssuer(issuer)
+      .setAudience('cid-1')
+      .setSubject('sub-1')
+      .setIssuedAt(Math.floor(t0 / 1000))
+      .setExpirationTime(Math.floor(t0 / 1000) + 300)
+      .sign((await generateKeyPair('RS256')).privateKey);
+
+    // Initial failure within cooldown does not refetch immediately
+    await expect(
+      verifyOIDCIdToken(tokenOld, { issuer, clientId: 'cid-1', clientSecret: 'sec' }, 'n-1'),
+    ).rejects.toThrow();
+    expect(jwksFetchCount).toBe(1);
+
+    // After 30s cooldown, ERR_JWKS_NO_MATCHING_KEY triggers a refetch and verifies with rotated key
+    nowSpy.mockReturnValue(t0 + 31_000);
+    const tokenNew = await new SignJWT({ nonce: 'n-2' })
+      .setProtectedHeader({ alg: 'RS256', kid: 'kid-2' })
+      .setIssuer(issuer)
+      .setAudience('cid-1')
+      .setSubject('sub-1')
+      .setIssuedAt(Math.floor((t0 + 31_000) / 1000))
+      .setExpirationTime(Math.floor((t0 + 31_000) / 1000) + 300)
+      .sign(priv2);
+
+    const verified = await verifyOIDCIdToken(
+      tokenNew,
+      { issuer, clientId: 'cid-1', clientSecret: 'sec' },
+      'n-2',
+    );
+    expect(verified.sub).toBe('sub-1');
+    expect(jwksFetchCount).toBe(2);
+  });
+});

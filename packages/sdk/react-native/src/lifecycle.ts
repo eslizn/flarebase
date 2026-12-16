@@ -33,6 +33,7 @@ export interface AppStateAdapter {
 
 export interface DatabaseLiveClientAdapter {
   disconnect(): void;
+  suspend?(): void;
   reconnect?(): void;
 }
 
@@ -97,12 +98,16 @@ export class LifecycleManager {
   }
 
   private onBackground(): void {
-    // Disconnect WebSocket to avoid:
+    // Suspend WebSocket (keeping subscriptions) to avoid:
     // - Battery drain from keepalive pings
     // - Server-side heartbeat timeout
     // - Unnecessary DO CPU billing
-    // Auto-reconnect will restore subscriptions on foreground
-    this.databaseLive?.disconnect();
+    // reconnect() restores active channels on foreground.
+    if (this.databaseLive?.suspend) {
+      this.databaseLive.suspend();
+    } else {
+      this.databaseLive?.disconnect();
+    }
   }
 }
 

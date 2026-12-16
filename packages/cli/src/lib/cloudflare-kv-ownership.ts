@@ -291,7 +291,7 @@ export function finalizeKvOwnership(projectDir: string, target: KvTarget, record
   const completed = ownedKvRecords(readCloudflareDeployManifest(projectDir), target);
   const paths: string[] = [];
   for (const record of records) {
-    const identity = identityFor(target, record.binding);
+    const identity = identityFor(target, record.binding, record.metadata.resourceName);
     const journal = readJournal(projectDir, identity);
     if (!journal) continue;
     if (journal.state !== 'pending' || !completed.some(r => r.binding === record.binding

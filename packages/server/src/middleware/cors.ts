@@ -106,7 +106,7 @@ function resolveCorsHeaders(
     // non-credentialed wildcard match may safely return '*'.
     allowOrigin: viaWildcard && !effectiveCredentials ? '*' : origin,
     allowMethods: methods.join(', '),
-    allowHeaders: 'Content-Type, Authorization, X-FlareBase-Service-Key, X-FlareBase-Auth-Transport',
+    allowHeaders: 'Content-Type, Authorization, X-FlareBase-Service-Key, X-FlareBase-Auth-Transport, X-FlareBase-Captcha-Token',
     allowCredentials: effectiveCredentials,
     maxAge: String(maxAge),
   };

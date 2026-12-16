@@ -24,7 +24,7 @@ function aeGroupByInterval(groupBy: string): string {
 
 /** Basic SQL string escaping to prevent injection in interpolated values */
 export function escapeSql(str: string): string {
-  return str.replace(/'/g, "''");
+  return str.replace(/\\/g, '\\\\').replace(/'/g, "''");
 }
 
 // ─── Analytics Engine SQL Builders ───
@@ -101,6 +101,7 @@ export function buildTimeSeriesSQL(params: AnalyticsQuery): string {
   const start = toAETimestamp(startTs);
   const end = toAETimestamp(endTs);
   const catFilter = params.category ? ` AND blob5 = '${escapeSql(params.category)}'` : '';
+  const excludeFilter = params.excludeCategory ? ` AND blob5 != '${escapeSql(params.excludeCategory)}'` : '';
   const interval = aeGroupByInterval(params.groupBy || 'hour');
 
   return `
@@ -111,7 +112,7 @@ export function buildTimeSeriesSQL(params: AnalyticsQuery): string {
       AVG(double2) as avgLatency,
       COUNT(DISTINCT index1) as uniqueUsers
     FROM ${AE_DATASET}
-    WHERE timestamp >= '${start}' AND timestamp < '${end}'${catFilter}
+    WHERE timestamp >= '${start}' AND timestamp < '${end}'${catFilter}${excludeFilter}
     GROUP BY ts
     ORDER BY ts
   `;
@@ -123,6 +124,7 @@ export function buildBreakdownSQL(params: AnalyticsQuery): string {
   const start = toAETimestamp(startTs);
   const end = toAETimestamp(endTs);
   const catFilter = params.category ? ` AND blob5 = '${escapeSql(params.category)}'` : '';
+  const excludeFilter = params.excludeCategory ? ` AND blob5 != '${escapeSql(params.excludeCategory)}'` : '';
 
   // If filtering by category, break down by subcategory; otherwise by category
   const groupCol = params.category ? 'blob6' : 'blob5';
@@ -134,7 +136,7 @@ export function buildBreakdownSQL(params: AnalyticsQuery): string {
       AVG(double2) as avgLatency,
       SUM(IF(double1 >= ${SERVER_ERROR_STATUS}, _sample_interval, 0)) * 100.0 / SUM(_sample_interval) as errorRate
     FROM ${AE_DATASET}
-    WHERE timestamp >= '${start}' AND timestamp < '${end}'${catFilter}
+    WHERE timestamp >= '${start}' AND timestamp < '${end}'${catFilter}${excludeFilter}
     GROUP BY ${groupCol}
     ORDER BY count DESC
     LIMIT 20
@@ -147,6 +149,7 @@ export function buildTopEndpointsSQL(params: AnalyticsQuery): string {
   const start = toAETimestamp(startTs);
   const end = toAETimestamp(endTs);
   const catFilter = params.category ? ` AND blob5 = '${escapeSql(params.category)}'` : '';
+  const excludeFilter = params.excludeCategory ? ` AND blob5 != '${escapeSql(params.excludeCategory)}'` : '';
 
   return `
     SELECT
@@ -155,7 +158,7 @@ export function buildTopEndpointsSQL(params: AnalyticsQuery): string {
       AVG(double2) as avgLatency,
       SUM(IF(double1 >= ${SERVER_ERROR_STATUS}, _sample_interval, 0)) * 100.0 / SUM(_sample_interval) as errorRate
     FROM ${AE_DATASET}
-    WHERE timestamp >= '${start}' AND timestamp < '${end}'${catFilter}
+    WHERE timestamp >= '${start}' AND timestamp < '${end}'${catFilter}${excludeFilter}
     GROUP BY blob2
     ORDER BY count DESC
     LIMIT 20

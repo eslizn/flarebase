@@ -4,6 +4,7 @@ import {
 import { bindCloudflareDeploy } from './bind-cloudflare-deploy.js';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import chalk from 'chalk';
+import { isQuiet } from './cli-context.js';
 import type { TurnstileOwnership } from './cloudflare-turnstile-ownership.js';
 import {
   resolveCaptchaHostnames, type TurnstileIdentity,
@@ -327,7 +328,9 @@ export async function provisionTurnstile(
         + 'Inline captcha.secretKey is supported only for local development.',
       );
     }
-    console.log(chalk.green('✓'), 'Captcha: using manual siteKey and runtime secret');
+    if (!isQuiet()) {
+      console.log(chalk.green('✓'), 'Captcha: using manual siteKey and runtime secret');
+    }
     return {
       siteKey: captchaConfig.siteKey,
       secretKey,
@@ -496,5 +499,7 @@ export function injectCaptchaSiteKey(
     }
   }
   writeFileSync(wranglerPath, lines.join(newline), 'utf-8');
-  console.log(chalk.green('✓'), 'Captcha siteKey and exact hostnames injected into wrangler.toml');
+  if (!isQuiet()) {
+    console.log(chalk.green('✓'), 'Captcha siteKey and exact hostnames injected into wrangler.toml');
+  }
 }

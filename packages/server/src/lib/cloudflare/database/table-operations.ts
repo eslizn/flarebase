@@ -36,6 +36,7 @@ export interface PaginationOptions {
   before?: string;
   page?: number;
   perPage?: number;
+  lookahead?: boolean;
 }
 
 /** Query only for candidate selection. Consumers apply row rules before projection or totals. */
