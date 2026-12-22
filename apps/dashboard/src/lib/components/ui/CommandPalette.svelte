@@ -33,12 +33,38 @@
 	];
 
 	let menuItems = $derived<PaletteItem[]>(
-		($schemaStore.menu ?? []).map((item) => ({
-			label: item.label,
-			description: item.section ? `${item.section} · Table: ${item.table}` : `Table: ${item.table}`,
-			href: `${base}/collections/${encodeURIComponent(item.table)}`,
-			category: item.section ?? 'Menu',
-		}))
+		($schemaStore.menu ?? [])
+			.filter((item) => {
+				if ((item.kind ?? 'table') !== 'link') return true;
+				const link = item as Extract<typeof item, { kind: 'link' }>;
+				return !link.openInNewTab && !link.href.startsWith('http://') && !link.href.startsWith('https://');
+			})
+			.map((item) => {
+				if ((item.kind ?? 'table') === 'page') {
+					return {
+						label: item.label,
+						description: item.section ? `${item.section} · Page` : 'Custom Page',
+						href: `${base}/pages/${encodeURIComponent(item.id)}`,
+						category: item.section ?? 'Pages',
+					};
+				}
+				if ((item.kind ?? 'table') === 'link') {
+					const link = item as Extract<typeof item, { kind: 'link' }>;
+					return {
+						label: link.label,
+						description: link.section ? `${link.section} · Link` : `Link: ${link.href}`,
+						href: link.href,
+						category: link.section ?? 'Links',
+					};
+				}
+				const tbl = item as Extract<typeof item, { kind: 'table' }>;
+				return {
+					label: tbl.label,
+					description: tbl.section ? `${tbl.section} · Table: ${tbl.table}` : `Table: ${tbl.table}`,
+					href: `${base}/collections/${encodeURIComponent(tbl.id || tbl.table)}`,
+					category: tbl.section ?? 'Menu',
+				};
+			})
 	);
 
 	let tableItems = $derived<PaletteItem[]>(

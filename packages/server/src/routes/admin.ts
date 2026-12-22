@@ -17,7 +17,12 @@ import type { Env } from '../types.js';
 import { hasStorageBody, type StorageListOptions } from '../lib/cloudflare/r2-types.js';
 import { getObjectStorage } from '../lib/worker-storage.js';
 import { createD1TableStorage } from '../lib/cloudflare/database/d1-database.js';
-import { FlareBaseError, getTableAccess, resolveAdminMenu, resolveDatabaseTables, type AuthContext } from '@flarebase/shared';
+import { FlareBaseError, getTableAccess, resolveAdminExtensions, resolveAdminMenu, resolveDatabaseTables, type AuthContext } from '@flarebase/shared';
+import {
+  assertMenuTableAccess,
+  executeAdminMenuAction,
+  executeAdminMenuCrud,
+} from '../lib/admin-menu-runtime.js';
 import {
   parseDuration as parseAuthDuration,
   signAdminAccessToken,
@@ -904,8 +909,17 @@ const adminGetTableRecords = createRoute({
   },
 });
 
-api.openapi(adminGetTableRecords, (c) =>
-  adminD1Record(c, { kind: c.req.query('search') === undefined ? 'list' : 'search' }));
+api.openapi(adminGetTableRecords, (c) => {
+  const tableName = c.req.param('name')!;
+  return executeAdminMenuCrud(
+    c,
+    tableName,
+    'list',
+    (ctxOverride) => adminD1Record(ctxOverride, {
+      kind: ctxOverride.req.query('search') === undefined ? 'list' : 'search',
+    }),
+  );
+});
 
 // POST /admin/api/data/tables/:name/records — create record (#133 §32)
 // Admin requests are already authenticated — bypass row-level rules via X-Is-Service-Key.
@@ -925,11 +939,20 @@ const adminCreateTableRecord = createRoute({
   responses: {
     404: { description: 'Configured table or record not found', content: { 'application/json': { schema: errorResponseSchema } } },
     400: { description: 'Invalid query or input', content: { 'application/json': { schema: errorResponseSchema } } },
+    403: { description: 'Operation disabled for this admin menu', content: { 'application/json': { schema: errorResponseSchema } } },
     201: { description: 'Record created', content: { 'application/json': { schema: jsonResponseSchema } } },
   },
 });
 
-api.openapi(adminCreateTableRecord, (c) => adminD1Record(c, { kind: 'insert' }));
+api.openapi(adminCreateTableRecord, (c) => {
+  const tableName = c.req.param('name')!;
+  return executeAdminMenuCrud(
+    c,
+    tableName,
+    'create',
+    (ctxOverride) => adminD1Record(ctxOverride, { kind: 'insert' }),
+  );
+});
 
 // PUT /admin/api/data/tables/:name/records/:id — update record (#133 §32)
 // An admin PUT updates only the fields provided in the request.
@@ -949,12 +972,21 @@ const adminUpdateTableRecord = createRoute({
   responses: {
     404: { description: 'Configured table or record not found', content: { 'application/json': { schema: errorResponseSchema } } },
     400: { description: 'Invalid query or input', content: { 'application/json': { schema: errorResponseSchema } } },
+    403: { description: 'Operation disabled for this admin menu', content: { 'application/json': { schema: errorResponseSchema } } },
     200: { description: 'Record updated', content: { 'application/json': { schema: jsonResponseSchema } } },
   },
 });
 
-api.openapi(adminUpdateTableRecord, (c) =>
-  adminD1Record(c, { kind: 'update', id: c.req.param('id')! }));
+api.openapi(adminUpdateTableRecord, (c) => {
+  const tableName = c.req.param('name')!;
+  const id = c.req.param('id')!;
+  return executeAdminMenuCrud(
+    c,
+    tableName,
+    'update',
+    (ctxOverride) => adminD1Record(ctxOverride, { kind: 'update', id }),
+  );
+});
 
 // DELETE /admin/api/data/tables/:name/records/:id — delete record (#133 §32)
 const adminDeleteTableRecord = createRoute({
@@ -969,12 +1001,56 @@ const adminDeleteTableRecord = createRoute({
   responses: {
     404: { description: 'Configured table or record not found', content: { 'application/json': { schema: errorResponseSchema } } },
     400: { description: 'Invalid query or input', content: { 'application/json': { schema: errorResponseSchema } } },
+    403: { description: 'Operation disabled for this admin menu', content: { 'application/json': { schema: errorResponseSchema } } },
     200: { description: 'Record deleted', content: { 'application/json': { schema: jsonResponseSchema } } },
   },
 });
 
-api.openapi(adminDeleteTableRecord, (c) =>
-  adminD1Record(c, { kind: 'delete', id: c.req.param('id')! }));
+api.openapi(adminDeleteTableRecord, (c) => {
+  const tableName = c.req.param('name')!;
+  const id = c.req.param('id')!;
+  return executeAdminMenuCrud(
+    c,
+    tableName,
+    'delete',
+    (ctxOverride) => adminD1Record(ctxOverride, { kind: 'delete', id }),
+  );
+});
+
+// POST /admin/api/data/menu/:menuId/actions/:actionId — execute a configured admin menu action
+const adminExecuteMenuAction = createRoute({
+  operationId: 'adminExecuteMenuAction',
+  method: 'post',
+  path: '/menu/{menuId}/actions/{actionId}',
+  tags: ['admin'],
+  summary: 'Execute a configured admin menu action',
+  request: {
+    params: z.object({ menuId: z.string(), actionId: z.string() }),
+    body: {
+      content: {
+        'application/json': {
+          schema: z.object({
+            ids: z.array(z.string()).max(100).optional(),
+            input: z.record(z.string(), z.unknown()).optional(),
+          }).strict(),
+        },
+      },
+      required: true,
+    },
+  },
+  responses: {
+    200: { description: 'Action executed', content: { 'application/json': { schema: jsonResponseSchema } } },
+    400: { description: 'Invalid action input or scope', content: { 'application/json': { schema: errorResponseSchema } } },
+    404: { description: 'Menu item, action, or record not found', content: { 'application/json': { schema: errorResponseSchema } } },
+  },
+});
+
+api.openapi(adminExecuteMenuAction, async (c) => {
+  const menuId = c.req.param('menuId')!;
+  const actionId = c.req.param('actionId')!;
+  const body = await c.req.json<{ ids?: string[]; input?: Record<string, unknown> }>();
+  return await executeAdminMenuAction(c, menuId, actionId, body);
+});
 
 // ─── Users API ───
 
@@ -1420,7 +1496,16 @@ api.openapi(adminGetSchema, (c) => {
     }];
   }));
   const menu = resolveAdminMenu(config);
-  return c.json({ schema, menu });
+  const extensions = resolveAdminExtensions(config);
+  return c.json({
+    schema,
+    menu,
+    extensions: {
+      enabled: extensions.enabled,
+      basePath: extensions.basePath,
+      modules: extensions.modules,
+    },
+  });
 });
 
 // ─── Logs API ───
@@ -1785,8 +1870,13 @@ const adminImportTable = createRoute({
 
 api.openapi(adminImportTable, async (c) => {
   assertFlatAdminQuery(c.req.url);
+  const tableName = c.req.param('name')!;
+  const menuId = c.req.query('menu');
+  if (menuId) {
+    assertMenuTableAccess(parseConfig(c.env), menuId, tableName, 'import');
+  }
   const { records, mode } = await c.req.json<{ records: Record<string, unknown>[]; mode?: 'create' | 'upsert' }>();
-  const result = await importPrimaryD1Records(c.env, c.req.param('name')!, records, mode === 'upsert');
+  const result = await importPrimaryD1Records(c.env, tableName, records, mode === 'upsert');
   return c.json({ ...result, total: records.length });
 });
 

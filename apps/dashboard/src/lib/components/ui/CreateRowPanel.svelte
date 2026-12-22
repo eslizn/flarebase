@@ -26,13 +26,15 @@
 
 	let idColumn = $derived(columns.find((col) => col.key === 'id') ?? null);
 	let editableColumns = $derived(
-		columns.filter((col) => !AUTO_GENERATED_FIELDS.has(col.key) && col.key !== 'id' && col.editable !== false),
+		columns.filter(
+			(col) => !AUTO_GENERATED_FIELDS.has(col.key) && col.key !== 'id' && col.editable !== false && !col.hideInForm,
+		),
 	);
 	let createColumns = $derived([
-		...(idColumn ? [{ ...idColumn, label: 'Record ID', editable: true }] : []),
+		...(idColumn && !idColumn.hideInForm ? [{ ...idColumn, label: 'Record ID', editable: true }] : []),
 		...editableColumns,
 	]);
-	let hasOnlyIdField = $derived(Boolean(idColumn) && editableColumns.length === 0);
+	let hasOnlyIdField = $derived(Boolean(idColumn && !idColumn.hideInForm) && editableColumns.length === 0);
 	let hasNoManualFields = $derived(createColumns.length === 0);
 
 	$effect(() => {
@@ -51,12 +53,13 @@
 	}
 
 	function getInputType(col: GridColumn): string {
-		if (col.type === 'number') return 'number';
-		if (col.type === 'datetime') return 'datetime-local';
+		if (col.widget === 'number' || col.type === 'number') return 'number';
+		if (col.widget === 'datetime' || col.type === 'datetime') return 'datetime-local';
 		return 'text';
 	}
 
 	function getFieldPlaceholder(col: GridColumn): string {
+		if (col.placeholder) return col.placeholder;
 		if (col.key === 'id') return 'Leave blank to auto-generate';
 		if (col.type === 'json') return '{ "key": "value" }';
 		if (col.type === 'number') return '0';
@@ -179,6 +182,17 @@
 							disabled={saving}
 							oninput={() => clearFieldError(col.key)}
 						></textarea>
+					{:else if col.widget === 'textarea'}
+						<textarea
+							id={getFieldId(col.key)}
+							class="crp-input crp-input--textarea"
+							class:crp-input--error={Boolean(errors[col.key])}
+							rows="4"
+							placeholder={getFieldPlaceholder(col)}
+							bind:value={values[col.key]}
+							disabled={saving}
+							oninput={() => clearFieldError(col.key)}
+						></textarea>
 					{:else}
 						<input
 							id={getFieldId(col.key)}
@@ -192,7 +206,9 @@
 						/>
 					{/if}
 
-					{#if col.key === 'id'}
+					{#if col.helpText}
+						<p class="crp-helper">{col.helpText}</p>
+					{:else if col.key === 'id'}
 						<p class="crp-helper">
 							Optional. Leave blank to auto-generate. Custom IDs may only use English letters, numbers,
 							hyphen (-), or underscore (_).

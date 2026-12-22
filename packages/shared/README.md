@@ -32,7 +32,7 @@ Service Key 约束只支持过期时间（`expiresAt`）、环境（`env`）和�
 
 `frontend.directory` 指向预构建的静态 Web 文件，以 FlareBase 配置所在的业务后端项目目录为基准；如前后端并列，可指向 `../web/dist`。它不运行 Web 构建工具，也不挂载动态 SSR。业务静态站点与内置管理端是不同的产物。
 
-`admin.menu` 用于按需将 `database.tables` 或插件声明的表注册为内置管理端的一级侧栏菜单（路由 `/admin/collections/[table]`），同时完整保留 `Database -> Tables`。`icon` 仅允许 `ADMIN_MENU_ICONS` 中的内置图标名，一级视图默认 `tabs: ['records']`。
+`admin.menu` 支持注册三种一级侧栏菜单：`kind: 'table'`（默认，路由 `/admin/collections/[id]`）、`kind: 'page'`（路由 `/admin/pages/[id]`，挂载 Web Component 或安全 iframe）、`kind: 'link'`（站内或 `http(s)` 外链），同时完整保留 `Database -> Tables`。插件也可通过 `PluginInstance.adminMenu` 贡献菜单项（同 `id` 时应用配置优先）。表菜单项支持 `operations`（CRUD/导入/导出/复制开关，服务端同步校验）、`columns` / `hideUnspecifiedColumns`、`filters`、`views`、`defaultSort`、`pageSize`、`actions`（`row`/`bulk`/`page` 参数表单、确认框、条件显隐与服务端 handler 或链接）、`customTabs`、`slots`（`header`/`detailFooter`）与 `handlers`（`list`/`create`/`update`/`delete` 覆写）。`admin.extensions` 指定预构建静态 JS/Web Component 模块目录，挂在 `/admin/extensions/`。`HookCtx` 额外暴露只读 `source`（`'api' | 'admin' | 'serviceKey'`）和 `adminId`。
 
 ## 失败
 

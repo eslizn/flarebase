@@ -10,7 +10,7 @@ export function resolveAdminAssetPath(pathname: string): string {
   }
 
   const assetPath = pathname.slice('/admin'.length) || '/';
-  if (assetPath.startsWith('/_app/')) {
+  if (assetPath.startsWith('/_app/') || assetPath.startsWith('/extensions/')) {
     return `/admin${assetPath}`;
   }
 

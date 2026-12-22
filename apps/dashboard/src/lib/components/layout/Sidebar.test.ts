@@ -3,11 +3,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => {
 	type MenuItem = {
-		table: string;
+		kind?: 'table' | 'page' | 'link';
+		id?: string;
+		table?: string;
+		href?: string;
+		openInNewTab?: boolean;
 		label: string;
 		section?: string;
 		icon: string;
-		tabs: Array<'records' | 'schema' | 'rules' | 'sdk'>;
+		tabs?: Array<'records' | 'schema' | 'rules' | 'sdk'>;
 	};
 	type SchemaState = {
 		schema: Record<string, unknown>;
@@ -71,6 +75,8 @@ describe('Sidebar admin.menu rendering', () => {
 				{ table: 'tasks', label: 'Tasks', icon: 'list', tabs: ['records'] },
 				{ table: 'order', label: 'Order', section: 'Sales', icon: 'tag', tabs: ['records'] },
 				{ table: 'orders', label: 'Orders', section: 'Sales', icon: 'shoppingBag', tabs: ['records'] },
+				{ kind: 'page', id: 'ops-board', label: 'Ops Board', section: 'Ops', icon: 'activity' },
+				{ kind: 'link', id: 'ext-docs', label: 'External Docs', section: 'Ops', href: 'https://example.com/docs', icon: 'globe', openInNewTab: true },
 			],
 		});
 	});
@@ -79,7 +85,8 @@ describe('Sidebar admin.menu rendering', () => {
 		render(Sidebar);
 
 		const ungrouped = screen.getByTestId('custom-menu-ungrouped');
-		const salesSection = screen.getByTestId('custom-menu-section');
+		const salesSections = screen.getAllByTestId('custom-menu-section');
+		const salesSection = salesSections[0];
 		const authHeading = screen.getByText('Auth', { selector: '.sidebar__section-title' });
 		const tablesLink = screen.getByRole('link', { name: 'Tables' });
 
@@ -103,5 +110,20 @@ describe('Sidebar admin.menu rendering', () => {
 		expect(screen.getByRole('link', { name: 'Orders' })).toHaveClass('sidebar__link--active');
 		expect(screen.getByRole('link', { name: 'Order' })).not.toHaveClass('sidebar__link--active');
 		expect(screen.getByRole('link', { name: 'Tables' })).not.toHaveClass('sidebar__link--active');
+	});
+
+	it('renders page items with active matching and external links with safe new-tab attributes', () => {
+		mocks.page.setPath('/admin/pages/ops-board');
+		render(Sidebar);
+
+		const pageLink = screen.getByRole('link', { name: 'Ops Board' });
+		expect(pageLink).toHaveAttribute('href', '/admin/pages/ops-board');
+		expect(pageLink).toHaveClass('sidebar__link--active');
+
+		const extLink = screen.getByRole('link', { name: 'External Docs' });
+		expect(extLink).toHaveAttribute('href', 'https://example.com/docs');
+		expect(extLink).toHaveAttribute('target', '_blank');
+		expect(extLink).toHaveAttribute('rel', 'noopener noreferrer');
+		expect(extLink).not.toHaveClass('sidebar__link--active');
 	});
 });

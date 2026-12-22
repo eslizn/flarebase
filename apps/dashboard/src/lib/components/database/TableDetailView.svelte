@@ -6,7 +6,17 @@
 	import SchemaTab from '$lib/components/database/SchemaTab.svelte';
 	import RulesTab from '$lib/components/database/RulesTab.svelte';
 	import SdkSnippets from '$lib/components/database/SdkSnippets.svelte';
-	import { schemaStore, type AdminTableTab, type TableDef } from '$lib/stores/schema';
+	import ActionRunModal from '$lib/components/database/ActionRunModal.svelte';
+	import { executeOrOpenAdminAction } from '$lib/components/database/action-runner';
+	import AdminExtensionMount from '$lib/components/extensions/AdminExtensionMount.svelte';
+	import {
+		schemaStore,
+		type AdminActionConfig,
+		type AdminCustomTabConfig,
+		type AdminTableMenuItem,
+		type AdminTableTab,
+		type TableDef,
+	} from '$lib/stores/schema';
 	import { databaseDocs } from '$lib/docs-links';
 
 	interface Props {
@@ -14,6 +24,7 @@
 		title?: string;
 		allowedTabs?: readonly AdminTableTab[];
 		mode?: 'tables' | 'collection';
+		menuItem?: AdminTableMenuItem;
 	}
 
 	let {
@@ -21,6 +32,7 @@
 		title,
 		allowedTabs,
 		mode = 'tables',
+		menuItem,
 	}: Props = $props();
 
 	const ALL_TABS = [
@@ -31,17 +43,54 @@
 	] as const;
 
 	let tableDef = $derived(($schemaStore.schema[tableName] as TableDef | undefined) ?? undefined);
-	let visibleTabs = $derived(
+	let visibleBuiltInTabs = $derived(
 		mode === 'collection'
-			? ALL_TABS.filter((tab) => (allowedTabs ?? ['records']).includes(tab.id))
+			? ALL_TABS.filter((tab) => (allowedTabs ?? menuItem?.tabs ?? ['records']).includes(tab.id))
 			: ALL_TABS,
 	);
-	let effectiveTitle = $derived(mode === 'collection' ? (title ?? tableName) : tableName);
+	let customTabs = $derived<AdminCustomTabConfig[]>(
+		mode === 'collection' ? (menuItem?.customTabs ?? []) : [],
+	);
+	let allVisibleTabs = $derived([
+		...visibleBuiltInTabs.map((tab) => ({ id: tab.id, label: tab.label, custom: null as AdminCustomTabConfig | null })),
+		...customTabs.map((tab) => ({ id: tab.id, label: tab.label, custom: tab })),
+	]);
+	let pageActions = $derived<AdminActionConfig[]>(
+		mode === 'collection'
+			? (menuItem?.actions ?? []).filter((action) => action.scope === 'page')
+			: [],
+	);
+	let menuId = $derived(menuItem ? (menuItem.id || menuItem.table) : tableName);
+	let effectiveTitle = $derived(mode === 'collection' ? (title ?? menuItem?.label ?? tableName) : tableName);
 	let showTableSubtitle = $derived(mode === 'collection' && effectiveTitle !== tableName);
-	let defaultTab = $derived<AdminTableTab>(visibleTabs[0]?.id ?? 'records');
-	let activeTab = $state<AdminTableTab>('records');
+	let defaultTab = $derived(allVisibleTabs[0]?.id ?? 'records');
+	let activeTab = $state('records');
+	let activeCustomTab = $derived(customTabs.find((tab) => tab.id === activeTab) ?? null);
 
-	function resolveTab(searchParams: { get(name: string): string | null }): AdminTableTab {
+	let refreshSignal = $state(0);
+	let actionModalOpen = $state(false);
+	let activeAction = $state<AdminActionConfig | null>(null);
+
+	function triggerRefresh() {
+		refreshSignal += 1;
+	}
+
+	function handlePageAction(action: AdminActionConfig) {
+		void executeOrOpenAdminAction({
+			menuId,
+			action,
+			rows: [],
+			openModal: (nextAction) => {
+				activeAction = nextAction;
+				actionModalOpen = true;
+			},
+			onComplete: () => {
+				triggerRefresh();
+			},
+		});
+	}
+
+	function resolveTab(searchParams: { get(name: string): string | null }): string {
 		const requested = searchParams.get('tab');
 		if (mode === 'tables') {
 			if (!tableDef) return 'schema';
@@ -56,8 +105,8 @@
 			return 'records';
 		}
 
-		if (requested && visibleTabs.some((tab) => tab.id === requested)) {
-			return requested as AdminTableTab;
+		if (requested && allVisibleTabs.some((tab) => tab.id === requested)) {
+			return requested;
 		}
 		return defaultTab;
 	}
@@ -74,7 +123,7 @@
 		});
 	}
 
-	function setTab(tab: AdminTableTab) {
+	function setTab(tab: string) {
 		activeTab = tab;
 		void updateSearchParams((params) => {
 			if (tab === defaultTab) {
@@ -98,6 +147,17 @@
 		</div>
 		<div class="table-header__actions">
 			{#if mode === 'collection'}
+				{#each pageActions as action (action.id)}
+					<button
+						type="button"
+						class="action-btn"
+						class:action-btn--primary={action.variant === 'primary'}
+						class:action-btn--danger={action.variant === 'danger'}
+						onclick={() => handlePageAction(action)}
+					>
+						{action.label}
+					</button>
+				{/each}
 				<a
 					href="{base}/database/tables/{encodeURIComponent(tableName)}"
 					class="erd-link"
@@ -130,9 +190,20 @@
 		</div>
 	</div>
 
-	{#if visibleTabs.length > 1}
+	{#if mode === 'collection' && menuItem?.slots?.header}
+		<div class="header-slot">
+			<AdminExtensionMount
+				mount={menuItem.slots.header}
+				context={{ table: tableName, menuId, tab: activeTab }}
+				onRefresh={triggerRefresh}
+				minHeight="80px"
+			/>
+		</div>
+	{/if}
+
+	{#if allVisibleTabs.length > 1}
 		<div class="tab-bar">
-			{#each visibleTabs as tab}
+			{#each allVisibleTabs as tab (tab.id)}
 				<button
 					class="tab-btn"
 					class:tab-btn--active={activeTab === tab.id}
@@ -144,13 +215,15 @@
 		</div>
 	{/if}
 
-	{#key tableName}
+	{#key `${tableName}:${mode === 'collection' ? menuId : 'tables'}`}
 		<div class="tab-content">
 			{#if activeTab === 'records'}
 				<RecordsTab
 					{tableName}
 					initialSearch={page.url.searchParams.get('search') ?? ''}
 					preferMenu={mode === 'collection' ? ($schemaStore.menu ?? []) : undefined}
+					menuItem={mode === 'collection' ? menuItem : undefined}
+					{refreshSignal}
 				/>
 			{:else if activeTab === 'schema'}
 				<SchemaTab {tableName} />
@@ -158,10 +231,27 @@
 				<RulesTab {tableName} />
 			{:else if activeTab === 'sdk'}
 				<SdkSnippets {tableName} />
+			{:else if activeCustomTab}
+				<AdminExtensionMount
+					mount={activeCustomTab}
+					context={{ table: tableName, menuId, tab: activeCustomTab.id }}
+					onRefresh={triggerRefresh}
+					minHeight="320px"
+				/>
 			{/if}
 		</div>
 	{/key}
 </div>
+
+{#if mode === 'collection'}
+	<ActionRunModal
+		bind:open={actionModalOpen}
+		{menuId}
+		action={activeAction}
+		targetRows={[]}
+		onComplete={triggerRefresh}
+	/>
+{/if}
 
 <style>
 	.table-detail {
@@ -237,6 +327,52 @@
 	.erd-link:hover {
 		background: var(--color-bg-secondary);
 		color: var(--color-text);
+	}
+
+	.action-btn {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-1);
+		padding: var(--space-1) var(--space-3);
+		font-size: 12px;
+		font-weight: 500;
+		font-family: inherit;
+		color: var(--color-text);
+		background: var(--color-bg);
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-md);
+		cursor: pointer;
+		transition: background-color 0.1s, border-color 0.1s;
+	}
+
+	.action-btn:hover {
+		background: var(--color-bg-secondary);
+	}
+
+	.action-btn--primary {
+		background: var(--color-primary);
+		border-color: var(--color-primary);
+		color: #fff;
+	}
+
+	.action-btn--primary:hover {
+		background: var(--color-primary);
+		filter: brightness(1.08);
+	}
+
+	.action-btn--danger {
+		background: var(--color-danger);
+		border-color: var(--color-danger);
+		color: #fff;
+	}
+
+	.action-btn--danger:hover {
+		background: var(--color-danger);
+		filter: brightness(1.08);
+	}
+
+	.header-slot {
+		margin-bottom: var(--space-4);
 	}
 
 	.tab-bar {

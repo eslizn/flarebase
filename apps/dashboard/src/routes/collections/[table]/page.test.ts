@@ -29,6 +29,9 @@ const mocks = vi.hoisted(() => {
 	const subscribers = new Set<(value: SchemaState) => void>();
 
 	return {
+		apiFetch: vi.fn(),
+		toastSuccess: vi.fn(),
+		toastError: vi.fn(),
 		goto: vi.fn(),
 		page: {
 			get params() {
@@ -71,8 +74,23 @@ vi.mock('$lib/app-base', () => ({
 	base: '/admin',
 }));
 
+vi.mock('$lib/api', () => ({
+	api: {
+		fetch: mocks.apiFetch,
+	},
+}));
+
+vi.mock('$lib/stores/toast.svelte', () => ({
+	toastSuccess: mocks.toastSuccess,
+	toastError: mocks.toastError,
+}));
+
 vi.mock('$lib/stores/schema', () => ({
 	schemaStore: mocks.schemaStore,
+}));
+
+vi.mock('$lib/components/extensions/AdminExtensionMount.svelte', async () => ({
+	default: (await import('../../../test/fixtures/MockDatabaseSection.svelte')).default,
 }));
 
 vi.mock('$lib/components/database/RecordsTab.svelte', async () => ({
@@ -95,6 +113,8 @@ import CollectionDetailPage from './+page.svelte';
 
 describe('collection detail page', () => {
 	beforeEach(() => {
+		mocks.apiFetch.mockReset();
+		mocks.apiFetch.mockResolvedValue({ ok: true, message: 'Rebuilt', refresh: true });
 		mocks.goto.mockReset();
 		mocks.schemaStore.loadSchema.mockClear();
 		mocks.page.set('posts', 'http://localhost/admin/collections/posts');
@@ -140,6 +160,58 @@ describe('collection detail page', () => {
 		await waitFor(() => {
 			expect(mocks.goto).toHaveBeenCalledWith(
 				'/admin/collections/tasks?tab=schema',
+				{ replaceState: true },
+			);
+		});
+	});
+
+	it('renders customTabs, page actions, and slots.header for extended collections', async () => {
+		mocks.page.set('articles-ops', 'http://localhost/admin/collections/articles-ops');
+		mocks.schemaStore.set({
+			schema: { posts: { fields: {} } },
+			menu: [
+				{
+					kind: 'table',
+					id: 'articles-ops',
+					table: 'posts',
+					label: 'Editorial Queue',
+					icon: 'fileText',
+					tabs: ['records'],
+					actions: [
+						{ id: 'rebuild-index', label: 'Rebuild Index', scope: 'page', variant: 'primary', hasHandler: true },
+					],
+					customTabs: [
+						{ id: 'insights', label: 'Insights', module: 'demo-widgets.js', tag: 'demo-insights' },
+					],
+					slots: {
+						header: { module: 'demo-widgets.js', tag: 'demo-header' },
+					},
+				} as never,
+			],
+			loading: false,
+			error: null,
+		});
+
+		render(CollectionDetailPage);
+
+		// One mount for slots.header and one for RecordsTab
+		expect(screen.getAllByTestId('mock-database-section').length).toBeGreaterThanOrEqual(2);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Rebuild Index' }));
+		await waitFor(() => {
+			expect(mocks.apiFetch).toHaveBeenCalledWith(
+				'data/menu/articles-ops/actions/rebuild-index',
+				{
+					method: 'POST',
+					body: { input: {} },
+				},
+			);
+		});
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Insights' }));
+		await waitFor(() => {
+			expect(mocks.goto).toHaveBeenCalledWith(
+				'/admin/collections/articles-ops?tab=insights',
 				{ replaceState: true },
 			);
 		});

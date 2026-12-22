@@ -628,5 +628,41 @@ export default defineConfig({
     expect(result).not.toContain("table: 'orders'");
     expect(result).toContain("table: 'products'");
   });
+
+  it('leaves page and link menu items untouched during renameTable and removeTable', async () => {
+    writeConfig(`import { defineConfig } from '@flarebase/shared';
+
+export default defineConfig({
+  database: {
+    tables: {
+      orders: {
+        schema: {
+          title: { type: 'string' },
+        },
+      },
+    },
+  },
+  admin: {
+    menu: [
+      { kind: 'page', id: 'ops', label: 'Ops', tag: 'ops-board' },
+      { kind: 'link', id: 'docs', label: 'Docs', href: 'https://docs.example.com' },
+      { table: 'orders', label: 'Orders' },
+    ],
+  },
+});
+`);
+
+    await renameTable(opts(), 'orders', 'archived_orders');
+    let result = readConfig();
+    expect(result).toContain("id: 'ops'");
+    expect(result).toContain("href: 'https://docs.example.com'");
+    expect(result).toContain("table: 'archived_orders'");
+
+    await removeTable(opts(), 'archived_orders');
+    result = readConfig();
+    expect(result).toContain("id: 'ops'");
+    expect(result).toContain("href: 'https://docs.example.com'");
+    expect(result).not.toContain("table: 'archived_orders'");
+  });
 });
 

@@ -634,6 +634,23 @@ describe('Smoke: admin', () => {
     expect(status).toBeLessThan(500);
   });
 
+  it('adminExecuteMenuAction: POST /admin/api/data/menu/{menuId}/actions/{actionId} → not 5xx', async () => {
+    const { status, data } = await api('POST', '/admin/api/data/menu/posts/actions/smoke-action', {
+      headers: { 'X-FlareBase-Service-Key': SK },
+      body: {},
+    });
+    expect(status).toBeLessThan(500);
+  });
+
+  it('adminExecuteMenuAction: bad input → 400', async () => {
+    const { status } = await api('POST', '/admin/api/data/menu/posts/actions/smoke-action', {
+      headers: { 'X-FlareBase-Service-Key': SK },
+      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+    });
+    expect(status).toBeGreaterThanOrEqual(400);
+    expect(status).toBeLessThan(500);
+  });
+
   it('adminListUsers: GET /admin/api/data/users → not 5xx', async () => {
     const { status, data } = await api('GET', '/admin/api/data/users', {
       headers: { 'X-FlareBase-Service-Key': SK },

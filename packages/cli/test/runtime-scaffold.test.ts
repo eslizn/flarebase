@@ -283,4 +283,34 @@ describe('runtime scaffold path utilities', () => {
     expect(withoutStorage).not.toContain('binding = "STORAGE"');
     expect(withoutStorage).toContain('[[kv_namespaces]]');
   });
+
+  it('copies admin extension assets into admin/extensions and validates declared modules', () => {
+    const root = mkdtempSync(join(tmpdir(), 'flarebase-admin-ext-'));
+    tempDirs.push(root);
+    const projectDir = join(root, 'app');
+    const extDir = join(projectDir, 'admin-ext');
+    const assetsDir = join(root, 'assets');
+    mkdirSync(join(extDir, 'widgets'), { recursive: true });
+    writeFileSync(join(extDir, 'widgets', 'orders.js'), 'export {};\n', 'utf-8');
+
+    __runtimeScaffoldTestUtils.copyAdminExtensionsBuild(projectDir, assetsDir, {
+      directory: './admin-ext',
+      modules: ['widgets/orders.js'],
+    });
+    expect(existsSync(join(assetsDir, 'admin', 'extensions', 'widgets', 'orders.js'))).toBe(true);
+
+    expect(() => __runtimeScaffoldTestUtils.copyAdminExtensionsBuild(projectDir, assetsDir, {
+      directory: './missing-ext',
+    })).toThrow(/Admin extensions directory is missing/);
+
+    expect(() => __runtimeScaffoldTestUtils.copyAdminExtensionsBuild(projectDir, assetsDir, {
+      directory: './admin-ext',
+      modules: ['widgets/missing.js'],
+    })).toThrow(/Admin extension module is missing/);
+
+    expect(() => __runtimeScaffoldTestUtils.copyAdminExtensionsBuild(projectDir, assetsDir, {
+      directory: './admin-ext',
+      modules: ['../outside.js'],
+    })).toThrow(/escapes admin extensions directory/);
+  });
 });

@@ -3,6 +3,13 @@ import { FlareBaseError, defineConfig } from '@flarebase/shared';
 import { OpenAPIHono, type HonoEnv } from '../lib/hono.js';
 import { adminRoute } from '../routes/admin.js';
 import { setConfig } from '../lib/runtime-config.js';
+import {
+  assertMenuTableAccess,
+  buildAdminMenuContext,
+  executeAdminMenuAction,
+  executeAdminMenuCrud,
+  findLiveAdminMenuItem,
+} from '../lib/admin-menu-runtime.js';
 import type { Env } from '../types.js';
 
 const headers = { 'X-FlareBase-Service-Key': 'sk-root' };
@@ -46,17 +53,32 @@ describe('admin data routes', () => {
         events: { fields: {}, storage: 'do', indexes: [], fts: [], managedByPlugin: true, pluginName: 'audit' },
       },
       menu: [],
+      extensions: { enabled: false, basePath: '/admin/extensions', modules: [] },
     });
   });
 
-  it('returns resolved admin.menu items for app and plugin tables', async () => {
+  it('returns resolved admin.menu items for app and plugin tables including plugin contributions and extensions', async () => {
     setConfig(defineConfig({
       database: { tables: { orders: { schema: { total: { type: 'number' } } } } },
-      plugins: [{ name: 'audit', pluginApiVersion: 1, config: {}, tables: { events: { storage: 'do' } } }],
+      plugins: [{
+        name: 'audit',
+        pluginApiVersion: 1,
+        config: {},
+        tables: { events: { storage: 'do' } },
+        adminMenu: [{ kind: 'link', id: 'plugin-docs', label: 'Audit Docs', href: 'https://audit.example.com' }],
+      }],
       admin: {
+        extensions: { directory: './ext', modules: ['widgets.js'] },
         menu: [
-          { table: 'orders', label: 'Orders', section: 'Commerce', icon: 'shoppingBag' },
+          {
+            table: 'orders',
+            label: 'Orders',
+            section: 'Commerce',
+            icon: 'shoppingBag',
+            actions: [{ id: 'ping', label: 'Ping', scope: 'page', handler: () => ({ message: 'pong' }) }],
+          },
           { table: 'events', tabs: ['records', 'schema'] },
+          { kind: 'page', id: 'ops', label: 'Ops', tag: 'ops-board', module: 'widgets.js' },
         ],
       },
       serviceKeys,
@@ -64,11 +86,142 @@ describe('admin data routes', () => {
     const app = createApp();
     const res = await app.request('/admin/api/data/schema', { headers }, {} as Env);
     expect(res.status).toBe(200);
-    const body = await res.json<{ menu: unknown[] }>();
+    const body = await res.json<{ menu: unknown[]; extensions: unknown }>();
+    expect(body.extensions).toEqual({
+      enabled: true,
+      basePath: '/admin/extensions',
+      modules: ['widgets.js'],
+    });
     expect(body.menu).toEqual([
-      { table: 'orders', label: 'Orders', section: 'Commerce', icon: 'shoppingBag', tabs: ['records'] },
-      { table: 'events', label: 'events', icon: 'tables', tabs: ['records', 'schema'] },
+      {
+        kind: 'table',
+        id: 'orders',
+        table: 'orders',
+        label: 'Orders',
+        section: 'Commerce',
+        icon: 'shoppingBag',
+        tabs: ['records'],
+        operations: { create: true, update: true, delete: true, import: true, export: true, duplicate: false },
+        actions: [{ id: 'ping', label: 'Ping', scope: 'page', variant: 'default', hasHandler: true }],
+      },
+      {
+        kind: 'table',
+        id: 'events',
+        table: 'events',
+        label: 'events',
+        icon: 'tables',
+        tabs: ['records', 'schema'],
+        operations: { create: true, update: true, delete: true, import: true, export: true, duplicate: false },
+      },
+      {
+        kind: 'page',
+        id: 'ops',
+        label: 'Ops',
+        icon: 'tables',
+        tag: 'ops-board',
+        module: 'widgets.js',
+      },
+      {
+        kind: 'link',
+        id: 'plugin-docs',
+        label: 'Audit Docs',
+        href: 'https://audit.example.com',
+        icon: 'tables',
+      },
     ]);
+  });
+
+  it('executes page actions, enforces required fields, and rejects disabled operations when ?menu= is supplied', async () => {
+    setConfig(defineConfig({
+      database: { tables: { orders: { schema: { status: { type: 'string' } } } } },
+      admin: {
+        menu: [
+          {
+            table: 'orders',
+            operations: { create: false, delete: false },
+            actions: [
+              {
+                id: 'sync',
+                label: 'Sync',
+                scope: 'page',
+                fields: [{ name: 'reason', type: 'text', required: true }],
+                handler: (ctx) => ({
+                  message: `Synced: ${String(ctx.input.reason)}`,
+                  data: { menuId: ctx.menuId, table: ctx.table },
+                }),
+              },
+            ],
+            handlers: {
+              list: () => ({
+                items: [{ id: 'custom-1', status: 'paid' }],
+                total: 1,
+              }),
+            },
+          },
+        ],
+      },
+      serviceKeys,
+    }));
+    const app = createApp();
+    const mockCtx = { waitUntil: () => {}, passThroughOnException: () => {}, props: {} } as unknown as ExecutionContext;
+
+    const missingField = await app.request(
+      '/admin/api/data/menu/orders/actions/sync',
+      { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ input: {} }) },
+      {} as Env,
+      mockCtx,
+    );
+    expect(missingField.status).toBe(400);
+
+    const okAction = await app.request(
+      '/admin/api/data/menu/orders/actions/sync',
+      { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ input: { reason: 'manual' } }) },
+      {} as Env,
+      mockCtx,
+    );
+    expect(okAction.status).toBe(200);
+    await expect(okAction.json()).resolves.toEqual({
+      ok: true,
+      message: 'Synced: manual',
+      refresh: true,
+      data: { menuId: 'orders', table: 'orders' },
+    });
+
+    const missingAction = await app.request(
+      '/admin/api/data/menu/orders/actions/unknown',
+      { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({}) },
+      {} as Env,
+      mockCtx,
+    );
+    expect(missingAction.status).toBe(404);
+
+    const disabledCreate = await app.request(
+      '/admin/api/data/tables/orders/records?menu=orders',
+      { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'new' }) },
+      {} as Env,
+      mockCtx,
+    );
+    expect(disabledCreate.status).toBe(403);
+
+    const disabledDelete = await app.request(
+      '/admin/api/data/tables/orders/records/ord-1?menu=orders',
+      { method: 'DELETE', headers },
+      {} as Env,
+      mockCtx,
+    );
+    expect(disabledDelete.status).toBe(403);
+
+    const customList = await app.request(
+      '/admin/api/data/tables/orders/records?menu=orders',
+      { headers },
+      {} as Env,
+      mockCtx,
+    );
+    expect(customList.status).toBe(200);
+    await expect(customList.json()).resolves.toEqual({
+      items: [{ id: 'custom-1', status: 'paid' }],
+      total: 1,
+    });
   });
 
   it.each(['instance', 'instanceId', 'dbKey', 'namespace'])('rejects removed database query selector %s', async (selector) => {
@@ -98,5 +251,52 @@ describe('admin data routes', () => {
     ]) {
       expect((await app.request(path, { method, headers }, {} as Env)).status).toBe(404);
     }
+  });
+
+  it('directly validates admin-menu-runtime helper exports', async () => {
+    const cfg = defineConfig({
+      database: { tables: { orders: { schema: { status: { type: 'string' } } } } },
+      admin: {
+        menu: [
+          {
+            id: 'orders-queue',
+            table: 'orders',
+            operations: { delete: false },
+            actions: [{ id: 'noop', label: 'Noop', scope: 'page', handler: () => ({ ok: true, message: 'done' }) }],
+          },
+        ],
+      },
+      serviceKeys,
+    });
+    setConfig(cfg);
+
+    expect(findLiveAdminMenuItem(cfg, 'missing')).toBeNull();
+    const matched = findLiveAdminMenuItem(cfg, 'orders-queue');
+    expect(matched?.resolved.kind).toBe('table');
+
+    expect(() => assertMenuTableAccess(cfg, 'orders-queue', 'other', 'list')).toThrow(FlareBaseError);
+    expect(() => assertMenuTableAccess(cfg, 'orders-queue', 'orders', 'delete')).toThrow(FlareBaseError);
+    expect(assertMenuTableAccess(cfg, 'orders-queue', 'orders', 'list').resolved.id).toBe('orders-queue');
+
+    const mockExecCtx = { waitUntil: () => {}, passThroughOnException: () => {}, props: {} } as unknown as ExecutionContext;
+    const probeApp = new OpenAPIHono<HonoEnv>();
+    probeApp.get('/ctx', (c) => {
+      const ctx = buildAdminMenuContext(c, cfg, 'orders-queue', 'orders');
+      return c.json({ menuId: ctx.menuId, table: ctx.table, adminId: ctx.adminUser.id });
+    });
+    probeApp.get('/crud', (c) => executeAdminMenuCrud(c, 'orders', 'list', async () => c.json({ items: [{ id: '1' }], total: 1 })));
+    probeApp.post('/act', (c) => executeAdminMenuAction(c, 'orders-queue', 'noop', { input: {} }));
+
+    const ctxRes = await probeApp.request('/ctx', {}, {} as Env, mockExecCtx);
+    expect(ctxRes.status).toBe(200);
+    await expect(ctxRes.json()).resolves.toEqual({ menuId: 'orders-queue', table: 'orders', adminId: null });
+
+    const crudRes = await probeApp.request('/crud?menu=orders-queue', {}, {} as Env, mockExecCtx);
+    expect(crudRes.status).toBe(200);
+    await expect(crudRes.json()).resolves.toEqual({ items: [{ id: '1' }], total: 1 });
+
+    const actRes = await probeApp.request('/act', { method: 'POST' }, {} as Env, mockExecCtx);
+    expect(actRes.status).toBe(200);
+    await expect(actRes.json()).resolves.toEqual({ ok: true, message: 'done', refresh: true });
   });
 });

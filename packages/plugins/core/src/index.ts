@@ -38,6 +38,7 @@
 import { CURRENT_PLUGIN_API_VERSION, FlareBaseError } from '@flarebase/shared';
 import type {
   AdminAuthContext,
+  AdminMenuItem,
   D1DatabaseLike,
   FunctionActorProxy,
   FunctionSqlProxy,
@@ -381,6 +382,8 @@ export interface PluginDefinition<TConfig = Record<string, unknown>> {
   >;
   /** Auth + storage hooks. */
   hooks?: PluginHooks<TConfig>;
+  /** Optional Admin Dashboard menu contributions (app config overrides matching id). */
+  adminMenu?: AdminMenuItem[];
 }
 
 // ─── definePlugin() — Factory Pattern ───
@@ -460,6 +463,7 @@ export function definePlugin<TConfig>(
       tables: definition.tables,
       functions: Object.keys(functions).length > 0 ? functions : undefined,
       hooks: Object.keys(hooks).length > 0 ? hooks : undefined,
+      ...(definition.adminMenu ? { adminMenu: definition.adminMenu } : {}),
     };
   };
 }

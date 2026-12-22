@@ -9,6 +9,7 @@
 	import { buildLoginPath, consumeManualLogout } from '$lib/login-redirect';
 	import { fetchSetupStatus } from '$lib/setup-status';
 	import { schemaStore } from '$lib/stores/schema';
+	import { preloadAdminExtensionModules } from '$lib/admin-extensions';
 	import { initTheme } from '$lib/stores/theme';
 	import { clearHistory, clearToasts } from '$lib/stores/toast.svelte';
 	import Sidebar from '$lib/components/layout/Sidebar.svelte';
@@ -89,6 +90,14 @@
 		if (loadedSchemaSessionKey === sessionKey) return;
 		loadedSchemaSessionKey = sessionKey;
 		void schemaStore.loadSchema({ silent: true });
+	});
+
+	// Preload declared static JS/Web Component extension modules after schema metadata arrives.
+	$effect(() => {
+		if (!authReady || isLoginPage || !$authStore.accessToken) return;
+		const extensions = $schemaStore.extensions;
+		if (!extensions?.enabled || extensions.modules.length === 0) return;
+		void preloadAdminExtensionModules(extensions);
 	});
 
 	// On app start, verify session is still valid against server setup state.

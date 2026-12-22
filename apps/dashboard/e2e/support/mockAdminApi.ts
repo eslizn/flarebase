@@ -22,12 +22,42 @@ interface MockBucket {
 	objects: MockStorageObject[];
 }
 
-export interface MockAdminMenuItem {
-	table: string;
+export type MockAdminMenuItem = {
+	kind?: 'table' | 'page' | 'link';
+	id?: string;
+	table?: string;
 	label: string;
 	section?: string;
 	icon: string;
-	tabs: Array<'records' | 'schema' | 'rules' | 'sdk'>;
+	tabs?: Array<'records' | 'schema' | 'rules' | 'sdk'>;
+	href?: string;
+	openInNewTab?: boolean;
+	operations?: Record<string, boolean>;
+	columns?: Array<Record<string, unknown>>;
+	hideUnspecifiedColumns?: boolean;
+	filters?: Array<Record<string, unknown>>;
+	views?: Array<Record<string, unknown>>;
+	defaultSort?: { field: string; direction: 'asc' | 'desc' };
+	pageSize?: number;
+	actions?: Array<Record<string, unknown>>;
+	customTabs?: Array<Record<string, unknown>>;
+	slots?: Record<string, unknown>;
+	module?: string;
+	tag?: string;
+	iframeSrc?: string;
+	props?: Record<string, unknown>;
+};
+
+export interface MockAdminExtensionsMeta {
+	enabled: boolean;
+	basePath: string;
+	modules: string[];
+}
+
+export interface MockActionCall {
+	menuId: string;
+	actionId: string;
+	body: Record<string, unknown>;
 }
 
 export interface MockAdminApiOptions {
@@ -36,7 +66,11 @@ export interface MockAdminApiOptions {
 	failDeleteUserIds?: string[];
 	failStorageDeleteKeys?: string[];
 	storagePageSize?: number;
+	schema?: Record<string, { fields: Record<string, { type: string; references?: string }> }>;
+	records?: Record<string, Array<Record<string, unknown>>>;
 	menu?: MockAdminMenuItem[];
+	extensions?: MockAdminExtensionsMeta;
+	actionHandler?: (call: MockActionCall, state: MockAdminState) => { status?: number; body: unknown } | undefined;
 }
 
 interface MockAdminState {
@@ -54,7 +88,11 @@ interface MockAdminState {
 			fields: Record<string, { type: string; references?: string }>;
 		}
 	>;
+	records: Record<string, Array<Record<string, unknown>>>;
 	menu: MockAdminMenuItem[];
+	extensions: MockAdminExtensionsMeta;
+	actionCalls: MockActionCall[];
+	actionHandler?: (call: MockActionCall, state: MockAdminState) => { status?: number; body: unknown } | undefined;
 }
 
 export interface MockAdminController {
@@ -132,7 +170,7 @@ function defaultState(options: MockAdminApiOptions = {}): MockAdminState {
 				],
 			},
 		},
-		schema: {
+		schema: options.schema ?? {
 			users: {
 				fields: {
 					email: { type: 'text' },
@@ -158,7 +196,24 @@ function defaultState(options: MockAdminApiOptions = {}): MockAdminState {
 				},
 			},
 		},
-		menu: (options.menu ?? []).map((item) => ({ ...item, tabs: [...item.tabs] })),
+		records: options.records
+			? Object.fromEntries(
+				Object.entries(options.records).map(([table, rows]) => [table, rows.map((row) => ({ ...row }))]),
+			)
+			: {
+				posts: [{ id: 'post_1', title: 'Hello world' }],
+			},
+		menu: (options.menu ?? []).map((item) => ({
+			...item,
+			...(item.tabs ? { tabs: [...item.tabs] } : {}),
+		})),
+		extensions: options.extensions ?? {
+			enabled: false,
+			basePath: '/admin/extensions',
+			modules: [],
+		},
+		actionCalls: [],
+		actionHandler: options.actionHandler,
 	};
 }
 
@@ -519,7 +574,7 @@ export async function installMockAdminApi(
 		}
 
 		if (path === 'data/schema' && method === 'GET') {
-			await route.fulfill(jsonResponse(200, { schema: state.schema, menu: state.menu }));
+			await route.fulfill(jsonResponse(200, { schema: state.schema, menu: state.menu, extensions: state.extensions }));
 			return;
 		}
 
@@ -706,23 +761,87 @@ export async function installMockAdminApi(
 			return;
 		}
 
+		const menuActionMatch = path.match(/^data\/menu\/([^/]+)\/actions\/([^/]+)$/);
+		if (menuActionMatch && method === 'POST') {
+			const menuId = decodeURIComponent(menuActionMatch[1]);
+			const actionId = decodeURIComponent(menuActionMatch[2]);
+			const call: MockActionCall = { menuId, actionId, body: body ?? {} };
+			state.actionCalls.push(call);
+			const custom = state.actionHandler?.(call, state);
+			if (custom) {
+				await route.fulfill(jsonResponse(custom.status ?? 200, custom.body));
+			} else {
+				await route.fulfill(jsonResponse(200, { ok: true, message: 'Action completed', refresh: true }));
+			}
+			return;
+		}
+
 		const tableRecordsMatch = path.match(/^data\/tables\/([^/]+)\/records(?:\/([^/]+))?$/);
 		if (tableRecordsMatch && method === 'GET') {
 			const tableName = decodeURIComponent(tableRecordsMatch[1]);
-			if (tableName === 'posts') {
-				await route.fulfill(jsonResponse(200, {
-					items: [
-						{ id: 'post_1', title: 'Hello world' },
-					],
-					total: 1,
-				}));
+			let items = (state.records[tableName] ?? []).map((row) => ({ ...row }));
+			const rawFilter = url.searchParams.get('filter');
+			if (rawFilter) {
+				try {
+					const tuples = JSON.parse(rawFilter) as Array<[string, string, unknown]>;
+					if (Array.isArray(tuples)) {
+						items = items.filter((row) =>
+							tuples.every(([field, op, expected]) => {
+								const actual = row[field];
+								if (op === '==') return actual === expected;
+								if (op === '!=') return actual !== expected;
+								if (op === 'contains') return String(actual ?? '').toLowerCase().includes(String(expected ?? '').toLowerCase());
+								if (op === '>') return Number(actual) > Number(expected);
+								if (op === '>=') return Number(actual) >= Number(expected);
+								if (op === '<') return Number(actual) < Number(expected);
+								if (op === '<=') return Number(actual) <= Number(expected);
+								return true;
+							}),
+						);
+					}
+				} catch {
+					// Ignore malformed mock filters
+				}
+			}
+			const search = (url.searchParams.get('search') ?? '').trim().toLowerCase();
+			if (search) {
+				items = items.filter((row) => JSON.stringify(row).toLowerCase().includes(search));
+			}
+			await route.fulfill(jsonResponse(200, {
+				items,
+				total: items.length,
+			}));
+			return;
+		}
+
+		if (tableRecordsMatch && method === 'POST') {
+			const tableName = decodeURIComponent(tableRecordsMatch[1]);
+			const rows = state.records[tableName] ?? (state.records[tableName] = []);
+			const created = { id: String(body?.id ?? `${tableName}_${rows.length + 1}`), ...body };
+			rows.unshift(created);
+			await route.fulfill(jsonResponse(201, created));
+			return;
+		}
+
+		if (tableRecordsMatch && tableRecordsMatch[2] && method === 'PUT') {
+			const tableName = decodeURIComponent(tableRecordsMatch[1]);
+			const rowId = decodeURIComponent(tableRecordsMatch[2]);
+			const rows = state.records[tableName] ?? [];
+			const target = rows.find((entry) => String(entry.id) === rowId);
+			if (!target) {
+				await route.fulfill(jsonResponse(404, { message: 'Record not found' }));
 				return;
 			}
+			Object.assign(target, body);
+			await route.fulfill(jsonResponse(200, target));
+			return;
+		}
 
-			await route.fulfill(jsonResponse(200, {
-				items: [],
-				total: 0,
-			}));
+		if (tableRecordsMatch && tableRecordsMatch[2] && method === 'DELETE') {
+			const tableName = decodeURIComponent(tableRecordsMatch[1]);
+			const rowId = decodeURIComponent(tableRecordsMatch[2]);
+			state.records[tableName] = (state.records[tableName] ?? []).filter((entry) => String(entry.id) !== rowId);
+			await route.fulfill(jsonResponse(200, { deleted: true }));
 			return;
 		}
 

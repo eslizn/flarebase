@@ -1,7 +1,7 @@
 /**
  * Schema state store.
  *
- * Fetches the configured tables from the business table catalog.
+ * Fetches the configured tables, top-level admin menu, and static extension metadata.
  */
 
 import { writable, derived, get } from 'svelte/store';
@@ -24,20 +24,279 @@ export interface TableDef {
 export type Schema = Record<string, TableDef>;
 
 export type AdminTableTab = 'records' | 'schema' | 'rules' | 'sdk';
+export type AdminColumnFormat =
+  | 'text'
+  | 'badge'
+  | 'date'
+  | 'datetime'
+  | 'currency'
+  | 'link'
+  | 'image'
+  | 'code'
+  | 'masked'
+  | 'json'
+  | 'boolean';
+export type AdminBadgeTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
+export type AdminFieldWidget = 'input' | 'textarea' | 'select' | 'json' | 'datetime' | 'number' | 'boolean';
+export type AdminActionScope = 'row' | 'bulk' | 'page';
+export type AdminActionVariant = 'default' | 'primary' | 'danger';
+export type AdminActionFieldType = 'text' | 'textarea' | 'number' | 'boolean' | 'select' | 'json';
+export type AdminFilterScalar = string | number | boolean | null;
+export type AdminFilterTuple = [string, string, AdminFilterScalar | AdminFilterScalar[]];
 
-export interface AdminMenuItem {
+export interface AdminTableOperations {
+  create: boolean;
+  update: boolean;
+  delete: boolean;
+  import: boolean;
+  export: boolean;
+  duplicate: boolean;
+}
+
+export interface AdminColumnConfig {
+  field: string;
+  label?: string;
+  width?: number;
+  hidden?: boolean;
+  hideInForm?: boolean;
+  readonly?: boolean;
+  format?: AdminColumnFormat;
+  badgeColors?: Record<string, AdminBadgeTone>;
+  currency?: string;
+  widget?: AdminFieldWidget;
+  placeholder?: string;
+  helpText?: string;
+}
+
+export interface AdminFieldFilterOption {
+  label: string;
+  value: string | number | boolean;
+}
+
+export interface AdminFieldFilterConfig {
+  field: string;
+  label: string;
+  type: 'select' | 'boolean' | 'text' | 'number';
+  operator: '==' | '!=' | '>' | '>=' | '<' | '<=' | 'contains';
+  options?: AdminFieldFilterOption[];
+}
+
+export interface AdminSortConfig {
+  field: string;
+  direction: 'asc' | 'desc';
+}
+
+export interface AdminPresetViewConfig {
+  id: string;
+  label: string;
+  filter?: AdminFilterTuple[];
+  sort?: AdminSortConfig;
+}
+
+export interface AdminActionFieldConfig {
+  name: string;
+  label: string;
+  type: AdminActionFieldType;
+  required?: boolean;
+  placeholder?: string;
+  defaultValue?: string | number | boolean | Record<string, unknown> | unknown[];
+  options?: AdminFieldFilterOption[];
+}
+
+export interface AdminActionCondition {
+  field: string;
+  equals?: AdminFilterScalar;
+  notEquals?: AdminFilterScalar;
+  in?: AdminFilterScalar[];
+}
+
+export interface AdminActionConfirm {
+  title: string;
+  message?: string;
+  confirmLabel?: string;
+}
+
+export interface AdminActionConfig {
+  id: string;
+  label: string;
+  scope: AdminActionScope;
+  icon?: string;
+  variant: AdminActionVariant;
+  confirm?: AdminActionConfirm;
+  fields?: AdminActionFieldConfig[];
+  when?: AdminActionCondition;
+  hasHandler: boolean;
+  href?: string;
+  openInNewTab?: boolean;
+}
+
+export interface AdminActionResult {
+  ok?: boolean;
+  message?: string;
+  refresh?: boolean;
+  redirectUrl?: string;
+  data?: unknown;
+}
+
+export interface AdminUiMountConfig {
+  module?: string;
+  tag?: string;
+  iframeSrc?: string;
+  props?: Record<string, unknown>;
+}
+
+export interface AdminCustomTabConfig extends AdminUiMountConfig {
+  id: string;
+  label: string;
+}
+
+export interface AdminTableSlotsConfig {
+  header?: AdminUiMountConfig;
+  detailFooter?: AdminUiMountConfig;
+}
+
+export interface AdminTableMenuItem {
+  kind: 'table';
+  id: string;
   table: string;
   label: string;
   section?: string;
   icon: string;
   tabs: AdminTableTab[];
+  operations: AdminTableOperations;
+  columns?: AdminColumnConfig[];
+  hideUnspecifiedColumns?: boolean;
+  filters?: AdminFieldFilterConfig[];
+  views?: AdminPresetViewConfig[];
+  defaultSort?: AdminSortConfig;
+  pageSize?: number;
+  actions?: AdminActionConfig[];
+  customTabs?: AdminCustomTabConfig[];
+  slots?: AdminTableSlotsConfig;
+}
+
+export interface AdminPageMenuItem extends AdminUiMountConfig {
+  kind: 'page';
+  id: string;
+  label: string;
+  section?: string;
+  icon: string;
+  actions?: AdminActionConfig[];
+}
+
+export interface AdminLinkMenuItem {
+  kind: 'link';
+  id: string;
+  label: string;
+  href: string;
+  section?: string;
+  icon: string;
+  openInNewTab?: boolean;
+}
+
+export type AdminMenuItem = AdminTableMenuItem | AdminPageMenuItem | AdminLinkMenuItem;
+
+export interface AdminExtensionsMeta {
+  enabled: boolean;
+  basePath: string;
+  modules: string[];
 }
 
 export interface SchemaState {
   schema: Schema;
   menu: AdminMenuItem[];
+  extensions: AdminExtensionsMeta;
   loading: boolean;
   error: string | null;
+}
+
+// ── Helpers ─────────────────────────────────────────────
+
+export const DEFAULT_ADMIN_OPERATIONS: AdminTableOperations = {
+  create: true,
+  update: true,
+  delete: true,
+  import: true,
+  export: true,
+  duplicate: false,
+};
+
+export const DEFAULT_ADMIN_EXTENSIONS: AdminExtensionsMeta = {
+  enabled: false,
+  basePath: '/admin/extensions',
+  modules: [],
+};
+
+/**
+ * Normalize raw menu items from the server or legacy partial test mocks.
+ */
+export function normalizeAdminMenuItem(raw: Partial<AdminMenuItem> & Record<string, unknown>): AdminMenuItem {
+  const kind = raw.kind ?? 'table';
+  if (kind === 'link') {
+    return {
+      kind: 'link',
+      id: typeof raw.id === 'string' && raw.id ? raw.id : 'link',
+      label: typeof raw.label === 'string' ? raw.label : '',
+      href: typeof raw.href === 'string' ? raw.href : '/',
+      ...(typeof raw.section === 'string' ? { section: raw.section } : {}),
+      icon: typeof raw.icon === 'string' ? raw.icon : 'tables',
+      ...(typeof raw.openInNewTab === 'boolean' ? { openInNewTab: raw.openInNewTab } : {}),
+    };
+  }
+  if (kind === 'page') {
+    return {
+      kind: 'page',
+      id: typeof raw.id === 'string' && raw.id ? raw.id : 'page',
+      label: typeof raw.label === 'string' ? raw.label : '',
+      ...(typeof raw.section === 'string' ? { section: raw.section } : {}),
+      icon: typeof raw.icon === 'string' ? raw.icon : 'tables',
+      ...(typeof raw.module === 'string' ? { module: raw.module } : {}),
+      ...(typeof raw.tag === 'string' ? { tag: raw.tag } : {}),
+      ...(typeof raw.iframeSrc === 'string' ? { iframeSrc: raw.iframeSrc } : {}),
+      ...(raw.props && typeof raw.props === 'object' ? { props: raw.props as Record<string, unknown> } : {}),
+      ...(Array.isArray(raw.actions) ? { actions: raw.actions as AdminActionConfig[] } : {}),
+    };
+  }
+  const table = typeof raw.table === 'string' ? raw.table : '';
+  const ops = (raw.operations && typeof raw.operations === 'object')
+    ? (raw.operations as Partial<AdminTableOperations>)
+    : undefined;
+  return {
+    ...(raw as Record<string, unknown>),
+    kind: 'table',
+    id: typeof raw.id === 'string' && raw.id ? raw.id : table,
+    table,
+    label: typeof raw.label === 'string' && raw.label ? raw.label : table,
+    icon: typeof raw.icon === 'string' ? raw.icon : 'tables',
+    tabs: Array.isArray(raw.tabs) && raw.tabs.length > 0 ? (raw.tabs as AdminTableTab[]) : ['records'],
+    operations: {
+      create: ops?.create ?? DEFAULT_ADMIN_OPERATIONS.create,
+      update: ops?.update ?? DEFAULT_ADMIN_OPERATIONS.update,
+      delete: ops?.delete ?? DEFAULT_ADMIN_OPERATIONS.delete,
+      import: ops?.import ?? DEFAULT_ADMIN_OPERATIONS.import,
+      export: ops?.export ?? DEFAULT_ADMIN_OPERATIONS.export,
+      duplicate: ops?.duplicate ?? DEFAULT_ADMIN_OPERATIONS.duplicate,
+    },
+  } as AdminTableMenuItem;
+}
+
+export function normalizeAdminMenu(rawMenu: unknown): AdminMenuItem[] {
+  if (!Array.isArray(rawMenu)) return [];
+  return rawMenu
+    .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === 'object')
+    .map((entry) => normalizeAdminMenuItem(entry));
+}
+
+function normalizeExtensionsMeta(raw: unknown): AdminExtensionsMeta {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...DEFAULT_ADMIN_EXTENSIONS, modules: [] };
+  }
+  const data = raw as Partial<AdminExtensionsMeta>;
+  return {
+    enabled: data.enabled === true,
+    basePath: typeof data.basePath === 'string' && data.basePath ? data.basePath : '/admin/extensions',
+    modules: Array.isArray(data.modules) ? data.modules.filter((m): m is string => typeof m === 'string') : [],
+  };
 }
 
 // ── Store ───────────────────────────────────────────────
@@ -45,6 +304,7 @@ export interface SchemaState {
 const store = writable<SchemaState>({
   schema: {},
   menu: [],
+  extensions: { ...DEFAULT_ADMIN_EXTENSIONS, modules: [] },
   loading: false,
   error: null,
 });
@@ -53,7 +313,7 @@ let latestLoadRequest = 0;
 let inFlightLoad: Promise<Schema | null> | null = null;
 
 /**
- * Fetch schema and top-level admin menu from the server and update the store.
+ * Fetch schema, top-level admin menu, and extension metadata from the server.
  */
 async function loadSchema(options: { silent?: boolean } = {}): Promise<Schema | null> {
   if (inFlightLoad) {
@@ -67,11 +327,16 @@ async function loadSchema(options: { silent?: boolean } = {}): Promise<Schema | 
 
   const request = (async () => {
     try {
-      const data = await api.fetch<{ schema: Schema; menu?: AdminMenuItem[] }>('data/schema');
+      const data = await api.fetch<{
+        schema: Schema;
+        menu?: AdminMenuItem[];
+        extensions?: AdminExtensionsMeta;
+      }>('data/schema');
       if (requestId !== latestLoadRequest) return null;
       store.set({
         schema: data.schema,
-        menu: Array.isArray(data.menu) ? data.menu : [],
+        menu: normalizeAdminMenu(data.menu),
+        extensions: normalizeExtensionsMeta(data.extensions),
         loading: false,
         error: null,
       });
@@ -98,6 +363,7 @@ function reset(): void {
   store.set({
     schema: {},
     menu: [],
+    extensions: { ...DEFAULT_ADMIN_EXTENSIONS, modules: [] },
     loading: false,
     error: null,
   });
@@ -190,6 +456,10 @@ export const tableNames = derived(store, ($state) => {
 
 export const adminMenu = derived(store, ($state) => {
   return $state.menu;
+});
+
+export const adminExtensions = derived(store, ($state) => {
+  return $state.extensions;
 });
 
 // ── Export ───────────────────────────────────────────────

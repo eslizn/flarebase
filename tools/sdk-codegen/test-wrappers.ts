@@ -266,6 +266,7 @@ const EXCLUDED_OPS: Record<string, string> = {
   adminCreateTableRecord: 'admin dashboard',
   adminUpdateTableRecord: 'admin dashboard',
   adminDeleteTableRecord: 'admin dashboard',
+  adminExecuteMenuAction: 'admin dashboard',
   adminListUsers: 'admin dashboard',
   adminCreateUser: 'admin dashboard',
   adminUpdateUser: 'admin dashboard',

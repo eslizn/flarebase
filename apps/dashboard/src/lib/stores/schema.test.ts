@@ -102,6 +102,7 @@ describe('schemaStore', () => {
     expect(snapshot).toEqual({
       schema: {},
       menu: [],
+      extensions: { enabled: false, basePath: '/admin/extensions', modules: [] },
       loading: false,
       error: 'boom',
     });
@@ -110,18 +111,60 @@ describe('schemaStore', () => {
 
   it('loads admin menu entries and exposes them via adminMenu derived store', async () => {
     const schema = { posts: { fields: {} } };
-    const menu = [{ table: 'posts', label: 'Articles', section: 'Content', icon: 'fileText', tabs: ['records'] }];
-    mocks.apiFetch.mockResolvedValue({ schema, menu });
+    const menu = [
+      { table: 'posts', label: 'Articles', section: 'Content', icon: 'fileText', tabs: ['records'] },
+      { kind: 'page', id: 'ops-board', label: 'Ops Board', icon: 'activity', module: 'ops.js', tag: 'ops-board' },
+      { kind: 'link', id: 'docs', label: 'Docs', href: 'https://example.com/docs', icon: 'globe', openInNewTab: true },
+    ];
+    mocks.apiFetch.mockResolvedValue({
+      schema,
+      menu,
+      extensions: { enabled: true, basePath: '/admin/extensions', modules: ['ops.js'] },
+    });
 
-    const { schemaStore, adminMenu } = await import('./schema');
+    const { schemaStore, adminMenu, adminExtensions, DEFAULT_ADMIN_OPERATIONS } = await import('./schema');
     await schemaStore.loadSchema();
 
     let items: unknown[] | undefined;
-    const unsubscribe = adminMenu.subscribe((value) => {
+    const unsubMenu = adminMenu.subscribe((value) => {
       items = value;
     });
-    expect(items).toEqual(menu);
-    unsubscribe();
+    expect(items).toEqual([
+      {
+        kind: 'table',
+        id: 'posts',
+        table: 'posts',
+        label: 'Articles',
+        section: 'Content',
+        icon: 'fileText',
+        tabs: ['records'],
+        operations: DEFAULT_ADMIN_OPERATIONS,
+      },
+      {
+        kind: 'page',
+        id: 'ops-board',
+        label: 'Ops Board',
+        icon: 'activity',
+        module: 'ops.js',
+        tag: 'ops-board',
+      },
+      {
+        kind: 'link',
+        id: 'docs',
+        label: 'Docs',
+        href: 'https://example.com/docs',
+        icon: 'globe',
+        openInNewTab: true,
+      },
+    ]);
+    unsubMenu();
+
+    let ext: unknown;
+    const unsubExt = adminExtensions.subscribe((value) => {
+      ext = value;
+    });
+    expect(ext).toEqual({ enabled: true, basePath: '/admin/extensions', modules: ['ops.js'] });
+    unsubExt();
   });
 
   it('deduplicates concurrent loadSchema calls', async () => {

@@ -7,6 +7,8 @@
 		label: string;
 		href: string;
 		icon: string;
+		external?: boolean;
+		openInNewTab?: boolean;
 	}
 
 	interface NavSection {
@@ -26,14 +28,37 @@
 
 	let registeredMenu = $derived<AdminMenuItem[]>($schemaStore.menu ?? []);
 
+	function toNavItem(item: AdminMenuItem): NavItem {
+		if ((item.kind ?? 'table') === 'link') {
+			const link = item as Extract<AdminMenuItem, { kind: 'link' }>;
+			const isExternal = link.href.startsWith('http://') || link.href.startsWith('https://');
+			return {
+				label: link.label,
+				href: link.href,
+				icon: link.icon,
+				external: isExternal,
+				openInNewTab: link.openInNewTab ?? isExternal,
+			};
+		}
+		if ((item.kind ?? 'table') === 'page') {
+			return {
+				label: item.label,
+				href: `${base}/pages/${encodeURIComponent(item.id)}`,
+				icon: item.icon,
+			};
+		}
+		const tbl = item as Extract<AdminMenuItem, { kind: 'table' }>;
+		return {
+			label: tbl.label,
+			href: `${base}/collections/${encodeURIComponent(tbl.id || tbl.table)}`,
+			icon: tbl.icon,
+		};
+	}
+
 	let ungroupedMenuItems = $derived<NavItem[]>(
 		registeredMenu
 			.filter((item) => !item.section)
-			.map((item) => ({
-				label: item.label,
-				href: `${base}/collections/${encodeURIComponent(item.table)}`,
-				icon: item.icon,
-			})),
+			.map(toNavItem),
 	);
 
 	let customSections = $derived.by<NavSection[]>(() => {
@@ -41,11 +66,7 @@
 		for (const item of registeredMenu) {
 			if (!item.section) continue;
 			const list = grouped.get(item.section) ?? [];
-			list.push({
-				label: item.label,
-				href: `${base}/collections/${encodeURIComponent(item.table)}`,
-				icon: item.icon,
-			});
+			list.push(toNavItem(item));
 			grouped.set(item.section, list);
 		}
 		return Array.from(grouped.entries(), ([title, items]) => ({ title, items }));
@@ -119,7 +140,12 @@
 		if (href === `${base}/auth` && currentPath.startsWith(`${base}/auth/`) && !currentPath.startsWith(`${base}/auth/settings`) && !currentPath.startsWith(`${base}/auth/email-templates`)) return true;
 		// Analytics overview: exact match only (don't highlight for sub-routes)
 		if (href === `${base}/analytics` && currentPath !== `${base}/analytics`) return false;
-		if (href.startsWith(`${base}/collections/`) || href === `${base}/database/tables`) {
+		if (href.startsWith('http://') || href.startsWith('https://')) return false;
+		if (
+			href.startsWith(`${base}/collections/`)
+			|| href.startsWith(`${base}/pages/`)
+			|| href === `${base}/database/tables`
+		) {
 			return currentPath === href || currentPath.startsWith(`${href}/`);
 		}
 		if (href !== `${base}/auth`) return currentPath === href || currentPath.startsWith(`${href}/`);
@@ -159,11 +185,13 @@
 
 		{#if ungroupedMenuItems.length > 0}
 			<div class="sidebar__section" data-testid="custom-menu-ungrouped">
-				{#each ungroupedMenuItems as item (item.href)}
+				{#each ungroupedMenuItems as item (item.href + ':' + item.label)}
 					<a
 						href={item.href}
 						class="sidebar__link"
-						class:sidebar__link--active={isActive(item.href, page.url.pathname)}
+						class:sidebar__link--active={!item.external && isActive(item.href, page.url.pathname)}
+						target={item.openInNewTab ? '_blank' : undefined}
+						rel={item.openInNewTab ? 'noopener noreferrer' : undefined}
 						title={collapsed ? item.label : undefined}
 						onclick={() => onNavigate?.()}
 					>
@@ -181,11 +209,13 @@
 				{#if !collapsed}
 					<div class="sidebar__section-title">{section.title}</div>
 				{/if}
-				{#each section.items as item (item.href)}
+				{#each section.items as item (item.href + ':' + item.label)}
 					<a
 						href={item.href}
 						class="sidebar__link"
-						class:sidebar__link--active={isActive(item.href, page.url.pathname)}
+						class:sidebar__link--active={!item.external && isActive(item.href, page.url.pathname)}
+						target={item.openInNewTab ? '_blank' : undefined}
+						rel={item.openInNewTab ? 'noopener noreferrer' : undefined}
 						title={collapsed ? item.label : undefined}
 						onclick={() => onNavigate?.()}
 					>

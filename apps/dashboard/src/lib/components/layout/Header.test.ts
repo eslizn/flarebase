@@ -3,7 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => {
 	type MenuItem = {
-		table: string;
+		kind?: 'table' | 'page' | 'link';
+		id?: string;
+		table?: string;
 		label: string;
 		section?: string;
 	};
@@ -80,7 +82,10 @@ describe('Header collection breadcrumbs', () => {
 			schema: { posts: { fields: {} }, tasks: { fields: {} } },
 			menu: [
 				{ table: 'posts', label: 'Articles', section: 'Content' },
+				{ kind: 'table', id: 'articles-ops', table: 'posts', label: 'Editorial Queue', section: 'Ops' },
 				{ table: 'tasks', label: 'Tasks' },
+				{ kind: 'page', id: 'ops-board', label: 'Ops Board', section: 'Ops' },
+				{ kind: 'page', id: 'reports', label: 'Reports' },
 			],
 		});
 	});
@@ -103,5 +108,30 @@ describe('Header collection breadcrumbs', () => {
 		const breadcrumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
 		expect(within(breadcrumb).getByText('Tasks')).toBeInTheDocument();
 		expect(within(breadcrumb).queryByText('collections')).not.toBeInTheDocument();
+	});
+
+	it('resolves collection breadcrumbs by menu id distinct from table name', () => {
+		mocks.page.setPath('/admin/collections/articles-ops');
+		render(Header);
+
+		const breadcrumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
+		expect(within(breadcrumb).getByText('Ops')).toBeInTheDocument();
+		expect(within(breadcrumb).getByText('Editorial Queue')).toBeInTheDocument();
+	});
+
+	it('renders grouped and ungrouped custom page breadcrumbs without linking to /admin/pages', () => {
+		mocks.page.setPath('/admin/pages/ops-board');
+		const grouped = render(Header);
+		const groupedBreadcrumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
+		expect(within(groupedBreadcrumb).getByText('Ops').tagName).toBe('SPAN');
+		expect(within(groupedBreadcrumb).getByText('Ops Board')).toBeInTheDocument();
+		expect(within(groupedBreadcrumb).queryByRole('link', { name: 'pages' })).not.toBeInTheDocument();
+		grouped.unmount();
+
+		mocks.page.setPath('/admin/pages/reports');
+		render(Header);
+		const ungroupedBreadcrumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
+		expect(within(ungroupedBreadcrumb).getByText('Reports')).toBeInTheDocument();
+		expect(within(ungroupedBreadcrumb).queryByText('pages')).not.toBeInTheDocument();
 	});
 });

@@ -30,21 +30,38 @@
 
 	function computeBreadcrumbs(
 		pathname: string,
-		menu: Array<{ table: string; label: string; section?: string }>,
+		menu: Array<{ kind?: string; id?: string; table?: string; label: string; section?: string }>,
 	): Array<{ label: string; href: string | null }> {
 		const crumbs: Array<{ label: string; href: string | null }> = [];
 		const stripped = base && pathname.startsWith(base) ? pathname.slice(base.length) : pathname;
 		const segments = stripped.split('/').filter(Boolean);
 
 		if (segments[0] === 'collections' && segments[1]) {
-			const tableName = safeDecodeSegment(segments[1]);
-			const menuItem = menu.find((item) => item.table === tableName);
+			const target = safeDecodeSegment(segments[1]);
+			const menuItem = menu.find(
+				(item) => (item.kind ?? 'table') === 'table' && (item.id === target || item.table === target),
+			);
 			if (menuItem?.section) {
 				crumbs.push({ label: menuItem.section, href: null });
 			}
 			crumbs.push({
-				label: menuItem?.label ?? tableName,
+				label: menuItem?.label ?? target,
 				href: `${base}/collections/${segments[1]}`,
+			});
+			return crumbs;
+		}
+
+		if (segments[0] === 'pages' && segments[1]) {
+			const pageId = safeDecodeSegment(segments[1]);
+			const menuItem = menu.find(
+				(item) => (item.kind ?? 'table') === 'page' && item.id === pageId,
+			);
+			if (menuItem?.section) {
+				crumbs.push({ label: menuItem.section, href: null });
+			}
+			crumbs.push({
+				label: menuItem?.label ?? pageId,
+				href: `${base}/pages/${segments[1]}`,
 			});
 			return crumbs;
 		}

@@ -1,6 +1,9 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
+	import { evaluateActionCondition } from '$lib/admin-extensions';
 	import { describeActionError } from '$lib/error-messages';
 	import { toastError } from '$lib/stores/toast.svelte';
+	import type { AdminActionConfig } from '$lib/stores/schema';
 	import type { GridColumn } from '$lib/components/ui/DataGrid.svelte';
 
 	const AUTO_FIELDS = new Set(['id', 'createdAt', 'updatedAt']);
@@ -12,9 +15,21 @@
 		columns: GridColumn[];
 		onClose: () => void;
 		onSave?: (rowId: string, changes: Record<string, unknown>) => Promise<void> | void;
+		rowActions?: AdminActionConfig[];
+		onRunAction?: (action: AdminActionConfig, row: Record<string, unknown>) => void;
+		footerSlot?: Snippet<[Record<string, unknown>]>;
 	}
 
-	let { open = $bindable(), row, columns, onClose, onSave }: Props = $props();
+	let {
+		open = $bindable(),
+		row,
+		columns,
+		onClose,
+		onSave,
+		rowActions = [],
+		onRunAction,
+		footerSlot,
+	}: Props = $props();
 
 	let panelEl = $state<HTMLDivElement | null>(null);
 	let draftValues = $state<Record<string, string>>({});
@@ -22,7 +37,10 @@
 	let saving = $state(false);
 
 	let editableColumns = $derived(
-		columns.filter((col) => !AUTO_FIELDS.has(col.key) && col.editable !== false),
+		columns.filter((col) => !AUTO_FIELDS.has(col.key) && col.editable !== false && !col.hideInForm),
+	);
+	let visibleRowActions = $derived(
+		baselineRow ? rowActions.filter((action) => evaluateActionCondition(action.when, baselineRow!)) : [],
 	);
 
 	let hasEditableFields = $derived(editableColumns.length > 0 && !!onSave);
@@ -252,7 +270,22 @@
 			</button>
 		</div>
 		<div class="rdp-body">
-			{#each columns as col (col.key)}
+			{#if visibleRowActions.length > 0 && onRunAction}
+				<div class="rdp-actions">
+					{#each visibleRowActions as action (action.id)}
+						<button
+							type="button"
+							class="rdp-btn"
+							class:rdp-btn--primary={action.variant === 'primary'}
+							class:rdp-btn--danger={action.variant === 'danger'}
+							onclick={() => onRunAction(action, baselineRow!)}
+						>
+							{action.label}
+						</button>
+					{/each}
+				</div>
+			{/if}
+			{#each columns.filter((col) => !col.hideInForm) as col (col.key)}
 				{@const value = baselineRow[col.key]}
 				{@const editable = !AUTO_FIELDS.has(col.key) && col.editable !== false && !!onSave}
 				<div class="rdp-field">
@@ -294,6 +327,16 @@
 								id={getInputId(col.key)}
 								class="rdp-input rdp-input--textarea"
 								rows="6"
+								placeholder={col.placeholder}
+								bind:value={draftValues[col.key]}
+								disabled={saving}
+							></textarea>
+						{:else if col.widget === 'textarea'}
+							<textarea
+								id={getInputId(col.key)}
+								class="rdp-input rdp-input--textarea"
+								rows="4"
+								placeholder={col.placeholder}
 								bind:value={draftValues[col.key]}
 								disabled={saving}
 							></textarea>
@@ -302,6 +345,7 @@
 								id={getInputId(col.key)}
 								class="rdp-input"
 								type={getInputType(col)}
+								placeholder={col.placeholder}
 								bind:value={draftValues[col.key]}
 								disabled={saving}
 							/>
@@ -326,8 +370,16 @@
 							{/if}
 						</div>
 					{/if}
+					{#if col.helpText}
+						<p class="rdp-helper">{col.helpText}</p>
+					{/if}
 				</div>
 			{/each}
+			{#if footerSlot}
+				<div class="rdp-slot-footer">
+					{@render footerSlot(baselineRow)}
+				</div>
+			{/if}
 		</div>
 		<div class="rdp-footer">
 			<button type="button" class="rdp-btn" disabled={saving} onclick={onClose}>Close</button>
@@ -557,6 +609,31 @@
 		border-color: var(--color-primary);
 		background: var(--color-primary);
 		color: white;
+	}
+
+	.rdp-btn--danger {
+		border-color: color-mix(in srgb, var(--color-danger, #dc2626) 45%, var(--color-border));
+		color: var(--color-danger, #dc2626);
+	}
+
+	.rdp-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		padding-bottom: var(--space-3);
+		border-bottom: 1px solid var(--color-border);
+	}
+
+	.rdp-helper {
+		margin: 0;
+		font-size: 12px;
+		color: var(--color-text-secondary);
+		line-height: 1.4;
+	}
+
+	.rdp-slot-footer {
+		padding-top: var(--space-3);
+		border-top: 1px solid var(--color-border);
 	}
 
 	.rdp-spinner {

@@ -208,10 +208,22 @@ async function withTableStorageErrors<T>(execute: () => Promise<T>): Promise<T> 
 
 // ─── Hook Context Builder ───
 
+interface HookCallerMetadata {
+  source?: 'api' | 'admin' | 'serviceKey';
+  adminId?: string | null;
+}
+
+function buildHookCaller(c: Context<HonoEnv>, privileged: boolean): HookCallerMetadata {
+  const adminId = (c.get('adminId' as never) as string | undefined) ?? null;
+  const source = adminId ? 'admin' : privileged ? 'serviceKey' : 'api';
+  return { source, adminId };
+}
+
 function buildHookCtx(
   env: Env,
   executionCtx: WorkerBackground | undefined,
   allowedTables: Record<string, TableConfig>,
+  caller?: HookCallerMetadata,
 ): HookCtx {
   const runtimeServices = buildTableHookRuntimeServices(parseConfig(env), env);
   const getStore = async (table: string): Promise<BusinessTableStorage> => {
@@ -244,6 +256,7 @@ function buildHookCtx(
         executionCtx.waitUntil(promise);
       }
     },
+    ...(caller ? { source: caller.source, adminId: caller.adminId } : {}),
   };
 }
 
@@ -261,7 +274,7 @@ function scheduleDbLive(
 
 // ─── Utility ───
 
-function stripInternalFields(row: Record<string, unknown>): Record<string, unknown> {
+export function stripInternalFields(row: Record<string, unknown>): Record<string, unknown> {
   const cleaned = { ...row };
   delete cleaned._fts;
   return cleaned;
@@ -274,7 +287,7 @@ function stripInternalFields(row: Record<string, unknown>): Record<string, unkno
  * - Number fields: string → number (SQLite may return strings)
  * Mirrors database-do.ts normalizeRow().
  */
-function normalizeRow(
+export function normalizeRow(
   row: Record<string, unknown>,
   tableConfig: TableConfig,
 ): Record<string, unknown> {
@@ -599,7 +612,7 @@ async function handlePrimaryList(
   if (total !== null) hasMore = offset + rows.length < total && perPage > 0;
   const ids = rows.map(row => String(row.id ?? ''));
   const enrich = getTableHooks(table)?.onEnrich;
-  const hookCtx = enrich ? buildHookCtx(c.env, requireRequestBackground(c), resolved.tables) : undefined;
+  const hookCtx = enrich ? buildHookCtx(c.env, requireRequestBackground(c), resolved.tables, buildHookCaller(c, privileged)) : undefined;
   const expanded = await materializePrimaryExpansion(resolved.store, rows, expansion, options.fields, auth);
   const items: DatabaseRecord[] = [];
   for (const row of rows) {
@@ -671,7 +684,7 @@ async function handleGet(
     projectPrimaryRow(relations ? { ...output, ...relations } : output, fields),
   );
   if (tableHooks?.onEnrich) {
-    const hookCtx = buildHookCtx(c.env, requireRequestBackground(c), resolved.tables);
+    const hookCtx = buildHookCtx(c.env, requireRequestBackground(c), resolved.tables, buildHookCaller(c, isServiceKey));
     try {
       const enriched = await tableHooks.onEnrich(auth, row, hookCtx);
       if (enriched && typeof enriched === 'object') return respond({ ...row, ...enriched });
@@ -762,7 +775,7 @@ async function handleInsert(
     }
   }
   const store = resolved.store;
-  const hookCtx = buildHookCtx(c.env, requireRequestBackground(c), resolved.tables);
+  const hookCtx = buildHookCtx(c.env, requireRequestBackground(c), resolved.tables, buildHookCaller(c, isServiceKey));
   const data = await preparePrimaryInsert(tableConfig, auth, body, hookCtx);
   const committed = await withTableStorageErrors(() => store.insertRecord(tableName, data));
   const inserted = normalizeRow(stripInternalFields(committed), tableConfig);
@@ -877,7 +890,7 @@ async function handlePrimaryExistingWrite(
     return c.json({ code: 403, message: d1RuleRejectedMessage(tableName, operation, id) }, 403);
   }
   const hooks = getTableHooks(table);
-  const hookCtx = buildHookCtx(c.env, requireRequestBackground(c), resolved.tables);
+  const hookCtx = buildHookCtx(c.env, requireRequestBackground(c), resolved.tables, buildHookCaller(c, privileged));
   const command = await preparePrimaryExistingMutation(table, auth, operation, id, expected, before, body, hookCtx);
 
   const conflict = () => new FlareBaseError(409, 'Record changed after authorization. Read again and retry.');
@@ -973,7 +986,7 @@ async function handlePrimaryUpsert(
   }
   const store = resolved.store;
   const hooks = getTableHooks(table);
-  const ctx = buildHookCtx(c.env, requireRequestBackground(c), resolved.tables);
+  const ctx = buildHookCtx(c.env, requireRequestBackground(c), resolved.tables, buildHookCaller(c, true));
   const keys = new Set<string | number>();
   const ids = new Set<string>();
   const prepared: PreparedPrimaryMutation[] = [];
@@ -1123,7 +1136,7 @@ async function handlePrimaryBatch(
   const store = resolved.store;
   const access = getTableAccess(table);
   const hooks = getTableHooks(table);
-  const ctx = buildHookCtx(c.env, requireRequestBackground(c), resolved.tables);
+  const ctx = buildHookCtx(c.env, requireRequestBackground(c), resolved.tables, buildHookCaller(c, privileged));
   const prepared: PreparedPrimaryMutation[] = [];
   const bytes = new TextEncoder();
   let dataBytes = 0;
