@@ -82,7 +82,7 @@ vectorizeRoute.openapi(vectorizeOperation, async (c) => {
     returnMetadata?: boolean | 'all' | 'indexed' | 'none';
   };
   try {
-    body = await c.req.json();
+    body = await c.req.json<typeof body>();
   } catch {
     return c.json({ code: 400, message: invalidVectorizeJsonMessage() }, 400);
   }

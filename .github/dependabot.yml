@@ -26,6 +26,16 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    ignore:
+      # TypeScript 7 removes the JS compiler API still required by typescript-eslint, tsup/rollup-plugin-dts, and svelte-check.
+      - dependency-name: typescript
+        versions: ['>= 7.0.0']
+      # Matches the pnpm override in package.json avoiding the 1.6.3 strict-415 regression.
+      - dependency-name: '@hono/zod-openapi'
+        versions: ['>= 1.6.3, < 1.7.0']
+      # Vitest 5.1.2 fails with "cannot read the bytes of a jsdom Blob" on jsdom 31.3.0.
+      - dependency-name: jsdom
+        versions: ['>= 31.3.0, < 32.0.0']
     groups:
       node-workspace:
         patterns: ['*']

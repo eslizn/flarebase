@@ -824,7 +824,7 @@ describe('Smoke: admin', () => {
   it('adminRulesTest: POST /admin/api/data/rules-test → not 5xx', async () => {
     const { status, data } = await api('POST', '/admin/api/data/rules-test', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { rules: "true", method: "GET", path: "/api/test" },
+      body: { table: "posts", auth: null, operations: ["read"] },
     });
     expect(status).toBeLessThan(500);
   });

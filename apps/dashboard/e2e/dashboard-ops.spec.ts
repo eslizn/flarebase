@@ -1,7 +1,33 @@
+import { createHash } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 
 import { bootstrapAdminApp, signIn } from './support/adminApp';
 import { monitorBrowserDiagnostics } from './support/browserDiagnostics';
+
+const SCALAR_PROD_INTEGRITY =
+	'sha384-VPR3QD7bdyIR9EHf6dRrFXz7NO0yJV7/UCVTLQ6e7a0wgzot5WaxvciVrrYOKEpU';
+const SCALAR_PROBE_BODY = `(() => {
+				let storageReady = false;
+				try {
+					localStorage.setItem('isDark', 'false');
+					storageReady = localStorage.getItem('isDark') === 'false';
+				} catch {
+					storageReady = false;
+				}
+				let historyReady = false;
+				try {
+					history.replaceState({}, '', 'blob://https//clicker.eslizn.com/probe');
+					historyReady = true;
+				} catch {
+					historyReady = false;
+				}
+				parent.postMessage({
+					type: 'flarebase-docs-frame-probe',
+					status: storageReady && historyReady ? 'ready' : 'blocked',
+				}, '*');
+			})();`;
+const SCALAR_PROBE_INTEGRITY =
+	`sha384-${createHash('sha384').update(SCALAR_PROBE_BODY).digest('base64')}`;
 
 test('walks database tools and ops pages while exercising core controls', async ({ page }) => {
 	const diagnostics = monitorBrowserDiagnostics(page);
@@ -37,26 +63,10 @@ test('walks database tools and ops pages while exercising core controls', async 
 		await route.fulfill({
 			status: 200,
 			contentType: 'application/javascript',
-			body: `(() => {
-				let storageReady = false;
-				try {
-					localStorage.setItem('isDark', 'false');
-					storageReady = localStorage.getItem('isDark') === 'false';
-				} catch {
-					storageReady = false;
-				}
-				let historyReady = false;
-				try {
-					history.replaceState({}, '', 'blob://https//clicker.eslizn.com/probe');
-					historyReady = true;
-				} catch {
-					historyReady = false;
-				}
-				parent.postMessage({
-					type: 'flarebase-docs-frame-probe',
-					status: storageReady && historyReady ? 'ready' : 'blocked',
-				}, '*');
-			})();`,
+			headers: {
+				'access-control-allow-origin': '*',
+			},
+			body: SCALAR_PROBE_BODY,
 		});
 	});
 
@@ -134,15 +144,41 @@ test('walks database tools and ops pages while exercising core controls', async 
 	await page.locator('.timeline-item').first().click();
 	await expect(page.getByText(/127\.0\.0\.1/)).toBeVisible();
 
-	await page.evaluate(() => {
+	await page.evaluate(({ expectedIntegrity, probeIntegrity }) => {
 		window.addEventListener('message', (event) => {
 			if (event.data?.type !== 'flarebase-docs-frame-probe') return;
 			document.body.dataset.docsFrame = String(event.data.status);
 		});
-	});
+		const OriginalBlob = window.Blob;
+		window.Blob = class extends OriginalBlob {
+			constructor(parts?: BlobPart[], options?: BlobPropertyBag) {
+				if (
+					options?.type === 'text/html'
+					&& Array.isArray(parts)
+					&& typeof parts[0] === 'string'
+					&& parts[0].includes('https://cdn.jsdelivr.net/npm/@scalar/api-reference@')
+				) {
+					const html = parts[0];
+					if (
+						html.includes(`integrity="${expectedIntegrity}"`)
+						&& html.includes('crossorigin="anonymous"')
+					) {
+						document.body.dataset.docsSri = 'present';
+						super(
+							[html.replace(`integrity="${expectedIntegrity}"`, `integrity="${probeIntegrity}"`), ...parts.slice(1)],
+							options,
+						);
+						return;
+					}
+				}
+				super(parts, options);
+			}
+		};
+	}, { expectedIntegrity: SCALAR_PROD_INTEGRITY, probeIntegrity: SCALAR_PROBE_INTEGRITY });
 	await page.locator('.sidebar a[href="/admin/docs"]').click();
 	await expect(page).toHaveURL(/\/admin\/docs$/);
 	await expect(page.getByRole('heading', { name: 'API Docs' })).toBeVisible();
+	await expect(page.locator('body')).toHaveAttribute('data-docs-sri', 'present');
 	await expect(page.locator('body')).toHaveAttribute('data-docs-frame', 'ready');
 
 	diagnostics.assertNoUnexpectedErrors();

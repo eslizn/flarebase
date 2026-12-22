@@ -257,7 +257,7 @@ pushRoute.openapi(pushRegister, async (c) => {
     metadata?: Record<string, unknown>;
   };
   try {
-    body = await c.req.json();
+    body = await c.req.json<typeof body>();
   } catch {
     return c.json({ code: 400, message: invalidPushJsonMessage('push token registration') }, 400);
   }
@@ -320,7 +320,7 @@ pushRoute.openapi(pushUnregister, async (c) => {
 
   let body: { deviceId?: string };
   try {
-    body = await c.req.json();
+    body = await c.req.json<typeof body>();
   } catch {
     return c.json({ code: 400, message: invalidPushJsonMessage('push token unregistration') }, 400);
   }
@@ -388,7 +388,7 @@ pushRoute.openapi(pushSend, async (c) => {
 
   let body: { userId?: string; payload?: PushPayload };
   try {
-    body = await c.req.json();
+    body = await c.req.json<typeof body>();
   } catch {
     return c.json({ code: 400, message: invalidPushJsonMessage('push send') }, 400);
   }
@@ -476,7 +476,7 @@ pushRoute.openapi(pushSendMany, async (c) => {
 
   let body: { userIds?: string[]; payload?: PushPayload };
   try {
-    body = await c.req.json();
+    body = await c.req.json<typeof body>();
   } catch {
     return c.json({ code: 400, message: invalidPushJsonMessage('multi-user push send') }, 400);
   }
@@ -655,7 +655,7 @@ pushRoute.openapi(pushSendToToken, async (c) => {
 
   let body: { token?: string; platform?: string; payload?: PushPayload };
   try {
-    body = await c.req.json();
+    body = await c.req.json<typeof body>();
   } catch {
     return c.json({ code: 400, message: invalidPushJsonMessage('direct token push send') }, 400);
   }
@@ -772,7 +772,7 @@ pushRoute.openapi(pushSendToTopic, async (c) => {
 
   let body: { topic?: string; payload?: PushPayload };
   try {
-    body = await c.req.json();
+    body = await c.req.json<typeof body>();
   } catch {
     return c.json({ code: 400, message: invalidPushJsonMessage('topic push send') }, 400);
   }
@@ -855,7 +855,7 @@ pushRoute.openapi(pushBroadcast, async (c) => {
 
   let body: { payload?: PushPayload };
   try {
-    body = await c.req.json();
+    body = await c.req.json<typeof body>();
   } catch {
     return c.json({ code: 400, message: invalidPushJsonMessage('push broadcast') }, 400);
   }
@@ -928,7 +928,7 @@ pushRoute.openapi(pushTopicSubscribe, async (c) => {
 
   let body: { topic?: string };
   try {
-    body = await c.req.json();
+    body = await c.req.json<typeof body>();
   } catch {
     return c.json({ code: 400, message: invalidPushJsonMessage('push topic subscription') }, 400);
   }
@@ -1010,7 +1010,7 @@ pushRoute.openapi(pushTopicUnsubscribe, async (c) => {
 
   let body: { topic?: string };
   try {
-    body = await c.req.json();
+    body = await c.req.json<typeof body>();
   } catch {
     return c.json({ code: 400, message: invalidPushJsonMessage('push topic unsubscription') }, 400);
   }
@@ -1182,7 +1182,7 @@ pushRoute.openapi(putPushTokens, async (c) => {
     metadata?: Record<string, unknown>;
   };
   try {
-    body = await c.req.json();
+    body = await c.req.json<typeof body>();
   } catch {
     return c.json({ code: 400, message: invalidPushJsonMessage('push token upsert') }, 400);
   }
@@ -1246,7 +1246,7 @@ pushRoute.openapi(patchPushTokens, async (c) => {
 
   let body: { userId?: string; deviceId?: string; metadata?: Record<string, unknown> };
   try {
-    body = await c.req.json();
+    body = await c.req.json<typeof body>();
   } catch {
     return c.json({ code: 400, message: invalidPushJsonMessage('push token metadata update') }, 400);
   }
