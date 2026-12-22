@@ -747,7 +747,7 @@ async function handleInsert(
 ): Promise<Response> {
   let body: Record<string, unknown>;
   try {
-    body = await c.req.json();
+    body = await c.req.json<Record<string, unknown>>();
   } catch {
     return c.json({ code: 400, message: invalidD1BodyMessage(`inserting into table '${tableName}'`) }, 400);
   }

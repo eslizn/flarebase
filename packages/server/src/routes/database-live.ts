@@ -178,7 +178,7 @@ const databaseLiveBroadcast = createRoute({
 databaseLiveRoute.openapi(databaseLiveBroadcast, async (c) => {
   let body: { channel?: string; event?: string; payload?: Record<string, unknown> };
   try {
-    body = await c.req.json();
+    body = await c.req.json<typeof body>();
   } catch {
     return c.json({ code: 400, message: invalidDatabaseLiveJsonMessage() }, 400);
   }

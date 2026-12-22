@@ -118,7 +118,7 @@ analyticsApi.openapi(trackEvents, async (c) => {
   // Parse body
   let body: { events: Array<Record<string, unknown>> };
   try {
-    body = await c.req.json();
+    body = await c.req.json<typeof body>();
   } catch {
     throw new FlareBaseError(400, 'Invalid JSON body for analytics tracking. Send application/json with { events: [...] }.');
   }

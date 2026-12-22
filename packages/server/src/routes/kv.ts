@@ -82,7 +82,7 @@ kvRoute.openapi(kvOperation, async (c) => {
     cursor?: string;
   };
   try {
-    body = await c.req.json();
+    body = await c.req.json<typeof body>();
   } catch {
     return c.json({ code: 400, message: invalidKvJsonMessage() }, 400);
   }

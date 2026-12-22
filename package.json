@@ -19,13 +19,13 @@
     "devDependencies": {
         "@eslint/js": "^10.0.1",
         "@types/ws": "^8.18.2",
-        "eslint": "^10.16.0",
+        "eslint": "^10.17.0",
         "happy-dom": "^21.0.4",
-        "prettier": "^3.10.2",
+        "prettier": "^3.10.3",
         "typescript": "^6.0.3",
-        "typescript-eslint": "^8.75.0",
+        "typescript-eslint": "^8.76.0",
         "vitest": "^5.1.2",
-        "ws": "^8.23.1"
+        "ws": "^8.23.2"
     },
     "engines": {
         "node": ">=26.0.0"
@@ -34,7 +34,7 @@
     "pnpm": {
         "peerDependencyRules": {
             "allowedVersions": {
-                "@cloudflare/workers-types": "5.20261207.1"
+                "@cloudflare/workers-types": "5.20261211.1"
             }
         },
         "overrides": {
@@ -77,10 +77,10 @@
             "uuid@<11.1.1": "11.1.1",
             "webpack-dev-server@<5.2.5": "5.2.5",
             "websocket-driver@<0.7.5": "0.7.5",
-            "wrangler@>=4.0.0 <4.172.1": "4.172.1",
+            "wrangler@>=4.0.0 <4.173.1": "4.173.1",
             "ws@>=6.0.0 <6.2.7": "6.2.7",
             "ws@>=7.0.0 <7.5.14": "7.5.14",
-            "ws@>=8.0.0 <8.23.1": "8.23.1",
+            "ws@>=8.0.0 <8.23.2": "8.23.2",
             "yaml@>=2.0.0 <2.8.3": "2.8.3"
         }
     }
