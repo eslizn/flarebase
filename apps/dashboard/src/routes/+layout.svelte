@@ -24,6 +24,7 @@
 	let setupChecked = $state(false);
 	let cmdPaletteOpen = $state(false);
 	let lastSessionKey: string | null = null;
+	let loadedSchemaSessionKey: string | null = null;
 	let hasObservedSession = false;
 
 	// Initialize theme on mount
@@ -67,12 +68,27 @@
 		const nextSessionKey = $authStore.accessToken ? ($authStore.admin?.id ?? '__authed__') : null;
 		if (hasObservedSession && lastSessionKey !== nextSessionKey) {
 			schemaStore.reset();
+			loadedSchemaSessionKey = null;
 			clearToasts();
 			clearHistory();
 			cmdPaletteOpen = false;
 		}
 		hasObservedSession = true;
 		lastSessionKey = nextSessionKey;
+	});
+
+	// Load schema and registered top-level menu items once per authenticated admin session.
+	$effect(() => {
+		if (!authReady || isLoginPage || !$authStore.accessToken) {
+			if (!$authStore.accessToken) {
+				loadedSchemaSessionKey = null;
+			}
+			return;
+		}
+		const sessionKey = $authStore.admin?.id ?? '__authed__';
+		if (loadedSchemaSessionKey === sessionKey) return;
+		loadedSchemaSessionKey = sessionKey;
+		void schemaStore.loadSchema({ silent: true });
 	});
 
 	// On app start, verify session is still valid against server setup state.
@@ -131,7 +147,7 @@
 					onclick={closeMobileSidebar}
 				></button>
 			{/if}
-		<Sidebar bind:collapsed={sidebarCollapsed} />
+		<Sidebar bind:collapsed={sidebarCollapsed} onNavigate={closeMobileSidebar} />
 		<div class="app-main">
 			{#if isMobile}
 				<button class="mobile-menu-btn" onclick={() => (sidebarCollapsed = !sidebarCollapsed)} aria-label="Toggle menu">

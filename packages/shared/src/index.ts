@@ -1,4 +1,6 @@
 export {
+  ADMIN_MENU_ICONS,
+  ADMIN_TABLE_TABS,
   CURRENT_PLUGIN_API_VERSION,
   defineActor,
   defineConfig,
@@ -22,8 +24,10 @@ export {
   getRoomTimerHandlers,
   normalizeFrontendMountPath,
   validateFrontendMountPath,
+  validateAdminConfig,
   materializeConfig,
   assertSingleD1ProjectConfig,
+  resolveAdminMenu,
   resolveDatabaseTables,
   resolvePluginFunctions,
   resolveCaptchaHostnames,
@@ -46,6 +50,10 @@ export type { CronSchedule, ParsedScheduleFunction } from './cron.js';
 export type {
   // ─── Core Config ───
   AdminConfig,
+  AdminMenuIcon,
+  AdminMenuItem,
+  AdminTableTab,
+  ResolvedAdminMenuItem,
   FlareBaseConfig,
   FrontendConfig,
   HomepageConfig,

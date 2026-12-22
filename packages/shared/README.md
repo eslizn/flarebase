@@ -32,6 +32,8 @@ Service Key 约束只支持过期时间（`expiresAt`）、环境（`env`）和�
 
 `frontend.directory` 指向预构建的静态 Web 文件，以 FlareBase 配置所在的业务后端项目目录为基准；如前后端并列，可指向 `../web/dist`。它不运行 Web 构建工具，也不挂载动态 SSR。业务静态站点与内置管理端是不同的产物。
 
+`admin.menu` 用于按需将 `database.tables` 或插件声明的表注册为内置管理端的一级侧栏菜单（路由 `/admin/collections/[table]`），同时完整保留 `Database -> Tables`。`icon` 仅允许 `ADMIN_MENU_ICONS` 中的内置图标名，一级视图默认 `tabs: ['records']`。
+
 ## 失败
 
 配置校验失败时抛出错误，启动或部署在写入前停止。钩子和规则的 HTTP 错误由 `@flarebase/server` 产生。

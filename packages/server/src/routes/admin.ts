@@ -17,7 +17,7 @@ import type { Env } from '../types.js';
 import { hasStorageBody, type StorageListOptions } from '../lib/cloudflare/r2-types.js';
 import { getObjectStorage } from '../lib/worker-storage.js';
 import { createD1TableStorage } from '../lib/cloudflare/database/d1-database.js';
-import { FlareBaseError, getTableAccess, resolveDatabaseTables, type AuthContext } from '@flarebase/shared';
+import { FlareBaseError, getTableAccess, resolveAdminMenu, resolveDatabaseTables, type AuthContext } from '@flarebase/shared';
 import {
   parseDuration as parseAuthDuration,
   signAdminAccessToken,
@@ -1419,7 +1419,8 @@ api.openapi(adminGetSchema, (c) => {
       ...(!isAppTable ? { managedByPlugin: true, ...(pluginName ? { pluginName } : {}) } : {}),
     }];
   }));
-  return c.json({ schema });
+  const menu = resolveAdminMenu(config);
+  return c.json({ schema, menu });
 });
 
 // ─── Logs API ───

@@ -2449,6 +2449,20 @@ describe('validateConfig — homepage and admin options', () => {
     }
   });
 
+  it('rejects invalid admin.menu entries using shared validation', () => {
+    const warnings: string[] = [];
+    const errors: string[] = [];
+    validateConfig(
+      {
+        database: { tables: { posts: {} } },
+        admin: { menu: [{ table: 'missing', icon: '<svg>' as never }] },
+      },
+      warnings,
+      errors,
+    );
+    expect(errors.some((err) => err.includes('admin.menu[0].table'))).toBe(true);
+  });
+
   it('rejects invalid homepage and admin.enabled values', () => {
     const warnings: string[] = [];
     const homepageErrors: string[] = [];

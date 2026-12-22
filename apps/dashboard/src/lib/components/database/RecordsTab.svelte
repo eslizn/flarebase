@@ -18,9 +18,11 @@
 	let {
 		tableName,
 		initialSearch = '',
+		preferMenu,
 	}: {
 		tableName: string;
 		initialSearch?: string;
+		preferMenu?: ReadonlyArray<{ table: string }>;
 	} = $props();
 
 	// ── State ────────────────────────────────────────────
@@ -76,6 +78,7 @@
 						if (value == null || value === '') return null;
 						return buildTableHref(base, targetTable, {
 							search: String(value),
+							preferMenu,
 						});
 					};
 				}

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { base } from '$lib/app-base';
+	import { schemaStore, type AdminMenuItem } from '$lib/stores/schema';
 
 	interface NavItem {
 		label: string;
@@ -13,9 +14,42 @@
 		items: NavItem[];
 	}
 
-	let { collapsed = $bindable(false) }: { collapsed?: boolean } = $props();
+	let {
+		collapsed = $bindable(false),
+		onNavigate,
+	}: {
+		collapsed?: boolean;
+		onNavigate?: () => void;
+	} = $props();
 
 	const overviewLink: NavItem = { label: 'Overview', href: `${base}/`, icon: 'overview' };
+
+	let registeredMenu = $derived<AdminMenuItem[]>($schemaStore.menu ?? []);
+
+	let ungroupedMenuItems = $derived<NavItem[]>(
+		registeredMenu
+			.filter((item) => !item.section)
+			.map((item) => ({
+				label: item.label,
+				href: `${base}/collections/${encodeURIComponent(item.table)}`,
+				icon: item.icon,
+			})),
+	);
+
+	let customSections = $derived.by<NavSection[]>(() => {
+		const grouped = new Map<string, NavItem[]>();
+		for (const item of registeredMenu) {
+			if (!item.section) continue;
+			const list = grouped.get(item.section) ?? [];
+			list.push({
+				label: item.label,
+				href: `${base}/collections/${encodeURIComponent(item.table)}`,
+				icon: item.icon,
+			});
+			grouped.set(item.section, list);
+		}
+		return Array.from(grouped.entries(), ([title, items]) => ({ title, items }));
+	});
 
 	const sections: NavSection[] = [
 		{
@@ -85,7 +119,10 @@
 		if (href === `${base}/auth` && currentPath.startsWith(`${base}/auth/`) && !currentPath.startsWith(`${base}/auth/settings`) && !currentPath.startsWith(`${base}/auth/email-templates`)) return true;
 		// Analytics overview: exact match only (don't highlight for sub-routes)
 		if (href === `${base}/analytics` && currentPath !== `${base}/analytics`) return false;
-		if (href !== `${base}/auth`) return currentPath.startsWith(href);
+		if (href.startsWith(`${base}/collections/`) || href === `${base}/database/tables`) {
+			return currentPath === href || currentPath.startsWith(`${href}/`);
+		}
+		if (href !== `${base}/auth`) return currentPath === href || currentPath.startsWith(`${href}/`);
 		return false;
 	}
 </script>
@@ -93,12 +130,12 @@
 <aside class="sidebar" class:sidebar--collapsed={collapsed}>
 	<div class="sidebar__logo">
 		{#if !collapsed}
-			<a href="{base}/" class="sidebar__brand" aria-label="FlareBase home">
+			<a href="{base}/" class="sidebar__brand" aria-label="FlareBase home" onclick={() => onNavigate?.()}>
 				<img class="sidebar__brand-icon" src={`${base}/favicon.svg`} alt="" />
 				<span class="sidebar__brand-text">FlareBase</span>
 			</a>
 		{:else}
-			<a href="{base}/" class="sidebar__brand" aria-label="FlareBase home">
+			<a href="{base}/" class="sidebar__brand" aria-label="FlareBase home" onclick={() => onNavigate?.()}>
 				<img class="sidebar__brand-icon" src={`${base}/favicon.svg`} alt="" />
 			</a>
 		{/if}
@@ -111,6 +148,7 @@
 				class="sidebar__link"
 				class:sidebar__link--active={isActive(overviewLink.href, page.url.pathname)}
 				title={collapsed ? overviewLink.label : undefined}
+				onclick={() => onNavigate?.()}
 			>
 				<span class="sidebar__icon">{@html getIcon(overviewLink.icon)}</span>
 				{#if !collapsed}
@@ -118,6 +156,47 @@
 				{/if}
 			</a>
 		</div>
+
+		{#if ungroupedMenuItems.length > 0}
+			<div class="sidebar__section" data-testid="custom-menu-ungrouped">
+				{#each ungroupedMenuItems as item (item.href)}
+					<a
+						href={item.href}
+						class="sidebar__link"
+						class:sidebar__link--active={isActive(item.href, page.url.pathname)}
+						title={collapsed ? item.label : undefined}
+						onclick={() => onNavigate?.()}
+					>
+						<span class="sidebar__icon">{@html getIcon(item.icon)}</span>
+						{#if !collapsed}
+							<span class="sidebar__label">{item.label}</span>
+						{/if}
+					</a>
+				{/each}
+			</div>
+		{/if}
+
+		{#each customSections as section (section.title)}
+			<div class="sidebar__section" data-testid="custom-menu-section">
+				{#if !collapsed}
+					<div class="sidebar__section-title">{section.title}</div>
+				{/if}
+				{#each section.items as item (item.href)}
+					<a
+						href={item.href}
+						class="sidebar__link"
+						class:sidebar__link--active={isActive(item.href, page.url.pathname)}
+						title={collapsed ? item.label : undefined}
+						onclick={() => onNavigate?.()}
+					>
+						<span class="sidebar__icon">{@html getIcon(item.icon)}</span>
+						{#if !collapsed}
+							<span class="sidebar__label">{item.label}</span>
+						{/if}
+					</a>
+				{/each}
+			</div>
+		{/each}
 
 		{#each sections as section}
 			<div class="sidebar__section">
@@ -130,6 +209,7 @@
 						class="sidebar__link"
 						class:sidebar__link--active={isActive(item.href, page.url.pathname)}
 						title={collapsed ? item.label : undefined}
+						onclick={() => onNavigate?.()}
 					>
 						<span class="sidebar__icon">{@html getIcon(item.icon)}</span>
 						{#if !collapsed}
@@ -178,8 +258,16 @@
 			apiDocs: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 2H10L13 5V14H3V2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M10 2V5H13" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M6 8H10M6 10.5H9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
 			configView: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2" y="3" width="12" height="10" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M2 6H14" stroke="currentColor" stroke-width="1.5"/><path d="M5 6V13" stroke="currentColor" stroke-width="1.5"/><circle cx="4" cy="4.5" r="0.5" fill="currentColor"/><circle cx="6" cy="4.5" r="0.5" fill="currentColor"/><circle cx="8" cy="4.5" r="0.5" fill="currentColor"/></svg>',
 			email: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2" y="3" width="12" height="10" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M2 3L8 9L14 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+			folder: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M2 4.5C2 3.67157 2.67157 3 3.5 3H6.2L7.7 4.5H12.5C13.3284 4.5 14 5.17157 14 6V11.5C14 12.3284 13.3284 13 12.5 13H3.5C2.67157 13 2 12.3284 2 11.5V4.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>',
+			fileText: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3.5 2H9.5L12.5 5V14H3.5V2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M9.5 2V5H12.5M6 8.5H10M6 11H10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+			shoppingBag: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 5.5H13L12.2 13.5H3.8L3 5.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M5.5 5.5V4.5C5.5 3.11929 6.61929 2 8 2C9.38071 2 10.5 3.11929 10.5 4.5V5.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
+			tag: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M2.5 8.5L8.5 2.5H13.5V7.5L7.5 13.5L2.5 8.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><circle cx="10.75" cy="5.25" r="0.85" fill="currentColor"/></svg>',
+			calendar: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2" y="3.5" width="12" height="10.5" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M2 6.5H14M5 2V4.5M11 2V4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
+			inbox: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M2.5 8.5L4.5 3H11.5L13.5 8.5V12.5C13.5 13.0523 13.0523 13.5 12.5 13.5H3.5C2.94772 13.5 2.5 13.0523 2.5 12.5V8.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M2.5 8.5H5.5L6.5 10.5H9.5L10.5 8.5H13.5" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>',
+			list: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M6 4H13.5M6 8H13.5M6 12H13.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="3" cy="4" r="0.9" fill="currentColor"/><circle cx="3" cy="8" r="0.9" fill="currentColor"/><circle cx="3" cy="12" r="0.9" fill="currentColor"/></svg>',
+			star: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 2L9.85 5.75L14 6.35L11 9.25L11.7 13.4L8 11.45L4.3 13.4L5 9.25L2 6.35L6.15 5.75L8 2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>',
 		};
-		return icons[name] ?? '';
+		return icons[name] ?? icons.tables;
 	}
 </script>
 

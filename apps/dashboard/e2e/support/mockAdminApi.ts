@@ -22,12 +22,21 @@ interface MockBucket {
 	objects: MockStorageObject[];
 }
 
+export interface MockAdminMenuItem {
+	table: string;
+	label: string;
+	section?: string;
+	icon: string;
+	tabs: Array<'records' | 'schema' | 'rules' | 'sdk'>;
+}
+
 export interface MockAdminApiOptions {
 	needsSetup?: boolean;
 	users?: MockUser[];
 	failDeleteUserIds?: string[];
 	failStorageDeleteKeys?: string[];
 	storagePageSize?: number;
+	menu?: MockAdminMenuItem[];
 }
 
 interface MockAdminState {
@@ -45,6 +54,7 @@ interface MockAdminState {
 			fields: Record<string, { type: string; references?: string }>;
 		}
 	>;
+	menu: MockAdminMenuItem[];
 }
 
 export interface MockAdminController {
@@ -148,6 +158,7 @@ function defaultState(options: MockAdminApiOptions = {}): MockAdminState {
 				},
 			},
 		},
+		menu: (options.menu ?? []).map((item) => ({ ...item, tabs: [...item.tabs] })),
 	};
 }
 
@@ -508,7 +519,7 @@ export async function installMockAdminApi(
 		}
 
 		if (path === 'data/schema' && method === 'GET') {
-			await route.fulfill(jsonResponse(200, { schema: state.schema }));
+			await route.fulfill(jsonResponse(200, { schema: state.schema, menu: state.menu }));
 			return;
 		}
 

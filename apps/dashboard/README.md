@@ -10,7 +10,7 @@
 
 ## 入口
 
-侧栏路由：`/`、`/auth`、`/auth/settings`、`/auth/email-templates`、`/database/tables`、`/database/erd`、`/storage`、`/functions`、`/push`、`/analytics` 及其子页、`/logs`、`/monitoring`、`/docs`、`/settings`。实际前缀是 `/admin`。
+侧栏路由：`/`、`/collections/[table]`（由 `config.admin.menu` 按需注册）、`/auth`、`/auth/settings`、`/auth/email-templates`、`/database/tables`、`/database/erd`、`/storage`、`/functions`、`/push`、`/analytics` 及其子页、`/logs`、`/monitoring`、`/docs`、`/settings`。实际前缀是 `/admin`。
 
 `/admin/docs` 渲染本实例的 OpenAPI，不读取框架仓库里的散文。
 

@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import { base } from '$lib/app-base';
 	import { authStore } from '$lib/stores/auth';
+	import { schemaStore } from '$lib/stores/schema';
 	import { markManualLogout } from '$lib/login-redirect';
 	import ThemeToggle from '$lib/components/ui/ThemeToggle.svelte';
 	import NotificationCenter from '$lib/components/ui/NotificationCenter.svelte';
@@ -27,10 +28,26 @@
 		}
 	}
 
-	function computeBreadcrumbs(pathname: string): Array<{ label: string; href: string }> {
-		const crumbs: Array<{ label: string; href: string }> = [];
+	function computeBreadcrumbs(
+		pathname: string,
+		menu: Array<{ table: string; label: string; section?: string }>,
+	): Array<{ label: string; href: string | null }> {
+		const crumbs: Array<{ label: string; href: string | null }> = [];
 		const stripped = base && pathname.startsWith(base) ? pathname.slice(base.length) : pathname;
 		const segments = stripped.split('/').filter(Boolean);
+
+		if (segments[0] === 'collections' && segments[1]) {
+			const tableName = safeDecodeSegment(segments[1]);
+			const menuItem = menu.find((item) => item.table === tableName);
+			if (menuItem?.section) {
+				crumbs.push({ label: menuItem.section, href: null });
+			}
+			crumbs.push({
+				label: menuItem?.label ?? tableName,
+				href: `${base}/collections/${segments[1]}`,
+			});
+			return crumbs;
+		}
 
 		const labelMap: Record<string, string> = {
 			database: 'Database',
@@ -61,7 +78,7 @@
 		return crumbs;
 	}
 
-	let breadcrumbs = $derived(computeBreadcrumbs(page.url.pathname));
+	let breadcrumbs = $derived(computeBreadcrumbs(page.url.pathname, $schemaStore.menu ?? []));
 </script>
 
 <header class="header">
@@ -71,8 +88,8 @@
 				{#if i > 0}
 					<span class="header__separator">/</span>
 				{/if}
-				{#if i === breadcrumbs.length - 1}
-					<span class="header__crumb header__crumb--current">{crumb.label}</span>
+				{#if i === breadcrumbs.length - 1 || crumb.href === null}
+					<span class="header__crumb" class:header__crumb--current={i === breadcrumbs.length - 1}>{crumb.label}</span>
 				{:else}
 					<a href={crumb.href} class="header__crumb">{crumb.label}</a>
 				{/if}

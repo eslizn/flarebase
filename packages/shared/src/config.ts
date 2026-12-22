@@ -1447,9 +1447,178 @@ export interface HomepageConfig {
   handler?: HomepageHandler;
 }
 
+export const ADMIN_MENU_ICONS = [
+  'tables',
+  'users',
+  'storage',
+  'functions',
+  'push',
+  'analytics',
+  'events',
+  'logs',
+  'live',
+  'email',
+  'settings',
+  'apiDocs',
+  'folder',
+  'fileText',
+  'shoppingBag',
+  'tag',
+  'calendar',
+  'inbox',
+  'list',
+  'star',
+] as const;
+export type AdminMenuIcon = (typeof ADMIN_MENU_ICONS)[number];
+
+export const ADMIN_TABLE_TABS = ['records', 'schema', 'rules', 'sdk'] as const;
+export type AdminTableTab = (typeof ADMIN_TABLE_TABS)[number];
+
+export interface AdminMenuItem {
+  /** Business or plugin table name declared in database.tables or plugins. */
+  table: string;
+  /** Optional display label in the top-level sidebar. Defaults to the table name. */
+  label?: string;
+  /** Optional sidebar section title. Items sharing a section are grouped in order of first appearance. */
+  section?: string;
+  /** Optional built-in icon identifier. Defaults to 'tables'. */
+  icon?: AdminMenuIcon;
+  /** Optional tabs visible on the top-level collection page. Defaults to ['records']. */
+  tabs?: AdminTableTab[];
+}
+
+export interface ResolvedAdminMenuItem {
+  table: string;
+  label: string;
+  section?: string;
+  icon: AdminMenuIcon;
+  tabs: AdminTableTab[];
+}
+
 export interface AdminConfig {
   /** Enable or disable built-in Admin Dashboard routes (/admin and /admin/api/*). Default: true. */
   enabled?: boolean;
+  /** Optional business/plugin tables registered as top-level sidebar menu items. */
+  menu?: AdminMenuItem[];
+}
+
+const ADMIN_MENU_ICON_SET = new Set<string>(ADMIN_MENU_ICONS);
+const ADMIN_TABLE_TAB_SET = new Set<string>(ADMIN_TABLE_TABS);
+
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function validateAdminMenuText(value: unknown, fieldPath: string): string {
+  if (typeof value !== 'string') {
+    throw new Error(`${fieldPath} must be a string.`);
+  }
+  if (hasControlChar(value)) {
+    throw new Error(`${fieldPath} must not contain control characters.`);
+  }
+  const trimmed = value.trim();
+  if (trimmed.length < 1 || trimmed.length > 40) {
+    throw new Error(`${fieldPath} must be between 1 and 40 characters.`);
+  }
+  return trimmed;
+}
+
+export function resolveAdminMenu(config: FlareBaseConfig): ResolvedAdminMenuItem[] {
+  if (config.admin === undefined) {
+    return [];
+  }
+  if (!config.admin || typeof config.admin !== 'object' || Array.isArray(config.admin)) {
+    throw new Error('admin must be an object.');
+  }
+  if (config.admin.enabled !== undefined && typeof config.admin.enabled !== 'boolean') {
+    throw new Error('admin.enabled must be a boolean.');
+  }
+  if (config.admin.menu === undefined) {
+    return [];
+  }
+  if (!Array.isArray(config.admin.menu)) {
+    throw new Error('admin.menu must be an array.');
+  }
+
+  const tables = resolveDatabaseTables(config);
+  const seen = new Set<string>();
+  const resolved: ResolvedAdminMenuItem[] = [];
+
+  for (let i = 0; i < config.admin.menu.length; i += 1) {
+    const entry = config.admin.menu[i];
+    const itemPath = `admin.menu[${i}]`;
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new Error(`${itemPath} must be an object.`);
+    }
+
+    const raw = entry as unknown as Record<string, unknown>;
+    if (typeof raw.table !== 'string' || raw.table.length === 0 || raw.table.trim() !== raw.table) {
+      throw new Error(`${itemPath}.table must be a non-empty table name without surrounding whitespace.`);
+    }
+    const table = raw.table;
+    if (!Object.hasOwn(tables, table)) {
+      throw new Error(`${itemPath}.table '${table}' is not declared in database.tables or plugins.`);
+    }
+    const canonical = table.toLowerCase();
+    if (seen.has(canonical)) {
+      throw new Error(`${itemPath}.table '${table}' is already registered in admin.menu.`);
+    }
+    seen.add(canonical);
+
+    const label = raw.label === undefined
+      ? table
+      : validateAdminMenuText(raw.label, `${itemPath}.label`);
+    const section = raw.section === undefined
+      ? undefined
+      : validateAdminMenuText(raw.section, `${itemPath}.section`);
+
+    let icon: AdminMenuIcon = 'tables';
+    if (raw.icon !== undefined) {
+      if (typeof raw.icon !== 'string' || !ADMIN_MENU_ICON_SET.has(raw.icon)) {
+        throw new Error(`${itemPath}.icon must be one of: ${ADMIN_MENU_ICONS.join(', ')}.`);
+      }
+      icon = raw.icon as AdminMenuIcon;
+    }
+
+    let tabs: AdminTableTab[] = ['records'];
+    if (raw.tabs !== undefined) {
+      if (!Array.isArray(raw.tabs) || raw.tabs.length === 0) {
+        throw new Error(`${itemPath}.tabs must be a non-empty array.`);
+      }
+      const seenTabs = new Set<string>();
+      const nextTabs: AdminTableTab[] = [];
+      for (let t = 0; t < raw.tabs.length; t += 1) {
+        const tab = raw.tabs[t];
+        if (typeof tab !== 'string' || !ADMIN_TABLE_TAB_SET.has(tab)) {
+          throw new Error(`${itemPath}.tabs[${t}] must be one of: ${ADMIN_TABLE_TABS.join(', ')}.`);
+        }
+        if (seenTabs.has(tab)) {
+          throw new Error(`${itemPath}.tabs contains duplicate tab '${tab}'.`);
+        }
+        seenTabs.add(tab);
+        nextTabs.push(tab as AdminTableTab);
+      }
+      tabs = nextTabs;
+    }
+
+    resolved.push({
+      table,
+      label,
+      ...(section !== undefined ? { section } : {}),
+      icon,
+      tabs,
+    });
+  }
+
+  return resolved;
+}
+
+export function validateAdminConfig(config: FlareBaseConfig): void {
+  resolveAdminMenu(config);
 }
 
 export interface FrontendConfig {
@@ -1946,6 +2115,7 @@ export function materializeConfig(config: FlareBaseConfig): FlareBaseConfig {
   validateAnalyticsConfig(config);
   validateActorsConfig(config, { allowStrippedFunctions: true });
   resolveDatabaseTables(config);
+  validateAdminConfig(config);
 
   assertNoLegacyConfigAliases(config);
   normalizeRoomConfig(config);
@@ -2624,14 +2794,7 @@ export function defineConfig(config: FlareBaseConfig): FlareBaseConfig {
     }
   }
 
-  if (config.admin !== undefined) {
-    if (!config.admin || typeof config.admin !== 'object' || Array.isArray(config.admin)) {
-      throw new Error('admin must be an object.');
-    }
-    if (config.admin.enabled !== undefined && typeof config.admin.enabled !== 'boolean') {
-      throw new Error('admin.enabled must be a boolean.');
-    }
-  }
+  validateAdminConfig(config);
 
   if (config.homepage !== undefined && typeof config.homepage !== 'function') {
     if (!config.homepage || typeof config.homepage !== 'object' || Array.isArray(config.homepage)) {

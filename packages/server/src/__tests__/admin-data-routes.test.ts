@@ -45,7 +45,30 @@ describe('admin data routes', () => {
         posts: { fields: { title: { type: 'string' } }, storage: 'd1', indexes: [], fts: ['title'] },
         events: { fields: {}, storage: 'do', indexes: [], fts: [], managedByPlugin: true, pluginName: 'audit' },
       },
+      menu: [],
     });
+  });
+
+  it('returns resolved admin.menu items for app and plugin tables', async () => {
+    setConfig(defineConfig({
+      database: { tables: { orders: { schema: { total: { type: 'number' } } } } },
+      plugins: [{ name: 'audit', pluginApiVersion: 1, config: {}, tables: { events: { storage: 'do' } } }],
+      admin: {
+        menu: [
+          { table: 'orders', label: 'Orders', section: 'Commerce', icon: 'shoppingBag' },
+          { table: 'events', tabs: ['records', 'schema'] },
+        ],
+      },
+      serviceKeys,
+    }));
+    const app = createApp();
+    const res = await app.request('/admin/api/data/schema', { headers }, {} as Env);
+    expect(res.status).toBe(200);
+    const body = await res.json<{ menu: unknown[] }>();
+    expect(body.menu).toEqual([
+      { table: 'orders', label: 'Orders', section: 'Commerce', icon: 'shoppingBag', tabs: ['records'] },
+      { table: 'events', label: 'events', icon: 'tables', tabs: ['records', 'schema'] },
+    ]);
   });
 
   it.each(['instance', 'instanceId', 'dbKey', 'namespace'])('rejects removed database query selector %s', async (selector) => {

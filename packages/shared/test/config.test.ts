@@ -8,6 +8,7 @@ import {
   createErrorResponse,
   materializeConfig,
   matchesLiveCondition,
+  resolveAdminMenu,
   resolveDatabaseTables,
   getRoomActionHandlers,
   getRoomHooks,
@@ -1401,6 +1402,120 @@ describe('hardened config & runtime helper invariants', () => {
     expect(matchesLiveCondition('null', 'contains', null)).toBe(false);
     expect(matchesLiveCondition('a', 'not-in', 'not-an-array')).toBe(false);
     expect(matchesLiveCondition('a', 'not in', ['b'])).toBe(true);
+  });
+});
+
+describe('admin.menu', () => {
+  it('resolves defaults and custom fields for app and plugin tables', () => {
+    const config = defineConfig({
+      database: {
+        tables: {
+          orders: { schema: { total: { type: 'number' } } },
+          audit_logs: {},
+        },
+      },
+      plugins: [
+        {
+          name: 'billing',
+          pluginApiVersion: 1,
+          config: {},
+          tables: {
+            invoices: { storage: 'do' },
+          },
+        },
+      ],
+      admin: {
+        menu: [
+          {
+            table: 'orders',
+            label: '  Orders  ',
+            section: ' Commerce ',
+            icon: 'shoppingBag',
+            tabs: ['records', 'schema'],
+          },
+          { table: 'invoices' },
+        ],
+      },
+    });
+
+    expect(resolveAdminMenu(config)).toEqual([
+      {
+        table: 'orders',
+        label: 'Orders',
+        section: 'Commerce',
+        icon: 'shoppingBag',
+        tabs: ['records', 'schema'],
+      },
+      {
+        table: 'invoices',
+        label: 'invoices',
+        icon: 'tables',
+        tabs: ['records'],
+      },
+    ]);
+  });
+
+  it('rejects invalid admin.menu definitions', () => {
+    const baseTables = { orders: {}, products: {} };
+
+    expect(() => defineConfig({ admin: null as never })).toThrow(/admin must be an object/);
+    expect(() => defineConfig({ admin: { enabled: 'yes' as never } })).toThrow(/admin\.enabled must be a boolean/);
+    expect(() => defineConfig({ admin: { menu: {} as never } })).toThrow(/admin\.menu must be an array/);
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [null as never] },
+    })).toThrow(/admin\.menu\[0\] must be an object/);
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ table: 'missing' }] },
+    })).toThrow(/is not declared in database\.tables or plugins/);
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ table: ' orders ' }] },
+    })).toThrow(/without surrounding whitespace/);
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ table: 'orders' }, { table: 'Orders' }] },
+    })).toThrow(/not declared|already registered/);
+    expect(() => defineConfig({
+      database: { tables: { orders: {} } },
+      admin: { menu: [{ table: 'orders' }, { table: 'orders' }] },
+    })).toThrow(/already registered in admin\.menu/);
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ table: 'orders', label: '   ' }] },
+    })).toThrow(/between 1 and 40 characters/);
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ table: 'orders', label: 'x'.repeat(41) }] },
+    })).toThrow(/between 1 and 40 characters/);
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ table: 'orders', section: 'bad\nname' }] },
+    })).toThrow(/control characters/);
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ table: 'orders', icon: '<svg>' as never }] },
+    })).toThrow(/admin\.menu\[0\]\.icon must be one of/);
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ table: 'orders', tabs: [] }] },
+    })).toThrow(/must be a non-empty array/);
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ table: 'orders', tabs: ['records', 'records'] }] },
+    })).toThrow(/duplicate tab 'records'/);
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ table: 'orders', tabs: ['invalid' as never] }] },
+    })).toThrow(/admin\.menu\[0\]\.tabs\[0\] must be one of/);
+  });
+
+  it('rejects case-insensitive duplicate table names in admin.menu', () => {
+    expect(() => resolveAdminMenu({
+      database: { tables: { orders: {}, Orders: {} } },
+      admin: { menu: [{ table: 'orders' }, { table: 'Orders' }] },
+    })).toThrow(/duplicate business table|already registered/);
   });
 });
 

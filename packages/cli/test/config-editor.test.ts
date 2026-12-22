@@ -558,3 +558,75 @@ describe('format preservation', () => {
     expect(result.replace(/\r\n/g, '')).not.toContain('\n');
   });
 });
+
+describe('admin.menu sync', () => {
+  it('updates matching admin.menu entry on renameTable and leaves unrelated entries untouched', async () => {
+    writeConfig(`import { defineConfig } from '@flarebase/shared';
+
+export default defineConfig({
+  database: {
+    tables: {
+      orders: {
+        schema: {
+          title: { type: 'string' },
+        },
+      },
+      products: {
+        schema: {
+          name: { type: 'string' },
+        },
+      },
+    },
+  },
+  admin: {
+    menu: [
+      { table: 'orders', label: 'Orders', icon: 'shoppingBag' },
+      { table: 'products', label: 'Products' },
+    ],
+  },
+});
+`);
+
+    await renameTable(opts(), 'orders', 'customer_orders');
+
+    const result = readConfig();
+    expect(result).toContain("table: 'customer_orders'");
+    expect(result).not.toContain("table: 'orders'");
+    expect(result).toContain("table: 'products'");
+  });
+
+  it('removes matching admin.menu entry on removeTable while preserving unrelated entries', async () => {
+    writeConfig(`import { defineConfig } from '@flarebase/shared';
+
+export default defineConfig({
+  database: {
+    tables: {
+      orders: {
+        schema: {
+          title: { type: 'string' },
+        },
+      },
+      products: {
+        schema: {
+          name: { type: 'string' },
+        },
+      },
+    },
+  },
+  admin: {
+    menu: [
+      { table: 'orders', label: 'Orders' },
+      { table: 'products', label: 'Products' },
+    ],
+  },
+});
+`);
+
+    await removeTable(opts(), 'orders');
+
+    const result = readConfig();
+    expect(result).not.toContain("table: 'orders'");
+    expect(result).toContain("table: 'products'");
+  });
+});
+

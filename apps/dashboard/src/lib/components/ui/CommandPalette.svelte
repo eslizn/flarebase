@@ -32,6 +32,15 @@
 		{ label: 'Project Info', description: 'Environment and resource overview', href: `${base}/settings`, category: 'System' },
 	];
 
+	let menuItems = $derived<PaletteItem[]>(
+		($schemaStore.menu ?? []).map((item) => ({
+			label: item.label,
+			description: item.section ? `${item.section} · Table: ${item.table}` : `Table: ${item.table}`,
+			href: `${base}/collections/${encodeURIComponent(item.table)}`,
+			category: item.section ?? 'Menu',
+		}))
+	);
+
 	let tableItems = $derived<PaletteItem[]>(
 		Object.keys($schemaStore.schema || {}).map((name) => ({
 			label: name,
@@ -41,7 +50,7 @@
 		}))
 	);
 
-	let allItems = $derived([...navItems, ...tableItems]);
+	let allItems = $derived([...navItems, ...menuItems, ...tableItems]);
 
 	let filtered = $derived(() => {
 		if (!query.trim()) return allItems;

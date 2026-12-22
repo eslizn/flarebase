@@ -101,9 +101,47 @@ describe('schemaStore', () => {
 
     expect(snapshot).toEqual({
       schema: {},
+      menu: [],
       loading: false,
       error: 'boom',
     });
     unsubscribe();
+  });
+
+  it('loads admin menu entries and exposes them via adminMenu derived store', async () => {
+    const schema = { posts: { fields: {} } };
+    const menu = [{ table: 'posts', label: 'Articles', section: 'Content', icon: 'fileText', tabs: ['records'] }];
+    mocks.apiFetch.mockResolvedValue({ schema, menu });
+
+    const { schemaStore, adminMenu } = await import('./schema');
+    await schemaStore.loadSchema();
+
+    let items: unknown[] | undefined;
+    const unsubscribe = adminMenu.subscribe((value) => {
+      items = value;
+    });
+    expect(items).toEqual(menu);
+    unsubscribe();
+  });
+
+  it('deduplicates concurrent loadSchema calls', async () => {
+    let resolveFetch: ((value: unknown) => void) | undefined;
+    mocks.apiFetch.mockImplementation(
+      () => new Promise((resolve) => {
+        resolveFetch = resolve;
+      }),
+    );
+
+    const { schemaStore } = await import('./schema');
+    const first = schemaStore.loadSchema({ silent: true });
+    const second = schemaStore.loadSchema({ silent: true });
+
+    expect(mocks.apiFetch).toHaveBeenCalledTimes(1);
+    resolveFetch?.({ schema: { posts: { fields: {} } }, menu: [] });
+
+    await expect(Promise.all([first, second])).resolves.toEqual([
+      { posts: { fields: {} } },
+      { posts: { fields: {} } },
+    ]);
   });
 });

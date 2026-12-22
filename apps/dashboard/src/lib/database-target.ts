@@ -1,6 +1,7 @@
 export interface TableTargetOptions {
   search?: string | null;
   tab?: string | null;
+  preferMenu?: ReadonlyArray<{ table: string }>;
 }
 
 export function buildAdminRecordsPath(
@@ -32,8 +33,10 @@ export function buildTableHref(
   tableName: string,
   options: TableTargetOptions = {},
 ): string {
+  const isMenuTable = options.preferMenu?.some((item) => item.table === tableName) ?? false;
+  const routePrefix = isMenuTable ? 'collections' : 'database/tables';
   const url = new URL(
-    `${basePath}/database/tables/${encodeURIComponent(tableName)}`,
+    `${basePath}/${routePrefix}/${encodeURIComponent(tableName)}`,
     'http://flarebase.local',
   );
   const search = options.search?.trim();

@@ -387,6 +387,37 @@ export async function addTable(
   saveWithBackup(opts, sourceFile, formatting);
 }
 
+function syncAdminMenuTable(
+  configObj: ObjectLiteralExpression,
+  oldName: string,
+  newName: string | null,
+): void {
+  const adminProp = configObj.getProperty('admin');
+  if (!adminProp?.isKind(SyntaxKind.PropertyAssignment)) return;
+  const adminObj = adminProp.getInitializer();
+  if (!adminObj?.isKind(SyntaxKind.ObjectLiteralExpression)) return;
+  const menuProp = adminObj.getProperty('menu');
+  if (!menuProp?.isKind(SyntaxKind.PropertyAssignment)) return;
+  const menuArray = menuProp.getInitializer();
+  if (!menuArray?.isKind(SyntaxKind.ArrayLiteralExpression)) return;
+
+  const elements = menuArray.getElements();
+  for (let i = elements.length - 1; i >= 0; i -= 1) {
+    const element = elements[i];
+    if (!element?.isKind(SyntaxKind.ObjectLiteralExpression)) continue;
+    const tableProp = element.getProperty('table');
+    if (!tableProp?.isKind(SyntaxKind.PropertyAssignment)) continue;
+    const init = tableProp.getInitializer();
+    if (!init?.isKind(SyntaxKind.StringLiteral)) continue;
+    if (init.getLiteralValue() !== oldName) continue;
+    if (newName === null) {
+      menuArray.removeElement(i);
+    } else {
+      init.setLiteralValue(newName);
+    }
+  }
+}
+
 /**
  * Remove a table from the config.
  */
@@ -399,6 +430,7 @@ export async function removeTable(
 
   const prop = tablesBlock.getProperty(tableName);
   if (prop) prop.remove();
+  syncAdminMenuTable(configObj, tableName, null);
 
   saveWithBackup(opts, sourceFile, formatting);
 }
@@ -418,6 +450,7 @@ export async function renameTable(
   const { tablesBlock: tables, prop } = findTable(configObj, oldName);
   assertUnusedTableName(tables, newName);
   prop.rename(newName);
+  syncAdminMenuTable(configObj, oldName, newName);
 
   saveWithBackup(opts, sourceFile, formatting);
 }

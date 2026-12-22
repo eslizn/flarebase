@@ -13,4 +13,12 @@ describe('flat database links', () => {
       .toBe('/admin/database/tables/tasks?search=row-1&tab=schema');
     expect(buildTableHref('/admin', 'posts', { tab: 'records' })).toBe('/admin/database/tables/posts');
   });
+
+  it('routes registered tables to collections when preferMenu is provided', () => {
+    const preferMenu = [{ table: 'posts' }];
+    expect(buildTableHref('/admin', 'posts', { preferMenu, search: 'hello' }))
+      .toBe('/admin/collections/posts?search=hello');
+    expect(buildTableHref('/admin', 'tasks', { preferMenu, search: 'hello' }))
+      .toBe('/admin/database/tables/tasks?search=hello');
+  });
 });
