@@ -17,7 +17,7 @@ import type { Env } from '../types.js';
 import { hasStorageBody, type StorageListOptions } from '../lib/cloudflare/r2-types.js';
 import { getObjectStorage } from '../lib/worker-storage.js';
 import { createD1TableStorage } from '../lib/cloudflare/database/d1-database.js';
-import { FlareBaseError, getTableAccess, resolveAdminExtensions, resolveAdminMenu, resolveDatabaseTables, type AuthContext } from '@flarebase/shared';
+import { FlareBaseError, getTableAccess, resolveAdminExtensions, resolveAdminI18n, resolveAdminMenu, resolveDatabaseTables, type AuthContext } from '@flarebase/shared';
 import {
   assertMenuTableAccess,
   executeAdminMenuAction,
@@ -1497,6 +1497,7 @@ api.openapi(adminGetSchema, (c) => {
   }));
   const menu = resolveAdminMenu(config);
   const extensions = resolveAdminExtensions(config);
+  const i18n = resolveAdminI18n(config);
   return c.json({
     schema,
     menu,
@@ -1505,6 +1506,7 @@ api.openapi(adminGetSchema, (c) => {
       basePath: extensions.basePath,
       modules: extensions.modules,
     },
+    i18n,
   });
 });
 

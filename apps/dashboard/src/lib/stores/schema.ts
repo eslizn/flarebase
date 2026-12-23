@@ -10,6 +10,16 @@ import { describeActionError } from '$lib/error-messages';
 import type { SchemaField, IndexConfig } from '$lib/constants';
 import { buildAdminRecordsPath } from '$lib/database-target';
 
+import {
+  DEFAULT_ADMIN_I18N,
+  applyServerI18n,
+  type AdminI18nMeta,
+  type LocalizedString,
+} from '$lib/i18n';
+
+export type { AdminI18nMeta, LocalizedString } from '$lib/i18n';
+export { DEFAULT_ADMIN_I18N } from '$lib/i18n';
+
 // ── Types ───────────────────────────────────────────────
 
 export interface TableDef {
@@ -55,7 +65,7 @@ export interface AdminTableOperations {
 
 export interface AdminColumnConfig {
   field: string;
-  label?: string;
+  label?: LocalizedString;
   width?: number;
   hidden?: boolean;
   hideInForm?: boolean;
@@ -64,18 +74,18 @@ export interface AdminColumnConfig {
   badgeColors?: Record<string, AdminBadgeTone>;
   currency?: string;
   widget?: AdminFieldWidget;
-  placeholder?: string;
-  helpText?: string;
+  placeholder?: LocalizedString;
+  helpText?: LocalizedString;
 }
 
 export interface AdminFieldFilterOption {
-  label: string;
+  label: LocalizedString;
   value: string | number | boolean;
 }
 
 export interface AdminFieldFilterConfig {
   field: string;
-  label: string;
+  label: LocalizedString;
   type: 'select' | 'boolean' | 'text' | 'number';
   operator: '==' | '!=' | '>' | '>=' | '<' | '<=' | 'contains';
   options?: AdminFieldFilterOption[];
@@ -88,17 +98,17 @@ export interface AdminSortConfig {
 
 export interface AdminPresetViewConfig {
   id: string;
-  label: string;
+  label: LocalizedString;
   filter?: AdminFilterTuple[];
   sort?: AdminSortConfig;
 }
 
 export interface AdminActionFieldConfig {
   name: string;
-  label: string;
+  label: LocalizedString;
   type: AdminActionFieldType;
   required?: boolean;
-  placeholder?: string;
+  placeholder?: LocalizedString;
   defaultValue?: string | number | boolean | Record<string, unknown> | unknown[];
   options?: AdminFieldFilterOption[];
 }
@@ -111,14 +121,14 @@ export interface AdminActionCondition {
 }
 
 export interface AdminActionConfirm {
-  title: string;
-  message?: string;
-  confirmLabel?: string;
+  title: LocalizedString;
+  message?: LocalizedString;
+  confirmLabel?: LocalizedString;
 }
 
 export interface AdminActionConfig {
   id: string;
-  label: string;
+  label: LocalizedString;
   scope: AdminActionScope;
   icon?: string;
   variant: AdminActionVariant;
@@ -132,7 +142,7 @@ export interface AdminActionConfig {
 
 export interface AdminActionResult {
   ok?: boolean;
-  message?: string;
+  message?: LocalizedString;
   refresh?: boolean;
   redirectUrl?: string;
   data?: unknown;
@@ -147,7 +157,7 @@ export interface AdminUiMountConfig {
 
 export interface AdminCustomTabConfig extends AdminUiMountConfig {
   id: string;
-  label: string;
+  label: LocalizedString;
 }
 
 export interface AdminTableSlotsConfig {
@@ -159,8 +169,8 @@ export interface AdminTableMenuItem {
   kind: 'table';
   id: string;
   table: string;
-  label: string;
-  section?: string;
+  label: LocalizedString;
+  section?: LocalizedString;
   icon: string;
   tabs: AdminTableTab[];
   operations: AdminTableOperations;
@@ -178,8 +188,8 @@ export interface AdminTableMenuItem {
 export interface AdminPageMenuItem extends AdminUiMountConfig {
   kind: 'page';
   id: string;
-  label: string;
-  section?: string;
+  label: LocalizedString;
+  section?: LocalizedString;
   icon: string;
   actions?: AdminActionConfig[];
 }
@@ -187,9 +197,9 @@ export interface AdminPageMenuItem extends AdminUiMountConfig {
 export interface AdminLinkMenuItem {
   kind: 'link';
   id: string;
-  label: string;
+  label: LocalizedString;
   href: string;
-  section?: string;
+  section?: LocalizedString;
   icon: string;
   openInNewTab?: boolean;
 }
@@ -206,6 +216,7 @@ export interface SchemaState {
   schema: Schema;
   menu: AdminMenuItem[];
   extensions: AdminExtensionsMeta;
+  i18n: AdminI18nMeta;
   loading: boolean;
   error: string | null;
 }
@@ -227,18 +238,25 @@ export const DEFAULT_ADMIN_EXTENSIONS: AdminExtensionsMeta = {
   modules: [],
 };
 
+function isLocalizedString(value: unknown): value is LocalizedString {
+  if (typeof value === 'string') return true;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  return Object.values(value).every((entry) => typeof entry === 'string');
+}
+
 /**
  * Normalize raw menu items from the server or legacy partial test mocks.
  */
 export function normalizeAdminMenuItem(raw: Partial<AdminMenuItem> & Record<string, unknown>): AdminMenuItem {
   const kind = raw.kind ?? 'table';
+  const section = isLocalizedString(raw.section) ? raw.section : undefined;
   if (kind === 'link') {
     return {
       kind: 'link',
       id: typeof raw.id === 'string' && raw.id ? raw.id : 'link',
-      label: typeof raw.label === 'string' ? raw.label : '',
+      label: isLocalizedString(raw.label) ? raw.label : '',
       href: typeof raw.href === 'string' ? raw.href : '/',
-      ...(typeof raw.section === 'string' ? { section: raw.section } : {}),
+      ...(section !== undefined ? { section } : {}),
       icon: typeof raw.icon === 'string' ? raw.icon : 'tables',
       ...(typeof raw.openInNewTab === 'boolean' ? { openInNewTab: raw.openInNewTab } : {}),
     };
@@ -247,8 +265,8 @@ export function normalizeAdminMenuItem(raw: Partial<AdminMenuItem> & Record<stri
     return {
       kind: 'page',
       id: typeof raw.id === 'string' && raw.id ? raw.id : 'page',
-      label: typeof raw.label === 'string' ? raw.label : '',
-      ...(typeof raw.section === 'string' ? { section: raw.section } : {}),
+      label: isLocalizedString(raw.label) ? raw.label : '',
+      ...(section !== undefined ? { section } : {}),
       icon: typeof raw.icon === 'string' ? raw.icon : 'tables',
       ...(typeof raw.module === 'string' ? { module: raw.module } : {}),
       ...(typeof raw.tag === 'string' ? { tag: raw.tag } : {}),
@@ -266,7 +284,8 @@ export function normalizeAdminMenuItem(raw: Partial<AdminMenuItem> & Record<stri
     kind: 'table',
     id: typeof raw.id === 'string' && raw.id ? raw.id : table,
     table,
-    label: typeof raw.label === 'string' && raw.label ? raw.label : table,
+    label: isLocalizedString(raw.label) && (typeof raw.label !== 'string' || raw.label) ? raw.label : table,
+    ...(section !== undefined ? { section } : {}),
     icon: typeof raw.icon === 'string' ? raw.icon : 'tables',
     tabs: Array.isArray(raw.tabs) && raw.tabs.length > 0 ? (raw.tabs as AdminTableTab[]) : ['records'],
     operations: {
@@ -299,12 +318,32 @@ function normalizeExtensionsMeta(raw: unknown): AdminExtensionsMeta {
   };
 }
 
+function normalizeI18nMeta(raw: unknown): AdminI18nMeta {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...DEFAULT_ADMIN_I18N, locales: [...DEFAULT_ADMIN_I18N.locales], messages: {} };
+  }
+  const data = raw as Partial<AdminI18nMeta>;
+  const locales = Array.isArray(data.locales) && data.locales.length > 0
+    ? data.locales.filter((l): l is string => typeof l === 'string' && l.trim().length > 0)
+    : [...DEFAULT_ADMIN_I18N.locales];
+  return {
+    ...(typeof data.defaultLocale === 'string' && data.defaultLocale.trim()
+      ? { defaultLocale: data.defaultLocale.trim() }
+      : {}),
+    locales: locales.length > 0 ? locales : [...DEFAULT_ADMIN_I18N.locales],
+    messages: data.messages && typeof data.messages === 'object' && !Array.isArray(data.messages)
+      ? data.messages
+      : {},
+  };
+}
+
 // ── Store ───────────────────────────────────────────────
 
 const store = writable<SchemaState>({
   schema: {},
   menu: [],
   extensions: { ...DEFAULT_ADMIN_EXTENSIONS, modules: [] },
+  i18n: { ...DEFAULT_ADMIN_I18N, locales: [...DEFAULT_ADMIN_I18N.locales], messages: {} },
   loading: false,
   error: null,
 });
@@ -331,12 +370,16 @@ async function loadSchema(options: { silent?: boolean } = {}): Promise<Schema | 
         schema: Schema;
         menu?: AdminMenuItem[];
         extensions?: AdminExtensionsMeta;
+        i18n?: AdminI18nMeta;
       }>('data/schema');
       if (requestId !== latestLoadRequest) return null;
+      const i18n = normalizeI18nMeta(data.i18n);
+      applyServerI18n(i18n);
       store.set({
         schema: data.schema,
         menu: normalizeAdminMenu(data.menu),
         extensions: normalizeExtensionsMeta(data.extensions),
+        i18n,
         loading: false,
         error: null,
       });
@@ -364,6 +407,7 @@ function reset(): void {
     schema: {},
     menu: [],
     extensions: { ...DEFAULT_ADMIN_EXTENSIONS, modules: [] },
+    i18n: { ...DEFAULT_ADMIN_I18N, locales: [...DEFAULT_ADMIN_I18N.locales], messages: {} },
     loading: false,
     error: null,
   });
@@ -460,6 +504,10 @@ export const adminMenu = derived(store, ($state) => {
 
 export const adminExtensions = derived(store, ($state) => {
   return $state.extensions;
+});
+
+export const adminI18n = derived(store, ($state) => {
+  return $state.i18n;
 });
 
 // ── Export ───────────────────────────────────────────────

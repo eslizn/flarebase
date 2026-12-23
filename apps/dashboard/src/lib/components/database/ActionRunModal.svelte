@@ -6,6 +6,7 @@
 		runAdminActionRequest,
 	} from '$lib/components/database/action-runner';
 	import { describeActionError } from '$lib/error-messages';
+	import { tr, tt } from '$lib/i18n';
 	import { toastSuccess } from '$lib/stores/toast.svelte';
 	import type { AdminActionConfig, AdminActionResult } from '$lib/stores/schema';
 
@@ -50,9 +51,10 @@
 
 		for (const field of action.fields ?? []) {
 			const raw = values[field.name] ?? '';
+			const fieldLabel = $tt(field.label);
 			if (raw.trim() === '') {
 				if (field.required) {
-					errorMessage = `${field.label} is required.`;
+					errorMessage = $tr('action.fieldRequired', { field: fieldLabel });
 					return;
 				}
 				continue;
@@ -60,7 +62,7 @@
 			if (field.type === 'number') {
 				const num = Number(raw);
 				if (!Number.isFinite(num)) {
-					errorMessage = `${field.label} must be a valid number.`;
+					errorMessage = $tr('action.invalidNumberField', { field: fieldLabel });
 					return;
 				}
 				input[field.name] = num;
@@ -70,7 +72,7 @@
 				try {
 					input[field.name] = JSON.parse(raw);
 				} catch {
-					errorMessage = `${field.label} must be valid JSON.`;
+					errorMessage = $tr('action.invalidJsonField', { field: fieldLabel });
 					return;
 				}
 			} else {
@@ -78,10 +80,11 @@
 			}
 		}
 
+		const actionLabel = $tt(action.label);
 		submitting = true;
 		try {
 			const result = await runAdminActionRequest(menuId, action, targetRows, input);
-			toastSuccess(result.message ?? `${action.label} completed`);
+			toastSuccess(result.message ? $tt(result.message) : $tr('action.completedLabel', { label: actionLabel }));
 			open = false;
 			if (result.redirectUrl) {
 				navigateSafeActionUrl(result.redirectUrl, false);
@@ -90,14 +93,14 @@
 				await onComplete?.(result);
 			}
 		} catch (err) {
-			errorMessage = describeActionError(err, `Failed to run "${action.label}".`);
+			errorMessage = describeActionError(err, $tr('action.failedLabel', { label: actionLabel }));
 		} finally {
 			submitting = false;
 		}
 	}
 </script>
 
-<Modal bind:open title={action?.confirm?.title ?? action?.label ?? 'Run Action'}>
+<Modal bind:open title={action?.confirm?.title ? $tt(action.confirm.title) : action ? $tt(action.label) : $tr('action.execute')}>
 	{#if action}
 		<form
 			class="action-form"
@@ -107,11 +110,11 @@
 			}}
 		>
 			{#if action.confirm?.message}
-				<p class="action-message">{action.confirm.message}</p>
+				<p class="action-message">{$tt(action.confirm.message)}</p>
 			{/if}
 			{#if action.scope !== 'page' && targetRows.length > 0}
 				<div class="action-target-meta">
-					Applying to {targetRows.length} record{targetRows.length > 1 ? 's' : ''}.
+					{$tr('action.applyingTo', { count: targetRows.length, suffix: targetRows.length > 1 ? 's' : '' })}
 				</div>
 			{/if}
 			{#if errorMessage}
@@ -120,7 +123,7 @@
 			{#each action.fields ?? [] as field (field.name)}
 				<div class="action-field">
 					<label class="action-label" for={`action-field-${field.name}`}>
-						{field.label}
+						{$tt(field.label)}
 						{#if field.required}
 							<span class="action-req">*</span>
 						{/if}
@@ -129,7 +132,7 @@
 						<textarea
 							id={`action-field-${field.name}`}
 							class="action-input action-input--textarea"
-							placeholder={field.placeholder}
+							placeholder={field.placeholder ? $tt(field.placeholder) : undefined}
 							bind:value={values[field.name]}
 							disabled={submitting}
 						></textarea>
@@ -137,7 +140,7 @@
 						<textarea
 							id={`action-field-${field.name}`}
 							class="action-input action-input--mono"
-							placeholder={field.placeholder ?? '{ "key": "value" }'}
+							placeholder={field.placeholder ? $tt(field.placeholder) : '{ "key": "value" }'}
 							bind:value={values[field.name]}
 							disabled={submitting}
 						></textarea>
@@ -148,7 +151,7 @@
 							bind:value={values[field.name]}
 							disabled={submitting}
 						>
-							<option value="">Select value</option>
+							<option value="">{$tr('action.selectValue')}</option>
 							<option value="true">true</option>
 							<option value="false">false</option>
 						</select>
@@ -159,9 +162,9 @@
 							bind:value={values[field.name]}
 							disabled={submitting}
 						>
-							<option value="">Select option</option>
+							<option value="">{$tr('action.selectOption')}</option>
 							{#each field.options ?? [] as opt}
-								<option value={String(opt.value)}>{opt.label}</option>
+								<option value={String(opt.value)}>{$tt(opt.label)}</option>
 							{/each}
 						</select>
 					{:else}
@@ -169,7 +172,7 @@
 							id={`action-field-${field.name}`}
 							class="action-input"
 							type={field.type === 'number' ? 'number' : 'text'}
-							placeholder={field.placeholder}
+							placeholder={field.placeholder ? $tt(field.placeholder) : undefined}
 							bind:value={values[field.name]}
 							disabled={submitting}
 						/>
@@ -180,13 +183,13 @@
 	{/if}
 
 	{#snippet footer()}
-		<Button variant="secondary" disabled={submitting} onclick={() => (open = false)}>Cancel</Button>
+		<Button variant="secondary" disabled={submitting} onclick={() => (open = false)}>{$tr('common.cancel')}</Button>
 		<Button
 			variant={action?.variant === 'danger' ? 'danger' : 'primary'}
 			loading={submitting}
 			onclick={() => void handleSubmit()}
 		>
-			{action?.confirm?.confirmLabel ?? action?.label ?? 'Run'}
+			{action?.confirm?.confirmLabel ? $tt(action.confirm.confirmLabel) : action ? $tt(action.label) : $tr('common.run')}
 		</Button>
 	{/snippet}
 </Modal>

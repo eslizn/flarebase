@@ -10,6 +10,7 @@
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import Input from '$lib/components/ui/Input.svelte';
 	import Toggle from '$lib/components/ui/Toggle.svelte';
+	import { t, tr } from '$lib/i18n';
 
 	const OAUTH_PROVIDERS = [
 		{ id: 'google', label: 'Google' },
@@ -350,7 +351,7 @@
 				Boolean(config.clientSecret.trim())
 				|| (config.hasClientSecret && !config.clearClientSecret);
 			if (!config.clientId.trim() || !hasEffectiveSecret) {
-				return `${provider.label} requires both a client ID and client secret.`;
+				return t('auth.errOauthRequired', { provider: provider.label });
 			}
 		}
 
@@ -359,30 +360,30 @@
 				Boolean(currentSharedForm.wechatAppSecret.trim())
 				|| (currentSharedForm.wechatHasAppSecret && !currentSharedForm.wechatClearAppSecret);
 			if (!currentSharedForm.wechatAppId.trim() || !hasEffectiveWeChatSecret) {
-				return 'WeChat Mini Program requires both an AppID and AppSecret when enabled.';
+				return t('auth.errWechatRequired');
 			}
 		}
 
 		if (currentSharedForm.passkeysEnabled) {
 			if (!currentSharedForm.passkeysRpName.trim() || !currentSharedForm.passkeysRpID.trim()) {
-				return 'Passkeys require both RP Name and RP ID.';
+				return t('auth.errPasskeysRequired');
 			}
 			if (normalizeLines(currentSharedForm.passkeysOriginText).length === 0) {
-				return 'Passkeys require at least one allowed origin.';
+				return t('auth.errPasskeysOrigin');
 			}
 		}
 
 		if (currentSharedForm.sessionMaxActiveSessions.trim()) {
 			const parsed = normalizeOptionalInt(currentSharedForm.sessionMaxActiveSessions);
 			if (parsed === null || parsed < 0 || parsed > 1000) {
-				return 'Max active sessions must be an integer between 0 and 1000.';
+				return t('auth.errMaxSessions');
 			}
 		}
 
 		if (currentSharedForm.passwordMinLength.trim()) {
 			const parsed = normalizeOptionalInt(currentSharedForm.passwordMinLength);
 			if (parsed === null || parsed < 1 || parsed > 256) {
-				return 'Password minimum length must be an integer between 1 and 256.';
+				return t('auth.errPasswordMinLen');
 			}
 		}
 
@@ -430,10 +431,10 @@
 			applySettings(updated);
 			addToast({
 				type: 'success',
-				message: 'Runtime auth settings saved.',
+				message: t('auth.settingsSaved'),
 			});
 		} catch (err) {
-			toastError(describeActionError(err, 'Failed to save auth settings.'));
+			toastError(describeActionError(err, t('auth.saveSettingsFailed')));
 		} finally {
 			saving = false;
 		}
@@ -449,10 +450,10 @@
 			applySettings(res.settings);
 			addToast({
 				type: 'success',
-				message: 'Auth settings reset to flarebase.config.ts defaults.',
+				message: t('auth.settingsReset'),
 			});
 		} catch (err) {
-			toastError(describeActionError(err, 'Failed to reset auth settings.'));
+			toastError(describeActionError(err, t('auth.resetSettingsFailed')));
 		} finally {
 			resettingDefaults = false;
 		}
@@ -463,7 +464,7 @@
 			const runtimeSettings = await api.fetch<AuthSettings>('data/auth/settings');
 			applySettings(runtimeSettings);
 		} catch (err) {
-			loadError = describeActionError(err, 'Failed to load auth settings.');
+			loadError = describeActionError(err, t('auth.loadSettingsFailed'));
 			toastError(loadError);
 		} finally {
 			loading = false;
@@ -471,15 +472,15 @@
 	});
 </script>
 
-<PageShell title="Auth Settings" description="Manage runtime authentication methods, OAuth providers, and mini programs" docsHref={authDocs}>
+<PageShell title={$tr('auth.authSettings')} description={$tr('auth.settingsDesc')} docsHref={authDocs}>
 	{#snippet actions()}
 		<a href="{base}/auth">
-			<Button variant="ghost" size="sm">Back to Users</Button>
+			<Button variant="ghost" size="sm">{$tr('auth.backToUsers')}</Button>
 		</a>
 		{#if sharedForm}
 			<Badge
 				variant={source === 'runtime' ? 'primary' : 'default'}
-				text={source === 'runtime' ? 'Runtime override' : 'Config default'}
+				text={source === 'runtime' ? $tr('auth.runtimeOverride') : $tr('auth.configDefault')}
 			/>
 			{#if source === 'runtime'}
 				<Button
@@ -489,14 +490,14 @@
 					disabled={saving || resettingDefaults}
 					loading={resettingDefaults}
 				>
-					Reset to Config Defaults
+					{$tr('auth.resetToConfigDefaults')}
 				</Button>
 			{/if}
 			<Button variant="secondary" size="sm" onclick={resetForm} disabled={!hasChanges || saving || resettingDefaults}>
-				Discard
+				{$tr('auth.discard')}
 			</Button>
 			<Button size="sm" onclick={saveSettings} disabled={!hasChanges || resettingDefaults} loading={saving}>
-				Save Changes
+				{$tr('auth.saveChanges')}
 			</Button>
 		{/if}
 	{/snippet}
@@ -504,48 +505,48 @@
 	{#if loading}
 		<div class="loading-state">
 			<span class="spinner"></span>
-			Loading settings...
+			{$tr('auth.loadingSettings')}
 		</div>
 	{:else if !sharedForm || !oauthForm}
-		<div class="error-state">{loadError || 'Failed to load authentication settings. Check that the FlareBase admin API is running and retry.'}</div>
+		<div class="error-state">{loadError || $tr('auth.loadSettingsFallback')}</div>
 	{:else}
 		<div class="settings-grid">
 			<div class="card">
 				<div class="card__header">
-					<h3 class="card__title">Core Methods</h3>
+					<h3 class="card__title">{$tr('auth.coreMethods')}</h3>
 				</div>
 				<div class="card__body card__body--stack">
 					<div class="toggle-row">
-						<Toggle label="Email / Password" bind:checked={sharedForm.emailAuth} />
-						<Badge variant={sharedForm.emailAuth ? 'success' : 'default'} text={sharedForm.emailAuth ? 'Enabled' : 'Disabled'} />
+						<Toggle label={$tr('auth.emailPassword')} bind:checked={sharedForm.emailAuth} />
+						<Badge variant={sharedForm.emailAuth ? 'success' : 'default'} text={sharedForm.emailAuth ? $tr('auth.enabled') : $tr('auth.disabled')} />
 					</div>
 					<div class="toggle-row">
-						<Toggle label="Anonymous Sign-In" bind:checked={sharedForm.anonymousAuth} />
-						<Badge variant={sharedForm.anonymousAuth ? 'success' : 'default'} text={sharedForm.anonymousAuth ? 'Enabled' : 'Disabled'} />
+						<Toggle label={$tr('auth.anonymousSignIn')} bind:checked={sharedForm.anonymousAuth} />
+						<Badge variant={sharedForm.anonymousAuth ? 'success' : 'default'} text={sharedForm.anonymousAuth ? $tr('auth.enabled') : $tr('auth.disabled')} />
 					</div>
 					<div class="toggle-row">
-						<Toggle label="Phone Auth (SMS OTP)" bind:checked={sharedForm.phoneAuth} />
-						<Badge variant={sharedForm.phoneAuth ? 'success' : 'default'} text={sharedForm.phoneAuth ? 'Enabled' : 'Disabled'} />
+						<Toggle label={$tr('auth.phoneAuth')} bind:checked={sharedForm.phoneAuth} />
+						<Badge variant={sharedForm.phoneAuth ? 'success' : 'default'} text={sharedForm.phoneAuth ? $tr('auth.enabled') : $tr('auth.disabled')} />
 					</div>
 					<div class="toggle-row">
-						<Toggle label="MFA (TOTP Authenticator)" bind:checked={sharedForm.mfaTotp} />
-						<Badge variant={sharedForm.mfaTotp ? 'success' : 'default'} text={sharedForm.mfaTotp ? 'Enabled' : 'Disabled'} />
+						<Toggle label={$tr('auth.mfaTotp')} bind:checked={sharedForm.mfaTotp} />
+						<Badge variant={sharedForm.mfaTotp ? 'success' : 'default'} text={sharedForm.mfaTotp ? $tr('auth.enabled') : $tr('auth.disabled')} />
 					</div>
 					<div class="subsection">
 						<div class="subsection__row">
-							<Toggle label="Magic Link" bind:checked={sharedForm.magicLinkEnabled} />
-							<Toggle label="Auto-create User" bind:checked={sharedForm.magicLinkAutoCreate} />
+							<Toggle label={$tr('auth.magicLink')} bind:checked={sharedForm.magicLinkEnabled} />
+							<Toggle label={$tr('auth.autoCreateUser')} bind:checked={sharedForm.magicLinkAutoCreate} />
 						</div>
 						<Input
-							label="Magic Link Token TTL"
+							label={$tr('auth.magicLinkTokenTtl')}
 							bind:value={sharedForm.magicLinkTokenTTL}
 							placeholder="15m"
 						/>
 					</div>
 					<div class="subsection">
 						<div class="subsection__row">
-							<Toggle label="Email OTP" bind:checked={sharedForm.emailOtpEnabled} />
-							<Toggle label="Auto-create User" bind:checked={sharedForm.emailOtpAutoCreate} />
+							<Toggle label={$tr('auth.emailOtp')} bind:checked={sharedForm.emailOtpEnabled} />
+							<Toggle label={$tr('auth.autoCreateUser')} bind:checked={sharedForm.emailOtpAutoCreate} />
 						</div>
 					</div>
 				</div>
@@ -553,38 +554,38 @@
 
 			<div class="card">
 				<div class="card__header">
-					<h3 class="card__title">Session &amp; Password Policy</h3>
+					<h3 class="card__title">{$tr('auth.sessionPasswordPolicy')}</h3>
 				</div>
 				<div class="card__body card__body--stack">
 					<Input
-						label="Access Token TTL"
+						label={$tr('auth.accessTokenTtl')}
 						bind:value={sharedForm.sessionAccessTokenTTL}
 						placeholder="15m"
 					/>
 					<Input
-						label="Refresh Token TTL"
+						label={$tr('auth.refreshTokenTtl')}
 						bind:value={sharedForm.sessionRefreshTokenTTL}
 						placeholder="7d"
 					/>
 					<Input
-						label="Max Active Sessions"
+						label={$tr('auth.maxActiveSessions')}
 						type="number"
 						bind:value={sharedForm.sessionMaxActiveSessions}
-						placeholder="Blank = unlimited"
+						placeholder={$tr('auth.blankUnlimited')}
 					/>
 					<div class="subsection">
 						<Input
-							label="Minimum Password Length"
+							label={$tr('auth.minPasswordLength')}
 							type="number"
 							bind:value={sharedForm.passwordMinLength}
 							placeholder="8"
 						/>
 						<div class="policy-grid">
-							<Toggle label="Require Uppercase" bind:checked={sharedForm.passwordRequireUppercase} />
-							<Toggle label="Require Lowercase" bind:checked={sharedForm.passwordRequireLowercase} />
-							<Toggle label="Require Number" bind:checked={sharedForm.passwordRequireNumber} />
-							<Toggle label="Require Special" bind:checked={sharedForm.passwordRequireSpecial} />
-							<Toggle label="Check Leaked Passwords" bind:checked={sharedForm.passwordCheckLeaked} />
+							<Toggle label={$tr('auth.requireUppercase')} bind:checked={sharedForm.passwordRequireUppercase} />
+							<Toggle label={$tr('auth.requireLowercase')} bind:checked={sharedForm.passwordRequireLowercase} />
+							<Toggle label={$tr('auth.requireNumber')} bind:checked={sharedForm.passwordRequireNumber} />
+							<Toggle label={$tr('auth.requireSpecial')} bind:checked={sharedForm.passwordRequireSpecial} />
+							<Toggle label={$tr('auth.checkLeakedPasswords')} bind:checked={sharedForm.passwordCheckLeaked} />
 						</div>
 					</div>
 				</div>
@@ -592,15 +593,15 @@
 
 			<div class="card">
 				<div class="card__header">
-					<h3 class="card__title">Passkeys</h3>
-					<Badge variant={sharedForm.passkeysEnabled ? 'success' : 'default'} text={sharedForm.passkeysEnabled ? 'Enabled' : 'Disabled'} />
+					<h3 class="card__title">{$tr('auth.passkeys')}</h3>
+					<Badge variant={sharedForm.passkeysEnabled ? 'success' : 'default'} text={sharedForm.passkeysEnabled ? $tr('auth.enabled') : $tr('auth.disabled')} />
 				</div>
 				<div class="card__body card__body--stack">
-					<Toggle label="Enable Passkeys" bind:checked={sharedForm.passkeysEnabled} />
-					<Input label="RP Name" bind:value={sharedForm.passkeysRpName} placeholder="My App" />
-					<Input label="RP ID" bind:value={sharedForm.passkeysRpID} placeholder="example.com" />
+					<Toggle label={$tr('auth.enablePasskeys')} bind:checked={sharedForm.passkeysEnabled} />
+					<Input label={$tr('auth.rpName')} bind:value={sharedForm.passkeysRpName} placeholder="My App" />
+					<Input label={$tr('auth.rpId')} bind:value={sharedForm.passkeysRpID} placeholder="example.com" />
 					<label class="textarea-field">
-						<span class="textarea-field__label">Allowed Origins</span>
+						<span class="textarea-field__label">{$tr('auth.allowedOrigins')}</span>
 						<textarea
 							class="textarea-field__input"
 							bind:value={sharedForm.passkeysOriginText}
@@ -614,24 +615,24 @@
 			<div class="card">
 				<div class="card__header">
 					<div>
-						<h3 class="card__title">WeChat Mini Program</h3>
-						<p class="card__subtitle">First-class mini program authentication (`POST /api/auth/wechat-miniprogram`).</p>
+						<h3 class="card__title">{$tr('auth.wechatTitle')}</h3>
+						<p class="card__subtitle">{$tr('auth.wechatSubtitle')}</p>
 					</div>
-					<Badge variant={sharedForm.wechatEnabled ? 'success' : 'default'} text={sharedForm.wechatEnabled ? 'Enabled' : 'Disabled'} />
+					<Badge variant={sharedForm.wechatEnabled ? 'success' : 'default'} text={sharedForm.wechatEnabled ? $tr('auth.enabled') : $tr('auth.disabled')} />
 				</div>
 				<div class="card__body card__body--stack">
-					<Toggle label="Enable WeChat Mini Program" bind:checked={sharedForm.wechatEnabled} />
+					<Toggle label={$tr('auth.enableWechat')} bind:checked={sharedForm.wechatEnabled} />
 					<Input
-						label="WeChat AppID"
+						label={$tr('auth.wechatAppId')}
 						bind:value={sharedForm.wechatAppId}
 						placeholder="wx1234567890abcdef"
 					/>
 					<div class="secret-field">
 						<div class="secret-field__header">
-							<span class="secret-field__label">WeChat AppSecret</span>
+							<span class="secret-field__label">{$tr('auth.wechatAppSecret')}</span>
 							<div class="secret-field__meta">
 								{#if sharedForm.wechatHasAppSecret && !sharedForm.wechatClearAppSecret}
-									<Badge variant="success" text="Configured" />
+									<Badge variant="success" text={$tr('auth.configured')} />
 								{/if}
 								{#if sharedForm.wechatHasAppSecret}
 									<label class="clear-toggle">
@@ -644,16 +645,16 @@
 												}
 											}}
 										/>
-										<span>Clear secret</span>
+										<span>{$tr('auth.clearSecret')}</span>
 									</label>
 								{/if}
 							</div>
 						</div>
 						<Input
-							aria-label="WeChat AppSecret"
+							aria-label={$tr('auth.wechatAppSecret')}
 							type="password"
 							bind:value={sharedForm.wechatAppSecret}
-							placeholder={sharedForm.wechatHasAppSecret ? 'Leave blank to keep existing secret' : 'Enter WeChat AppSecret'}
+							placeholder={sharedForm.wechatHasAppSecret ? $tr('auth.keepExistingSecret') : $tr('auth.enterWechatAppSecret')}
 							disabled={sharedForm.wechatClearAppSecret}
 						/>
 					</div>
@@ -662,11 +663,11 @@
 
 			<div class="card card--wide">
 				<div class="card__header">
-					<h3 class="card__title">Allowed Redirect URLs</h3>
+					<h3 class="card__title">{$tr('auth.allowedRedirectUrls')}</h3>
 				</div>
 				<div class="card__body">
 					<label class="textarea-field">
-						<span class="textarea-field__label">One URL or wildcard per line</span>
+						<span class="textarea-field__label">{$tr('auth.oneUrlPerLine')}</span>
 						<textarea
 							class="textarea-field__input"
 							bind:value={sharedForm.allowedRedirectUrlsText}
@@ -680,10 +681,10 @@
 			<div class="card card--wide">
 				<div class="card__header card__header--wrap">
 					<div>
-						<h3 class="card__title">OAuth Providers</h3>
-						<p class="card__subtitle">Configure OAuth providers and write-only credentials stored encrypted in D1.</p>
+						<h3 class="card__title">{$tr('auth.oauthProviders')}</h3>
+						<p class="card__subtitle">{$tr('auth.oauthSubtitle')}</p>
 					</div>
-					<Badge variant={enabledProviderCount > 0 ? 'primary' : 'default'} text={`${enabledProviderCount} enabled`} />
+					<Badge variant={enabledProviderCount > 0 ? 'primary' : 'default'} text={$tr('auth.enabledCount', { count: enabledProviderCount })} />
 				</div>
 				<div class="card__body provider-grid">
 					{#each OAUTH_PROVIDERS as provider (provider.id)}
@@ -693,26 +694,26 @@
 								<div class="provider-card__status">
 									<Badge
 										variant={oauthForm[provider.id].enabled ? 'success' : 'default'}
-										text={oauthForm[provider.id].enabled ? 'Enabled' : 'Disabled'}
+										text={oauthForm[provider.id].enabled ? $tr('auth.enabled') : $tr('auth.disabled')}
 									/>
 									<Toggle
-										label={`Enable ${provider.label}`}
+										label={$tr('auth.enableProvider', { provider: provider.label })}
 										bind:checked={oauthForm[provider.id].enabled}
 									/>
 								</div>
 							</div>
 							<div class="provider-card__fields">
 								<Input
-									label={`${provider.label} Client ID`}
+									label={$tr('auth.providerClientId', { provider: provider.label })}
 									bind:value={oauthForm[provider.id].clientId}
-									placeholder={`${provider.label} client ID`}
+									placeholder={$tr('auth.providerClientIdPlaceholder', { provider: provider.label })}
 								/>
 								<div class="secret-field">
 									<div class="secret-field__header">
-										<span class="secret-field__label">{provider.label} Client Secret</span>
+										<span class="secret-field__label">{$tr('auth.providerClientSecret', { provider: provider.label })}</span>
 										<div class="secret-field__meta">
 											{#if oauthForm[provider.id].hasClientSecret && !oauthForm[provider.id].clearClientSecret}
-												<Badge variant="success" text="Configured" />
+												<Badge variant="success" text={$tr('auth.configured')} />
 											{/if}
 											{#if oauthForm[provider.id].hasClientSecret}
 												<label class="clear-toggle">
@@ -725,16 +726,16 @@
 															}
 														}}
 													/>
-													<span>Clear secret</span>
+													<span>{$tr('auth.clearSecret')}</span>
 												</label>
 											{/if}
 										</div>
 									</div>
 									<Input
-										aria-label={`${provider.label} Client Secret`}
+										aria-label={$tr('auth.providerClientSecret', { provider: provider.label })}
 										type="password"
 										bind:value={oauthForm[provider.id].clientSecret}
-										placeholder={oauthForm[provider.id].hasClientSecret ? 'Leave blank to keep existing secret' : `${provider.label} client secret`}
+										placeholder={oauthForm[provider.id].hasClientSecret ? $tr('auth.keepExistingSecret') : $tr('auth.providerClientSecretPlaceholder', { provider: provider.label })}
 										disabled={oauthForm[provider.id].clearClientSecret}
 									/>
 								</div>
@@ -746,7 +747,7 @@
 		</div>
 
 		<div class="notice">
-			Auth settings and secrets are persisted at runtime in D1 (<code>_runtime_settings</code>, AES-GCM encrypted) and override defaults in <code>flarebase.config.ts</code>.
+			{$tr('auth.runtimeNoticePrefix')}<code>_runtime_settings</code>{$tr('auth.runtimeNoticeMid')}<code>flarebase.config.ts</code>{$tr('auth.runtimeNoticeSuffix')}
 		</div>
 	{/if}
 </PageShell>

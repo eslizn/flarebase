@@ -8,6 +8,7 @@
 		type AdminTableMenuItem,
 		type TableDef,
 	} from '$lib/stores/schema';
+	import { tr, tt } from '$lib/i18n';
 
 	let routeParam = $derived(page.params.table ?? '');
 	let menuItem = $derived(
@@ -39,13 +40,13 @@
 
 <div class="collection-page">
 	{#if !tableDef && ($schemaStore.loading || checkingTable)}
-		<div class="collection-loading">Loading collection...</div>
+		<div class="collection-loading">{$tr('db.loadingCollection')}</div>
 	{:else if !menuItem || !tableDef}
 		<EmptyState
-			title={tableDef ? 'Collection not registered in menu' : 'Collection not found'}
+			title={tableDef ? $tr('db.collectionNotFound') : $tr('db.collectionNotFoundTitle')}
 			description={tableDef
-				? `Table "${tableName}" is not registered in config.admin.menu.`
-				: `Table "${tableName}" could not be found in the current schema.`}
+				? $tr('db.collectionNotFoundDesc', { id: tableName })
+				: $tr('db.tableMissingDesc', { table: tableName })}
 		>
 			<a
 				href={tableDef
@@ -53,13 +54,13 @@
 					: `${base}/database/tables`}
 				class="collection-fallback-link"
 			>
-				{tableDef ? 'Open in Tables' : 'Go to Tables'}
+				{tableDef ? $tr('db.openInTables') : $tr('db.goToTables')}
 			</a>
 		</EmptyState>
 	{:else}
 		<TableDetailView
 			{tableName}
-			title={menuItem.label}
+			title={$tt(menuItem.label)}
 			allowedTabs={menuItem.tabs}
 			{menuItem}
 			mode="collection"

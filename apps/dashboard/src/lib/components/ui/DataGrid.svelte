@@ -17,6 +17,7 @@
 	import { toastError, toastSuccess } from '$lib/stores/toast.svelte';
 	import CreateRowPanel from '$lib/components/ui/CreateRowPanel.svelte';
 	import ConfirmDialog from '$lib/components/ui/ConfirmDialog.svelte';
+	import { localeStore, tr, tt } from '$lib/i18n';
 
 	// ── Types ──────────────────────────────────────────
 	export interface GridColumn {
@@ -79,7 +80,7 @@
 		rowActions = [],
 		bulkActions = [],
 		onRunAction,
-		emptyMessage = 'No data available.',
+		emptyMessage,
 		totalCount = 0,
 		page = 1,
 		pageSize = 20,
@@ -94,6 +95,8 @@
 		onBulkEdit,
 		tableName = '',
 	}: Props = $props();
+
+	let resolvedEmptyMessage = $derived(emptyMessage ?? $tr('grid.noData'));
 
 	// ── State ──────────────────────────────────────────
 	let selectedRows = $state<Set<string>>(new Set());
@@ -238,7 +241,7 @@
 			const num = Number(val);
 			if (Number.isFinite(num)) {
 				try {
-					return new Intl.NumberFormat(undefined, {
+					return new Intl.NumberFormat($localeStore, {
 						style: 'currency',
 						currency: col.currency ?? 'USD',
 					}).format(num);
@@ -249,13 +252,13 @@
 		}
 		if (col.format === 'date' && (typeof val === 'string' || typeof val === 'number')) {
 			const date = new Date(val);
-			if (!Number.isNaN(date.getTime())) return date.toLocaleDateString();
+			if (!Number.isNaN(date.getTime())) return date.toLocaleDateString($localeStore);
 		}
 		if (col.type === 'boolean') return val ? 'true' : 'false';
 		if (col.type === 'json' && typeof val === 'object') return JSON.stringify(val);
 		if (col.type === 'datetime' && typeof val === 'string') {
 			try {
-				return new Date(val).toLocaleString();
+				return new Date(val).toLocaleString($localeStore);
 			} catch {
 				return String(val);
 			}
@@ -281,7 +284,7 @@
 		const text = val === null || val === undefined ? '' : typeof val === 'object' ? JSON.stringify(val) : String(val);
 		try {
 			await navigator.clipboard.writeText(text);
-			toastSuccess('Copied to clipboard');
+			toastSuccess($tr('grid.copied'));
 		} catch {
 			/* ignore */
 		}
@@ -351,12 +354,12 @@
 			parsedValue = editValue === 'true' || editValue === '1';
 		} else if (col.type === 'datetime') {
 			parsedValue = fromDateTimeLocalValue(String(editValue));
-			if (parsedValue === null) { toastError('Invalid date'); return; }
+			if (parsedValue === null) { toastError($tr('grid.invalidDate')); return; }
 		} else if (col.type === 'json') {
 			try {
 				parsedValue = editValue ? JSON.parse(String(editValue)) : null;
 			} catch {
-				toastError('Invalid JSON');
+				toastError($tr('grid.invalidJson'));
 				return;
 			}
 		} else {
@@ -401,7 +404,7 @@
 			dirtyRows.delete(rowId);
 			dirtyRows = new Map(dirtyRows);
 		} catch (err) {
-			toastError(describeActionError(err, 'Save failed.'));
+			toastError(describeActionError(err, $tr('grid.saveFailed')));
 		} finally {
 			const next = new Set(savingRows);
 			next.delete(rowId);
@@ -441,7 +444,7 @@
 			await onDelete(ids);
 			selectedRows = new Set();
 		} catch (err) {
-			toastError(describeActionError(err, 'Delete failed.'));
+			toastError(describeActionError(err, $tr('grid.deleteFailed')));
 		} finally {
 			deleting = false;
 		}
@@ -503,7 +506,7 @@
 				if (col.type === 'number') {
 					const num = Number(v);
 					if (!Number.isFinite(num)) {
-						newRowErrors = { [col.key]: `Invalid number for ${col.label}` };
+						newRowErrors = { [col.key]: $tr('grid.invalidNumberFor', { label: col.label }) };
 						return;
 					}
 					payload[col.key] = num;
@@ -512,7 +515,7 @@
 				} else if (col.type === 'datetime') {
 					const iso = fromDateTimeLocalValue(String(v));
 					if (iso === null) {
-						newRowErrors = { [col.key]: `Invalid date for ${col.label}` };
+						newRowErrors = { [col.key]: $tr('grid.invalidDateFor', { label: col.label }) };
 						return;
 					}
 					payload[col.key] = iso;
@@ -520,7 +523,7 @@
 					try {
 						payload[col.key] = JSON.parse(String(v));
 					} catch {
-						newRowErrors = { [col.key]: `Invalid JSON for ${col.label}` };
+						newRowErrors = { [col.key]: $tr('grid.invalidJsonFor', { label: col.label }) };
 						return;
 					}
 				} else payload[col.key] = v;
@@ -535,7 +538,7 @@
 				newRowErrors = fieldErrors;
 				return;
 			}
-			toastError(describeActionError(err, 'Create failed.'));
+			toastError(describeActionError(err, $tr('grid.createFailed')));
 		} finally {
 			newRowSaving = false;
 		}
@@ -650,12 +653,12 @@
 				{#if someSelected}
 					{#if canDelete && onDelete}
 						<button class="dg-btn dg-btn--danger" disabled={deleting} onclick={requestBulkDelete}>
-							Delete {selectedRows.size} row{selectedRows.size > 1 ? 's' : ''}
+							{$tr('grid.deleteRows', { count: selectedRows.size, suffix: selectedRows.size > 1 ? 's' : '' })}
 						</button>
 					{/if}
 					{#if canUpdate && onBulkEdit}
 						<button class="dg-btn" onclick={() => onBulkEdit?.([...selectedRows])}>
-							Edit {selectedRows.size} row{selectedRows.size > 1 ? 's' : ''}
+							{$tr('grid.editRows', { count: selectedRows.size, suffix: selectedRows.size > 1 ? 's' : '' })}
 						</button>
 					{/if}
 					{#if onRunAction}
@@ -666,14 +669,14 @@
 								class:dg-btn--danger={action.variant === 'danger'}
 								onclick={() => onRunAction?.(action, selectedRowObjects)}
 							>
-								{action.label}
+								{$tt(action.label)}
 							</button>
 						{/each}
 					{/if}
 				{/if}
 				{#if hasDirty && canUpdate}
-					<button class="dg-btn dg-btn--primary" onclick={saveAll}>Save All Changes</button>
-					<button class="dg-btn" onclick={revertAll}>Revert All</button>
+					<button class="dg-btn dg-btn--primary" onclick={saveAll}>{$tr('records.saveAllChanges')}</button>
+					<button class="dg-btn" onclick={revertAll}>{$tr('records.revertAll')}</button>
 				{/if}
 			</div>
 			<div class="dg-toolbar__right">
@@ -685,16 +688,16 @@
 							aria-expanded={showColumnPicker}
 							onclick={() => showColumnPicker = !showColumnPicker}
 						>
-							Columns ({visibleColumns.length}/{columns.length})
+							{$tr('records.columnsBtn', { visible: visibleColumns.length, total: columns.length })}
 						</button>
 						{#if showColumnPicker}
 							<button
 								type="button"
 								class="dg-col-picker-backdrop"
-								aria-label="Close column picker"
+								aria-label={$tr('grid.closeColumnPicker')}
 								onclick={() => showColumnPicker = false}
 							></button>
-							<div class="dg-col-picker" role="dialog" aria-modal="true" aria-label="Column picker">
+							<div class="dg-col-picker" role="dialog" aria-modal="true" aria-label={$tr('grid.columnPicker')}>
 								{#each columns as col (col.key)}
 									<label class="dg-col-picker__item">
 										<input
@@ -711,7 +714,7 @@
 					</div>
 				{/if}
 				{#if !createPanelOpen && canCreate && onCreate}
-					<button class="dg-btn dg-btn--primary" onclick={openNewRow}>+ Add Row</button>
+					<button class="dg-btn dg-btn--primary" onclick={openNewRow}>{$tr('records.addRow')}</button>
 				{/if}
 			</div>
 		</div>
@@ -741,7 +744,7 @@
 										type="button"
 										class="dg-resize-handle"
 										tabindex="-1"
-										aria-label={`Resize ${col.label} column`}
+										aria-label={$tr('records.resizeColumn', { column: col.label })}
 										onmousedown={(e) => startResize(e, col.key)}
 									></button>
 								{/if}
@@ -753,7 +756,7 @@
 							class="dg-th dg-th--actions"
 							class:dg-th--actions-wide={rowActions.length > 0}
 						>
-							Actions
+							{$tr('common.actions')}
 						</th>
 					{/if}
 				</tr>
@@ -762,13 +765,13 @@
 				{#if loading}
 					<tr>
 						<td class="dg-td dg-td--empty" colspan={visibleColumns.length + (showCheckboxes ? 1 : 0) + (showActionsColumn ? 1 : 0)}>
-							<div class="dg-loading"><span class="dg-spinner"></span> Loading...</div>
+							<div class="dg-loading"><span class="dg-spinner"></span> {$tr('common.loading')}</div>
 						</td>
 					</tr>
 				{:else if rows.length === 0}
 					<tr>
 						<td class="dg-td dg-td--empty" colspan={visibleColumns.length + (showCheckboxes ? 1 : 0) + (showActionsColumn ? 1 : 0)}>
-							{emptyMessage}
+							{resolvedEmptyMessage}
 						</td>
 					</tr>
 				{:else}
@@ -843,7 +846,7 @@
 											<a
 												class="dg-cell-link"
 												href={fkHref}
-												title="Navigate to related record"
+												title={$tr('grid.navigateRelated')}
 												data-row-id={rowId}
 												data-col-key={col.key}
 												onfocus={() => { focusedCell = { rowId, colKey: col.key }; }}
@@ -901,12 +904,12 @@
 									class:dg-td--actions-open={openRowMenuId === rowId}
 								>
 									{#if !readonly && canCreate && onDuplicate}
-										<button class="dg-act-btn" title="Duplicate" onclick={() => onDuplicate?.(row)}>
+										<button class="dg-act-btn" title={$tr('common.duplicate')} onclick={() => onDuplicate?.(row)}>
 											<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="5" y="5" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M3 11V3.5C3 2.67 3.67 2 4.5 2H11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
 										</button>
 									{/if}
 									{#if onRowInspect}
-										<button class="dg-act-btn" title="Inspect" onclick={() => onRowInspect?.(row)}>
+										<button class="dg-act-btn" title={$tr('grid.inspect')} onclick={() => onRowInspect?.(row)}>
 											<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
 										</button>
 									{/if}
@@ -919,7 +922,7 @@
 												class:dg-act-btn--danger={action.variant === 'danger'}
 												onclick={() => onRunAction?.(action, [row])}
 											>
-												{action.label}
+												{$tt(action.label)}
 											</button>
 										{/each}
 									{:else}
@@ -927,7 +930,7 @@
 											<button
 												type="button"
 												class="dg-act-btn"
-												aria-label="More actions"
+												aria-label={$tr('records.moreActions')}
 												aria-haspopup="menu"
 												aria-expanded={openRowMenuId === rowId}
 												onclick={() => { openRowMenuId = openRowMenuId === rowId ? null : rowId; }}
@@ -938,7 +941,7 @@
 												<button
 													type="button"
 													class="dg-col-picker-backdrop"
-													aria-label="Close row actions"
+													aria-label={$tr('grid.closeRowActions')}
 													onclick={() => { openRowMenuId = null; }}
 												></button>
 												<div class="dg-row-menu" role="menu">
@@ -954,7 +957,7 @@
 																onRunAction?.(action, [row]);
 															}}
 														>
-															{action.label}
+															{$tt(action.label)}
 														</button>
 													{/each}
 												</div>
@@ -962,14 +965,14 @@
 										</div>
 									{/if}
 									{#if !readonly && canUpdate && rowDirty}
-										<button class="dg-act-btn dg-act-btn--save" title="Save" disabled={savingRows.has(rowId)} onclick={() => saveRow(rowId)}>
+										<button class="dg-act-btn dg-act-btn--save" title={$tr('common.save')} disabled={savingRows.has(rowId)} onclick={() => saveRow(rowId)}>
 											{#if savingRows.has(rowId)}
 												<span class="dg-spinner-sm"></span>
 											{:else}
 												&#x2714;
 											{/if}
 										</button>
-										<button class="dg-act-btn" title="Revert" onclick={() => revertRow(rowId)}>&#x21A9;</button>
+										<button class="dg-act-btn" title={$tr('grid.revert')} onclick={() => revertRow(rowId)}>&#x21A9;</button>
 									{/if}
 								</td>
 							{/if}
@@ -984,22 +987,22 @@
 	<!-- Footer / Pagination -->
 	<div class="dg-footer">
 		<div class="dg-footer__left">
-			<span class="dg-count">{totalCount} row{totalCount !== 1 ? 's' : ''}</span>
+			<span class="dg-count">{$tr('grid.rowsCount', { count: totalCount, suffix: totalCount !== 1 ? 's' : '' })}</span>
 			{#if !readonly}
 				<select class="dg-page-size" value={String(pageSize)} onchange={changePageSize}>
-					<option value="20">20 / page</option>
-					<option value="50">50 / page</option>
-					<option value="100">100 / page</option>
-					<option value="200">200 / page</option>
-					<option value="500">500 / page</option>
+					<option value="20">{$tr('records.rowsPerPage', { count: 20 })}</option>
+					<option value="50">{$tr('records.rowsPerPage', { count: 50 })}</option>
+					<option value="100">{$tr('records.rowsPerPage', { count: 100 })}</option>
+					<option value="200">{$tr('records.rowsPerPage', { count: 200 })}</option>
+					<option value="500">{$tr('records.rowsPerPage', { count: 500 })}</option>
 				</select>
 			{/if}
 		</div>
 		{#if pageCount > 1}
 			<div class="dg-footer__right">
-				<button class="dg-btn dg-btn--sm" disabled={page <= 1} onclick={prevPage}>&#x2190; Prev</button>
-				<span class="dg-page-info">Page {page} / {pageCount}</span>
-				<button class="dg-btn dg-btn--sm" disabled={page >= pageCount} onclick={nextPage}>Next &#x2192;</button>
+				<button class="dg-btn dg-btn--sm" disabled={page <= 1} onclick={prevPage}>&#x2190; {$tr('grid.prev')}</button>
+				<span class="dg-page-info">{$tr('grid.pageOf', { page, total: pageCount })}</span>
+				<button class="dg-btn dg-btn--sm" disabled={page >= pageCount} onclick={nextPage}>{$tr('grid.next')} &#x2192;</button>
 			</div>
 		{/if}
 	</div>
@@ -1020,9 +1023,9 @@
 {#if !readonly && canDelete && onDelete}
 	<ConfirmDialog
 		bind:open={confirmDeleteOpen}
-		title="Delete {selectedRows.size} row{selectedRows.size !== 1 ? 's' : ''}"
-		message={`Are you sure you want to delete ${selectedRows.size} selected row${selectedRows.size !== 1 ? 's' : ''}? This action cannot be undone.`}
-		confirmLabel="Delete"
+		title={$tr('grid.deleteRows', { count: selectedRows.size, suffix: selectedRows.size !== 1 ? 's' : '' })}
+		message={$tr('grid.deleteRowsMsg', { count: selectedRows.size, suffix: selectedRows.size !== 1 ? 's' : '' })}
+		confirmLabel={$tr('common.delete')}
 		confirmVariant="danger"
 		onconfirm={performBulkDelete}
 	/>
@@ -1130,7 +1133,7 @@
 		width: 36px !important;
 		min-width: 36px !important;
 		text-align: center;
-		padding: var(--space-2);
+		padding: var(--space-1);
 	}
 
 	.dg-th--actions {
@@ -1188,14 +1191,29 @@
 		right: 0;
 		top: 0;
 		bottom: 0;
-		width: 4px;
+		width: 8px;
+		padding: 0;
+		border: none;
+		outline: none;
+		appearance: none;
 		cursor: col-resize;
 		background: transparent;
 	}
 
-	.dg-resize-handle:hover, .dg-resize-handle:active {
+	.dg-resize-handle::after {
+		content: '';
+		position: absolute;
+		right: 0;
+		top: 6px;
+		bottom: 6px;
+		width: 1px;
+		background: var(--color-border);
+		transition: background 0.12s, width 0.12s;
+	}
+
+	.dg-resize-handle:hover::after, .dg-resize-handle:active::after {
+		width: 2px;
 		background: var(--color-primary);
-		opacity: 0.5;
 	}
 
 	/* ── Cells ─────────────────────────────── */
@@ -1213,6 +1231,9 @@
 	.dg-td--checkbox {
 		text-align: center;
 		width: 36px;
+		padding: var(--space-1);
+		overflow: visible;
+		text-overflow: clip;
 	}
 
 	.dg-td--actions {

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { GridColumn } from '$lib/components/ui/DataGrid.svelte';
+	import { tr } from '$lib/i18n';
 
 	interface Props {
 		open: boolean;
@@ -31,7 +32,7 @@
 		),
 	);
 	let createColumns = $derived([
-		...(idColumn && !idColumn.hideInForm ? [{ ...idColumn, label: 'Record ID', editable: true }] : []),
+		...(idColumn && !idColumn.hideInForm ? [{ ...idColumn, label: $tr('records.recordId'), editable: true }] : []),
 		...editableColumns,
 	]);
 	let hasOnlyIdField = $derived(Boolean(idColumn && !idColumn.hideInForm) && editableColumns.length === 0);
@@ -60,7 +61,7 @@
 
 	function getFieldPlaceholder(col: GridColumn): string {
 		if (col.placeholder) return col.placeholder;
-		if (col.key === 'id') return 'Leave blank to auto-generate';
+		if (col.key === 'id') return $tr('records.idAutoPlaceholder');
 		if (col.type === 'json') return '{ "key": "value" }';
 		if (col.type === 'number') return '0';
 		return col.label;
@@ -84,7 +85,7 @@
 	<button
 		type="button"
 		class="crp-overlay"
-		aria-label="Close create record panel"
+		aria-label={$tr('records.closeCreatePanel')}
 		onclick={() => !saving && onClose()}
 	></button>
 
@@ -97,21 +98,21 @@
 	>
 		<div class="crp-header">
 			<div>
-				<h3 id="create-record-title" class="crp-title">Create Record</h3>
+				<h3 id="create-record-title" class="crp-title">{$tr('records.createRecordTitle')}</h3>
 				<p class="crp-subtitle">
 					{#if hasNoManualFields}
-						This table only uses auto-managed fields. Creating a row will generate the record automatically.
+						{$tr('records.createNoManual')}
 					{:else if hasOnlyIdField}
-						This table only uses auto-managed fields. You can optionally set a custom record ID.
+						{$tr('records.createOnlyId')}
 					{:else}
-						Fill in the fields for the new row. Record ID is optional.
+						{$tr('records.createDefaultSub')}
 					{/if}
 				</p>
 			</div>
 			<button
 				type="button"
 				class="crp-close"
-				aria-label="Close create record panel"
+				aria-label={$tr('records.closeCreatePanel')}
 				disabled={saving}
 				onclick={onClose}
 			>
@@ -128,12 +129,11 @@
 		>
 			{#if hasOnlyIdField}
 				<div class="crp-note">
-					Leave <strong>Record ID</strong> blank to let FlareBase generate <code>id</code>, <code>createdAt</code>,
-					and <code>updatedAt</code> automatically.
+					{$tr('records.createOnlyIdNote')}
 				</div>
 			{:else if hasNoManualFields}
 				<div class="crp-note">
-					This table does not expose any manual fields. FlareBase will create the row with auto-managed values only.
+					{$tr('records.createNoManualNote')}
 				</div>
 			{/if}
 
@@ -153,7 +153,7 @@
 							disabled={saving}
 							onchange={() => clearFieldError(col.key)}
 						>
-							<option value="">Unset</option>
+							<option value="">{$tr('records.unset')}</option>
 							<option value="true">true</option>
 							<option value="false">false</option>
 						</select>
@@ -166,7 +166,7 @@
 							disabled={saving}
 							onchange={() => clearFieldError(col.key)}
 						>
-							<option value="">Select value</option>
+							<option value="">{$tr('action.selectValue')}</option>
 							{#each col.enumValues as option}
 								<option value={option}>{option}</option>
 							{/each}
@@ -210,8 +210,7 @@
 						<p class="crp-helper">{col.helpText}</p>
 					{:else if col.key === 'id'}
 						<p class="crp-helper">
-							Optional. Leave blank to auto-generate. Custom IDs may only use English letters, numbers,
-							hyphen (-), or underscore (_).
+							{$tr('records.idHelper')}
 						</p>
 					{/if}
 
@@ -222,12 +221,12 @@
 			{/each}
 
 			<div class="crp-footer">
-				<button type="button" class="crp-btn" disabled={saving} onclick={onClose}>Cancel</button>
+				<button type="button" class="crp-btn" disabled={saving} onclick={onClose}>{$tr('common.cancel')}</button>
 				<button type="submit" class="crp-btn crp-btn--primary" disabled={saving}>
 					{#if saving}
 						<span class="crp-spinner"></span>
 					{:else}
-						{hasNoManualFields ? 'Create Empty Row' : 'Create Row'}
+						{hasNoManualFields ? $tr('records.createEmptyRow') : $tr('records.createRow')}
 					{/if}
 				</button>
 			</div>

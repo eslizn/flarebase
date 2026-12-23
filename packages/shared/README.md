@@ -34,6 +34,8 @@ Service Key 约束只支持过期时间（`expiresAt`）、环境（`env`）和�
 
 `admin.menu` 支持注册三种一级侧栏菜单：`kind: 'table'`（默认，路由 `/admin/collections/[id]`）、`kind: 'page'`（路由 `/admin/pages/[id]`，挂载 Web Component 或安全 iframe）、`kind: 'link'`（站内或 `http(s)` 外链），同时完整保留 `Database -> Tables`。插件也可通过 `PluginInstance.adminMenu` 贡献菜单项（同 `id` 时应用配置优先）。表菜单项支持 `operations`（CRUD/导入/导出/复制开关，服务端同步校验）、`columns` / `hideUnspecifiedColumns`、`filters`、`views`、`defaultSort`、`pageSize`、`actions`（`row`/`bulk`/`page` 参数表单、确认框、条件显隐与服务端 handler 或链接）、`customTabs`、`slots`（`header`/`detailFooter`）与 `handlers`（`list`/`create`/`update`/`delete` 覆写）。`admin.extensions` 指定预构建静态 JS/Web Component 模块目录，挂在 `/admin/extensions/`。`HookCtx` 额外暴露只读 `source`（`'api' | 'admin' | 'serviceKey'`）和 `adminId`。
 
+`admin.i18n` 支持声明管理端语言列表（`locales`，默认 `['en', 'zh-CN']`）、回退语言（`defaultLocale`，未设置时前端按浏览器语言自动探测）和消息词典（`messages`，支持自定义业务键以及覆盖内置框架文案）。`admin.menu` 下的用户可见文本字段及 action `result.message` 均支持 `LocalizedString`（`string | Record<string, string>`），`resolveAdminI18n` 与 `resolveLocalizedString` 负责校验与按语言解析；服务端通过 `X-FlareBase-Locale` / `Accept-Language` 解析 `AdminMenuRuntimeContext.locale`。
+
 ## 失败
 
 配置校验失败时抛出错误，启动或部署在写入前停止。钩子和规则的 HTTP 错误由 `@flarebase/server` 产生。

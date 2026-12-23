@@ -18,6 +18,7 @@
 		type TableDef,
 	} from '$lib/stores/schema';
 	import { databaseDocs } from '$lib/docs-links';
+	import { tr, tt } from '$lib/i18n';
 
 	interface Props {
 		tableName: string;
@@ -35,25 +36,25 @@
 		menuItem,
 	}: Props = $props();
 
-	const ALL_TABS = [
-		{ id: 'records', label: 'Records' },
-		{ id: 'schema', label: 'Schema' },
-		{ id: 'rules', label: 'Rules' },
-		{ id: 'sdk', label: 'SDK' },
-	] as const;
+	let allTabs = $derived([
+		{ id: 'records' as const, label: $tr('db.tab.records') },
+		{ id: 'schema' as const, label: $tr('db.tab.schema') },
+		{ id: 'rules' as const, label: $tr('db.tab.rules') },
+		{ id: 'sdk' as const, label: $tr('db.tab.sdk') },
+	]);
 
 	let tableDef = $derived(($schemaStore.schema[tableName] as TableDef | undefined) ?? undefined);
 	let visibleBuiltInTabs = $derived(
 		mode === 'collection'
-			? ALL_TABS.filter((tab) => (allowedTabs ?? menuItem?.tabs ?? ['records']).includes(tab.id))
-			: ALL_TABS,
+			? allTabs.filter((tab) => (allowedTabs ?? menuItem?.tabs ?? ['records']).includes(tab.id))
+			: allTabs,
 	);
 	let customTabs = $derived<AdminCustomTabConfig[]>(
 		mode === 'collection' ? (menuItem?.customTabs ?? []) : [],
 	);
 	let allVisibleTabs = $derived([
 		...visibleBuiltInTabs.map((tab) => ({ id: tab.id, label: tab.label, custom: null as AdminCustomTabConfig | null })),
-		...customTabs.map((tab) => ({ id: tab.id, label: tab.label, custom: tab })),
+		...customTabs.map((tab) => ({ id: tab.id, label: $tt(tab.label), custom: tab })),
 	]);
 	let pageActions = $derived<AdminActionConfig[]>(
 		mode === 'collection'
@@ -61,7 +62,7 @@
 			: [],
 	);
 	let menuId = $derived(menuItem ? (menuItem.id || menuItem.table) : tableName);
-	let effectiveTitle = $derived(mode === 'collection' ? (title ?? menuItem?.label ?? tableName) : tableName);
+	let effectiveTitle = $derived(mode === 'collection' ? (title ?? (menuItem ? $tt(menuItem.label) : tableName)) : tableName);
 	let showTableSubtitle = $derived(mode === 'collection' && effectiveTitle !== tableName);
 	let defaultTab = $derived(allVisibleTabs[0]?.id ?? 'records');
 	let activeTab = $state('records');
@@ -155,36 +156,36 @@
 						class:action-btn--danger={action.variant === 'danger'}
 						onclick={() => handlePageAction(action)}
 					>
-						{action.label}
+						{$tt(action.label)}
 					</button>
 				{/each}
 				<a
 					href="{base}/database/tables/{encodeURIComponent(tableName)}"
 					class="erd-link"
-					title="Open in Tables"
+					title={$tr('db.openInTables')}
 				>
 					<svg width="16" height="16" viewBox="0 0 16 16" fill="none">
 						<rect x="2" y="2" width="12" height="12" rx="1.5" stroke="currentColor" stroke-width="1.5"/>
 						<path d="M2 6H14M2 10H14M6 6V14" stroke="currentColor" stroke-width="1.5"/>
 					</svg>
-					Open in Tables
+					{$tr('db.openInTables')}
 				</a>
 			{:else}
-				<a href="{base}/database/erd" class="erd-link" title="View ERD Diagram">
+				<a href="{base}/database/erd" class="erd-link" title={$tr('db.viewErdTitle')}>
 					<svg width="16" height="16" viewBox="0 0 16 16" fill="none">
 						<rect x="1" y="2" width="5" height="4" rx="1" stroke="currentColor" stroke-width="1.5"/>
 						<rect x="10" y="10" width="5" height="4" rx="1" stroke="currentColor" stroke-width="1.5"/>
 						<path d="M6 4H8.5V12H10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 					</svg>
-					ERD
+					{$tr('db.erd')}
 				</a>
-				<a href={databaseDocs} class="erd-link" target="_blank" rel="noreferrer" title="Open database docs">
+				<a href={databaseDocs} class="erd-link" target="_blank" rel="noreferrer" title={$tr('db.openDocsTitle')}>
 					<svg width="16" height="16" viewBox="0 0 16 16" fill="none">
 						<path d="M3 2H10L13 5V14H3V2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
 						<path d="M10 2V5H13" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
 						<path d="M6 8H10M6 10.5H9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
 					</svg>
-					Docs
+					{$tr('db.docs')}
 				</a>
 			{/if}
 		</div>

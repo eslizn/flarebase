@@ -14,6 +14,7 @@ import { authStore } from '$lib/stores/auth';
 import { addToast } from '$lib/stores/toast.svelte';
 import { getAdminApiUrl } from '$lib/runtime-config';
 import { describeActionError } from '$lib/error-messages';
+import { getLocale } from '$lib/i18n';
 
 // ── Error type ──────────────────────────────────────────
 
@@ -64,7 +65,10 @@ async function fetchAdminResponse(path: string, opts: ReplayableRequest = {}): P
 	const sessionGeneration = authStore.getSessionGeneration();
 
 	const send = (accessToken: string | null) => {
-		const headers = { ...opts.headers };
+		const headers: Record<string, string> = {
+			'X-FlareBase-Locale': getLocale(),
+			...opts.headers,
+		};
 		if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
 		return fetch(url, { method: opts.method ?? 'GET', headers, body: opts.body });
 	};

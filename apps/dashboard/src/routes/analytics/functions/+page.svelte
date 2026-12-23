@@ -14,6 +14,7 @@
   import TimeChart from '$lib/components/charts/TimeChart.svelte';
   import DistributionBar from '$lib/components/charts/DistributionBar.svelte';
   import TopList from '$lib/components/charts/TopList.svelte';
+  import { t, tr } from '$lib/i18n';
 
   interface AnalyticsData {
     timeSeries: Array<{ timestamp: number; requests?: number; value?: number }>;
@@ -42,7 +43,7 @@
       const res = await api.fetch<AnalyticsData>(`data/analytics?range=${range}&category=function&metric=overview`);
       if (request === latestRequest) data = res;
     } catch (err) {
-      if (request === latestRequest) toastError(describeActionError(err, 'Failed to load functions analytics.'));
+      if (request === latestRequest) toastError(describeActionError(err, t('analytics.fnLoadFailed')));
     } finally {
       if (request === latestRequest) loading = false;
     }
@@ -76,19 +77,19 @@
   const chartTimeFormatter = $derived(getAnalyticsTimeFormatter(range));
 
   const breakdownItems = $derived(() =>
-    (data?.breakdown || []).map(b => ({ label: b.label || 'other', value: b.count }))
+    (data?.breakdown || []).map(b => ({ label: b.label || $tr('analytics.other'), value: b.count }))
   );
 
   const topItems = $derived(() =>
-    (data?.topItems || []).map(t => ({
-      label: t.label,
-      count: t.count,
-      secondary: `${Math.round(t.avgLatency)}ms · ${t.errorRate.toFixed(1)}% 5xx`,
+    (data?.topItems || []).map(item => ({
+      label: item.label,
+      count: item.count,
+      secondary: $tr('analytics.topSecondaryShort', { latency: Math.round(item.avgLatency), errorRate: item.errorRate.toFixed(1) }),
     }))
   );
 </script>
 
-<PageShell title="Functions Analytics" description="Serverless function execution and performance metrics" docsHref={adminDashboardAnalyticsDocs}>
+<PageShell title={$tr('analytics.fnTitle')} description={$tr('analytics.fnDesc')} docsHref={adminDashboardAnalyticsDocs}>
   {#snippet actions()}
     <div class="range-selector">
       {#each ranges as r}
@@ -102,18 +103,18 @@
   {/snippet}
 
   <div class="analytics-grid">
-    <MetricCard label="Invocations" value={data?.summary?.totalRequests ?? 0} {loading} />
-    <MetricCard label="Unique Users" value={data?.summary?.uniqueUsers ?? 0} {loading} />
-    <MetricCard label="5xx Rate" value={errorRate().toFixed(1)} unit="%" {loading} />
-    <MetricCard label="Avg Duration" value={Math.round(data?.summary?.avgLatency ?? 0)} unit="ms" {loading} />
+    <MetricCard label={$tr('analytics.invocations')} value={data?.summary?.totalRequests ?? 0} {loading} />
+    <MetricCard label={$tr('analytics.uniqueUsers')} value={data?.summary?.uniqueUsers ?? 0} {loading} />
+    <MetricCard label={$tr('analytics.errorRate5xx')} value={errorRate().toFixed(1)} unit="%" {loading} />
+    <MetricCard label={$tr('analytics.avgDuration')} value={Math.round(data?.summary?.avgLatency ?? 0)} unit="ms" {loading} />
   </div>
 
   <div class="analytics-chart">
-    <TimeChart data={chartData()} type="bar" height={240} label="Function invocations over time" formatTime={chartTimeFormatter} {loading} color="#dc2626" />
+    <TimeChart data={chartData()} type="bar" height={240} label={$tr('analytics.fnInvocationsOverTime')} formatTime={chartTimeFormatter} {loading} color="#dc2626" />
   </div>
 
   <div class="analytics-bottom">
-    <DistributionBar items={breakdownItems()} title="Functions by invocation count" {loading} />
-    <TopList items={topItems()} title="Top Functions" {loading} />
+    <DistributionBar items={breakdownItems()} title={$tr('analytics.fnDist')} {loading} />
+    <TopList items={topItems()} title={$tr('analytics.topFunctions')} {loading} />
   </div>
 </PageShell>

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { tr } from '$lib/i18n';
 
 	interface Props {
 		title: string;
@@ -24,7 +25,7 @@
 			<div class="page-shell__actions">
 				{#if docsHref}
 					<a class="page-shell__docs-link" href={docsHref} target="_blank" rel="noreferrer">
-						<span>Docs</span>
+						<span>{$tr('ui.docs')}</span>
 						<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
 							<path d="M6 3H13V10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 							<path d="M13 3L3 13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>

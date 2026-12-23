@@ -2,6 +2,7 @@ import { goto } from '$app/navigation';
 import { api } from '$lib/api';
 import { interpolateHrefTemplate, isSafeNavigationUrl } from '$lib/admin-extensions';
 import { describeActionError } from '$lib/error-messages';
+import { t, tText } from '$lib/i18n';
 import { toastError, toastSuccess } from '$lib/stores/toast.svelte';
 import type { AdminActionConfig, AdminActionResult } from '$lib/stores/schema';
 
@@ -56,9 +57,11 @@ export async function executeOrOpenAdminAction(options: {
 		openModal(action, rows);
 		return;
 	}
+	const actionLabel = tText(action.label);
 	try {
 		const result = await runAdminActionRequest(menuId, action, rows, {});
-		toastSuccess(result.message ?? `${action.label} completed`);
+		const message = result.message ? tText(result.message) : t('action.completedLabel', { label: actionLabel });
+		toastSuccess(message);
 		if (result.redirectUrl) {
 			navigateSafeActionUrl(result.redirectUrl, false);
 		}
@@ -66,6 +69,6 @@ export async function executeOrOpenAdminAction(options: {
 			await onComplete?.(result);
 		}
 	} catch (err) {
-		toastError(describeActionError(err, `Failed to run "${action.label}".`));
+		toastError(describeActionError(err, t('action.failedLabel', { label: actionLabel })));
 	}
 }

@@ -8,8 +8,10 @@ import {
   createErrorResponse,
   materializeConfig,
   matchesLiveCondition,
+  resolveAdminI18n,
   resolveAdminMenu,
   resolveDatabaseTables,
+  resolveLocalizedString,
   getRoomActionHandlers,
   getRoomHooks,
   getRoomStateConfig,
@@ -1715,6 +1717,78 @@ describe('admin.menu', () => {
       database: { tables: { orders: {}, Orders: {} } },
       admin: { menu: [{ table: 'orders' }, { table: 'Orders' }] },
     })).toThrow(/duplicate business table|already registered/);
+  });
+
+  it('validates and resolves admin.i18n and LocalizedString values', () => {
+    const baseTables = { orders: {} };
+    expect(resolveAdminI18n({})).toEqual({ locales: ['en', 'zh-CN'], messages: {} });
+
+    const cfg = defineConfig({
+      database: { tables: baseTables },
+      admin: {
+        i18n: {
+          defaultLocale: 'zh-CN',
+          locales: ['en', 'zh-CN', 'ja'],
+          messages: {
+            'zh-CN': { 'ops.orders': '订单运营' },
+            en: { 'ops.orders': 'Order Ops' },
+          },
+        },
+        menu: [
+          {
+            id: 'orders-ops',
+            table: 'orders',
+            label: { en: 'Orders', 'zh-CN': '订单' },
+            section: { en: 'Business', 'zh-CN': '业务' },
+            columns: [{ field: 'id', label: { en: 'Order ID', 'zh-CN': '订单编号' } }],
+            actions: [
+              {
+                id: 'approve',
+                label: { en: 'Approve', 'zh-CN': '审核通过' },
+                handler: () => ({ message: { en: 'Done', 'zh-CN': '完成' } }),
+                confirm: { title: { en: 'Confirm?', 'zh-CN': '确认审核？' }, confirmLabel: { en: 'Yes', 'zh-CN': '确定' } },
+                fields: [{ name: 'note', label: { en: 'Note', 'zh-CN': '备注' }, placeholder: { en: 'Reason', 'zh-CN': '原因' } }],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    expect(resolveAdminI18n(cfg)).toEqual({
+      defaultLocale: 'zh-CN',
+      locales: ['en', 'zh-CN', 'ja'],
+      messages: {
+        'zh-CN': { 'ops.orders': '订单运营' },
+        en: { 'ops.orders': 'Order Ops' },
+      },
+    });
+    expect(resolveAdminMenu(cfg)[0]).toMatchObject({
+      label: { en: 'Orders', 'zh-CN': '订单' },
+      section: { en: 'Business', 'zh-CN': '业务' },
+    });
+
+    expect(resolveLocalizedString('Plain', 'zh-CN')).toBe('Plain');
+    expect(resolveLocalizedString({ en: 'Orders', 'zh-CN': '订单' }, 'zh-CN')).toBe('订单');
+    expect(resolveLocalizedString({ en: 'Orders', 'zh-CN': '订单' }, 'zh-cn')).toBe('订单');
+    expect(resolveLocalizedString({ en: 'Orders', 'zh-CN': '订单' }, 'zh')).toBe('订单');
+    expect(resolveLocalizedString({ en: 'Orders', zh: '订单' }, 'zh-CN')).toBe('订单');
+    expect(resolveLocalizedString({ en: 'Orders', fr: 'Commandes' }, 'fr-CA')).toBe('Commandes');
+    expect(resolveLocalizedString({ en: 'Orders', ja: '注文' }, 'de-DE', 'ja')).toBe('注文');
+    expect(resolveLocalizedString({ en: 'Orders' }, 'de-DE')).toBe('Orders');
+    expect(resolveLocalizedString({ ja: '注文' }, 'de-DE')).toBe('注文');
+    expect(resolveLocalizedString(undefined, 'en')).toBeUndefined();
+
+    expect(() => defineConfig({ admin: { i18n: { defaultLocale: 'bad_locale!' } } })).toThrow(/defaultLocale/);
+    expect(() => defineConfig({ admin: { i18n: { locales: [] } } })).toThrow(/non-empty array/);
+    expect(() => defineConfig({ admin: { i18n: { messages: { en: { bad: 'line\nbreak' } } } } })).toThrow(/control characters/);
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ table: 'orders', label: {} }] },
+    })).toThrow(/non-empty string or locale map/);
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ table: 'orders', label: { en: 'Orders', 'bad locale': 'x' } }] },
+    })).toThrow(/locale/);
   });
 });
 

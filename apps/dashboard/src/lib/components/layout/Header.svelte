@@ -3,8 +3,10 @@
 	import { page } from '$app/state';
 	import { base } from '$lib/app-base';
 	import { authStore } from '$lib/stores/auth';
-	import { schemaStore } from '$lib/stores/schema';
+	import { schemaStore, type AdminMenuItem } from '$lib/stores/schema';
+	import { tr, tt } from '$lib/i18n';
 	import { markManualLogout } from '$lib/login-redirect';
+	import LocaleSwitcher from '$lib/components/ui/LocaleSwitcher.svelte';
 	import ThemeToggle from '$lib/components/ui/ThemeToggle.svelte';
 	import NotificationCenter from '$lib/components/ui/NotificationCenter.svelte';
 
@@ -30,7 +32,9 @@
 
 	function computeBreadcrumbs(
 		pathname: string,
-		menu: Array<{ kind?: string; id?: string; table?: string; label: string; section?: string }>,
+		menu: AdminMenuItem[],
+		resolveKey: typeof $tr,
+		resolveText: typeof $tt,
 	): Array<{ label: string; href: string | null }> {
 		const crumbs: Array<{ label: string; href: string | null }> = [];
 		const stripped = base && pathname.startsWith(base) ? pathname.slice(base.length) : pathname;
@@ -39,13 +43,15 @@
 		if (segments[0] === 'collections' && segments[1]) {
 			const target = safeDecodeSegment(segments[1]);
 			const menuItem = menu.find(
-				(item) => (item.kind ?? 'table') === 'table' && (item.id === target || item.table === target),
+				(item): item is Extract<AdminMenuItem, { kind: 'table' }> =>
+					(item.kind ?? 'table') === 'table' &&
+					(item.id === target || (item as Extract<AdminMenuItem, { kind: 'table' }>).table === target),
 			);
 			if (menuItem?.section) {
-				crumbs.push({ label: menuItem.section, href: null });
+				crumbs.push({ label: resolveText(menuItem.section), href: null });
 			}
 			crumbs.push({
-				label: menuItem?.label ?? target,
+				label: menuItem ? resolveText(menuItem.label) : target,
 				href: `${base}/collections/${segments[1]}`,
 			});
 			return crumbs;
@@ -57,25 +63,35 @@
 				(item) => (item.kind ?? 'table') === 'page' && item.id === pageId,
 			);
 			if (menuItem?.section) {
-				crumbs.push({ label: menuItem.section, href: null });
+				crumbs.push({ label: resolveText(menuItem.section), href: null });
 			}
 			crumbs.push({
-				label: menuItem?.label ?? pageId,
+				label: menuItem ? resolveText(menuItem.label) : pageId,
 				href: `${base}/pages/${segments[1]}`,
 			});
 			return crumbs;
 		}
 
 		const labelMap: Record<string, string> = {
-			database: 'Database',
-			schema: 'Schema',
-			records: 'Records',
-			auth: 'Auth',
-			settings: 'Settings',
-			storage: 'Storage',
-			logs: 'Logs',
-			monitoring: 'Monitoring',
-			new: 'New',
+			database: resolveKey('nav.database'),
+			tables: resolveKey('nav.tables'),
+			erd: resolveKey('nav.erd'),
+			schema: resolveKey('db.tab.schema'),
+			records: resolveKey('db.tab.records'),
+			auth: resolveKey('nav.auth'),
+			'email-templates': resolveKey('nav.emailTemplates'),
+			settings: resolveKey('nav.settings'),
+			storage: resolveKey('nav.storage'),
+			functions: resolveKey('nav.functions'),
+			push: resolveKey('nav.push'),
+			analytics: resolveKey('nav.analytics'),
+			events: resolveKey('nav.analyticsEvents'),
+			logs: resolveKey('nav.logs'),
+			monitoring: resolveKey('nav.monitoring'),
+			docs: resolveKey('nav.docs'),
+			collections: resolveKey('nav.collections'),
+			pages: resolveKey('nav.pages'),
+			new: resolveKey('header.new'),
 		};
 
 		let path = base;
@@ -87,7 +103,7 @@
 				|| (/^[0-9a-f]{20,}$/i.test(decoded));
 			let label = labelMap[seg] ?? (isUuid ? decoded.slice(0, 8) + '...' : decoded);
 			if (seg === 'settings') {
-				label = segments[index - 1] === 'auth' ? 'Auth Settings' : 'Project Info';
+				label = segments[index - 1] === 'auth' ? resolveKey('nav.authSettings') : resolveKey('nav.projectInfo');
 			}
 			crumbs.push({ label, href: path });
 		}
@@ -95,12 +111,12 @@
 		return crumbs;
 	}
 
-	let breadcrumbs = $derived(computeBreadcrumbs(page.url.pathname, $schemaStore.menu ?? []));
+	let breadcrumbs = $derived(computeBreadcrumbs(page.url.pathname, $schemaStore.menu ?? [], $tr, $tt));
 </script>
 
 <header class="header">
 	<div class="header__left">
-		<nav class="header__breadcrumbs" aria-label="Breadcrumb">
+		<nav class="header__breadcrumbs" aria-label={$tr('header.breadcrumb')}>
 			{#each breadcrumbs as crumb, i}
 				{#if i > 0}
 					<span class="header__separator">/</span>
@@ -121,10 +137,11 @@
 			{@render actions()}
 		{/if}
 		<NotificationCenter />
+		<LocaleSwitcher />
 		<ThemeToggle />
 		<div class="header__user">
 			<span class="header__email">{$authStore.admin?.email ?? ''}</span>
-			<button class="header__logout" onclick={handleLogout}>Logout</button>
+			<button class="header__logout" onclick={handleLogout}>{$tr('header.logout')}</button>
 		</div>
 	</div>
 </header>

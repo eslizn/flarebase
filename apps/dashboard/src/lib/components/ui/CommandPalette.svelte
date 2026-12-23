@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { base } from '$lib/app-base';
 	import { schemaStore } from '$lib/stores/schema';
+	import { tr, tt } from '$lib/i18n';
 
 	let { open = $bindable(false) }: { open?: boolean } = $props();
 
@@ -16,21 +17,21 @@
 		category: string;
 	}
 
-	const navItems: PaletteItem[] = [
-		{ label: 'Overview', description: 'Dashboard home', href: `${base}/`, category: 'Navigation' },
-		{ label: 'Users', description: 'Manage user accounts', href: `${base}/auth`, category: 'Auth' },
-		{ label: 'Auth Settings', description: 'Manage authentication providers and methods', href: `${base}/auth/settings`, category: 'Auth' },
-		{ label: 'Tables', description: 'Database tables', href: `${base}/database/tables`, category: 'Database' },
-		{ label: 'ERD Diagram', description: 'Entity relationship diagram', href: `${base}/database/erd`, category: 'Database' },
-		{ label: 'Storage', description: 'File storage buckets', href: `${base}/storage`, category: 'Storage' },
-		{ label: 'Functions', description: 'Serverless functions', href: `${base}/functions`, category: 'Functions' },
-		{ label: 'Push Notifications', description: 'Push token management', href: `${base}/push`, category: 'Push' },
-		{ label: 'Analytics', description: 'Traffic and performance', href: `${base}/analytics`, category: 'Analytics' },
-		{ label: 'Events', description: 'Event timeline', href: `${base}/analytics/events`, category: 'Analytics' },
-		{ label: 'Logs', description: 'Application logs', href: `${base}/logs`, category: 'Monitoring' },
-		{ label: 'Live', description: 'WebSocket monitoring', href: `${base}/monitoring`, category: 'Monitoring' },
-		{ label: 'Project Info', description: 'Environment and resource overview', href: `${base}/settings`, category: 'System' },
-	];
+	let navItems = $derived<PaletteItem[]>([
+		{ label: $tr('nav.overview'), description: $tr('palette.desc.home'), href: `${base}/`, category: $tr('palette.group.navigation') },
+		{ label: $tr('nav.users'), description: $tr('palette.desc.users'), href: `${base}/auth`, category: $tr('nav.group.auth') },
+		{ label: $tr('nav.authSettings'), description: $tr('palette.desc.authSettings'), href: `${base}/auth/settings`, category: $tr('nav.group.auth') },
+		{ label: $tr('nav.tables'), description: $tr('palette.desc.tables'), href: `${base}/database/tables`, category: $tr('nav.group.database') },
+		{ label: $tr('nav.erd'), description: $tr('palette.desc.erd'), href: `${base}/database/erd`, category: $tr('nav.group.database') },
+		{ label: $tr('nav.storage'), description: $tr('palette.desc.storage'), href: `${base}/storage`, category: $tr('nav.group.storage') },
+		{ label: $tr('nav.functions'), description: $tr('palette.desc.functions'), href: `${base}/functions`, category: $tr('nav.group.functions') },
+		{ label: $tr('nav.push'), description: $tr('palette.desc.push'), href: `${base}/push`, category: $tr('nav.group.push') },
+		{ label: $tr('nav.analytics'), description: $tr('palette.desc.analytics'), href: `${base}/analytics`, category: $tr('nav.group.analytics') },
+		{ label: $tr('nav.analyticsEvents'), description: $tr('palette.desc.events'), href: `${base}/analytics/events`, category: $tr('nav.group.analytics') },
+		{ label: $tr('nav.logs'), description: $tr('palette.desc.logs'), href: `${base}/logs`, category: $tr('nav.group.monitoring') },
+		{ label: $tr('nav.live'), description: $tr('palette.desc.live'), href: `${base}/monitoring`, category: $tr('nav.group.monitoring') },
+		{ label: $tr('nav.projectInfo'), description: $tr('palette.desc.projectInfo'), href: `${base}/settings`, category: $tr('nav.group.system') },
+	]);
 
 	let menuItems = $derived<PaletteItem[]>(
 		($schemaStore.menu ?? [])
@@ -40,29 +41,32 @@
 				return !link.openInNewTab && !link.href.startsWith('http://') && !link.href.startsWith('https://');
 			})
 			.map((item) => {
+				const section = item.section ? $tt(item.section) : '';
 				if ((item.kind ?? 'table') === 'page') {
 					return {
-						label: item.label,
-						description: item.section ? `${item.section} · Page` : 'Custom Page',
+						label: $tt(item.label),
+						description: section ? $tr('palette.desc.sectionPage', { section }) : $tr('palette.desc.customPage'),
 						href: `${base}/pages/${encodeURIComponent(item.id)}`,
-						category: item.section ?? 'Pages',
+						category: section || $tr('nav.pages'),
 					};
 				}
 				if ((item.kind ?? 'table') === 'link') {
 					const link = item as Extract<typeof item, { kind: 'link' }>;
 					return {
-						label: link.label,
-						description: link.section ? `${link.section} · Link` : `Link: ${link.href}`,
+						label: $tt(link.label),
+						description: section ? $tr('palette.desc.sectionLink', { section }) : $tr('palette.desc.link', { href: link.href }),
 						href: link.href,
-						category: link.section ?? 'Links',
+						category: section || $tr('nav.links'),
 					};
 				}
 				const tbl = item as Extract<typeof item, { kind: 'table' }>;
 				return {
-					label: tbl.label,
-					description: tbl.section ? `${tbl.section} · Table: ${tbl.table}` : `Table: ${tbl.table}`,
+					label: $tt(tbl.label),
+					description: section
+						? $tr('palette.desc.sectionTable', { section, table: tbl.table })
+						: $tr('palette.desc.table', { table: tbl.table }),
 					href: `${base}/collections/${encodeURIComponent(tbl.id || tbl.table)}`,
-					category: tbl.section ?? 'Menu',
+					category: section || $tr('palette.group.menu'),
 				};
 			})
 	);
@@ -70,9 +74,9 @@
 	let tableItems = $derived<PaletteItem[]>(
 		Object.keys($schemaStore.schema || {}).map((name) => ({
 			label: name,
-			description: `Table: ${name}`,
+			description: $tr('palette.desc.table', { table: name }),
 			href: `${base}/database/tables/${encodeURIComponent(name)}`,
-			category: 'Tables',
+			category: $tr('palette.group.tables'),
 		}))
 	);
 
@@ -142,14 +146,14 @@
 		<button
 			type="button"
 			class="palette-backdrop"
-			aria-label="Close command palette"
+			aria-label={$tr('palette.close')}
 			onclick={close}
 		></button>
 		<div
 			class="palette"
 			role="dialog"
 			aria-modal="true"
-			aria-label="Command palette"
+			aria-label={$tr('palette.aria')}
 			tabindex="-1"
 			onclick={stopPropagation}
 			onkeydown={handleKeydown}
@@ -163,13 +167,13 @@
 					class="palette__input"
 					type="text"
 					bind:value={query}
-					placeholder="Search pages, tables..."
+					placeholder={$tr('palette.searchPlaceholder')}
 				/>
 				<kbd class="palette__kbd">ESC</kbd>
 			</div>
 			<div class="palette__results">
 				{#if results.length === 0}
-					<div class="palette__empty">No results found</div>
+					<div class="palette__empty">{$tr('palette.empty')}</div>
 				{:else}
 					{#each results as item, i (item.href)}
 						<button

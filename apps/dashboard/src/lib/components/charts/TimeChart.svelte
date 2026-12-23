@@ -4,6 +4,7 @@
    * Supports line and bar chart types with responsive width.
    */
   import { onMount } from 'svelte';
+  import { tr } from '$lib/i18n';
 
   interface DataPoint {
     timestamp: number;
@@ -163,13 +164,13 @@
     </div>
   {:else if !data.length}
     <div class="time-chart__empty" style="height: {height}px">
-      No data available
+      {$tr('charts.noData')}
     </div>
   {:else}
     <button
       type="button"
       class="time-chart__canvas"
-      aria-label={label || 'Time series chart'}
+      aria-label={label || $tr('charts.timeSeriesChart')}
       onmousemove={handleMouseMove}
       onmouseleave={handleMouseLeave}
       onfocus={() => { if (hoverIndex == null && points().length > 0) hoverIndex = 0; }}

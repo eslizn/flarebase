@@ -2,12 +2,13 @@
 	import { base } from '$lib/app-base';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import { databaseDocs } from '$lib/docs-links';
+	import { tr } from '$lib/i18n';
 </script>
 
 <div class="tables-welcome">
 	<EmptyState
-		title="Select a table"
-		description="Choose a table from the sidebar to browse its records, inspect its schema, or test its access rules."
+		title={$tr('db.selectTable')}
+		description={$tr('db.selectTableDesc')}
 	/>
 
 	<div class="tables-hint">
@@ -17,7 +18,7 @@
 				<rect x="10" y="10" width="5" height="4" rx="1" stroke="currentColor" stroke-width="1.5"/>
 				<path d="M6 4H8.5V12H10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 			</svg>
-			View ERD Diagram
+			{$tr('db.viewErdTitle')}
 		</a>
 		<a href={databaseDocs} class="hint-link" target="_blank" rel="noreferrer">
 			<svg width="16" height="16" viewBox="0 0 16 16" fill="none">
@@ -25,7 +26,7 @@
 				<path d="M10 2V5H13" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
 				<path d="M6 8H10M6 10.5H9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
 			</svg>
-			Open Docs
+			{$tr('db.openDocs')}
 		</a>
 	</div>
 </div>

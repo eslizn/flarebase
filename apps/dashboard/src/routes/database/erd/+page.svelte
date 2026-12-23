@@ -5,6 +5,7 @@
 	import PageShell from '$lib/components/layout/PageShell.svelte';
 	import { adminDashboardErdDocs } from '$lib/docs-links';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
+	import { tr } from '$lib/i18n';
 
 	interface TableField {
 		name: string;
@@ -509,20 +510,20 @@
 </script>
 
 <PageShell
-	title="Schema ERD"
-	description="Configured tables and their relationships in the primary database."
+	title={$tr('db.schemaErdTitle')}
+	description={$tr('db.schemaErdDesc')}
 	docsHref={adminDashboardErdDocs}
 >
 	{#if tables.length === 0}
-		<EmptyState title="No tables" description="Define tables in database.tables or add a plugin with tables." />
+		<EmptyState title={$tr('db.noTablesShort')} description={$tr('db.erdDefineTablesHint')} />
 	{:else}
 		<div class="erd-toolbar">
 			<div class="erd-counts">
-				<span class="erd-count">{tables.length} Tables</span>
-				<span class="erd-count">{relations.length} Relations</span>
+				<span class="erd-count">{$tr('db.erdTablesCount', { count: tables.length })}</span>
+				<span class="erd-count">{$tr('db.erdRelationsCount', { count: relations.length })}</span>
 			</div>
 			<div class="erd-controls">
-				<button type="button" class="erd-control erd-control--wide" onclick={resetView}>Reset</button>
+				<button type="button" class="erd-control erd-control--wide" onclick={resetView}>{$tr('common.reset')}</button>
 				<button type="button" class="erd-control" onclick={() => applyZoom(zoom * 1.12)}>+</button>
 				<span class="erd-controls__zoom">{Math.round(zoom * 100)}%</span>
 				<button type="button" class="erd-control" onclick={() => applyZoom(zoom / 1.12)}>-</button>
@@ -533,7 +534,7 @@
 			bind:this={containerEl}
 			class="erd-container"
 			role="region"
-			aria-label="Entity relationship diagram. Use the mouse wheel to scroll, drag to pan, and use the controls to zoom or reset the view."
+			aria-label={$tr('db.erdAria')}
 		>
 			<svg
 				class="erd-svg"
@@ -616,7 +617,7 @@
 
 						<foreignObject x={openX} y={openY} width={TABLE_OPEN_W} height={TABLE_OPEN_H}>
 							<a class="erd-open" href={`${base}/database/tables/${encodeURIComponent(table.name)}`}
-								aria-label={`Open table ${table.name}`}>Open</a>
+								aria-label={$tr('db.erdOpenTableAria', { table: table.name })}>{$tr('common.open')}</a>
 						</foreignObject>
 
 						{#each table.fields as field, index}
@@ -660,10 +661,10 @@
 			</svg>
 
 			<div class="erd-hint">
-				<span>Readable first</span>
-				<span>Wheel to scroll</span>
-				<span>Drag to pan</span>
-				<span>Use the buttons to zoom</span>
+				<span>{$tr('db.erdHintReadable')}</span>
+				<span>{$tr('db.erdHintWheel')}</span>
+				<span>{$tr('db.erdHintDrag')}</span>
+				<span>{$tr('db.erdHintZoom')}</span>
 			</div>
 		</div>
 	{/if}

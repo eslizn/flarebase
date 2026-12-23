@@ -97,6 +97,7 @@ describe('FileUploadModal', () => {
 				method: 'POST',
 				headers: {
 					Authorization: 'Bearer access-token',
+					'X-FlareBase-Locale': 'en',
 				},
 			}),
 		);

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import {
 		createAdminExtensionHost,
 		isSafeIframeSrc,
@@ -6,6 +7,7 @@
 		loadAdminExtensionModule,
 		type AdminExtensionHost,
 	} from '$lib/admin-extensions';
+	import { localeStore, tr } from '$lib/i18n';
 	import { schemaStore, type AdminUiMountConfig } from '$lib/stores/schema';
 
 	interface FlareBaseElement extends HTMLElement {
@@ -13,6 +15,12 @@
 		context?: Record<string, unknown>;
 		props?: Record<string, unknown>;
 	}
+
+	type MountError =
+		| { key: 'ext.blockedIframe' | 'ext.loadFailed' }
+		| { key: 'ext.invalidTag'; tag: string }
+		| { raw: string }
+		| null;
 
 	let {
 		mount,
@@ -29,17 +37,27 @@
 	let containerEl = $state<HTMLDivElement | null>(null);
 	let elementRef = $state<FlareBaseElement | null>(null);
 	let loading = $state(false);
-	let errorMessage = $state('');
+	let mountError = $state<MountError>(null);
+	let lastDispatchedLocale = '';
 
 	let host = $derived(createAdminExtensionHost({ refresh: onRefresh }));
+	let mergedContext = $derived({ ...context, locale: $localeStore });
 	let safeIframeUrl = $derived(
 		mount.iframeSrc && isSafeIframeSrc(mount.iframeSrc) ? mount.iframeSrc : null,
 	);
+	let errorMessage = $derived.by(() => {
+		if (!mountError) return '';
+		if ('raw' in mountError) return mountError.raw;
+		if (mountError.key === 'ext.invalidTag') {
+			return $tr('ext.invalidTag', { tag: mountError.tag });
+		}
+		return $tr(mountError.key);
+	});
 
 	$effect(() => {
 		if (mount.iframeSrc) {
 			loading = false;
-			errorMessage = safeIframeUrl ? '' : 'Blocked unsafe iframe URL.';
+			mountError = safeIframeUrl ? null : { key: 'ext.blockedIframe' };
 			return;
 		}
 		if (!mount.tag || !containerEl) return;
@@ -49,14 +67,14 @@
 		const basePath = $schemaStore.extensions?.basePath ?? '/admin/extensions';
 
 		if (!isValidCustomElementTag(tag)) {
-			errorMessage = `Invalid custom element tag "${tag}".`;
+			mountError = { key: 'ext.invalidTag', tag };
 			return;
 		}
 
 		let cancelled = false;
 		const container = containerEl;
 		loading = Boolean(modulePath);
-		errorMessage = '';
+		mountError = null;
 
 		const mountElement = async () => {
 			try {
@@ -65,9 +83,12 @@
 				}
 				if (cancelled) return;
 				const el = document.createElement(tag) as FlareBaseElement;
-				el.flarebase = host;
-				el.context = context;
-				el.props = mount.props ?? {};
+				untrack(() => {
+					el.flarebase = host;
+					el.context = mergedContext;
+					el.props = mount.props ?? {};
+					lastDispatchedLocale = $localeStore;
+				});
 
 				const handleRefresh = () => {
 					void onRefresh?.();
@@ -80,13 +101,16 @@
 
 				return () => {
 					el.removeEventListener('flarebase:refresh', handleRefresh);
-					if (elementRef === el) elementRef = null;
+					if (elementRef === el) {
+						elementRef = null;
+						lastDispatchedLocale = '';
+					}
 					el.remove();
 				};
 			} catch (err) {
 				if (cancelled) return;
 				loading = false;
-				errorMessage = err instanceof Error ? err.message : 'Failed to load extension module.';
+				mountError = err instanceof Error ? { raw: err.message } : { key: 'ext.loadFailed' };
 				return undefined;
 			}
 		};
@@ -106,8 +130,17 @@
 	$effect(() => {
 		if (!elementRef) return;
 		elementRef.flarebase = host;
-		elementRef.context = context;
+		elementRef.context = mergedContext;
 		elementRef.props = mount.props ?? {};
+		if (lastDispatchedLocale && lastDispatchedLocale !== $localeStore) {
+			lastDispatchedLocale = $localeStore;
+			elementRef.dispatchEvent(
+				new CustomEvent('flarebase:locale-change', {
+					detail: { locale: $localeStore },
+					bubbles: true,
+				}),
+			);
+		}
 	});
 </script>
 
@@ -116,7 +149,7 @@
 		{#if safeIframeUrl}
 			<iframe
 				src={safeIframeUrl}
-				title="Admin extension"
+				title={$tr('ext.iframeTitle')}
 				sandbox="allow-scripts allow-forms allow-same-origin allow-popups"
 				class="ext-iframe"
 				style={`min-height: ${minHeight};`}
@@ -126,7 +159,7 @@
 		{/if}
 	{:else}
 		{#if loading}
-			<div class="ext-status">Loading extension...</div>
+			<div class="ext-status">{$tr('ext.loading')}</div>
 		{/if}
 		{#if errorMessage}
 			<div class="ext-error">{errorMessage}</div>

@@ -1,9 +1,11 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { base } from '$lib/app-base';
+	import { tr, tt } from '$lib/i18n';
 	import { schemaStore, type AdminMenuItem } from '$lib/stores/schema';
 
 	interface NavItem {
+		id: string;
 		label: string;
 		href: string;
 		icon: string;
@@ -12,6 +14,7 @@
 	}
 
 	interface NavSection {
+		id: string;
 		title: string;
 		items: NavItem[];
 	}
@@ -24,16 +27,23 @@
 		onNavigate?: () => void;
 	} = $props();
 
-	const overviewLink: NavItem = { label: 'Overview', href: `${base}/`, icon: 'overview' };
+	let overviewLink = $derived<NavItem>({
+		id: 'overview',
+		label: $tr('nav.overview'),
+		href: `${base}/`,
+		icon: 'overview',
+	});
 
 	let registeredMenu = $derived<AdminMenuItem[]>($schemaStore.menu ?? []);
 
-	function toNavItem(item: AdminMenuItem): NavItem {
+	function toNavItem(item: AdminMenuItem, resolveText: (v: AdminMenuItem['label']) => string): NavItem {
+		const label = resolveText(item.label);
 		if ((item.kind ?? 'table') === 'link') {
 			const link = item as Extract<AdminMenuItem, { kind: 'link' }>;
 			const isExternal = link.href.startsWith('http://') || link.href.startsWith('https://');
 			return {
-				label: link.label,
+				id: `link:${link.id}`,
+				label,
 				href: link.href,
 				icon: link.icon,
 				external: isExternal,
@@ -42,14 +52,16 @@
 		}
 		if ((item.kind ?? 'table') === 'page') {
 			return {
-				label: item.label,
+				id: `page:${item.id}`,
+				label,
 				href: `${base}/pages/${encodeURIComponent(item.id)}`,
 				icon: item.icon,
 			};
 		}
 		const tbl = item as Extract<AdminMenuItem, { kind: 'table' }>;
 		return {
-			label: tbl.label,
+			id: `table:${tbl.id || tbl.table}`,
+			label,
 			href: `${base}/collections/${encodeURIComponent(tbl.id || tbl.table)}`,
 			icon: tbl.icon,
 		};
@@ -58,80 +70,94 @@
 	let ungroupedMenuItems = $derived<NavItem[]>(
 		registeredMenu
 			.filter((item) => !item.section)
-			.map(toNavItem),
+			.map((item) => toNavItem(item, $tt)),
 	);
 
 	let customSections = $derived.by<NavSection[]>(() => {
 		const grouped = new Map<string, NavItem[]>();
 		for (const item of registeredMenu) {
 			if (!item.section) continue;
-			const list = grouped.get(item.section) ?? [];
-			list.push(toNavItem(item));
-			grouped.set(item.section, list);
+			const sectionTitle = $tt(item.section);
+			if (!sectionTitle) continue;
+			const list = grouped.get(sectionTitle) ?? [];
+			list.push(toNavItem(item, $tt));
+			grouped.set(sectionTitle, list);
 		}
-		return Array.from(grouped.entries(), ([title, items]) => ({ title, items }));
+		return Array.from(grouped.entries(), ([title, items]) => ({
+			id: `section:${title}`,
+			title,
+			items,
+		}));
 	});
 
-	const sections: NavSection[] = [
+	let sections = $derived<NavSection[]>([
 		{
-			title: 'Auth',
+			id: 'auth',
+			title: $tr('nav.group.auth'),
 			items: [
-				{ label: 'Users', href: `${base}/auth`, icon: 'users' },
-				{ label: 'Auth Settings', href: `${base}/auth/settings`, icon: 'settings' },
-				{ label: 'Email Templates', href: `${base}/auth/email-templates`, icon: 'email' },
+				{ id: 'users', label: $tr('nav.users'), href: `${base}/auth`, icon: 'users' },
+				{ id: 'auth-settings', label: $tr('nav.authSettings'), href: `${base}/auth/settings`, icon: 'settings' },
+				{ id: 'email-templates', label: $tr('nav.emailTemplates'), href: `${base}/auth/email-templates`, icon: 'email' },
 			],
 		},
 		{
-			title: 'Database',
+			id: 'database',
+			title: $tr('nav.group.database'),
 			items: [
-				{ label: 'Tables', href: `${base}/database/tables`, icon: 'tables' },
-				{ label: 'ERD', href: `${base}/database/erd`, icon: 'erd' },
+				{ id: 'tables', label: $tr('nav.tables'), href: `${base}/database/tables`, icon: 'tables' },
+				{ id: 'erd', label: $tr('nav.erd'), href: `${base}/database/erd`, icon: 'erd' },
 			],
 		},
 		{
-			title: 'Storage',
+			id: 'storage',
+			title: $tr('nav.group.storage'),
 			items: [
-				{ label: 'Files', href: `${base}/storage`, icon: 'storage' },
+				{ id: 'files', label: $tr('nav.files'), href: `${base}/storage`, icon: 'storage' },
 			],
 		},
 		{
-			title: 'Functions',
+			id: 'functions',
+			title: $tr('nav.group.functions'),
 			items: [
-				{ label: 'Functions', href: `${base}/functions`, icon: 'functions' },
+				{ id: 'functions', label: $tr('nav.functions'), href: `${base}/functions`, icon: 'functions' },
 			],
 		},
 		{
-			title: 'Push',
+			id: 'push',
+			title: $tr('nav.group.push'),
 			items: [
-				{ label: 'Notifications', href: `${base}/push`, icon: 'push' },
+				{ id: 'push', label: $tr('nav.notifications'), href: `${base}/push`, icon: 'push' },
 			],
 		},
 		{
-			title: 'Analytics',
+			id: 'analytics',
+			title: $tr('nav.group.analytics'),
 			items: [
-				{ label: 'Overview', href: `${base}/analytics`, icon: 'analytics' },
-				{ label: 'Events', href: `${base}/analytics/events`, icon: 'events' },
-				{ label: 'Auth', href: `${base}/analytics/auth`, icon: 'analyticsAuth' },
-				{ label: 'Database', href: `${base}/analytics/database`, icon: 'analyticsDb' },
-				{ label: 'Storage', href: `${base}/analytics/storage`, icon: 'analyticsStorage' },
-				{ label: 'Functions', href: `${base}/analytics/functions`, icon: 'analyticsFn' },
+				{ id: 'analytics-overview', label: $tr('nav.analyticsOverview'), href: `${base}/analytics`, icon: 'analytics' },
+				{ id: 'analytics-events', label: $tr('nav.analyticsEvents'), href: `${base}/analytics/events`, icon: 'events' },
+				{ id: 'analytics-auth', label: $tr('nav.analyticsAuth'), href: `${base}/analytics/auth`, icon: 'analyticsAuth' },
+				{ id: 'analytics-database', label: $tr('nav.analyticsDatabase'), href: `${base}/analytics/database`, icon: 'analyticsDb' },
+				{ id: 'analytics-storage', label: $tr('nav.analyticsStorage'), href: `${base}/analytics/storage`, icon: 'analyticsStorage' },
+				{ id: 'analytics-functions', label: $tr('nav.analyticsFunctions'), href: `${base}/analytics/functions`, icon: 'analyticsFn' },
 			],
 		},
 		{
-			title: 'Monitoring',
+			id: 'monitoring',
+			title: $tr('nav.group.monitoring'),
 			items: [
-				{ label: 'Logs', href: `${base}/logs`, icon: 'logs' },
-				{ label: 'Live', href: `${base}/monitoring`, icon: 'live' },
+				{ id: 'logs', label: $tr('nav.logs'), href: `${base}/logs`, icon: 'logs' },
+				{ id: 'live', label: $tr('nav.live'), href: `${base}/monitoring`, icon: 'live' },
 			],
 		},
 		{
-			title: 'System',
+			id: 'system',
+			title: $tr('nav.group.system'),
 			items: [
-				{ label: 'API Docs', href: `${base}/docs`, icon: 'apiDocs' },
-				{ label: 'Project Info', href: `${base}/settings`, icon: 'configView' },
+				{ id: 'docs', label: $tr('nav.apiDocs'), href: `${base}/docs`, icon: 'apiDocs' },
+				{ id: 'settings', label: $tr('nav.projectInfo'), href: `${base}/settings`, icon: 'configView' },
 			],
 		},
-	];
+	]);
 
 	function isActive(href: string, currentPath: string): boolean {
 		// Overview: exact match only
@@ -156,12 +182,12 @@
 <aside class="sidebar" class:sidebar--collapsed={collapsed}>
 	<div class="sidebar__logo">
 		{#if !collapsed}
-			<a href="{base}/" class="sidebar__brand" aria-label="FlareBase home" onclick={() => onNavigate?.()}>
+			<a href="{base}/" class="sidebar__brand" aria-label={$tr('nav.homeAria')} onclick={() => onNavigate?.()}>
 				<img class="sidebar__brand-icon" src={`${base}/favicon.svg`} alt="" />
 				<span class="sidebar__brand-text">FlareBase</span>
 			</a>
 		{:else}
-			<a href="{base}/" class="sidebar__brand" aria-label="FlareBase home" onclick={() => onNavigate?.()}>
+			<a href="{base}/" class="sidebar__brand" aria-label={$tr('nav.homeAria')} onclick={() => onNavigate?.()}>
 				<img class="sidebar__brand-icon" src={`${base}/favicon.svg`} alt="" />
 			</a>
 		{/if}
@@ -185,7 +211,7 @@
 
 		{#if ungroupedMenuItems.length > 0}
 			<div class="sidebar__section" data-testid="custom-menu-ungrouped">
-				{#each ungroupedMenuItems as item (item.href + ':' + item.label)}
+				{#each ungroupedMenuItems as item (item.id)}
 					<a
 						href={item.href}
 						class="sidebar__link"
@@ -204,12 +230,12 @@
 			</div>
 		{/if}
 
-		{#each customSections as section (section.title)}
+		{#each customSections as section (section.id)}
 			<div class="sidebar__section" data-testid="custom-menu-section">
 				{#if !collapsed}
 					<div class="sidebar__section-title">{section.title}</div>
 				{/if}
-				{#each section.items as item (item.href + ':' + item.label)}
+				{#each section.items as item (item.id)}
 					<a
 						href={item.href}
 						class="sidebar__link"
@@ -228,12 +254,12 @@
 			</div>
 		{/each}
 
-		{#each sections as section}
+		{#each sections as section (section.id)}
 			<div class="sidebar__section">
 				{#if !collapsed}
 					<div class="sidebar__section-title">{section.title}</div>
 				{/if}
-				{#each section.items as item}
+				{#each section.items as item (item.id)}
 					<a
 						href={item.href}
 						class="sidebar__link"

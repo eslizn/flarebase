@@ -2,6 +2,15 @@ import { goto } from '$app/navigation';
 import { api } from '$lib/api';
 import { base } from '$lib/app-base';
 import { toastError, toastSuccess } from '$lib/stores/toast.svelte';
+import {
+	getLocale,
+	onLocaleChange,
+	setLocale,
+	t,
+	tText,
+	type LocalizedString,
+	type TranslationParams,
+} from '$lib/i18n';
 import type {
 	AdminActionCondition,
 	AdminActionResult,
@@ -25,6 +34,11 @@ export interface AdminExtensionHost {
 	navigate: (href: string, options?: { openInNewTab?: boolean }) => void;
 	refresh: () => Promise<void>;
 	basePath: string;
+	readonly locale: string;
+	setLocale: (locale: string) => string;
+	t: (key: string, params?: TranslationParams, fallback?: string) => string;
+	tText: (value: LocalizedString | null | undefined, params?: TranslationParams) => string;
+	onLocaleChange: (listener: (locale: string) => void) => () => void;
 }
 
 export function isValidExtensionModulePath(modulePath: string): boolean {
@@ -135,6 +149,13 @@ export function createAdminExtensionHost(
 			await options.refresh?.();
 		},
 		basePath: base,
+		get locale() {
+			return getLocale();
+		},
+		setLocale,
+		t,
+		tText,
+		onLocaleChange,
 	};
 }
 

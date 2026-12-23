@@ -768,13 +768,14 @@ describe('1-21 admin — storage API', () => {
 // ─── 6. Schema API ────────────────────────────────────────────────────────────
 
 describe('1-21 admin — schema API', () => {
-  it('GET /admin/api/data/schema → { schema: { posts: {...}, ... }, menu: [...], extensions: {...} }', async () => {
+  it('GET /admin/api/data/schema → { schema: { posts: {...}, ... }, menu: [...], extensions: {...}, i18n: {...} }', async () => {
     const { status, data } = await api('GET', '/admin/api/data/schema');
     expect(status).toBe(200);
     expect(typeof data.schema).toBe('object');
     expect(Array.isArray(data.menu)).toBe(true);
     expect(typeof data.extensions).toBe('object');
     expect(Array.isArray(data.extensions.modules)).toBe(true);
+    expect(typeof data.i18n).toBe('object');
   });
 
   it('schema에 posts/categories 테이블 포함', async () => {

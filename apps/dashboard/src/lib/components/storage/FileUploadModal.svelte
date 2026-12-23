@@ -5,6 +5,7 @@
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import Input from '$lib/components/ui/Input.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
+	import { t, tr } from '$lib/i18n';
 
 	let { open = $bindable(false), bucket, prefix = '', onUploaded = () => {} }: {
 		open?: boolean;
@@ -74,15 +75,15 @@
 				successCount++;
 			} catch (err) {
 				failedFiles.push(file);
-				toastError(describeActionError(err, `Failed to upload ${file.name}.`, {
-					prefixKnownMessage: `Failed to upload ${file.name}`,
+				toastError(describeActionError(err, t('storage.uploadFailed', { name: file.name }), {
+					prefixKnownMessage: t('storage.uploadFailed', { name: file.name }),
 				}));
 			}
 		}
 
 		uploading = false;
 		if (successCount > 0) {
-			toastSuccess(`Uploaded ${successCount} file${successCount > 1 ? 's' : ''}`);
+			toastSuccess(t(successCount === 1 ? 'storage.uploadedFilesOne' : 'storage.uploadedFiles', { count: successCount }));
 			onUploaded();
 		}
 		if (failedFiles.length === 0 && successCount > 0) {
@@ -102,7 +103,7 @@
 	}
 </script>
 
-<Modal bind:open title="Upload Files" onclose={reset}>
+<Modal bind:open title={$tr('storage.uploadFiles')} onclose={reset}>
 	<label
 		class="dropzone"
 		class:dropzone--active={dragOver}
@@ -116,14 +117,14 @@
 			<polyline points="17 8 12 3 7 8" />
 			<line x1="12" y1="3" x2="12" y2="15" />
 		</svg>
-		<p class="dropzone__text">Drag & drop files here</p>
-		<p class="dropzone__hint">or click to browse</p>
+		<p class="dropzone__text">{$tr('storage.dragDrop')}</p>
+		<p class="dropzone__hint">{$tr('storage.clickToBrowse')}</p>
 		<input id={fileInputId} type="file" multiple class="dropzone__input" onchange={handleFileInput} />
 	</label>
 
 	{#if files.length === 1}
 		<div class="key-input">
-			<Input label="Custom key (optional)" bind:value={customKey} placeholder={prefix + files[0].name} />
+			<Input label={$tr('storage.customKeyOptional')} bind:value={customKey} placeholder={prefix + files[0].name} />
 		</div>
 	{/if}
 
@@ -143,9 +144,9 @@
 					{/if}
 					<div class="file-item__info">
 						<span class="file-item__name">{file.name}</span>
-						<span class="file-item__meta">{formatSize(file.size)} &middot; {file.type || 'unknown'}</span>
+						<span class="file-item__meta">{formatSize(file.size)} &middot; {file.type || $tr('storage.unknownType')}</span>
 					</div>
-					<button class="file-item__remove" onclick={() => removeFile(i)} aria-label="Remove">
+					<button class="file-item__remove" onclick={() => removeFile(i)} aria-label={$tr('storage.remove')}>
 						<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
 							<line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
 						</svg>
@@ -156,9 +157,9 @@
 	{/if}
 
 	{#snippet footer()}
-		<Button variant="secondary" onclick={() => { open = false; reset(); }}>Cancel</Button>
+		<Button variant="secondary" onclick={() => { open = false; reset(); }}>{$tr('common.cancel')}</Button>
 		<Button variant="primary" onclick={handleUpload} loading={uploading} disabled={files.length === 0}>
-			Upload {files.length > 0 ? `(${files.length})` : ''}
+			{files.length > 0 ? $tr('storage.uploadCountBtn', { count: files.length }) : $tr('storage.uploadBtn')}
 		</Button>
 	{/snippet}
 </Modal>

@@ -120,7 +120,7 @@ describe('authStore HttpOnly-cookie sessions', () => {
 			const opts = fetchMock.mock.calls[index][1];
 			expect(opts.body).toBe(body);
 			// The browser owns the multipart Content-Type boundary.
-			expect(opts.headers).toEqual({ Authorization: `Bearer ${access}` });
+			expect(opts.headers).toEqual({ Authorization: `Bearer ${access}`, 'X-FlareBase-Locale': 'en' });
 		}
 	});
 

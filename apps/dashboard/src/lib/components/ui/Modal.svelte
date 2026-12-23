@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { tr } from '$lib/i18n';
 
 	interface Props {
 		open?: boolean;
@@ -53,7 +54,7 @@
 		<button
 			type="button"
 			class="modal-backdrop"
-			aria-label={title ? `Close ${title}` : 'Close dialog'}
+			aria-label={title ? $tr('ui.closeNamed', { title }) : $tr('ui.closeDialog')}
 			onclick={close}
 		></button>
 		<div
@@ -62,13 +63,13 @@
 			style:max-width={maxWidth}
 			role="dialog"
 			aria-modal="true"
-			aria-label={title ?? 'Dialog'}
+			aria-label={title ?? $tr('ui.dialog')}
 			tabindex="-1"
 		>
 			{#if title}
 				<div class="modal__header">
 					<h2 class="modal__title">{title}</h2>
-					<button class="modal__close" onclick={close} aria-label="Close">
+					<button class="modal__close" onclick={close} aria-label={$tr('common.close')}>
 						<svg width="16" height="16" viewBox="0 0 16 16" fill="none">
 							<path d="M4 4L12 12M12 4L4 12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
 						</svg>

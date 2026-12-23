@@ -11,6 +11,7 @@
 	import { schemaStore } from '$lib/stores/schema';
 	import { preloadAdminExtensionModules } from '$lib/admin-extensions';
 	import { initTheme } from '$lib/stores/theme';
+	import { initLocale, tr } from '$lib/i18n';
 	import { clearHistory, clearToasts } from '$lib/stores/toast.svelte';
 	import Sidebar from '$lib/components/layout/Sidebar.svelte';
 	import Header from '$lib/components/layout/Header.svelte';
@@ -28,9 +29,10 @@
 	let loadedSchemaSessionKey: string | null = null;
 	let hasObservedSession = false;
 
-	// Initialize theme on mount
+	// Initialize theme and locale on mount
 	$effect(() => {
 		initTheme();
+		initLocale();
 	});
 
 	// Mobile responsive: auto-collapse sidebar on small screens
@@ -140,7 +142,7 @@
 
 {#if !authReady}
 	<div class="app-loading">
-		<span>Loading...</span>
+		<span>{$tr('common.loading')}</span>
 	</div>
 {:else if isLoginPage}
 	<!-- Login page renders without layout chrome -->
@@ -152,7 +154,7 @@
 				<button
 					type="button"
 					class="sidebar-overlay"
-					aria-label="Close navigation menu"
+					aria-label={$tr('nav.closeMenu')}
 					onclick={closeMobileSidebar}
 				></button>
 			{/if}

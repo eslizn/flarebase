@@ -9,6 +9,7 @@
 	import { storageDocs } from '$lib/docs-links';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
+	import { t, tr } from '$lib/i18n';
 
 	interface BucketStats {
 		totalObjects: number;
@@ -23,7 +24,11 @@
 	let loading = $state(true);
 	let buckets = $state<string[]>([]);
 	const statsByBucket = new SvelteMap<string, StatsState>();
-	const statsLabels = { loading: 'Calculating…', error: 'Retry stats', ready: 'Refresh stats' };
+	const statsLabels = $derived({
+		loading: $tr('storage.calculating'),
+		error: $tr('storage.retryStats'),
+		ready: $tr('storage.refreshStats'),
+	});
 
 	function formatSize(bytes: number): string {
 		if (bytes === 0) return '0 B';
@@ -40,7 +45,7 @@
 			const stats = await api.fetch<BucketStats>(`data/storage/buckets/${encodeURIComponent(bucket)}/stats`);
 			statsByBucket.set(bucket, { status: 'ready', stats });
 		} catch (err) {
-			statsByBucket.set(bucket, { status: 'error', message: describeActionError(err, 'Failed to calculate bucket stats.') });
+			statsByBucket.set(bucket, { status: 'error', message: describeActionError(err, t('storage.calcStatsFailed')) });
 		}
 	}
 
@@ -49,8 +54,8 @@
 			const res = await api.fetch<{ buckets: string[] }>('data/storage/buckets');
 			buckets = res.buckets;
 		} catch (err) {
-			toastError(describeActionError(err, 'Failed to load storage buckets.', {
-				hint: 'Check your connection, then confirm the FlareBase worker is running and the admin session is valid.',
+			toastError(describeActionError(err, t('storage.loadBucketsFailed'), {
+				hint: t('storage.loadBucketsHint'),
 			}));
 		} finally {
 			loading = false;
@@ -58,16 +63,16 @@
 	});
 </script>
 
-<PageShell title="Storage" description="Browse files and storage buckets" docsHref={storageDocs}>
+<PageShell title={$tr('storage.title')} description={$tr('storage.desc')} docsHref={storageDocs}>
 	{#if loading}
 		<div class="loading-state">
 			<div class="loading-spinner"></div>
-			<span>Loading storage buckets...</span>
+			<span>{$tr('storage.loadingBuckets')}</span>
 		</div>
 	{:else if buckets.length === 0}
 		<EmptyState
-			title="No buckets"
-			description="No storage buckets found. Buckets are defined in flarebase.config.ts."
+			title={$tr('storage.noBucketsTitle')}
+			description={$tr('storage.noBucketsDesc')}
 		/>
 	{:else}
 		<div class="bucket-grid">
@@ -83,17 +88,17 @@
 							</svg>
 						</div>
 						<div class="bucket-card__name">{bucket}</div>
-						<div class="bucket-card__hint">Browse files</div>
+						<div class="bucket-card__hint">{$tr('storage.browseFiles')}</div>
 					</a>
 					<Button variant="secondary" size="sm" onclick={() => loadStats(bucket)} disabled={state?.status === 'loading'}>
-						{state ? statsLabels[state.status] : 'Calculate stats'}
+						{state ? statsLabels[state.status] : $tr('storage.calculateStats')}
 					</Button>
 					<div aria-live="polite">
 						{#if state?.status === 'ready'}
 							<div class="bucket-card__stats">
-								<span>{state.stats.totalObjects} {state.stats.totalObjects === 1 ? 'file' : 'files'}</span>
+								<span>{$tr(state.stats.totalObjects === 1 ? 'storage.fileCountOne' : 'storage.fileCount', { count: state.stats.totalObjects })}</span>
 								<span class="bucket-card__dot" aria-hidden="true">&middot;</span>
-								<span title={`${state.stats.totalSize} bytes`}>{formatSize(state.stats.totalSize)}</span>
+								<span title={$tr('storage.bytesTitle', { bytes: state.stats.totalSize })}>{formatSize(state.stats.totalSize)}</span>
 							</div>
 						{:else if state?.status === 'error'}
 							<span class="bucket-card__error">{state.message}</span>

@@ -1,13 +1,14 @@
-import { render, screen, within } from '@testing-library/svelte';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resetLocaleForTests, type LocalizedString } from '$lib/i18n';
 
 const mocks = vi.hoisted(() => {
 	type MenuItem = {
 		kind?: 'table' | 'page' | 'link';
 		id?: string;
 		table?: string;
-		label: string;
-		section?: string;
+		label: LocalizedString;
+		section?: LocalizedString;
 	};
 	let pageState = { url: new URL('http://localhost/admin/collections/posts') };
 	let schemaState: { schema: Record<string, unknown>; menu?: MenuItem[] } = {
@@ -78,6 +79,7 @@ import Header from './Header.svelte';
 
 describe('Header collection breadcrumbs', () => {
 	beforeEach(() => {
+		resetLocaleForTests();
 		mocks.schemaStore.set({
 			schema: { posts: { fields: {} }, tasks: { fields: {} } },
 			menu: [
@@ -88,6 +90,10 @@ describe('Header collection breadcrumbs', () => {
 				{ kind: 'page', id: 'reports', label: 'Reports' },
 			],
 		});
+	});
+
+	afterEach(() => {
+		resetLocaleForTests();
 	});
 
 	it('renders section and label without linking to /admin/collections', () => {
@@ -133,5 +139,32 @@ describe('Header collection breadcrumbs', () => {
 		const ungroupedBreadcrumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
 		expect(within(ungroupedBreadcrumb).getByText('Reports')).toBeInTheDocument();
 		expect(within(ungroupedBreadcrumb).queryByText('pages')).not.toBeInTheDocument();
+	});
+
+	it('switches breadcrumbs and Logout label live via LocaleSwitcher', async () => {
+		mocks.schemaStore.set({
+			schema: { posts: { fields: {} } },
+			menu: [
+				{
+					table: 'posts',
+					label: { en: 'Articles', 'zh-CN': '文章管理' },
+					section: { en: 'Content', 'zh-CN': '内容中心' },
+				},
+			],
+		});
+		mocks.page.setPath('/admin/collections/posts');
+		render(Header);
+
+		expect(screen.getByRole('button', { name: 'Logout' })).toBeInTheDocument();
+		const breadcrumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
+		expect(within(breadcrumb).getByText('Content')).toBeInTheDocument();
+		expect(within(breadcrumb).getByText('Articles')).toBeInTheDocument();
+
+		const switcher = screen.getByTestId('locale-switcher');
+		await fireEvent.change(switcher, { target: { value: 'zh-CN' } });
+
+		expect(screen.getByRole('button', { name: '退出登录' })).toBeInTheDocument();
+		expect(within(breadcrumb).getByText('内容中心')).toBeInTheDocument();
+		expect(within(breadcrumb).getByText('文章管理')).toBeInTheDocument();
 	});
 });

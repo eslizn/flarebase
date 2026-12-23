@@ -374,3 +374,142 @@ test('supports declarative collection views/actions/slots, custom pages with Web
 	diagnostics.assertNoUnexpectedErrors();
 	mock.assertNoUnhandled();
 });
+
+test('switches locale live across framework chrome, business LocalizedString/$t: entries, and Web Components without remounting', async ({ page }) => {
+	const diagnostics = monitorBrowserDiagnostics(page);
+
+	await page.route(/\/admin\/extensions\/i18n-widget\.js(\?.*)?$/, async (route) => {
+		await route.fulfill({
+			status: 200,
+			contentType: 'application/javascript',
+			body: `
+				class I18nBanner extends HTMLElement {
+					constructor() {
+						super();
+						this._mounts = 0;
+						this._onLocale = () => this.render();
+					}
+					connectedCallback() {
+						this._mounts += 1;
+						this.addEventListener('flarebase:locale-change', this._onLocale);
+						this.render();
+					}
+					disconnectedCallback() {
+						this.removeEventListener('flarebase:locale-change', this._onLocale);
+					}
+					set flarebase(host) {
+						this._host = host;
+						this.render();
+					}
+					set props(value) {
+						this._props = value;
+						this.render();
+					}
+					render() {
+						const host = this._host;
+						const locale = host ? host.locale : 'unknown';
+						const heading = host ? host.t('banner.title', { locale }) : '';
+						const sub = host ? host.tText(this._props && this._props.subtitle) : '';
+						this.setAttribute('data-testid', 'i18n-banner');
+						this.textContent = heading + ' | ' + sub + ' | mounts=' + this._mounts;
+					}
+				}
+				if (!customElements.get('i18n-banner')) customElements.define('i18n-banner', I18nBanner);
+			`,
+		});
+	});
+
+	const mock = await bootstrapAdminApp(page, {
+		schema: {
+			orders: {
+				fields: {
+					title: { type: 'text' },
+					status: { type: 'text' },
+				},
+			},
+		},
+		records: {
+			orders: [{ id: 'ord_1', title: 'Alpha Order', status: 'paid' }],
+		},
+		extensions: {
+			enabled: true,
+			basePath: '/admin/extensions',
+			modules: ['i18n-widget.js'],
+		},
+		i18n: {
+			defaultLocale: 'en',
+			locales: ['en', 'zh-CN'],
+			messages: {
+				en: {
+					'orders.exportAction': 'Export Summary',
+					'banner.title': 'Widget ({locale})',
+				},
+				'zh-CN': {
+					'orders.exportAction': '导出汇总',
+					'banner.title': '扩展组件 ({locale})',
+				},
+			},
+		},
+		menu: [
+			{
+				kind: 'table',
+				id: 'orders-i18n',
+				table: 'orders',
+				label: { en: 'Orders', 'zh-CN': '订单管理' },
+				section: { en: 'Commerce', 'zh-CN': '交易中心' },
+				icon: 'shoppingBag',
+				tabs: ['records'],
+				columns: [
+					{ field: 'title', label: { en: 'Order Title', 'zh-CN': '订单标题' }, width: 220 },
+					{ field: 'status', label: { en: 'Order Status', 'zh-CN': '订单状态' } },
+				],
+				actions: [
+					{ id: 'export-summary', label: '$t:orders.exportAction', scope: 'page', hasHandler: true },
+				],
+				slots: {
+					header: {
+						module: 'i18n-widget.js',
+						tag: 'i18n-banner',
+						props: { subtitle: { en: 'Live subtitle', 'zh-CN': '实时副标题' } },
+					},
+				},
+			},
+		],
+	});
+
+	await signIn(page);
+
+	const sidebar = page.locator('aside.sidebar');
+	const switcher = page.getByTestId('locale-switcher');
+	await expect(switcher).toHaveValue('en');
+	await expect(sidebar.getByRole('link', { name: 'Overview' }).first()).toHaveAttribute('href', '/admin/');
+	await expect(page.getByRole('button', { name: 'Logout' })).toBeVisible();
+	await expect(sidebar.getByTestId('custom-menu-section').getByText('Commerce')).toBeVisible();
+
+	await sidebar.getByRole('link', { name: 'Orders' }).click();
+	await expect(page).toHaveURL(/\/admin\/collections\/orders-i18n$/);
+	await expect(page.getByRole('button', { name: 'Order Title', exact: true })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Export Summary' })).toBeVisible();
+	await expect(page.getByTestId('i18n-banner')).toHaveText('Widget (en) | Live subtitle | mounts=1');
+
+	// Switch to Simplified Chinese live
+	await switcher.selectOption('zh-CN');
+	await expect(sidebar.getByRole('link', { name: '概览' }).first()).toHaveAttribute('href', '/admin/');
+	await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible();
+	await expect(sidebar.getByTestId('custom-menu-section').getByText('交易中心')).toBeVisible();
+	await expect(sidebar.getByRole('link', { name: '订单管理' })).toBeVisible();
+	await expect(page.getByRole('button', { name: '订单标题', exact: true })).toBeVisible();
+	await expect(page.getByRole('button', { name: '导出汇总' })).toBeVisible();
+	await expect(page.getByTestId('i18n-banner')).toHaveText('扩展组件 (zh-CN) | 实时副标题 | mounts=1');
+
+	// Switch back to English live
+	await switcher.selectOption('en');
+	await expect(sidebar.getByRole('link', { name: 'Overview' }).first()).toHaveAttribute('href', '/admin/');
+	await expect(page.getByRole('button', { name: 'Logout' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Order Title', exact: true })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Export Summary' })).toBeVisible();
+	await expect(page.getByTestId('i18n-banner')).toHaveText('Widget (en) | Live subtitle | mounts=1');
+
+	diagnostics.assertNoUnexpectedErrors();
+	mock.assertNoUnhandled();
+});

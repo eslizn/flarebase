@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Button from './Button.svelte';
+	import { tr } from '$lib/i18n';
 
 	interface Props {
 		open?: boolean;
@@ -13,13 +14,17 @@
 
 	let {
 		open = $bindable(false),
-		title = 'Confirm',
-		message = 'Are you sure?',
-		confirmLabel = 'Confirm',
+		title,
+		message,
+		confirmLabel,
 		confirmVariant = 'primary',
 		onconfirm,
 		oncancel,
 	}: Props = $props();
+
+	let resolvedTitle = $derived(title ?? $tr('common.confirm'));
+	let resolvedMessage = $derived(message ?? $tr('ui.areYouSure'));
+	let resolvedConfirmLabel = $derived(confirmLabel ?? $tr('common.confirm'));
 
 	let dialogEl: HTMLDivElement | undefined = $state();
 	let previouslyFocused: HTMLElement | null = null;
@@ -64,7 +69,7 @@
 		<button
 			type="button"
 			class="confirm-backdrop"
-			aria-label={`Close ${title}`}
+			aria-label={$tr('ui.closeNamed', { title: resolvedTitle })}
 			onclick={handleCancel}
 		></button>
 		<div
@@ -72,18 +77,18 @@
 			class="confirm"
 			role="alertdialog"
 			aria-modal="true"
-			aria-label={title}
+			aria-label={resolvedTitle}
 			tabindex="-1"
 		>
 			<div class="confirm__header">
-				<h2 class="confirm__title">{title}</h2>
+				<h2 class="confirm__title">{resolvedTitle}</h2>
 			</div>
 			<div class="confirm__body">
-				<p class="confirm__message">{message}</p>
+				<p class="confirm__message">{resolvedMessage}</p>
 			</div>
 			<div class="confirm__footer">
-				<Button variant="secondary" onclick={handleCancel}>Cancel</Button>
-				<Button variant={confirmVariant} onclick={handleConfirm}>{confirmLabel}</Button>
+				<Button variant="secondary" onclick={handleCancel}>{$tr('common.cancel')}</Button>
+				<Button variant={confirmVariant} onclick={handleConfirm}>{resolvedConfirmLabel}</Button>
 			</div>
 		</div>
 	</div>

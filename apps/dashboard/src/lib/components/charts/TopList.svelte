@@ -3,6 +3,8 @@
    * TopList — ranked list with inline bar chart for analytics dashboard.
    * Shows top N items with count, optional secondary metric, and visual bar.
    */
+  import { localeStore, tr } from '$lib/i18n';
+
   interface ListItem {
     label: string;
     count: number;
@@ -25,10 +27,10 @@
     return Math.max(...d.map(i => i.count)) || 1;
   });
 
-  function formatCount(n: number): string {
+  function formatCount(n: number, locale: string): string {
     if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
     if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-    return n.toLocaleString();
+    return n.toLocaleString(locale);
   }
 </script>
 
@@ -47,7 +49,7 @@
       {/each}
     </div>
   {:else if !displayItems().length}
-    <div class="top-list__empty">No data available</div>
+    <div class="top-list__empty">{$tr('charts.noData')}</div>
   {:else}
     <div class="top-list__items">
       {#each displayItems() as item, i}
@@ -56,7 +58,7 @@
           <div class="top-list__content">
             <div class="top-list__row">
               <span class="top-list__label" title={item.label}>{item.label}</span>
-              <span class="top-list__count">{formatCount(item.count)}</span>
+              <span class="top-list__count">{formatCount(item.count, $localeStore)}</span>
             </div>
             <div class="top-list__bar-bg">
               <div

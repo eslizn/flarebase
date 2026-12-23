@@ -4,17 +4,18 @@
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import ColumnList from '$lib/components/schema/ColumnList.svelte';
 	import type { IndexConfig } from '$lib/constants';
+	import { tr } from '$lib/i18n';
 
 	let { tableName }: { tableName: string } = $props();
 
 	let tableDef = $state<TableDef | null>(null);
 	let activeTab = $state('columns');
 
-	const tabs = [
-		{ id: 'columns', label: 'Columns' },
-		{ id: 'indexes', label: 'Indexes' },
+	let tabs = $derived([
+		{ id: 'columns', label: $tr('common.columns') },
+		{ id: 'indexes', label: $tr('schema.indexes') },
 		{ id: 'fts', label: 'FTS' },
-	];
+	]);
 
 	// Sync tableDef from schema store (auto-subscribed via $schemaStore)
 	$effect(() => {
@@ -34,25 +35,24 @@
 
 <div class="schema-tab">
 	{#if $schemaStore.loading}
-		<div class="schema-empty">Loading schema...</div>
+		<div class="schema-empty">{$tr('schema.loading')}</div>
 	{:else if !tableDef}
-		<div class="schema-empty">Table "{tableName}" not found.</div>
+		<div class="schema-empty">{$tr('schema.tableNotFound', { table: tableName })}</div>
 	{:else}
 		<div class="readonly-banner">
 			{#if tableDef.managedByPlugin}
 				{#if tableDef.pluginName}
-					Managed by plugin <code>{tableDef.pluginName}</code>.
+					{$tr('schema.managedByPluginPrefix')} <code>{tableDef.pluginName}</code>{$tr('schema.managedByPluginSuffix')}
 				{:else}
-					Managed by a plugin.
+					{$tr('schema.managedByAPlugin')}
 				{/if}
-				Table schemas are code-first and read-only in the Dashboard.
 			{:else}
-				Table schemas are defined in <code>flarebase.config.ts</code> and deployed via CLI. Viewing in read-only mode.
+				{$tr('schema.codeFirstPrefix')} <code>flarebase.config.ts</code> {$tr('schema.codeFirstSuffix')}
 			{/if}
 		</div>
 
 		{#if isDoTable}
-			<p class="storage-note">Storage: Durable Object (SQLite).</p>
+			<p class="storage-note">{$tr('schema.storageDoNote')}</p>
 		{/if}
 
 		<Tabs {tabs} bind:activeTab>
@@ -61,7 +61,7 @@
 			{:else if activeTab === 'indexes'}
 				<div class="schema-list">
 					{#if indexes.length === 0}
-						<div class="schema-list__empty">No indexes configured for this table.</div>
+						<div class="schema-list__empty">{$tr('schema.noIndexesConfigured')}</div>
 					{:else}
 						{#each indexes as index, idx (idx)}
 							<div class="schema-list__row">
@@ -74,7 +74,7 @@
 									{/each}
 								</div>
 								{#if index.unique}
-									<Badge variant="primary" text="unique" />
+									<Badge variant="primary" text={$tr('schema.unique')} />
 								{/if}
 							</div>
 						{/each}
@@ -83,7 +83,7 @@
 			{:else if activeTab === 'fts'}
 				<div class="schema-list">
 					{#if ftsFields.length === 0}
-						<div class="schema-list__empty">Full-text search is not enabled on this table.</div>
+						<div class="schema-list__empty">{$tr('schema.ftsNotEnabled')}</div>
 					{:else}
 						{#each ftsFields as field (field)}
 							<div class="schema-list__row">

@@ -6,6 +6,7 @@
 	import { buildScalarHtml } from '$lib/api-docs';
 	import { authStore } from '$lib/stores/auth';
 	import { getAdminApiOrigin } from '$lib/runtime-config';
+	import { t, tr } from '$lib/i18n';
 
 	let iframeSrc = $state('');
 	let iframeEl = $state<HTMLIFrameElement | null>(null);
@@ -68,7 +69,7 @@
 				if (disposed) return;
 				if (!accessToken) {
 					loading = false;
-					error = 'Admin session expired. Sign in again to load API docs.';
+					error = t('docs.sessionExpired');
 					return;
 				}
 
@@ -95,7 +96,7 @@
 			} catch (err) {
 				if (disposed) return;
 				loading = false;
-				error = describeActionError(err, 'Failed to initialize API docs.');
+				error = describeActionError(err, t('docs.initFailed'));
 			}
 		})();
 
@@ -109,10 +110,10 @@
 	});
 </script>
 
-<PageShell title="API Docs" description="Interactive OpenAPI documentation for your FlareBase instance">
+<PageShell title={$tr('docs.title')} description={$tr('docs.desc')}>
 	<div class="api-docs">
 		{#if loading}
-			<div class="loading-state">Loading API documentation...</div>
+			<div class="loading-state">{$tr('docs.loading')}</div>
 		{/if}
 		{#if error}
 			<div class="error-state">{error}</div>
@@ -122,7 +123,7 @@
 				bind:this={iframeEl}
 				src={iframeSrc}
 				class="scalar-frame"
-				title="API Documentation"
+				title={$tr('docs.iframeTitle')}
 				sandbox="allow-scripts allow-popups"
 			></iframe>
 		{/if}

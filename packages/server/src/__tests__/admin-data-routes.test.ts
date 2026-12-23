@@ -9,6 +9,7 @@ import {
   executeAdminMenuAction,
   executeAdminMenuCrud,
   findLiveAdminMenuItem,
+  resolveAdminRequestLocale,
 } from '../lib/admin-menu-runtime.js';
 import type { Env } from '../types.js';
 
@@ -54,6 +55,7 @@ describe('admin data routes', () => {
       },
       menu: [],
       extensions: { enabled: false, basePath: '/admin/extensions', modules: [] },
+      i18n: { locales: ['en', 'zh-CN'], messages: {} },
     });
   });
 
@@ -298,5 +300,171 @@ describe('admin data routes', () => {
     const actRes = await probeApp.request('/act', { method: 'POST' }, {} as Env, mockExecCtx);
     expect(actRes.status).toBe(200);
     await expect(actRes.json()).resolves.toEqual({ ok: true, message: 'done', refresh: true });
+  });
+
+  it('resolves request locale and localizes action validation errors and result messages', async () => {
+    const cfg = defineConfig({
+      database: { tables: { orders: { schema: { status: { type: 'string' } } } } },
+      admin: {
+        i18n: {
+          defaultLocale: 'en',
+          messages: {
+            'zh-CN': { 'orders.title': '订单管理' },
+          },
+        },
+        menu: [
+          {
+            id: 'orders-i18n',
+            table: 'orders',
+            label: { en: 'Orders', 'zh-CN': '订单' },
+            actions: [
+              {
+                id: 'review',
+                label: { en: 'Review', 'zh-CN': '审核' },
+                scope: 'page',
+                fields: [{ name: 'reason', label: { en: 'Reason', 'zh-CN': '审核原因' }, required: true }],
+                handler: (ctx) => ({ message: { en: `Reviewed (${ctx.locale})`, 'zh-CN': `已审核 (${ctx.locale})` } }),
+              },
+            ],
+          },
+        ],
+      },
+      serviceKeys,
+    });
+    setConfig(cfg);
+
+    const mockExecCtx = { waitUntil: () => {}, passThroughOnException: () => {}, props: {} } as unknown as ExecutionContext;
+    const probeApp = new OpenAPIHono<HonoEnv>();
+    probeApp.onError((error) => error instanceof FlareBaseError
+      ? new Response(JSON.stringify({ code: error.status, message: error.message }), {
+        status: error.status, headers: { 'Content-Type': 'application/json' },
+      }) : new Response('Unexpected error', { status: 500 }));
+    probeApp.get('/locale', (c) => c.json({ locale: resolveAdminRequestLocale(c, cfg) }));
+    probeApp.post('/act', async (c) => {
+      const body = await c.req.json<{ input?: Record<string, unknown> }>();
+      return executeAdminMenuAction(c, 'orders-i18n', 'review', body);
+    });
+
+    const schemaApp = createApp();
+    const schemaRes = await schemaApp.request('/admin/api/data/schema', { headers }, {} as Env);
+    const schemaBody = await schemaRes.json<{ i18n: unknown; menu: Array<{ label: unknown }> }>();
+    expect(schemaBody.i18n).toEqual({
+      defaultLocale: 'en',
+      locales: ['en', 'zh-CN'],
+      messages: { 'zh-CN': { 'orders.title': '订单管理' } },
+    });
+    expect(schemaBody.menu[0].label).toEqual({ en: 'Orders', 'zh-CN': '订单' });
+
+    await expect((await probeApp.request('/locale', { headers: { 'X-FlareBase-Locale': 'zh-CN' } }, {} as Env, mockExecCtx)).json())
+      .resolves.toEqual({ locale: 'zh-CN' });
+    await expect((await probeApp.request('/locale', { headers: { 'Accept-Language': 'ja-JP,en;q=0.8' } }, {} as Env, mockExecCtx)).json())
+      .resolves.toEqual({ locale: 'ja-JP' });
+    await expect((await probeApp.request('/locale', {}, {} as Env, mockExecCtx)).json())
+      .resolves.toEqual({ locale: 'en' });
+
+    const errRes = await probeApp.request('/act', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-FlareBase-Locale': 'zh-CN' },
+      body: JSON.stringify({ input: {} }),
+    }, {} as Env, mockExecCtx);
+    expect(errRes.status).toBe(400);
+    await expect(errRes.json()).resolves.toMatchObject({ message: "Field '审核原因' is required." });
+
+    const okRes = await probeApp.request('/act', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-FlareBase-Locale': 'zh-CN' },
+      body: JSON.stringify({ input: { reason: 'ok' } }),
+    }, {} as Env, mockExecCtx);
+    expect(okRes.status).toBe(200);
+    await expect(okRes.json()).resolves.toEqual({ ok: true, message: '已审核 (zh-CN)', refresh: true });
+  });
+
+  it('resolves $t: and bare custom keys from admin.i18n.messages in executeAdminMenuAction', async () => {
+    const cfg = defineConfig({
+      database: { tables: { orders: { schema: { status: { type: 'string' } } } } },
+      admin: {
+        i18n: {
+          defaultLocale: 'en',
+          messages: {
+            en: {
+              'orders.noteLabel': 'Approval Note',
+              'orders.doneMsg': 'Done from dict',
+            },
+            'zh-CN': {
+              'orders.noteLabel': '审批备注',
+              'orders.doneMsg': '词典返回完成',
+            },
+          },
+        },
+        menu: [
+          {
+            id: 'orders-dict',
+            table: 'orders',
+            label: '$t:orders.noteLabel',
+            actions: [
+              {
+                id: 'prefixed',
+                label: 'Prefixed',
+                scope: 'page',
+                fields: [{ name: 'note', label: '$t:orders.noteLabel', required: true }],
+                handler: () => ({ message: '$t:orders.doneMsg' }),
+              },
+              {
+                id: 'bare',
+                label: 'Bare',
+                scope: 'page',
+                fields: [{ name: 'note', label: 'orders.noteLabel', required: true }],
+                handler: () => ({ message: 'orders.doneMsg' }),
+              },
+            ],
+          },
+        ],
+      },
+      serviceKeys,
+    });
+    setConfig(cfg);
+
+    const mockExecCtx = { waitUntil: () => {}, passThroughOnException: () => {}, props: {} } as unknown as ExecutionContext;
+    const probeApp = new OpenAPIHono<HonoEnv>();
+    probeApp.onError((error) => error instanceof FlareBaseError
+      ? new Response(JSON.stringify({ code: error.status, message: error.message }), {
+        status: error.status, headers: { 'Content-Type': 'application/json' },
+      }) : new Response('Unexpected error', { status: 500 }));
+    probeApp.post('/act/:actionId', async (c) => {
+      const body = await c.req.json<{ input?: Record<string, unknown> }>();
+      return executeAdminMenuAction(c, 'orders-dict', c.req.param('actionId'), body);
+    });
+
+    const prefixedErr = await probeApp.request('/act/prefixed', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-FlareBase-Locale': 'zh-CN' },
+      body: JSON.stringify({ input: {} }),
+    }, {} as Env, mockExecCtx);
+    expect(prefixedErr.status).toBe(400);
+    await expect(prefixedErr.json()).resolves.toMatchObject({ message: "Field '审批备注' is required." });
+
+    const bareErr = await probeApp.request('/act/bare', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-FlareBase-Locale': 'zh-CN' },
+      body: JSON.stringify({ input: {} }),
+    }, {} as Env, mockExecCtx);
+    expect(bareErr.status).toBe(400);
+    await expect(bareErr.json()).resolves.toMatchObject({ message: "Field '审批备注' is required." });
+
+    const prefixedOk = await probeApp.request('/act/prefixed', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-FlareBase-Locale': 'zh-CN' },
+      body: JSON.stringify({ input: { note: 'ok' } }),
+    }, {} as Env, mockExecCtx);
+    expect(prefixedOk.status).toBe(200);
+    await expect(prefixedOk.json()).resolves.toEqual({ ok: true, message: '词典返回完成', refresh: true });
+
+    const bareOk = await probeApp.request('/act/bare', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-FlareBase-Locale': 'en' },
+      body: JSON.stringify({ input: { note: 'ok' } }),
+    }, {} as Env, mockExecCtx);
+    expect(bareOk.status).toBe(200);
+    await expect(bareOk.json()).resolves.toEqual({ ok: true, message: 'Done from dict', refresh: true });
   });
 });

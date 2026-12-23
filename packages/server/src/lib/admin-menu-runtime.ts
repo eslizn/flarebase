@@ -2,8 +2,10 @@ import type { Context } from 'hono';
 import {
   FlareBaseError,
   FunctionError,
+  resolveAdminI18n,
   resolveAdminMenu,
   resolveDatabaseTables,
+  resolveLocalizedString,
   type AdminActionHandlerContext,
   type AdminCrudListParams,
   type AdminCrudListResult,
@@ -65,6 +67,21 @@ export function findLiveAdminMenuItem(
   return null;
 }
 
+export function resolveAdminRequestLocale(
+  c: Context<HonoEnv>,
+  config: FlareBaseConfig,
+): string {
+  const headerLocale = c.req.header('x-flarebase-locale')?.trim();
+  if (headerLocale) return headerLocale;
+  const acceptLang = c.req.header('accept-language')?.split(',')[0]?.split(';')[0]?.trim();
+  if (acceptLang) return acceptLang;
+  try {
+    return resolveAdminI18n(config).defaultLocale ?? 'en';
+  } catch {
+    return 'en';
+  }
+}
+
 export function buildAdminMenuContext(
   c: Context<HonoEnv>,
   config: FlareBaseConfig,
@@ -84,10 +101,12 @@ export function buildAdminMenuContext(
   });
 
   const adminId = (c.get('adminId' as never) as string | undefined) ?? null;
+  const locale = resolveAdminRequestLocale(c, config);
 
   return {
     menuId,
     ...(table ? { table } : {}),
+    locale,
     adminUser: { id: adminId },
     admin: fnCtx.admin as unknown as AdminMenuRuntimeContext['admin'],
     ...(fnCtx.storage !== undefined ? { storage: fnCtx.storage as unknown as Record<string, unknown> } : {}),
@@ -375,15 +394,60 @@ export async function executeAdminMenuAction(
   const input = body.input && typeof body.input === 'object' && !Array.isArray(body.input)
     ? body.input
     : {};
+  const locale = resolveAdminRequestLocale(c, config);
+  const i18nConfig = resolveAdminI18n(config);
+  const fallbackLocale = i18nConfig.defaultLocale;
+
+  const resolveDictForLocale = (targetLocale: string): Record<string, string> | undefined => {
+    const lower = targetLocale.trim().toLowerCase().replace(/_/g, '-');
+    const entries = Object.entries(i18nConfig.messages);
+    for (const [key, dict] of entries) {
+      if (key.toLowerCase().replace(/_/g, '-') === lower) return dict;
+    }
+    if (lower === 'zh' || lower === 'zh-sg' || lower === 'zh-hans' || lower.startsWith('zh-hans-')) {
+      for (const [key, dict] of entries) {
+        if (key.toLowerCase() === 'zh-cn') return dict;
+      }
+    }
+    const base = lower.split('-')[0];
+    if (base) {
+      for (const [key, dict] of entries) {
+        const k = key.toLowerCase().replace(/_/g, '-');
+        if (k === base || k.startsWith(`${base}-`)) return dict;
+      }
+    }
+    return undefined;
+  };
+
+  const lookupMessageKey = (key: string): string | undefined => {
+    const candidates = [locale, ...(fallbackLocale ? [fallbackLocale] : []), 'en'];
+    for (const candidate of candidates) {
+      const dict = resolveDictForLocale(candidate);
+      if (dict && Object.hasOwn(dict, key)) return dict[key];
+    }
+    return undefined;
+  };
+
+  const resolveActionText = (value: Parameters<typeof resolveLocalizedString>[0]): string | undefined => {
+    const localized = resolveLocalizedString(value, locale, fallbackLocale);
+    if (localized === undefined) return undefined;
+    if (localized.startsWith('$t:')) {
+      const key = localized.slice(3).trim();
+      if (!key) return '';
+      return lookupMessageKey(key) ?? key;
+    }
+    return lookupMessageKey(localized) ?? localized;
+  };
 
   for (const field of rawAction.fields ?? []) {
     if (!field.required) continue;
     const val = input[field.name];
     if (val === undefined || val === null || (typeof val === 'string' && val.trim() === '')) {
+      const resolvedFieldLabel = resolveActionText(field.label) ?? field.name;
       throw new FlareBaseError(
         400,
-        `Field '${field.label ?? field.name}' is required.`,
-        { [field.name]: { code: 'required', message: `Field '${field.label ?? field.name}' is required.` } },
+        `Field '${resolvedFieldLabel}' is required.`,
+        { [field.name]: { code: 'required', message: `Field '${resolvedFieldLabel}' is required.` } },
         'validation-failed',
       );
     }
@@ -408,9 +472,10 @@ export async function executeAdminMenuAction(
   try {
     const result = await rawAction.handler(actionCtx);
     const redirectUrl = sanitizeActionRedirectUrl(result?.redirectUrl);
+    const resolvedMessage = resolveActionText(result?.message);
     return c.json({
       ok: true,
-      ...(result?.message ? { message: result.message } : {}),
+      ...(resolvedMessage ? { message: resolvedMessage } : {}),
       refresh: result?.refresh ?? true,
       ...(redirectUrl ? { redirectUrl } : {}),
       ...(result?.data !== undefined ? { data: result.data } : {}),

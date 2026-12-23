@@ -103,6 +103,7 @@ describe('schemaStore', () => {
       schema: {},
       menu: [],
       extensions: { enabled: false, basePath: '/admin/extensions', modules: [] },
+      i18n: { locales: ['en', 'zh-CN'], messages: {} },
       loading: false,
       error: 'boom',
     });
@@ -165,6 +166,56 @@ describe('schemaStore', () => {
     });
     expect(ext).toEqual({ enabled: true, basePath: '/admin/extensions', modules: ['ops.js'] });
     unsubExt();
+  });
+
+  it('loads server i18n config into adminI18n and preserves LocalizedString menu fields', async () => {
+    const i18nMeta = {
+      defaultLocale: 'zh-CN',
+      locales: ['en', 'zh-CN'],
+      messages: {
+        en: { 'orders.action': 'Ship' },
+        'zh-CN': { 'orders.action': '发货' },
+      },
+    };
+    const localizedMenu = [
+      {
+        kind: 'table',
+        id: 'orders-ops',
+        table: 'orders',
+        label: { en: 'Orders', 'zh-CN': '订单管理' },
+        section: { en: 'Commerce', 'zh-CN': '交易中心' },
+        columns: [{ field: 'status', label: { en: 'Status', 'zh-CN': '状态' } }],
+        actions: [{ id: 'ship', label: '$t:orders.action', scope: 'row', hasHandler: true }],
+      },
+    ];
+    mocks.apiFetch.mockResolvedValue({
+      schema: { orders: { fields: { status: { type: 'text' } } } },
+      menu: localizedMenu,
+      i18n: i18nMeta,
+    });
+
+    const { schemaStore, adminMenu, adminI18n } = await import('./schema');
+    const { resetLocaleForTests } = await import('$lib/i18n');
+    resetLocaleForTests();
+    await schemaStore.loadSchema();
+
+    let loadedI18n: unknown;
+    const unsubI18n = adminI18n.subscribe((value) => {
+      loadedI18n = value;
+    });
+    expect(loadedI18n).toEqual(i18nMeta);
+    unsubI18n();
+
+    let items: Array<Record<string, unknown>> = [];
+    const unsubMenu = adminMenu.subscribe((value) => {
+      items = value as unknown as Array<Record<string, unknown>>;
+    });
+    expect(items[0].label).toEqual({ en: 'Orders', 'zh-CN': '订单管理' });
+    expect(items[0].section).toEqual({ en: 'Commerce', 'zh-CN': '交易中心' });
+    expect(items[0].columns).toEqual([{ field: 'status', label: { en: 'Status', 'zh-CN': '状态' } }]);
+    expect(items[0].actions).toEqual([{ id: 'ship', label: '$t:orders.action', scope: 'row', hasHandler: true }]);
+    unsubMenu();
+    resetLocaleForTests();
   });
 
   it('deduplicates concurrent loadSchema calls', async () => {

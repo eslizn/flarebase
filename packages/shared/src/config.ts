@@ -1558,7 +1558,7 @@ export interface ResolvedAdminTableOperations {
 
 export interface AdminColumnConfig {
   field: string;
-  label?: string;
+  label?: LocalizedString;
   width?: number;
   hidden?: boolean;
   hideInForm?: boolean;
@@ -1567,22 +1567,22 @@ export interface AdminColumnConfig {
   badgeColors?: Record<string, AdminBadgeTone>;
   currency?: string;
   widget?: AdminFieldWidget;
-  placeholder?: string;
-  helpText?: string;
+  placeholder?: LocalizedString;
+  helpText?: LocalizedString;
 }
 
 export type AdminFieldFilterOption =
   | string
-  | { label: string; value: string | number | boolean };
+  | { label: LocalizedString; value: string | number | boolean };
 
 export interface ResolvedAdminFieldFilterOption {
-  label: string;
+  label: LocalizedString;
   value: string | number | boolean;
 }
 
 export interface AdminFieldFilterConfig {
   field: string;
-  label?: string;
+  label?: LocalizedString;
   type?: AdminFilterType;
   operator?: AdminFilterOperator;
   options?: AdminFieldFilterOption[];
@@ -1590,7 +1590,7 @@ export interface AdminFieldFilterConfig {
 
 export interface ResolvedAdminFieldFilterConfig {
   field: string;
-  label: string;
+  label: LocalizedString;
   type: AdminFilterType;
   operator: AdminFilterOperator;
   options?: ResolvedAdminFieldFilterOption[];
@@ -1608,34 +1608,34 @@ export interface ResolvedAdminSortConfig {
 
 export interface AdminPresetViewConfig {
   id: string;
-  label: string;
+  label: LocalizedString;
   filter?: AdminFilterTuple[];
   sort?: AdminSortConfig;
 }
 
 export interface ResolvedAdminPresetViewConfig {
   id: string;
-  label: string;
+  label: LocalizedString;
   filter?: AdminFilterTuple[];
   sort?: ResolvedAdminSortConfig;
 }
 
 export interface AdminActionFieldConfig {
   name: string;
-  label?: string;
+  label?: LocalizedString;
   type?: AdminActionFieldType;
   required?: boolean;
-  placeholder?: string;
+  placeholder?: LocalizedString;
   defaultValue?: string | number | boolean | Record<string, unknown> | unknown[];
   options?: AdminFieldFilterOption[];
 }
 
 export interface ResolvedAdminActionFieldConfig {
   name: string;
-  label: string;
+  label: LocalizedString;
   type: AdminActionFieldType;
   required?: boolean;
-  placeholder?: string;
+  placeholder?: LocalizedString;
   defaultValue?: string | number | boolean | Record<string, unknown> | unknown[];
   options?: ResolvedAdminFieldFilterOption[];
 }
@@ -1648,13 +1648,13 @@ export interface AdminActionCondition {
 }
 
 export interface AdminActionConfirm {
-  title: string;
-  message?: string;
-  confirmLabel?: string;
+  title: LocalizedString;
+  message?: LocalizedString;
+  confirmLabel?: LocalizedString;
 }
 
 export interface AdminActionResult {
-  message?: string;
+  message?: LocalizedString;
   refresh?: boolean;
   redirectUrl?: string;
   data?: unknown;
@@ -1663,6 +1663,7 @@ export interface AdminActionResult {
 export interface AdminMenuRuntimeContext {
   readonly menuId: string;
   readonly table?: string;
+  readonly locale?: string;
   readonly adminUser: { id: string | null };
   readonly admin: ActorAdminContext;
   readonly storage?: Record<string, unknown>;
@@ -1683,7 +1684,7 @@ export interface AdminActionHandlerContext extends AdminMenuRuntimeContext {
 
 export interface AdminActionConfig {
   id: string;
-  label: string;
+  label: LocalizedString;
   scope?: AdminActionScope;
   icon?: AdminMenuIcon;
   variant?: AdminActionVariant;
@@ -1697,7 +1698,7 @@ export interface AdminActionConfig {
 
 export interface ResolvedAdminActionConfig {
   id: string;
-  label: string;
+  label: LocalizedString;
   scope: AdminActionScope;
   icon?: AdminMenuIcon;
   variant: AdminActionVariant;
@@ -1759,7 +1760,7 @@ export interface AdminUiMountConfig {
 
 export interface AdminCustomTabConfig extends AdminUiMountConfig {
   id: string;
-  label: string;
+  label: LocalizedString;
 }
 
 export interface AdminTableSlotsConfig {
@@ -1774,9 +1775,9 @@ export interface AdminTableMenuItem {
   /** Business or plugin table name declared in database.tables or plugins. */
   table: string;
   /** Optional display label in the top-level sidebar. Defaults to the table name. */
-  label?: string;
+  label?: LocalizedString;
   /** Optional sidebar section title. Items sharing a section are grouped in order of first appearance. */
-  section?: string;
+  section?: LocalizedString;
   /** Optional built-in icon identifier. Defaults to 'tables'. */
   icon?: AdminMenuIcon;
   /** Optional tabs visible on the top-level collection page. Defaults to ['records']. */
@@ -1808,8 +1809,8 @@ export interface AdminTableMenuItem {
 export interface AdminPageMenuItem extends AdminUiMountConfig {
   kind: 'page';
   id: string;
-  label: string;
-  section?: string;
+  label: LocalizedString;
+  section?: LocalizedString;
   icon?: AdminMenuIcon;
   actions?: AdminActionConfig[];
 }
@@ -1817,9 +1818,9 @@ export interface AdminPageMenuItem extends AdminUiMountConfig {
 export interface AdminLinkMenuItem {
   kind: 'link';
   id?: string;
-  label: string;
+  label: LocalizedString;
   href: string;
-  section?: string;
+  section?: LocalizedString;
   icon?: AdminMenuIcon;
   openInNewTab?: boolean;
 }
@@ -1830,8 +1831,8 @@ export interface ResolvedAdminTableMenuItem {
   kind: 'table';
   id: string;
   table: string;
-  label: string;
-  section?: string;
+  label: LocalizedString;
+  section?: LocalizedString;
   icon: AdminMenuIcon;
   tabs: AdminTableTab[];
   operations: ResolvedAdminTableOperations;
@@ -1849,8 +1850,8 @@ export interface ResolvedAdminTableMenuItem {
 export interface ResolvedAdminPageMenuItem extends AdminUiMountConfig {
   kind: 'page';
   id: string;
-  label: string;
-  section?: string;
+  label: LocalizedString;
+  section?: LocalizedString;
   icon: AdminMenuIcon;
   actions?: ResolvedAdminActionConfig[];
 }
@@ -1858,9 +1859,9 @@ export interface ResolvedAdminPageMenuItem extends AdminUiMountConfig {
 export interface ResolvedAdminLinkMenuItem {
   kind: 'link';
   id: string;
-  label: string;
+  label: LocalizedString;
   href: string;
-  section?: string;
+  section?: LocalizedString;
   icon: AdminMenuIcon;
   openInNewTab?: boolean;
 }
@@ -1869,6 +1870,24 @@ export type ResolvedAdminMenuItem =
   | ResolvedAdminTableMenuItem
   | ResolvedAdminPageMenuItem
   | ResolvedAdminLinkMenuItem;
+
+export const BUILTIN_ADMIN_LOCALES = ['en', 'zh-CN'] as const;
+export type BuiltinAdminLocale = (typeof BUILTIN_ADMIN_LOCALES)[number];
+
+export interface AdminI18nConfig {
+  /** Optional default locale when user has no saved preference. If omitted, follows browser navigator.language. */
+  defaultLocale?: string;
+  /** Optional list of enabled locales shown in the Dashboard switcher. Defaults to ['en', 'zh-CN'] plus keys in messages. */
+  locales?: string[];
+  /** Optional per-locale dictionary overriding built-in keys or providing custom business keys. */
+  messages?: Record<string, Record<string, string>>;
+}
+
+export interface ResolvedAdminI18nConfig {
+  defaultLocale?: string;
+  locales: string[];
+  messages: Record<string, Record<string, string>>;
+}
 
 export interface AdminExtensionsConfig {
   /** Directory containing built static JS/Web Component extension modules. */
@@ -1891,6 +1910,8 @@ export interface AdminConfig {
   menu?: AdminMenuItem[];
   /** Optional static JS/Web Component extension assets served under /admin/extensions/. */
   extensions?: AdminExtensionsConfig;
+  /** Optional Dashboard & business menu internationalization configuration. */
+  i18n?: AdminI18nConfig;
 }
 
 const STRIPPED_FUNCTION_MARKER = '__FLAREBASE_FUNCTION__';
@@ -1907,6 +1928,7 @@ const ADMIN_FILTER_OPERATOR_SET = new Set<string>(ADMIN_FILTER_OPERATORS);
 const ADMIN_OPERATION_KEYS = ['create', 'update', 'delete', 'import', 'export', 'duplicate'] as const;
 const ADMIN_HANDLER_KEYS = ['list', 'create', 'update', 'delete'] as const;
 const ADMIN_SLUG_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
+const ADMIN_LOCALE_PATTERN = /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/;
 const ADMIN_CUSTOM_ELEMENT_TAG_PATTERN = /^[a-z][a-z0-9._-]*-[a-z0-9._-]*$/;
 const ADMIN_MODULE_PATH_PATTERN = /^[a-zA-Z0-9._/-]+\.m?js$/;
 
@@ -1931,7 +1953,127 @@ function hasControlChar(value: string): boolean {
   return false;
 }
 
-function validateAdminMenuText(value: unknown, fieldPath: string, maxLength = 40): string {
+function validateAdminLocaleCode(value: unknown, fieldPath: string): string {
+  if (typeof value !== 'string' || !ADMIN_LOCALE_PATTERN.test(value.trim())) {
+    throw new Error(`${fieldPath} must be a valid locale tag (e.g. 'en', 'zh-CN').`);
+  }
+  return value.trim();
+}
+
+function lookupLocalizedCandidate(map: Record<string, string>, candidate: string): string | undefined {
+  const lower = candidate.toLowerCase();
+  const aliases = [candidate];
+  if (lower === 'zh-cn' || lower === 'zh-hans') aliases.push('zh', 'zh-CN', 'zh-cn');
+  else if (lower === 'zh') aliases.push('zh-CN', 'zh-cn', 'zh-Hans');
+  const base = candidate.split(/[-_]/)[0];
+  if (base && base !== candidate) aliases.push(base);
+
+  for (const key of aliases) {
+    if (Object.hasOwn(map, key) && typeof map[key] === 'string' && map[key].length > 0) {
+      return map[key];
+    }
+    const keyLower = key.toLowerCase();
+    for (const [entryKey, entryVal] of Object.entries(map)) {
+      if (entryKey.toLowerCase() === keyLower && typeof entryVal === 'string' && entryVal.length > 0) {
+        return entryVal;
+      }
+    }
+  }
+  return undefined;
+}
+
+export function resolveLocalizedString(
+  value: LocalizedString | null | undefined,
+  locale: string,
+  fallbackLocale?: string,
+): string | undefined {
+  if (value === null || value === undefined) return undefined;
+  if (typeof value === 'string') return value;
+  if (typeof value !== 'object' || Array.isArray(value)) return undefined;
+
+  const fromLocale = lookupLocalizedCandidate(value, locale);
+  if (fromLocale !== undefined) return fromLocale;
+  if (fallbackLocale) {
+    const fromFallback = lookupLocalizedCandidate(value, fallbackLocale);
+    if (fromFallback !== undefined) return fromFallback;
+  }
+  const fromEn = lookupLocalizedCandidate(value, 'en');
+  if (fromEn !== undefined) return fromEn;
+
+  for (const entryVal of Object.values(value)) {
+    if (typeof entryVal === 'string' && entryVal.length > 0) return entryVal;
+  }
+  return undefined;
+}
+
+export function resolveAdminI18n(config: FlareBaseConfig): ResolvedAdminI18nConfig {
+  const raw = config.admin?.i18n;
+  if (raw === undefined) {
+    return { locales: [...BUILTIN_ADMIN_LOCALES], messages: {} };
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('admin.i18n must be an object.');
+  }
+
+  const defaultLocale = raw.defaultLocale !== undefined
+    ? validateAdminLocaleCode(raw.defaultLocale, 'admin.i18n.defaultLocale')
+    : undefined;
+
+  const messages: Record<string, Record<string, string>> = {};
+  if (raw.messages !== undefined) {
+    if (!raw.messages || typeof raw.messages !== 'object' || Array.isArray(raw.messages)) {
+      throw new Error('admin.i18n.messages must be an object keyed by locale.');
+    }
+    for (const [localeKey, dict] of Object.entries(raw.messages)) {
+      const validLocale = validateAdminLocaleCode(localeKey, `admin.i18n.messages['${localeKey}']`);
+      if (!dict || typeof dict !== 'object' || Array.isArray(dict)) {
+        throw new Error(`admin.i18n.messages['${localeKey}'] must be an object of key-value strings.`);
+      }
+      const cleanDict: Record<string, string> = {};
+      for (const [msgKey, msgVal] of Object.entries(dict)) {
+        if (!msgKey.trim() || hasControlChar(msgKey)) {
+          throw new Error(`admin.i18n.messages['${localeKey}'] contains an invalid message key.`);
+        }
+        if (typeof msgVal !== 'string' || hasControlChar(msgVal) || msgVal.length > 2000) {
+          throw new Error(`admin.i18n.messages['${localeKey}']['${msgKey}'] must be a string up to 2000 characters without control characters.`);
+        }
+        cleanDict[msgKey] = msgVal;
+      }
+      messages[validLocale] = cleanDict;
+    }
+  }
+
+  const locales: string[] = [];
+  const seen = new Set<string>();
+  const addLocale = (code: string) => {
+    const lower = code.toLowerCase();
+    if (seen.has(lower)) return;
+    seen.add(lower);
+    locales.push(code);
+  };
+
+  if (raw.locales !== undefined) {
+    if (!Array.isArray(raw.locales) || raw.locales.length === 0) {
+      throw new Error('admin.i18n.locales must be a non-empty array.');
+    }
+    for (let i = 0; i < raw.locales.length; i += 1) {
+      addLocale(validateAdminLocaleCode(raw.locales[i], `admin.i18n.locales[${i}]`));
+    }
+    if (defaultLocale) addLocale(defaultLocale);
+  } else {
+    for (const builtIn of BUILTIN_ADMIN_LOCALES) addLocale(builtIn);
+    if (defaultLocale) addLocale(defaultLocale);
+    for (const msgLocale of Object.keys(messages)) addLocale(msgLocale);
+  }
+
+  return {
+    ...(defaultLocale !== undefined ? { defaultLocale } : {}),
+    locales,
+    messages,
+  };
+}
+
+function validateAdminSingleText(value: unknown, fieldPath: string, maxLength: number): string {
   if (typeof value !== 'string') {
     throw new Error(`${fieldPath} must be a string.`);
   }
@@ -1943,6 +2085,25 @@ function validateAdminMenuText(value: unknown, fieldPath: string, maxLength = 40
     throw new Error(`${fieldPath} must be between 1 and ${maxLength} characters.`);
   }
   return trimmed;
+}
+
+function validateAdminMenuText(value: unknown, fieldPath: string, maxLength = 40): LocalizedString {
+  if (typeof value === 'string') {
+    return validateAdminSingleText(value, fieldPath, maxLength);
+  }
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const entries = Object.entries(value as Record<string, unknown>);
+    if (entries.length === 0) {
+      throw new Error(`${fieldPath} must be a non-empty string or locale map.`);
+    }
+    const localized: Record<string, string> = {};
+    for (const [localeKey, textVal] of entries) {
+      const validLocale = validateAdminLocaleCode(localeKey, `${fieldPath}['${localeKey}']`);
+      localized[validLocale] = validateAdminSingleText(textVal, `${fieldPath}['${localeKey}']`, maxLength);
+    }
+    return localized;
+  }
+  throw new Error(`${fieldPath} must be a string or locale map.`);
 }
 
 function validateAdminSlug(value: unknown, fieldPath: string): string {
@@ -2376,7 +2537,7 @@ function resolveSingleAdminMenuItem(
     }
     return raw.icon as AdminMenuIcon;
   };
-  const validateSection = (): string | undefined =>
+  const validateSection = (): LocalizedString | undefined =>
     raw.section === undefined
       ? undefined
       : validateAdminMenuText(raw.section, `${itemPath}.section`);
@@ -2535,7 +2696,7 @@ function resolveSingleAdminMenuItem(
         nextCol.badgeColors = badgeColors;
       }
       if (rc.currency !== undefined) {
-        nextCol.currency = validateAdminMenuText(rc.currency, `${colPath}.currency`, 10);
+        nextCol.currency = validateAdminSingleText(rc.currency, `${colPath}.currency`, 10);
       }
       if (rc.widget !== undefined) {
         if (typeof rc.widget !== 'string' || !ADMIN_FIELD_WIDGET_SET.has(rc.widget)) {
@@ -2783,6 +2944,7 @@ export function resolveAdminMenu(config: FlareBaseConfig): ResolvedAdminMenuItem
 }
 
 export function validateAdminConfig(config: FlareBaseConfig): void {
+  resolveAdminI18n(config);
   resolveAdminExtensions(config);
   resolveAdminMenu(config);
 }

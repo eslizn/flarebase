@@ -26,6 +26,7 @@ vi.mock('$lib/stores/toast.svelte', () => ({
 	toastError: mocks.toastError,
 }));
 
+import { applyServerI18n, resetLocaleForTests } from '$lib/i18n';
 import {
 	createAdminExtensionHost,
 	evaluateActionCondition,
@@ -39,6 +40,7 @@ import {
 
 describe('admin-extensions helpers', () => {
 	beforeEach(() => {
+		resetLocaleForTests();
 		mocks.apiFetch.mockReset();
 		mocks.goto.mockReset();
 		mocks.toastSuccess.mockReset();
@@ -119,5 +121,32 @@ describe('admin-extensions helpers', () => {
 
 		await host.refresh();
 		expect(refresh).toHaveBeenCalledTimes(1);
+	});
+
+	it('exposes live i18n APIs on the extension host', () => {
+		applyServerI18n({
+			locales: ['en', 'zh-CN'],
+			messages: {
+				en: { 'widget.title': 'Widget ({n})' },
+				'zh-CN': { 'widget.title': '插件面板 ({n})' },
+			},
+		});
+		const host = createAdminExtensionHost();
+		const changed = vi.fn();
+		const unsubscribe = host.onLocaleChange(changed);
+
+		expect(host.locale).toBe('en');
+		expect(host.t('widget.title', { n: 2 })).toBe('Widget (2)');
+		expect(host.tText({ en: 'Summary', 'zh-CN': '汇总' })).toBe('Summary');
+
+		host.setLocale('zh-CN');
+		expect(host.locale).toBe('zh-CN');
+		expect(changed).toHaveBeenCalledWith('zh-CN');
+		expect(host.t('widget.title', { n: 2 })).toBe('插件面板 (2)');
+		expect(host.tText({ en: 'Summary', 'zh-CN': '汇总' })).toBe('汇总');
+
+		unsubscribe();
+		host.setLocale('en');
+		expect(changed).toHaveBeenCalledTimes(1);
 	});
 });

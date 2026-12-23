@@ -2,24 +2,25 @@
 	import { page } from '$app/state';
 	import { base } from '$lib/app-base';
 	import { describeActionError } from '$lib/error-messages';
+	import { tr } from '$lib/i18n';
 
-	const statusMessages: Record<number, string> = {
-		400: 'Bad Request',
-		401: 'Authentication required',
-		403: 'You don\'t have permission to access this page',
-		404: 'Page not found',
-		408: 'Request timed out',
-		429: 'Too many requests — please try again later',
-		500: 'Dashboard request failed',
-		502: 'Bad gateway — the server may be restarting',
-		503: 'Service temporarily unavailable',
-	};
+	const statusMessages = $derived<Record<number, string>>({
+		400: $tr('error.400'),
+		401: $tr('error.401'),
+		403: $tr('error.403'),
+		404: $tr('error.404'),
+		408: $tr('error.408'),
+		429: $tr('error.429'),
+		500: $tr('error.500'),
+		502: $tr('error.502'),
+		503: $tr('error.503'),
+	});
 
 	const friendlyMessage = $derived(
 		describeActionError(
 			page.error,
-			statusMessages[page.status] || 'The dashboard could not load this page.',
-			{ hint: 'Try reloading first, then check that FlareBase is running and your session is still valid.' },
+			statusMessages[page.status] || $tr('error.loadFailed'),
+			{ hint: $tr('error.hint') },
 		)
 	);
 </script>
@@ -27,9 +28,9 @@
 <div class="error-page">
 	<div class="error-card">
 		<h1 class="error-code">{page.status}</h1>
-		<p class="error-status">{statusMessages[page.status] ?? 'Error'}</p>
+		<p class="error-status">{statusMessages[page.status] ?? $tr('common.error')}</p>
 		<p class="error-message">{friendlyMessage}</p>
-		<a href="{base}/" class="error-link">Back to Dashboard</a>
+		<a href="{base}/" class="error-link">{$tr('error.backToDashboard')}</a>
 	</div>
 </div>
 

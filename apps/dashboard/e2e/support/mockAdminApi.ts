@@ -22,12 +22,20 @@ interface MockBucket {
 	objects: MockStorageObject[];
 }
 
+export type MockLocalizedString = string | Record<string, string>;
+
+export interface MockAdminI18nMeta {
+	defaultLocale?: string;
+	locales: string[];
+	messages: Record<string, Record<string, string>>;
+}
+
 export type MockAdminMenuItem = {
 	kind?: 'table' | 'page' | 'link';
 	id?: string;
 	table?: string;
-	label: string;
-	section?: string;
+	label: MockLocalizedString;
+	section?: MockLocalizedString;
 	icon: string;
 	tabs?: Array<'records' | 'schema' | 'rules' | 'sdk'>;
 	href?: string;
@@ -70,6 +78,7 @@ export interface MockAdminApiOptions {
 	records?: Record<string, Array<Record<string, unknown>>>;
 	menu?: MockAdminMenuItem[];
 	extensions?: MockAdminExtensionsMeta;
+	i18n?: MockAdminI18nMeta;
 	actionHandler?: (call: MockActionCall, state: MockAdminState) => { status?: number; body: unknown } | undefined;
 }
 
@@ -91,6 +100,7 @@ interface MockAdminState {
 	records: Record<string, Array<Record<string, unknown>>>;
 	menu: MockAdminMenuItem[];
 	extensions: MockAdminExtensionsMeta;
+	i18n: MockAdminI18nMeta;
 	actionCalls: MockActionCall[];
 	actionHandler?: (call: MockActionCall, state: MockAdminState) => { status?: number; body: unknown } | undefined;
 }
@@ -211,6 +221,10 @@ function defaultState(options: MockAdminApiOptions = {}): MockAdminState {
 			enabled: false,
 			basePath: '/admin/extensions',
 			modules: [],
+		},
+		i18n: options.i18n ?? {
+			locales: ['en', 'zh-CN'],
+			messages: {},
 		},
 		actionCalls: [],
 		actionHandler: options.actionHandler,
@@ -574,7 +588,7 @@ export async function installMockAdminApi(
 		}
 
 		if (path === 'data/schema' && method === 'GET') {
-			await route.fulfill(jsonResponse(200, { schema: state.schema, menu: state.menu, extensions: state.extensions }));
+			await route.fulfill(jsonResponse(200, { schema: state.schema, menu: state.menu, extensions: state.extensions, i18n: state.i18n }));
 			return;
 		}
 

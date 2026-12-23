@@ -2,6 +2,7 @@
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import { AUTO_FIELDS, type SchemaField } from '$lib/constants';
+	import { tr } from '$lib/i18n';
 
 	interface Props {
 		fields: Record<string, SchemaField>;
@@ -28,19 +29,19 @@
 
 <div class="column-list">
 	<div class="column-list__header">
-		<span class="column-list__title">Columns ({fieldEntries.length})</span>
+		<span class="column-list__title">{$tr('schema.columnsCount', { count: fieldEntries.length })}</span>
 		{#if !readonly}
-			<Button variant="secondary" size="sm" onclick={onaddclick}>Add Column</Button>
+			<Button variant="secondary" size="sm" onclick={onaddclick}>{$tr('schema.addColumn')}</Button>
 		{/if}
 	</div>
 
 	<div class="column-list__table">
 		<div class="column-list__row column-list__row--header">
-			<span class="column-list__cell column-list__cell--name">Name</span>
-			<span class="column-list__cell column-list__cell--type">Type</span>
-			<span class="column-list__cell column-list__cell--attrs">Attributes</span>
+			<span class="column-list__cell column-list__cell--name">{$tr('common.name')}</span>
+			<span class="column-list__cell column-list__cell--type">{$tr('common.type')}</span>
+			<span class="column-list__cell column-list__cell--attrs">{$tr('schema.attributes')}</span>
 			{#if !readonly}
-				<span class="column-list__cell column-list__cell--actions">Actions</span>
+				<span class="column-list__cell column-list__cell--actions">{$tr('common.actions')}</span>
 			{/if}
 		</div>
 
@@ -49,7 +50,7 @@
 				<span class="column-list__cell column-list__cell--name">
 					<code>{name}</code>
 					{#if isAutoField(name)}
-						<Badge variant="default" text="auto" />
+						<Badge variant="default" text={$tr('schema.auto')} />
 					{/if}
 				</span>
 				<span class="column-list__cell column-list__cell--type">
@@ -57,13 +58,13 @@
 				</span>
 				<span class="column-list__cell column-list__cell--attrs">
 					{#if field.required}
-						<Badge variant="warning" text="required" />
+						<Badge variant="warning" text={$tr('schema.required')} />
 					{/if}
 					{#if field.unique}
-						<Badge variant="primary" text="unique" />
+						<Badge variant="primary" text={$tr('schema.unique')} />
 					{/if}
 					{#if field.default !== undefined}
-						<Badge variant="default" text="default" />
+						<Badge variant="default" text={$tr('common.default').toLowerCase()} />
 					{/if}
 					{#if field.references}
 						<Badge variant="success" text="FK" />
@@ -72,18 +73,18 @@
 				{#if !readonly}
 					<span class="column-list__cell column-list__cell--actions">
 						{#if !isAutoField(name)}
-							<button class="action-btn" onclick={() => oneditclick?.(name, field)} title="Edit">
+							<button class="action-btn" onclick={() => oneditclick?.(name, field)} title={$tr('common.edit')}>
 								<svg width="14" height="14" viewBox="0 0 14 14" fill="none">
 									<path d="M10.5 1.5L12.5 3.5L4 12H2V10L10.5 1.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
 								</svg>
 							</button>
-							<button class="action-btn action-btn--danger" onclick={() => ondeleteclick?.(name)} title="Delete">
+							<button class="action-btn action-btn--danger" onclick={() => ondeleteclick?.(name)} title={$tr('common.delete')}>
 								<svg width="14" height="14" viewBox="0 0 14 14" fill="none">
 									<path d="M4 4L10 10M10 4L4 10" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
 								</svg>
 							</button>
 						{:else}
-							<span class="auto-hint">auto-managed</span>
+							<span class="auto-hint">{$tr('schema.autoManaged')}</span>
 						{/if}
 					</span>
 				{/if}

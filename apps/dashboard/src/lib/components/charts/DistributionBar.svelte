@@ -3,6 +3,8 @@
    * DistributionBar — horizontal stacked bar showing category proportions.
    * Used for showing request distribution by category (auth, db, storage, etc.)
    */
+  import { localeStore, tr } from '$lib/i18n';
+
   interface BarItem {
     label: string;
     value: number;
@@ -56,7 +58,7 @@
       <div class="dist-bar__skeleton-legend"></div>
     </div>
   {:else if !processedItems().length}
-    <div class="dist-bar__empty">No data available</div>
+    <div class="dist-bar__empty">{$tr('charts.noData')}</div>
   {:else}
     <!-- Stacked bar -->
     <div class="dist-bar__bar">
@@ -64,7 +66,7 @@
         <div
           class="dist-bar__segment"
           style="width: {item.percentage}%; background-color: {item.color}"
-          title="{item.label}: {item.value.toLocaleString()} ({item.percentage.toFixed(1)}%)"
+          title="{item.label}: {item.value.toLocaleString($localeStore)} ({item.percentage.toFixed(1)}%)"
         ></div>
       {/each}
     </div>

@@ -6,6 +6,7 @@
 	import Input from '$lib/components/ui/Input.svelte';
 	import Select from '$lib/components/ui/Select.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
+	import { t, tr } from '$lib/i18n';
 
 	let { open = $bindable(false), onCreated = () => {} }: { open?: boolean; onCreated?: () => void } = $props();
 
@@ -16,10 +17,10 @@
 	let saving = $state(false);
 	let error = $state('');
 
-	const roleOptions = [
-		{ value: 'user', label: 'User' },
-		{ value: 'admin', label: 'Admin' },
-	];
+	const roleOptions = $derived([
+		{ value: 'user', label: $tr('auth.roleUser') },
+		{ value: 'admin', label: $tr('auth.roleAdmin') },
+	]);
 
 	function reset() {
 		email = '';
@@ -31,10 +32,10 @@
 
 	async function handleCreate() {
 		error = '';
-		if (!email.trim()) { error = 'Email is required.'; return; }
-		if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { error = 'Invalid email format.'; return; }
-		if (!password) { error = 'Password is required.'; return; }
-		if (password.length < 8) { error = 'Password must be at least 8 characters.'; return; }
+		if (!email.trim()) { error = t('auth.emailRequired'); return; }
+		if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { error = t('auth.invalidEmail'); return; }
+		if (!password) { error = t('auth.passwordRequired'); return; }
+		if (password.length < 8) { error = t('auth.passwordMinLengthError'); return; }
 
 		saving = true;
 		try {
@@ -47,12 +48,12 @@
 					role,
 				},
 			});
-			toastSuccess('User created successfully');
+			toastSuccess(t('auth.userCreated'));
 			open = false;
 			reset();
 			onCreated();
 		} catch (err) {
-			error = describeActionError(err, 'Failed to create user.');
+			error = describeActionError(err, t('auth.createUserFailed'));
 			toastError(error);
 		} finally {
 			saving = false;
@@ -60,24 +61,24 @@
 	}
 </script>
 
-<Modal bind:open title="Create User" onclose={reset}>
+<Modal bind:open title={$tr('auth.createUser')} onclose={reset}>
 	<form class="form" onsubmit={(e) => { e.preventDefault(); handleCreate(); }}>
-		<Input label="Email" type="email" bind:value={email} placeholder="user@example.com" required />
-		<Input label="Password" type="password" bind:value={password} placeholder="Minimum 8 characters" required />
-		<Input label="Display Name" bind:value={displayName} placeholder="(optional)" />
-		<Select label="Role" options={roleOptions} bind:value={role} />
+		<Input label={$tr('auth.colEmail')} type="email" bind:value={email} placeholder="user@example.com" required />
+		<Input label={$tr('auth.passwordLabel')} type="password" bind:value={password} placeholder={$tr('auth.passwordPlaceholder')} required />
+		<Input label={$tr('auth.displayName')} bind:value={displayName} placeholder={$tr('auth.optionalPlaceholder')} />
+		<Select label={$tr('auth.colRole')} options={roleOptions} bind:value={role} />
 
 		{#if error}
 			<p class="form__error">{error}</p>
 		{/if}
 
-		<button class="form__submit" type="submit" aria-hidden="true" tabindex="-1">Create User</button>
+		<button class="form__submit" type="submit" aria-hidden="true" tabindex="-1">{$tr('auth.createUser')}</button>
 	</form>
 
 	{#snippet footer()}
-		<Button variant="secondary" onclick={() => { open = false; reset(); }}>Cancel</Button>
+		<Button variant="secondary" onclick={() => { open = false; reset(); }}>{$tr('common.cancel')}</Button>
 		<Button variant="primary" onclick={handleCreate} loading={saving}>
-			Create User
+			{$tr('auth.createUser')}
 		</Button>
 	{/snippet}
 </Modal>

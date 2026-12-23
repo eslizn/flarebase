@@ -8,6 +8,8 @@
 	import { fetchSetupStatus } from '$lib/setup-status';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Input from '$lib/components/ui/Input.svelte';
+	import LocaleSwitcher from '$lib/components/ui/LocaleSwitcher.svelte';
+	import { tr } from '$lib/i18n';
 
 	let email = $state('');
 	let password = $state('');
@@ -51,8 +53,8 @@
 		} catch (err) {
 			setupStatusError = describeActionError(
 				err,
-				'Could not reach the admin server.',
-				{ hint: 'Make sure the fresh dev server is still running, then retry.' },
+				$tr('login.unreachable'),
+				{ hint: $tr('login.unreachableHint') },
 			);
 		}
 	}
@@ -60,17 +62,17 @@
 	async function handleSubmit(e: SubmitEvent) {
 		e.preventDefault();
 		if (needsSetup === null) {
-			error = setupStatusError || 'Setup status is still loading.';
+			error = setupStatusError || $tr('login.setupLoading');
 			return;
 		}
-			if (!email || !password) {
-				error = 'Email and password are required.';
-				return;
-			}
-			if (needsSetup && password.length < 8) {
-				error = 'Password must be at least 8 characters.';
-				return;
-			}
+		if (!email || !password) {
+			error = $tr('login.emailPasswordRequired');
+			return;
+		}
+		if (needsSetup && password.length < 8) {
+			error = $tr('login.passwordRequiredLength');
+			return;
+		}
 
 		error = '';
 		loading = true;
@@ -82,7 +84,7 @@
 				await authStore.login(email, password);
 			}
 		} catch (err) {
-			error = describeActionError(err, needsSetup ? 'Failed to create the admin account.' : 'Authentication failed.');
+			error = describeActionError(err, needsSetup ? $tr('login.setupFailed') : $tr('login.authFailed'));
 		} finally {
 			loading = false;
 		}
@@ -91,16 +93,19 @@
 
 <div class="login-page">
 	<div class="login-card">
+		<div class="login-toolbar">
+			<LocaleSwitcher />
+		</div>
 		<div class="login-header">
-			<img class="login-logo" src={`${base}/favicon.svg`} alt="FlareBase logo" />
-			<h1 class="login-title">FlareBase</h1>
+			<img class="login-logo" src={`${base}/favicon.svg`} alt={$tr('login.logoAlt')} />
+			<h1 class="login-title">{$tr('login.brand')}</h1>
 			<p class="login-subtitle">
 				{#if needsSetup === null}
-					{setupStatusError ? 'Admin server unavailable' : 'Loading...'}
+					{setupStatusError ? $tr('login.serverUnavailable') : $tr('common.loading')}
 				{:else if needsSetup}
-					Create your admin account
+					{$tr('login.createSubtitle')}
 				{:else}
-					Sign in to Admin Dashboard
+					{$tr('login.signInSubtitle')}
 				{/if}
 			</p>
 		</div>
@@ -108,18 +113,17 @@
 		{#if setupStatusError}
 			<div class="login-error">
 				<p class="login-error__msg">{setupStatusError}</p>
-				<p class="login-error__hint">If this should be a fresh setup, the UI is not currently connected to the new server instance.</p>
+				<p class="login-error__hint">{$tr('login.freshSetupHint')}</p>
 			</div>
 			<Button type="button" variant="secondary" onclick={() => void checkSetupStatus()}>
-				Retry Connection
+				{$tr('login.retryConnection')}
 			</Button>
 			{:else if needsSetup !== null}
 					{#if needsSetup}
 					<div class="setup-notice">
 						<div class="setup-notice__icon">🚀</div>
 						<div class="setup-notice__text">
-							<strong>Welcome!</strong> This is your first time setting up FlareBase.
-							Enter your email and a password below to create the admin account.
+							<strong>{$tr('login.welcomeTitle')}</strong> {$tr('login.welcomeBody')}
 						</div>
 					</div>
 					{/if}
@@ -129,49 +133,49 @@
 							<div class="login-error">
 								<p class="login-error__msg">{error}</p>
 								{#if showInvalidCredentialsHint}
-									<p class="login-error__hint">Admin password recovery is handled through the CLI. Use the recovery command shown below instead of email reset.</p>
+									<p class="login-error__hint">{$tr('login.invalidCredentialsHint')}</p>
 								{/if}
 							</div>
 						{/if}
 
 						<div class="login-field">
-							<label class="login-label" for="email">{needsSetup ? 'Admin Email' : 'Email'}</label>
+							<label class="login-label" for="email">{needsSetup ? $tr('login.adminEmail') : $tr('login.email')}</label>
 							<Input
 								id="email"
 								type="email"
-								placeholder="admin@example.com"
+								placeholder={$tr('login.emailPlaceholder')}
 								bind:value={email}
 								autocomplete="email"
 							/>
 						</div>
 
 						<div class="login-field">
-							<label class="login-label" for="password">{needsSetup ? 'Choose Password' : 'Password'}</label>
+							<label class="login-label" for="password">{needsSetup ? $tr('login.choosePassword') : $tr('login.password')}</label>
 							<Input
 								id="password"
 								type="password"
-								placeholder={needsSetup ? 'Min 8 characters' : 'Enter your password'}
+								placeholder={needsSetup ? $tr('login.minPassword') : $tr('login.passwordPlaceholder')}
 								bind:value={password}
 								autocomplete={needsSetup ? 'new-password' : 'current-password'}
 							/>
 							{#if needsSetup}
-								<span class="login-hint">This will be your admin login password.</span>
+								<span class="login-hint">{$tr('login.setupPasswordHint')}</span>
 							{/if}
 						</div>
 
 						<Button type="submit" variant="primary" {loading}>
-							{needsSetup ? 'Create Admin Account' : 'Sign In'}
+							{needsSetup ? $tr('login.createAccount') : $tr('login.signIn')}
 						</Button>
 
 						{#if !needsSetup}
 							<div class="login-recovery">
-								<p class="login-recovery__title">Forgot password?</p>
+								<p class="login-recovery__title">{$tr('login.forgotPassword')}</p>
 								<code class="login-recovery__code">{adminResetCommand}</code>
 								<p class="login-recovery__hint">
 									{#if isLocalDashboard}
-										Run this in your project folder. `--local` updates the local D1 admin account used by the dev server.
+										{$tr('login.recoveryLocalHint')}
 									{:else}
-										Run this in your project folder. The CLI will use your configured Service Key or Cloudflare access for recovery.
+										{$tr('login.recoveryRemoteHint')}
 									{/if}
 								</p>
 							</div>
@@ -198,6 +202,12 @@
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-lg);
 		box-shadow: var(--shadow-md);
+	}
+
+	.login-toolbar {
+		display: flex;
+		justify-content: flex-end;
+		margin-bottom: var(--space-2);
 	}
 
 	.login-header {

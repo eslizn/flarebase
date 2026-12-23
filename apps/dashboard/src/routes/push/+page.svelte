@@ -10,13 +10,14 @@
 	import Button from '$lib/components/ui/Button.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
+	import { localeStore, t, tr } from '$lib/i18n';
 
 	let activeTab = $state('tokens');
-	const tabs = [
-		{ id: 'tokens', label: 'Tokens' },
-		{ id: 'send', label: 'Test Send' },
-		{ id: 'logs', label: 'Logs' },
-	];
+	const tabs = $derived([
+		{ id: 'tokens', label: $tr('push.tabTokens') },
+		{ id: 'send', label: $tr('push.tabSend') },
+		{ id: 'logs', label: $tr('push.tabLogs') },
+	]);
 
 	// ─── Tokens Tab ───
 	let tokenUserId = $state('');
@@ -38,7 +39,7 @@
 			tokens = res.items;
 		} catch (err) {
 			if (requestId !== latestTokensRequest) return;
-			toastError(describeActionError(err, 'Failed to load push tokens.'));
+			toastError(describeActionError(err, t('push.loadTokensFailed')));
 			tokens = [];
 		} finally {
 			if (requestId === latestTokensRequest) {
@@ -71,12 +72,12 @@
 				try {
 					parsed = JSON.parse(sendData.trim());
 				} catch {
-					toastError('Invalid JSON in data field. Example: {"key": "value"}');
+					toastError(t('push.invalidJson'));
 					sending = false;
 					return;
 				}
 				if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-					toastError('Data field must be a JSON object. Example: {"key": "value"}');
+					toastError(t('push.dataMustBeObject'));
 					sending = false;
 					return;
 				}
@@ -87,9 +88,9 @@
 				body: payload,
 			});
 			sendResult = res;
-			toastSuccess(`Sent to ${res.sent ?? 0} device(s)`);
+			toastSuccess(t('push.sentToast', { count: String(res.sent ?? 0) }));
 		} catch (err) {
-			toastError(describeActionError(err, 'Failed to send the test push notification.'));
+			toastError(describeActionError(err, t('push.sendFailed')));
 		} finally {
 			sending = false;
 		}
@@ -112,7 +113,7 @@
 			logs = res.items;
 		} catch (err) {
 			if (requestId !== latestLogsRequest) return;
-			toastError(describeActionError(err, 'Failed to load push logs.'));
+			toastError(describeActionError(err, t('push.loadLogsFailed')));
 			logs = [];
 		} finally {
 			if (requestId === latestLogsRequest) {
@@ -129,11 +130,11 @@
 		};
 	});
 
-	function formatDate(d: unknown): string {
+	function formatDate(d: unknown, locale: string): string {
 		if (!d) return '-';
 		try {
 			const date = new Date(d as string);
-			return Number.isNaN(date.getTime()) ? String(d) : date.toLocaleString();
+			return Number.isNaN(date.getTime()) ? String(d) : date.toLocaleString(locale);
 		} catch {
 			return String(d);
 		}
@@ -159,36 +160,36 @@
 	}
 </script>
 
-<PageShell title="Push Notifications" description="Manage push tokens, test sends, and view logs" docsHref={pushDocs}>
+<PageShell title={$tr('push.title')} description={$tr('push.desc')} docsHref={pushDocs}>
 	<Tabs {tabs} bind:activeTab />
 
 	<div class="tab-content">
 		{#if activeTab === 'tokens'}
 			<div class="search-bar">
-				<Input placeholder="Enter User ID..." bind:value={tokenUserId} />
-				<Button variant="primary" onclick={fetchTokens} loading={tokensLoading}>Search</Button>
+				<Input placeholder={$tr('push.userIdPlaceholder')} bind:value={tokenUserId} />
+				<Button variant="primary" onclick={fetchTokens} loading={tokensLoading}>{$tr('common.search')}</Button>
 			</div>
 
 			{#if tokens.length === 0}
-				<EmptyState title="No tokens" description="Enter a user ID to search for registered push tokens." />
+				<EmptyState title={$tr('push.noTokensTitle')} description={$tr('push.noTokensDesc')} />
 			{:else}
 				<div class="table-wrapper">
 					<table class="data-table">
 						<thead>
 							<tr>
-								<th>Device ID</th>
-								<th>Platform</th>
-								<th>Token</th>
-								<th>Registered</th>
+								<th>{$tr('push.colDeviceId')}</th>
+								<th>{$tr('push.colPlatform')}</th>
+								<th>{$tr('push.colToken')}</th>
+								<th>{$tr('push.colRegistered')}</th>
 							</tr>
 						</thead>
 						<tbody>
 							{#each tokens as t, idx (t.deviceId ? `${String(t.deviceId)}-${idx}` : idx)}
 								<tr>
 									<td class="mono">{truncate(String(t.deviceId ?? ''), 16)}</td>
-									<td><Badge variant="primary" text={String(t.platform ?? 'unknown')} /></td>
+									<td><Badge variant="primary" text={String(t.platform ?? $tr('common.unknown'))} /></td>
 									<td class="mono" title={String(t.token ?? '')}>{truncate(String(t.token ?? ''), 30)}</td>
-									<td class="secondary">{formatDate(t.updatedAt ?? t.registeredAt)}</td>
+									<td class="secondary">{formatDate(t.updatedAt ?? t.registeredAt, $localeStore)}</td>
 								</tr>
 							{/each}
 						</tbody>
@@ -198,11 +199,11 @@
 
 		{:else if activeTab === 'send'}
 			<div class="send-form">
-					<Input label="User ID" bind:value={sendUserId} placeholder="Target user ID" required />
-					<Input label="Title" bind:value={sendTitle} placeholder="Notification title" required />
-					<Input label="Body" bind:value={sendBody} placeholder="Notification body (optional)" />
+					<Input label={$tr('push.userIdLabel')} bind:value={sendUserId} placeholder={$tr('push.targetUserIdPlaceholder')} required />
+					<Input label={$tr('push.titleLabel')} bind:value={sendTitle} placeholder={$tr('push.titlePlaceholder')} required />
+					<Input label={$tr('push.bodyLabel')} bind:value={sendBody} placeholder={$tr('push.bodyPlaceholder')} />
 					<div class="form-field">
-						<label class="form-label" for={sendDataId}>Custom Data (JSON)</label>
+						<label class="form-label" for={sendDataId}>{$tr('push.customDataLabel')}</label>
 						<textarea
 							id={sendDataId}
 							class="form-textarea"
@@ -212,41 +213,41 @@
 					></textarea>
 				</div>
 				<Button variant="primary" onclick={handleSend} loading={sending} disabled={!sendUserId.trim() || !sendTitle.trim()}>
-					Send Test Notification
+					{$tr('push.sendTestBtn')}
 				</Button>
 
 				{#if sendResult}
 					<div class="send-result">
-						<Badge variant="success" text="Sent" />
-						<span>Sent: {sendResult.sent}, Failed: {sendResult.failed}, Total: {sendResult.total}</span>
+						<Badge variant="success" text={$tr('push.sentBadge')} />
+						<span>{$tr('push.sendResultSummary', { sent: String(sendResult.sent ?? 0), failed: String(sendResult.failed ?? 0), total: String(sendResult.total ?? 0) })}</span>
 					</div>
 				{/if}
 			</div>
 
 		{:else if activeTab === 'logs'}
 			<div class="search-bar">
-				<Input placeholder="Filter by User ID (optional)..." bind:value={logUserId} />
-				<Button variant="primary" onclick={fetchLogs} loading={logsLoading}>Refresh</Button>
+				<Input placeholder={$tr('push.filterUserPlaceholder')} bind:value={logUserId} />
+				<Button variant="primary" onclick={fetchLogs} loading={logsLoading}>{$tr('common.refresh')}</Button>
 			</div>
 
 			{#if logs.length === 0}
-				<EmptyState title="No logs" description="No push notification logs found." />
+				<EmptyState title={$tr('push.noLogsTitle')} description={$tr('push.noLogsDesc')} />
 			{:else}
 				<div class="table-wrapper">
 					<table class="data-table">
 						<thead>
 							<tr>
-								<th>Time</th>
-								<th>User</th>
-								<th>Status</th>
-								<th>Platform / Count</th>
-								<th>Payload</th>
+								<th>{$tr('push.colTime')}</th>
+								<th>{$tr('push.colUser')}</th>
+								<th>{$tr('push.colStatus')}</th>
+								<th>{$tr('push.colPlatformCount')}</th>
+								<th>{$tr('push.colPayload')}</th>
 							</tr>
 						</thead>
 						<tbody>
 							{#each logs as log, idx (`${String(log.sentAt ?? '')}-${String(log.userId ?? '')}-${idx}`)}
 								<tr>
-									<td class="secondary">{formatDate(log.sentAt)}</td>
+									<td class="secondary">{formatDate(log.sentAt, $localeStore)}</td>
 									<td class="mono">{truncate(String(log.userId ?? ''), 16)}</td>
 									<td>
 										<Badge

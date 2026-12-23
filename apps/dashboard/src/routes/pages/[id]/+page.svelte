@@ -11,6 +11,7 @@
 		type AdminActionConfig,
 		type AdminPageMenuItem,
 	} from '$lib/stores/schema';
+	import { tr, tt } from '$lib/i18n';
 
 	let pageId = $derived(page.params.id ?? '');
 	let menuItem = $derived(
@@ -63,17 +64,17 @@
 
 <div class="custom-page">
 	{#if !menuItem && ($schemaStore.loading || checkingPage)}
-		<div class="custom-page__loading">Loading page...</div>
+		<div class="custom-page__loading">{$tr('db.loadingPage')}</div>
 	{:else if !menuItem}
 		<EmptyState
-			title="Page not found"
-			description={`Custom admin page "${pageId}" is not registered in config.admin.menu.`}
+			title={$tr('db.pageNotFound')}
+			description={$tr('db.pageMissingDesc', { id: pageId })}
 		>
-			<a href="{base}/" class="custom-page__fallback-link">Go to Overview</a>
+			<a href="{base}/" class="custom-page__fallback-link">{$tr('error.goOverview')}</a>
 		</EmptyState>
 	{:else}
 		<div class="custom-page__header">
-			<h2 class="custom-page__title">{menuItem.label}</h2>
+			<h2 class="custom-page__title">{$tt(menuItem.label)}</h2>
 			{#if menuItem.actions && menuItem.actions.length > 0}
 				<div class="custom-page__actions">
 					{#each menuItem.actions as action (action.id)}
@@ -82,7 +83,7 @@
 							size="sm"
 							onclick={() => handlePageAction(action)}
 						>
-							{action.label}
+							{$tt(action.label)}
 						</Button>
 					{/each}
 				</div>

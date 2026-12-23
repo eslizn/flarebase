@@ -25,6 +25,7 @@
 	import RowDetailPanel from '$lib/components/ui/RowDetailPanel.svelte';
 	import { downloadBlob } from '$lib/download';
 	import { generateCSV, parseCSV } from '$lib/csv';
+	import { tr, tt } from '$lib/i18n';
 
 	const FALLBACK_OPERATIONS: AdminTableOperations = {
 		create: true,
@@ -162,7 +163,7 @@
 
 			return {
 				key: name,
-				label: colCfg?.label ?? name,
+				label: colCfg?.label ? $tt(colCfg.label) : name,
 				type,
 				editable: !isAuto && !isVirtual && name !== 'id' && !colCfg?.readonly && ops.update,
 				width: colCfg?.width ?? (name === 'id' ? 280 : type === 'json' ? 200 : 150),
@@ -171,8 +172,8 @@
 				badgeColors: colCfg?.badgeColors,
 				currency: colCfg?.currency,
 				widget: colCfg?.widget,
-				placeholder: colCfg?.placeholder,
-				helpText: colCfg?.helpText,
+				placeholder: colCfg?.placeholder ? $tt(colCfg.placeholder) : undefined,
+				helpText: colCfg?.helpText ? $tt(colCfg.helpText) : undefined,
 				hideInForm: colCfg?.hideInForm,
 				defaultHidden,
 				linkFn,
@@ -251,7 +252,7 @@
 			}
 		} catch (err) {
 			if (requestId !== latestLoadRequest) return;
-			toastError(describeActionError(err, 'Failed to load records.'));
+			toastError(describeActionError(err, $tr('records.loadFailed')));
 			records = [];
 		} finally {
 			if (requestId === latestLoadRequest) {
@@ -370,7 +371,7 @@
 				...changes,
 			};
 		}
-		toastSuccess('Record updated');
+		toastSuccess($tr('records.updateSuccess'));
 		await loadRecords();
 	}
 
@@ -385,9 +386,9 @@
 			throw failedResults[0].reason;
 		}
 		if (failedResults.length > 0) {
-			toastError(`Deleted ${succeeded} record${succeeded > 1 ? 's' : ''}, ${failedResults.length} failed.`);
+			toastError($tr('records.deletedPartial', { succeeded, suffix: succeeded > 1 ? 's' : '', failed: failedResults.length }));
 		} else {
-			toastSuccess(`${succeeded} record${succeeded > 1 ? 's' : ''} deleted`);
+			toastSuccess($tr('records.deletedCount', { count: succeeded, suffix: succeeded > 1 ? 's' : '' }));
 		}
 		await loadRecords();
 	}
@@ -398,7 +399,7 @@
 			method: 'POST',
 			body: data,
 		});
-		toastSuccess('Record created');
+		toastSuccess($tr('records.createSuccess'));
 		await loadRecords();
 	}
 
@@ -470,7 +471,7 @@
 			}
 			csvMapping = mapping;
 		} catch {
-			csvError = 'Failed to parse CSV file';
+			csvError = $tr('records.csvParseFailed');
 		}
 	}
 
@@ -499,7 +500,7 @@
 					if (fieldDef?.type === 'number' || fieldDef?.type === 'integer' || fieldDef?.type === 'float') {
 						const num = Number(val);
 						if (!Number.isFinite(num)) {
-							csvError = `Row ${ri + 1} (${fieldName}): "${val}" is not a valid number.`;
+							csvError = $tr('records.csvInvalidNumber', { row: ri + 1, field: fieldName, value: val });
 							return;
 						}
 						record[fieldName] = num;
@@ -518,7 +519,7 @@
 			}
 
 			if (importRecords.length === 0) {
-				csvError = 'No valid records to import. Check column mapping.';
+				csvError = $tr('records.csvNoValid');
 				return;
 			}
 
@@ -529,15 +530,15 @@
 			});
 
 			if (res.errors && res.errors.length > 0) {
-				toastError(`Imported ${res.imported} records with ${res.errors.length} errors`);
+				toastError($tr('records.csvImportedErrors', { count: res.imported, errors: res.errors.length }));
 			} else {
-				toastSuccess(`Imported ${res.imported} records`);
+				toastSuccess($tr('records.csvImported', { count: res.imported }));
 			}
 
 			csvModalOpen = false;
 			await loadRecords();
 		} catch (err) {
-			csvError = describeActionError(err, 'Import failed.');
+			csvError = describeActionError(err, $tr('records.importFailed'));
 		} finally {
 			csvImporting = false;
 		}
@@ -546,7 +547,7 @@
 
 <div class="records-tab">
 	{#if presetViews.length > 0}
-		<div class="view-tabs" role="tablist" aria-label="Preset views">
+		<div class="view-tabs" role="tablist" aria-label={$tr('records.presetViews')}>
 			<button
 				type="button"
 				role="tab"
@@ -555,7 +556,7 @@
 				class:view-tab--active={activeViewId === null}
 				onclick={() => selectView(null)}
 			>
-				All
+				{$tr('records.allView')}
 			</button>
 			{#each presetViews as view (view.id)}
 				<button
@@ -566,7 +567,7 @@
 					class:view-tab--active={activeViewId === view.id}
 					onclick={() => selectView(view.id)}
 				>
-					{view.label}
+					{$tt(view.label)}
 				</button>
 			{/each}
 		</div>
@@ -577,24 +578,24 @@
 			<input
 				class="search-input"
 				type="text"
-				placeholder="Search records..."
+				placeholder={$tr('records.searchPlaceholder')}
 				bind:value={searchInput}
 			/>
-			<Button variant="secondary" size="sm" type="submit">Search</Button>
+			<Button variant="secondary" size="sm" type="submit">{$tr('common.search')}</Button>
 			{#if search}
-				<Button variant="ghost" size="sm" onclick={clearSearch}>Clear</Button>
+				<Button variant="ghost" size="sm" onclick={clearSearch}>{$tr('common.clear')}</Button>
 			{/if}
 		</form>
 		<div class="toolbar__right">
 			<div class="toolbar__meta">
-				{totalCount} record{totalCount !== 1 ? 's' : ''}
+				{$tr('records.countLabel', { count: totalCount, suffix: totalCount !== 1 ? 's' : '' })}
 			</div>
 			{#if ops.export}
-				<Button variant="ghost" size="sm" onclick={exportCsv}>Export CSV</Button>
-				<Button variant="ghost" size="sm" onclick={exportJson}>Export JSON</Button>
+				<Button variant="ghost" size="sm" onclick={exportCsv}>{$tr('records.exportCsv')}</Button>
+				<Button variant="ghost" size="sm" onclick={exportJson}>{$tr('records.exportJson')}</Button>
 			{/if}
 			{#if ops.import}
-				<Button variant="ghost" size="sm" onclick={openCsvImport}>Import CSV</Button>
+				<Button variant="ghost" size="sm" onclick={openCsvImport}>{$tr('records.importCsv')}</Button>
 			{/if}
 		</div>
 	</div>
@@ -603,16 +604,16 @@
 		<div class="filters-bar">
 			{#each fieldFilters as filterCfg (`${filterCfg.field}:${filterCfg.operator}`)}
 				<label class="filter-item">
-					<span class="filter-item__label">{filterCfg.label}</span>
+					<span class="filter-item__label">{$tt(filterCfg.label)}</span>
 					{#if filterCfg.type === 'select'}
 						<select
 							class="filter-input"
 							value={filterValues[filterCfg.field] ?? ''}
 							onchange={(e) => updateFilterValue(filterCfg.field, e.currentTarget.value)}
 						>
-							<option value="">All</option>
+							<option value="">{$tr('common.all')}</option>
 							{#each filterCfg.options ?? [] as option (String(option.value))}
-								<option value={String(option.value)}>{option.label}</option>
+								<option value={String(option.value)}>{$tt(option.label)}</option>
 							{/each}
 						</select>
 					{:else if filterCfg.type === 'boolean'}
@@ -621,15 +622,15 @@
 							value={filterValues[filterCfg.field] ?? ''}
 							onchange={(e) => updateFilterValue(filterCfg.field, e.currentTarget.value)}
 						>
-							<option value="">All</option>
-							<option value="true">True</option>
-							<option value="false">False</option>
+							<option value="">{$tr('common.all')}</option>
+							<option value="true">{$tr('records.boolTrueLabel')}</option>
+							<option value="false">{$tr('records.boolFalseLabel')}</option>
 						</select>
 					{:else}
 						<input
 							class="filter-input"
 							type={filterCfg.type === 'number' ? 'number' : 'text'}
-							placeholder={filterCfg.label}
+							placeholder={$tt(filterCfg.label)}
 							value={filterValues[filterCfg.field] ?? ''}
 							onchange={(e) => updateFilterValue(filterCfg.field, e.currentTarget.value)}
 						/>
@@ -637,7 +638,7 @@
 				</label>
 			{/each}
 			{#if hasActiveFilters}
-				<Button variant="ghost" size="sm" onclick={clearFilters}>Reset filters</Button>
+				<Button variant="ghost" size="sm" onclick={clearFilters}>{$tr('records.resetFilters')}</Button>
 			{/if}
 		</div>
 	{/if}
@@ -658,7 +659,7 @@
 		{totalCount}
 		page={pageNum}
 		{pageSize}
-		emptyMessage={search || hasActiveFilters || activeView ? 'No records match your filters.' : 'This table has no records yet.'}
+		emptyMessage={search || hasActiveFilters || activeView ? $tr('records.noMatchFilters') : $tr('records.emptyTable')}
 		onSave={ops.update ? handleSave : undefined}
 		onDelete={ops.delete ? handleDelete : undefined}
 		onCreate={ops.create ? handleCreate : undefined}
@@ -671,7 +672,7 @@
 
 <!-- CSV Import Modal -->
 {#if ops.import}
-	<Modal bind:open={csvModalOpen} title="Import CSV">
+	<Modal bind:open={csvModalOpen} title={$tr('records.importCsv')}>
 		<div class="csv-import">
 			{#if csvError}
 				<div class="csv-error">{csvError}</div>
@@ -679,7 +680,7 @@
 
 			<div class="csv-upload">
 				<label class="csv-upload-label">
-					<span>Choose CSV file</span>
+					<span>{$tr('records.csvChooseFile')}</span>
 					<input type="file" accept=".csv,text/csv" onchange={handleCsvFile} class="csv-file-input" />
 				</label>
 				{#if csvFile}
@@ -689,14 +690,14 @@
 
 			{#if csvPreviewHeaders.length > 0}
 				<div class="csv-section">
-					<h4 class="csv-section-title">Column Mapping</h4>
+					<h4 class="csv-section-title">{$tr('records.csvMapping')}</h4>
 					<div class="csv-mappings">
 						{#each csvPreviewHeaders as header}
 							<div class="csv-map-row">
 								<span class="csv-map-from">{header}</span>
 								<span class="csv-map-arrow">&rarr;</span>
 								<select class="csv-map-select" bind:value={csvMapping[header]}>
-									<option value="">— Skip —</option>
+									<option value="">{$tr('records.csvSkip')}</option>
 									{#each editableFields as [name]}
 										<option value={name}>{name}</option>
 									{/each}
@@ -707,7 +708,7 @@
 				</div>
 
 				<div class="csv-section">
-					<h4 class="csv-section-title">Preview (first 5 rows)</h4>
+					<h4 class="csv-section-title">{$tr('records.csvPreview')}</h4>
 					<div class="csv-preview-wrap">
 						<table class="csv-preview-table">
 							<thead>
@@ -733,14 +734,14 @@
 		</div>
 
 		{#snippet footer()}
-			<Button variant="secondary" onclick={() => (csvModalOpen = false)}>Cancel</Button>
+			<Button variant="secondary" onclick={() => (csvModalOpen = false)}>{$tr('common.cancel')}</Button>
 			<Button
 				variant="primary"
 				disabled={!csvFile || csvPreviewHeaders.length === 0}
 				loading={csvImporting}
 				onclick={executeCsvImport}
 			>
-				Import
+				{$tr('common.import')}
 			</Button>
 		{/snippet}
 	</Modal>

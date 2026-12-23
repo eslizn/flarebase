@@ -2,6 +2,7 @@
 	import { toastError, toastSuccess } from '$lib/stores/toast.svelte';
 	import { schemaStore } from '$lib/stores/schema';
 	import type { SchemaField } from '$lib/constants';
+	import { tr } from '$lib/i18n';
 
 	let { tableName }: { tableName: string } = $props();
 
@@ -16,13 +17,13 @@
 		{ id: 'kotlin' as const, label: 'Kotlin' },
 	];
 
-	const OPS = [
-		{ id: 'query' as const, label: 'Query' },
-		{ id: 'insert' as const, label: 'Insert' },
-		{ id: 'update' as const, label: 'Update' },
-		{ id: 'delete' as const, label: 'Delete' },
-		{ id: 'subscribe' as const, label: 'Subscribe' },
-	];
+	let OPS = $derived([
+		{ id: 'query' as const, label: $tr('sdk.query') },
+		{ id: 'insert' as const, label: $tr('sdk.insert') },
+		{ id: 'update' as const, label: $tr('sdk.updateOp') },
+		{ id: 'delete' as const, label: $tr('sdk.deleteOp') },
+		{ id: 'subscribe' as const, label: $tr('sdk.subscribe') },
+	]);
 
 	let fields = $derived((() => {
 		const table = $schemaStore.schema[tableName];
@@ -224,9 +225,9 @@ flow.collect { change ->
 	async function copySnippet() {
 		try {
 			await navigator.clipboard.writeText(snippet);
-			toastSuccess('Copied to clipboard');
+			toastSuccess($tr('grid.copied'));
 		} catch {
-			toastError('Failed to copy snippet');
+			toastError($tr('sdk.copyFailed'));
 		}
 	}
 </script>
@@ -260,9 +261,9 @@ flow.collect { change ->
 
 	<!-- Code block -->
 	<div class="code-block">
-		<button class="copy-btn" onclick={copySnippet} title="Copy to clipboard">
+		<button class="copy-btn" onclick={copySnippet} title={$tr('grid.copied')}>
 			<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="5" y="5" width="9" height="9" rx="1" stroke="currentColor" stroke-width="1.5"/><path d="M11 5V3C11 2.448 10.552 2 10 2H3C2.448 2 2 2.448 2 3V10C2 10.552 2.448 11 3 11H5" stroke="currentColor" stroke-width="1.5"/></svg>
-			Copy
+			{$tr('common.copy')}
 		</button>
 		<pre class="code-pre"><code>{snippet}</code></pre>
 	</div>

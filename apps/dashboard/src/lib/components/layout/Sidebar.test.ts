@@ -1,5 +1,7 @@
 import { render, screen, within } from '@testing-library/svelte';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { tick } from 'svelte';
+import { resetLocaleForTests, setLocale, type LocalizedString } from '$lib/i18n';
 
 const mocks = vi.hoisted(() => {
 	type MenuItem = {
@@ -8,8 +10,8 @@ const mocks = vi.hoisted(() => {
 		table?: string;
 		href?: string;
 		openInNewTab?: boolean;
-		label: string;
-		section?: string;
+		label: LocalizedString;
+		section?: LocalizedString;
 		icon: string;
 		tabs?: Array<'records' | 'schema' | 'rules' | 'sdk'>;
 	};
@@ -64,6 +66,7 @@ import Sidebar from './Sidebar.svelte';
 
 describe('Sidebar admin.menu rendering', () => {
 	beforeEach(() => {
+		resetLocaleForTests();
 		mocks.page.setPath('/admin/');
 		mocks.schemaStore.set({
 			schema: {
@@ -79,6 +82,10 @@ describe('Sidebar admin.menu rendering', () => {
 				{ kind: 'link', id: 'ext-docs', label: 'External Docs', section: 'Ops', href: 'https://example.com/docs', icon: 'globe', openInNewTab: true },
 			],
 		});
+	});
+
+	afterEach(() => {
+		resetLocaleForTests();
 	});
 
 	it('renders ungrouped and sectioned custom items above Auth while keeping Tables intact', () => {
@@ -125,5 +132,33 @@ describe('Sidebar admin.menu rendering', () => {
 		expect(extLink).toHaveAttribute('target', '_blank');
 		expect(extLink).toHaveAttribute('rel', 'noopener noreferrer');
 		expect(extLink).not.toHaveClass('sidebar__link--active');
+	});
+
+	it('updates LocalizedString menu sections and built-in nav live on locale change', async () => {
+		mocks.schemaStore.set({
+			schema: { orders: { fields: {} } },
+			menu: [
+				{
+					table: 'orders',
+					label: { en: 'Orders', 'zh-CN': '订单管理' },
+					section: { en: 'Commerce', 'zh-CN': '交易中心' },
+					icon: 'shoppingBag',
+				},
+			],
+		});
+		render(Sidebar);
+
+		expect(screen.getByRole('link', { name: 'Tables' })).toBeInTheDocument();
+		expect(screen.getAllByRole('link', { name: 'Overview' })[0]).toHaveAttribute('href', '/admin/');
+		expect(screen.getByText('Commerce')).toBeInTheDocument();
+		expect(screen.getByRole('link', { name: 'Orders' })).toBeInTheDocument();
+
+		setLocale('zh-CN');
+		await tick();
+
+		expect(screen.getByRole('link', { name: '数据表' })).toBeInTheDocument();
+		expect(screen.getAllByRole('link', { name: '概览' })[0]).toHaveAttribute('href', '/admin/');
+		expect(screen.getByText('交易中心')).toBeInTheDocument();
+		expect(screen.getByRole('link', { name: '订单管理' })).toBeInTheDocument();
 	});
 });

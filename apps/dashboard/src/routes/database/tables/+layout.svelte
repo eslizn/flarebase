@@ -4,6 +4,7 @@
 	import { base } from '$lib/app-base';
 	import { onMount } from 'svelte';
 	import { schemaStore, tableNames } from '$lib/stores/schema';
+	import { tr } from '$lib/i18n';
 
 	let { children }: { children: Snippet } = $props();
 
@@ -90,7 +91,7 @@
 	<!-- Inner Sidebar -->
 	<aside class="tables-sidebar" style={`width:${sidebarWidth}px; min-width:${sidebarWidth}px;`}>
 		<div class="tables-sidebar__header">
-			<span class="tables-sidebar__heading">Tables ({$tableNames.length})</span>
+			<span class="tables-sidebar__heading">{$tr('db.tablesCount', { count: $tableNames.length })}</span>
 		</div>
 
 		<nav class="tables-sidebar__list">
@@ -112,7 +113,7 @@
 			{/each}
 
 			{#if $tableNames.length === 0}
-				<div class="tables-sidebar__empty">No tables</div>
+				<div class="tables-sidebar__empty">{$tr('db.noTablesShort')}</div>
 			{/if}
 		</nav>
 	</aside>
@@ -122,7 +123,7 @@
 			bind:this={resizerEl}
 			class="tables-sidebar__resizer"
 			class:tables-sidebar__resizer--active={resizing}
-			aria-label="Resize tables sidebar"
+			aria-label={$tr('db.resizeTablesSidebar')}
 			onpointerdown={startResizing}
 			onpointermove={handleResizeMove}
 			onpointerup={stopResizing}

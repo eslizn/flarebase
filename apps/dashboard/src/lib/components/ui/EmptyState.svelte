@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { tr } from '$lib/i18n';
 
 	interface Props {
 		title?: string;
@@ -8,10 +9,12 @@
 	}
 
 	let {
-		title = 'No data',
+		title,
 		description,
 		children,
 	}: Props = $props();
+
+	let resolvedTitle = $derived(title ?? $tr('common.noData'));
 </script>
 
 <div class="empty">
@@ -23,7 +26,7 @@
 			<circle cx="20" cy="16" r="1.5" fill="currentColor"/>
 		</svg>
 	</div>
-	<h3 class="empty__title">{title}</h3>
+	<h3 class="empty__title">{resolvedTitle}</h3>
 	{#if description}
 		<p class="empty__description">{description}</p>
 	{/if}

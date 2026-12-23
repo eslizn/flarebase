@@ -3,6 +3,7 @@
 	import { evaluateActionCondition } from '$lib/admin-extensions';
 	import { describeActionError } from '$lib/error-messages';
 	import { toastError } from '$lib/stores/toast.svelte';
+	import { localeStore, tr, tt } from '$lib/i18n';
 	import type { AdminActionConfig } from '$lib/stores/schema';
 	import type { GridColumn } from '$lib/components/ui/DataGrid.svelte';
 
@@ -145,7 +146,7 @@
 		if (col.type === 'json' && typeof val === 'object') return JSON.stringify(val, null, 2);
 		if (col.type === 'datetime' && typeof val === 'string') {
 			try {
-				return new Date(val).toLocaleString();
+				return new Date(val).toLocaleString($localeStore);
 			} catch {
 				return String(val);
 			}
@@ -215,7 +216,7 @@
 
 		const { changes, invalidCol } = evaluateDraft();
 		if (invalidCol) {
-			toastError(`Invalid ${invalidCol.type} value for ${invalidCol.label}`);
+			toastError($tr('records.invalidValueFor', { type: invalidCol.type, label: invalidCol.label }));
 			return;
 		}
 		if (Object.keys(changes).length === 0) return;
@@ -226,7 +227,7 @@
 			baselineRow = { ...baselineRow, ...changes };
 			draftValues = buildDraftValues(baselineRow);
 		} catch (error) {
-			toastError(describeActionError(error, 'Save failed.'));
+			toastError(describeActionError(error, $tr('grid.saveFailed')));
 		} finally {
 			saving = false;
 		}
@@ -244,18 +245,18 @@
 	<button
 		type="button"
 		class="rdp-overlay"
-		aria-label="Close row detail"
+		aria-label={$tr('records.closeRowDetail')}
 		onclick={() => !saving && onClose()}
 	></button>
 	<div class="rdp" role="dialog" aria-modal="true" aria-labelledby="row-detail-title" bind:this={panelEl}>
 		<div class="rdp-header">
 			<div>
-				<h3 id="row-detail-title" class="rdp-title">Row Detail</h3>
+				<h3 id="row-detail-title" class="rdp-title">{$tr('records.rowDetailHeading')}</h3>
 				<p class="rdp-subtitle">
 					{#if hasEditableFields}
-						Inspect and update this record without leaving the table.
+						{$tr('records.rowDetailEditSub')}
 					{:else}
-						This record is read-only.
+						{$tr('records.rowDetailReadOnlySub')}
 					{/if}
 				</p>
 			</div>
@@ -263,7 +264,7 @@
 				type="button"
 				class="rdp-close"
 				onclick={onClose}
-				aria-label="Close row detail"
+				aria-label={$tr('records.closeRowDetail')}
 				disabled={saving}
 			>
 				&times;
@@ -280,7 +281,7 @@
 							class:rdp-btn--danger={action.variant === 'danger'}
 							onclick={() => onRunAction(action, baselineRow!)}
 						>
-							{action.label}
+							{$tt(action.label)}
 						</button>
 					{/each}
 				</div>
@@ -306,7 +307,7 @@
 								bind:value={draftValues[col.key]}
 								disabled={saving}
 							>
-								<option value="">Unset</option>
+								<option value="">{$tr('records.unset')}</option>
 								<option value="true">true</option>
 								<option value="false">false</option>
 							</select>
@@ -317,7 +318,7 @@
 								bind:value={draftValues[col.key]}
 								disabled={saving}
 							>
-								<option value="">Select value</option>
+								<option value="">{$tr('action.selectValue')}</option>
 								{#each col.enumValues as option}
 									<option value={option}>{option}</option>
 								{/each}
@@ -382,7 +383,7 @@
 			{/if}
 		</div>
 		<div class="rdp-footer">
-			<button type="button" class="rdp-btn" disabled={saving} onclick={onClose}>Close</button>
+			<button type="button" class="rdp-btn" disabled={saving} onclick={onClose}>{$tr('common.close')}</button>
 			{#if hasEditableFields}
 				<button
 					type="button"
@@ -390,7 +391,7 @@
 					disabled={saving || !hasChanges}
 					onclick={handleReset}
 				>
-					Reset
+					{$tr('common.reset')}
 				</button>
 				<button
 					type="button"
@@ -401,7 +402,7 @@
 					{#if saving}
 						<span class="rdp-spinner"></span>
 					{:else}
-						Save Changes
+						{$tr('records.saveChanges')}
 					{/if}
 				</button>
 			{/if}
