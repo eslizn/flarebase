@@ -51,7 +51,7 @@
         "@types/react-dom": "^19.3.0",
         "@testing-library/jest-dom": "^8.0.0",
         "@testing-library/react": "^16.3.3",
-        "jsdom": "31.0.1",
+        "jsdom": "31.2.0",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
         "typescript": "^6.0.3",
