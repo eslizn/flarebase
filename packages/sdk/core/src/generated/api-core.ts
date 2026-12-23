@@ -598,6 +598,7 @@ export class ApiPaths {
   static readonly ADMIN_LIST_FUNCTIONS = '/admin/api/data/functions';
   static readonly ADMIN_GET_LOGS = '/admin/api/data/logs';
   static readonly ADMIN_GET_RECENT_LOGS = '/admin/api/data/logs/recent';
+  static adminExecuteMenuAction(menuId: string, actionId: string) { return `/admin/api/data/menu/${menuId}/actions/${actionId}`; }
   static readonly ADMIN_GET_MONITORING = '/admin/api/data/monitoring';
   static readonly ADMIN_GET_OVERVIEW = '/admin/api/data/overview';
   static readonly ADMIN_GET_PUSH_LOGS = '/admin/api/data/push/logs';

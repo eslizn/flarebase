@@ -1,6 +1,10 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
+	import { evaluateActionCondition } from '$lib/admin-extensions';
 	import { describeActionError } from '$lib/error-messages';
 	import { toastError } from '$lib/stores/toast.svelte';
+	import { localeStore, tr, tt } from '$lib/i18n';
+	import type { AdminActionConfig } from '$lib/stores/schema';
 	import type { GridColumn } from '$lib/components/ui/DataGrid.svelte';
 
 	const AUTO_FIELDS = new Set(['id', 'createdAt', 'updatedAt']);
@@ -12,9 +16,21 @@
 		columns: GridColumn[];
 		onClose: () => void;
 		onSave?: (rowId: string, changes: Record<string, unknown>) => Promise<void> | void;
+		rowActions?: AdminActionConfig[];
+		onRunAction?: (action: AdminActionConfig, row: Record<string, unknown>) => void;
+		footerSlot?: Snippet<[Record<string, unknown>]>;
 	}
 
-	let { open = $bindable(), row, columns, onClose, onSave }: Props = $props();
+	let {
+		open = $bindable(),
+		row,
+		columns,
+		onClose,
+		onSave,
+		rowActions = [],
+		onRunAction,
+		footerSlot,
+	}: Props = $props();
 
 	let panelEl = $state<HTMLDivElement | null>(null);
 	let draftValues = $state<Record<string, string>>({});
@@ -22,7 +38,10 @@
 	let saving = $state(false);
 
 	let editableColumns = $derived(
-		columns.filter((col) => !AUTO_FIELDS.has(col.key) && col.editable !== false),
+		columns.filter((col) => !AUTO_FIELDS.has(col.key) && col.editable !== false && !col.hideInForm),
+	);
+	let visibleRowActions = $derived(
+		baselineRow ? rowActions.filter((action) => evaluateActionCondition(action.when, baselineRow!)) : [],
 	);
 
 	let hasEditableFields = $derived(editableColumns.length > 0 && !!onSave);
@@ -127,7 +146,7 @@
 		if (col.type === 'json' && typeof val === 'object') return JSON.stringify(val, null, 2);
 		if (col.type === 'datetime' && typeof val === 'string') {
 			try {
-				return new Date(val).toLocaleString();
+				return new Date(val).toLocaleString($localeStore);
 			} catch {
 				return String(val);
 			}
@@ -197,7 +216,7 @@
 
 		const { changes, invalidCol } = evaluateDraft();
 		if (invalidCol) {
-			toastError(`Invalid ${invalidCol.type} value for ${invalidCol.label}`);
+			toastError($tr('records.invalidValueFor', { type: invalidCol.type, label: invalidCol.label }));
 			return;
 		}
 		if (Object.keys(changes).length === 0) return;
@@ -208,7 +227,7 @@
 			baselineRow = { ...baselineRow, ...changes };
 			draftValues = buildDraftValues(baselineRow);
 		} catch (error) {
-			toastError(describeActionError(error, 'Save failed.'));
+			toastError(describeActionError(error, $tr('grid.saveFailed')));
 		} finally {
 			saving = false;
 		}
@@ -226,18 +245,18 @@
 	<button
 		type="button"
 		class="rdp-overlay"
-		aria-label="Close row detail"
+		aria-label={$tr('records.closeRowDetail')}
 		onclick={() => !saving && onClose()}
 	></button>
 	<div class="rdp" role="dialog" aria-modal="true" aria-labelledby="row-detail-title" bind:this={panelEl}>
 		<div class="rdp-header">
 			<div>
-				<h3 id="row-detail-title" class="rdp-title">Row Detail</h3>
+				<h3 id="row-detail-title" class="rdp-title">{$tr('records.rowDetailHeading')}</h3>
 				<p class="rdp-subtitle">
 					{#if hasEditableFields}
-						Inspect and update this record without leaving the table.
+						{$tr('records.rowDetailEditSub')}
 					{:else}
-						This record is read-only.
+						{$tr('records.rowDetailReadOnlySub')}
 					{/if}
 				</p>
 			</div>
@@ -245,14 +264,29 @@
 				type="button"
 				class="rdp-close"
 				onclick={onClose}
-				aria-label="Close row detail"
+				aria-label={$tr('records.closeRowDetail')}
 				disabled={saving}
 			>
 				&times;
 			</button>
 		</div>
 		<div class="rdp-body">
-			{#each columns as col (col.key)}
+			{#if visibleRowActions.length > 0 && onRunAction}
+				<div class="rdp-actions">
+					{#each visibleRowActions as action (action.id)}
+						<button
+							type="button"
+							class="rdp-btn"
+							class:rdp-btn--primary={action.variant === 'primary'}
+							class:rdp-btn--danger={action.variant === 'danger'}
+							onclick={() => onRunAction(action, baselineRow!)}
+						>
+							{$tt(action.label)}
+						</button>
+					{/each}
+				</div>
+			{/if}
+			{#each columns.filter((col) => !col.hideInForm) as col (col.key)}
 				{@const value = baselineRow[col.key]}
 				{@const editable = !AUTO_FIELDS.has(col.key) && col.editable !== false && !!onSave}
 				<div class="rdp-field">
@@ -273,7 +307,7 @@
 								bind:value={draftValues[col.key]}
 								disabled={saving}
 							>
-								<option value="">Unset</option>
+								<option value="">{$tr('records.unset')}</option>
 								<option value="true">true</option>
 								<option value="false">false</option>
 							</select>
@@ -284,7 +318,7 @@
 								bind:value={draftValues[col.key]}
 								disabled={saving}
 							>
-								<option value="">Select value</option>
+								<option value="">{$tr('action.selectValue')}</option>
 								{#each col.enumValues as option}
 									<option value={option}>{option}</option>
 								{/each}
@@ -294,6 +328,16 @@
 								id={getInputId(col.key)}
 								class="rdp-input rdp-input--textarea"
 								rows="6"
+								placeholder={col.placeholder}
+								bind:value={draftValues[col.key]}
+								disabled={saving}
+							></textarea>
+						{:else if col.widget === 'textarea'}
+							<textarea
+								id={getInputId(col.key)}
+								class="rdp-input rdp-input--textarea"
+								rows="4"
+								placeholder={col.placeholder}
 								bind:value={draftValues[col.key]}
 								disabled={saving}
 							></textarea>
@@ -302,6 +346,7 @@
 								id={getInputId(col.key)}
 								class="rdp-input"
 								type={getInputType(col)}
+								placeholder={col.placeholder}
 								bind:value={draftValues[col.key]}
 								disabled={saving}
 							/>
@@ -326,11 +371,19 @@
 							{/if}
 						</div>
 					{/if}
+					{#if col.helpText}
+						<p class="rdp-helper">{col.helpText}</p>
+					{/if}
 				</div>
 			{/each}
+			{#if footerSlot}
+				<div class="rdp-slot-footer">
+					{@render footerSlot(baselineRow)}
+				</div>
+			{/if}
 		</div>
 		<div class="rdp-footer">
-			<button type="button" class="rdp-btn" disabled={saving} onclick={onClose}>Close</button>
+			<button type="button" class="rdp-btn" disabled={saving} onclick={onClose}>{$tr('common.close')}</button>
 			{#if hasEditableFields}
 				<button
 					type="button"
@@ -338,7 +391,7 @@
 					disabled={saving || !hasChanges}
 					onclick={handleReset}
 				>
-					Reset
+					{$tr('common.reset')}
 				</button>
 				<button
 					type="button"
@@ -349,7 +402,7 @@
 					{#if saving}
 						<span class="rdp-spinner"></span>
 					{:else}
-						Save Changes
+						{$tr('records.saveChanges')}
 					{/if}
 				</button>
 			{/if}
@@ -557,6 +610,31 @@
 		border-color: var(--color-primary);
 		background: var(--color-primary);
 		color: white;
+	}
+
+	.rdp-btn--danger {
+		border-color: color-mix(in srgb, var(--color-danger, #dc2626) 45%, var(--color-border));
+		color: var(--color-danger, #dc2626);
+	}
+
+	.rdp-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		padding-bottom: var(--space-3);
+		border-bottom: 1px solid var(--color-border);
+	}
+
+	.rdp-helper {
+		margin: 0;
+		font-size: 12px;
+		color: var(--color-text-secondary);
+		line-height: 1.4;
+	}
+
+	.rdp-slot-footer {
+		padding-top: var(--space-3);
+		border-top: 1px solid var(--color-border);
 	}
 
 	.rdp-spinner {

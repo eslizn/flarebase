@@ -12,6 +12,7 @@
 	import Select from '$lib/components/ui/Select.svelte';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import Skeleton from '$lib/components/ui/Skeleton.svelte';
+	import { localeStore, t, tr } from '$lib/i18n';
 
 	interface LogEntry {
 		[key: string]: unknown;
@@ -41,31 +42,31 @@
 		{ value: '100', label: '100' },
 	];
 
-	const levelOptions = [
-		{ value: 'all', label: 'All Levels' },
-		{ value: 'info', label: 'Info' },
-		{ value: 'warn', label: 'Warning (3xx/4xx)' },
-		{ value: 'error', label: 'Error (5xx)' },
-		{ value: 'debug', label: 'Debug' },
-	];
+	const levelOptions = $derived([
+		{ value: 'all', label: $tr('logs.allLevels') },
+		{ value: 'info', label: $tr('logs.levelInfo') },
+		{ value: 'warn', label: $tr('logs.levelWarn') },
+		{ value: 'error', label: $tr('logs.levelError') },
+		{ value: 'debug', label: $tr('logs.levelDebug') },
+	]);
 
-	const serviceOptions = [
-		{ value: 'all', label: 'All Services' },
-		{ value: 'auth', label: 'Auth' },
-		{ value: 'db', label: 'Database' },
-		{ value: 'storage', label: 'Storage' },
-		{ value: 'databaseLive', label: 'Live' },
-		{ value: 'push', label: 'Push' },
-		{ value: 'room', label: 'Rooms' },
-		{ value: 'function', label: 'Functions' },
+	const serviceOptions = $derived([
+		{ value: 'all', label: $tr('logs.allServices') },
+		{ value: 'auth', label: $tr('logs.serviceAuth') },
+		{ value: 'db', label: $tr('logs.serviceDb') },
+		{ value: 'storage', label: $tr('logs.serviceStorage') },
+		{ value: 'databaseLive', label: $tr('logs.serviceLive') },
+		{ value: 'push', label: $tr('logs.servicePush') },
+		{ value: 'room', label: $tr('logs.serviceRooms') },
+		{ value: 'function', label: $tr('logs.serviceFunctions') },
 		{ value: 'kv', label: 'KV' },
 		{ value: 'sql', label: 'SQL' },
 		{ value: 'd1', label: 'D1' },
 		{ value: 'vectorize', label: 'Vectorize' },
-		{ value: 'users', label: 'Users API' },
-		{ value: 'admin', label: 'Admin' },
-		{ value: 'health', label: 'Health' },
-	];
+		{ value: 'users', label: $tr('logs.serviceUsersApi') },
+		{ value: 'admin', label: $tr('logs.serviceAdmin') },
+		{ value: 'health', label: $tr('logs.serviceHealth') },
+	]);
 
 	let latestLogRequest = 0;
 
@@ -117,7 +118,7 @@
 			}).length;
 		} catch (err) {
 			if (requestId !== latestLogRequest) return;
-			toastError(describeActionError(err, 'Failed to load logs.'));
+			toastError(describeActionError(err, t('logs.loadFailed')));
 		} finally {
 			if (requestId === latestLogRequest) {
 				loading = false;
@@ -180,7 +181,7 @@
 			return `[${entry.level}] ${entry.timestamp}`;
 		}
 		const keys = Object.keys(entry);
-		if (keys.length === 0) return '(empty)';
+		if (keys.length === 0) return $tr('logs.emptyEntry');
 		return keys.slice(0, 3).join(', ') + (keys.length > 3 ? '...' : '');
 	}
 
@@ -207,7 +208,7 @@
 		return 0;
 	}
 
-	function getTimestamp(entry: LogEntry): string {
+	function getTimestamp(entry: LogEntry, locale: string): string {
 		const ts = entry.timestamp ?? entry.time ?? entry.ts ?? entry.date ?? '';
 		if (!ts) return '';
 		try {
@@ -216,7 +217,7 @@
 				: /^\d+$/.test(String(ts)) ? new Date(Number(ts))
 				: new Date(String(ts));
 			if (Number.isNaN(date.getTime())) return '';
-			return date.toLocaleString();
+			return date.toLocaleString(locale);
 		} catch {
 			return String(ts);
 		}
@@ -259,14 +260,14 @@
 		const csv = generateCSV(columns, logs as unknown as Record<string, unknown>[]);
 		const blob = new Blob([csv], { type: 'text/csv' });
 		downloadBlob(blob, `logs-${new Date().toISOString().slice(0, 10)}.csv`);
-		toastSuccess('Logs exported as CSV');
+		toastSuccess(t('logs.exportedCsv'));
 	}
 
 	function exportJSON() {
 		if (logs.length === 0) return;
 		const blob = new Blob([JSON.stringify(logs, null, 2)], { type: 'application/json' });
 		downloadBlob(blob, `logs-${new Date().toISOString().slice(0, 10)}.json`);
-		toastSuccess('Logs exported as JSON');
+		toastSuccess(t('logs.exportedJson'));
 	}
 
 	onMount(() => {
@@ -281,18 +282,18 @@
 	});
 </script>
 
-<PageShell title="Logs" description="View request logs and analytics" docsHref={adminDashboardMonitoringDocs}>
+<PageShell title={$tr('logs.title')} description={$tr('logs.desc')} docsHref={adminDashboardMonitoringDocs}>
 	{#snippet actions()}
 		<div class="log-actions">
 			<div class="log-counters">
-				<span class="log-counter">{logCount} total</span>
+				<span class="log-counter">{$tr('logs.totalCount', { count: logCount })}</span>
 				{#if errorCount > 0}
-					<span class="log-counter log-counter--error">{errorCount} server errors</span>
+					<span class="log-counter log-counter--error">{$tr('logs.errorCount', { count: errorCount })}</span>
 				{/if}
 			</div>
 			{#if logs.length > 0}
-				<Button variant="secondary" size="sm" onclick={exportCSV}>Export CSV</Button>
-				<Button variant="secondary" size="sm" onclick={exportJSON}>Export JSON</Button>
+				<Button variant="secondary" size="sm" onclick={exportCSV}>{$tr('logs.exportCsv')}</Button>
+				<Button variant="secondary" size="sm" onclick={exportJSON}>{$tr('logs.exportJson')}</Button>
 			{/if}
 			<button
 				class="live-btn"
@@ -302,7 +303,7 @@
 				{#if liveMode}
 					<span class="live-dot"></span>
 				{/if}
-				{liveMode ? 'Live' : 'Paused'}
+				{liveMode ? $tr('logs.live') : $tr('logs.paused')}
 			</button>
 		</div>
 	{/snippet}
@@ -310,33 +311,33 @@
 	<div class="controls">
 		<div class="controls__fields">
 			<Input
-				label="Prefix filter"
+				label={$tr('logs.prefixFilter')}
 				placeholder="log:"
 				bind:value={prefix}
 			/>
 			<Select
-				label="Level"
+				label={$tr('logs.levelLabel')}
 				bind:value={levelFilter}
 				options={levelOptions}
 			/>
 			<Select
-				label="Service"
+				label={$tr('logs.serviceLabel')}
 				bind:value={serviceFilter}
 				options={serviceOptions}
 			/>
 			<Input
-				label="Search logs"
+				label={$tr('logs.searchLogsLabel')}
 				placeholder="/api/..."
 				bind:value={pathFilter}
 			/>
 			<Select
-				label="Limit"
+				label={$tr('logs.limitLabel')}
 				bind:value={limit}
 				options={limitOptions}
 			/>
 		</div>
 		<div class="controls__actions">
-			<Button variant="primary" onclick={handleSearch}>Search</Button>
+			<Button variant="primary" onclick={handleSearch}>{$tr('common.search')}</Button>
 		</div>
 	</div>
 
@@ -352,14 +353,14 @@
 		</div>
 	{:else if logs.length === 0}
 		<EmptyState
-			title="No logs found"
-			description="No log entries match the current filter."
+			title={$tr('logs.noLogsTitle')}
+			description={$tr('logs.noLogsDesc')}
 		/>
 	{:else}
 		<div class="log-list">
 			{#each logs as entry, idx (idx)}
 				{@const level = getLogLevel(entry)}
-				{@const ts = getTimestamp(entry)}
+				{@const ts = getTimestamp(entry, $localeStore)}
 				{@const category = String(entry.category ?? '')}
 				{@const expanded = expandedSet.has(idx)}
 
@@ -400,7 +401,7 @@
 					loading={loadingMore}
 					onclick={() => fetchLogs(true)}
 				>
-					Load More
+					{$tr('auth.loadMore')}
 				</Button>
 			</div>
 		{/if}

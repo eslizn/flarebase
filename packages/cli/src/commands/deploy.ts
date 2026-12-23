@@ -1,7 +1,7 @@
 import { readPublishedWorkerMigrationTag, readPublishedWorkerMigrationTagOptional } from '../lib/cloudflare/deploy.js';
 import { hasStagedManagedDoMigrations, loadTableStorageMigrationOrder, persistTableStorageMigrationOrder, verifyStagedMigrationBase } from '../lib/table-storage-migrations.js';
 import { Command } from 'commander';
-import { resolveDatabaseTables, type FlareBaseConfig, type ServiceKeyEntry } from '@flarebase/shared';
+import { resolveDatabaseTables, validateAdminConfig, type FlareBaseConfig, type ServiceKeyEntry } from '@flarebase/shared';
 import {
   ensurePrimaryD1Ownership, finalizePrimaryD1Ownership, resolveCompletedPrimaryD1,
   type PrimaryD1Target,
@@ -632,16 +632,10 @@ export function validateConfig(
     }
   }
 
-  const adminConfig = config.admin;
-  if (adminConfig !== undefined) {
-    if (!adminConfig || typeof adminConfig !== 'object' || Array.isArray(adminConfig)) {
-      errors.push('admin must be an object.');
-    } else if (
-      (adminConfig as { enabled?: unknown }).enabled !== undefined
-      && typeof (adminConfig as { enabled?: unknown }).enabled !== 'boolean'
-    ) {
-      errors.push('admin.enabled must be a boolean.');
-    }
+  try {
+    validateAdminConfig(config);
+  } catch (error) {
+    errors.push(error instanceof Error ? error.message : String(error));
   }
 
   const homepage = config.homepage;

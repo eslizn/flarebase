@@ -48,4 +48,16 @@ describe('buildRecordsQuery', () => {
 		expect(withoutTotal.get('includeTotal')).toBe('0');
 		expect(withTotal.get('includeTotal')).toBe('true');
 	});
+
+	it('serializes filters JSON and menuId when provided', () => {
+		const params = new URLSearchParams(buildRecordsQuery({
+			limit: 50,
+			offset: 0,
+			filters: [['status', '==', 'published']],
+			menuId: 'articles-ops',
+		}));
+
+		expect(params.get('filter')).toBe(JSON.stringify([['status', '==', 'published']]));
+		expect(params.get('menu')).toBe('articles-ops');
+	});
 });

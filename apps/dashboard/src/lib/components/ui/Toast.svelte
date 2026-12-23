@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { toasts, removeToast } from '$lib/stores/toast.svelte';
+	import { tr } from '$lib/i18n';
 </script>
 
 {#if toasts.length > 0}
@@ -23,7 +24,7 @@
 					{/if}
 				</span>
 				<span class="toast__message">{toast.message}</span>
-				<button class="toast__dismiss" onclick={() => removeToast(toast.id)} aria-label="Dismiss">
+				<button class="toast__dismiss" onclick={() => removeToast(toast.id)} aria-label={$tr('common.dismiss')}>
 					<svg width="14" height="14" viewBox="0 0 14 14" fill="none">
 						<path d="M4 4L10 10M10 4L4 10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
 					</svg>

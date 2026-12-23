@@ -8,7 +8,10 @@ import {
   createErrorResponse,
   materializeConfig,
   matchesLiveCondition,
+  resolveAdminI18n,
+  resolveAdminMenu,
   resolveDatabaseTables,
+  resolveLocalizedString,
   getRoomActionHandlers,
   getRoomHooks,
   getRoomStateConfig,
@@ -1401,6 +1404,391 @@ describe('hardened config & runtime helper invariants', () => {
     expect(matchesLiveCondition('null', 'contains', null)).toBe(false);
     expect(matchesLiveCondition('a', 'not-in', 'not-an-array')).toBe(false);
     expect(matchesLiveCondition('a', 'not in', ['b'])).toBe(true);
+  });
+});
+
+describe('admin.menu', () => {
+  it('resolves defaults and custom fields for app and plugin tables', () => {
+    const config = defineConfig({
+      database: {
+        tables: {
+          orders: { schema: { total: { type: 'number' } } },
+          audit_logs: {},
+        },
+      },
+      plugins: [
+        {
+          name: 'billing',
+          pluginApiVersion: 1,
+          config: {},
+          tables: {
+            invoices: { storage: 'do' },
+          },
+        },
+      ],
+      admin: {
+        menu: [
+          {
+            table: 'orders',
+            label: '  Orders  ',
+            section: ' Commerce ',
+            icon: 'shoppingBag',
+            tabs: ['records', 'schema'],
+          },
+          { table: 'invoices' },
+        ],
+      },
+    });
+
+    expect(resolveAdminMenu(config)).toEqual([
+      {
+        kind: 'table',
+        id: 'orders',
+        table: 'orders',
+        label: 'Orders',
+        section: 'Commerce',
+        icon: 'shoppingBag',
+        tabs: ['records', 'schema'],
+        operations: {
+          create: true,
+          update: true,
+          delete: true,
+          import: true,
+          export: true,
+          duplicate: false,
+        },
+      },
+      {
+        kind: 'table',
+        id: 'invoices',
+        table: 'invoices',
+        label: 'invoices',
+        icon: 'tables',
+        tabs: ['records'],
+        operations: {
+          create: true,
+          update: true,
+          delete: true,
+          import: true,
+          export: true,
+          duplicate: false,
+        },
+      },
+    ]);
+  });
+
+  it('resolves declarative CRUD options, views, filters, actions, pages, links, extensions, and plugin menu merging', () => {
+    const noop = () => ({ message: 'ok' });
+    const config = defineConfig({
+      database: {
+        tables: {
+          orders: { schema: { total: { type: 'number' }, status: { type: 'string' } } },
+        },
+      },
+      plugins: [
+        {
+          name: 'billing',
+          pluginApiVersion: 1,
+          config: {},
+          tables: {
+            invoices: {},
+          },
+          adminMenu: [
+            { table: 'orders', label: 'Plugin Orders OverrideMe' },
+            { table: 'invoices', label: 'Invoices', section: 'Billing', icon: 'fileText' },
+          ],
+        },
+      ],
+      admin: {
+        extensions: {
+          directory: './admin-ext',
+          modules: ['widgets/orders.js'],
+        },
+        menu: [
+          {
+            table: 'orders',
+            label: 'Orders',
+            operations: { delete: false, duplicate: true },
+            columns: [
+              { field: 'status', format: 'badge', badgeColors: { paid: 'success' } },
+              { field: 'total', format: 'currency', currency: 'USD', width: 140 },
+            ],
+            hideUnspecifiedColumns: true,
+            filters: [
+              { field: 'status', type: 'select', options: ['pending', { label: 'Paid', value: 'paid' }] },
+            ],
+            views: [
+              { id: 'paid', label: 'Paid Orders', filter: [['status', '==', 'paid']], sort: { field: 'total', direction: 'desc' } },
+            ],
+            defaultSort: { field: 'total', direction: 'desc' },
+            pageSize: 50,
+            actions: [
+              {
+                id: 'refund',
+                label: 'Refund',
+                scope: 'row',
+                variant: 'danger',
+                when: { field: 'status', equals: 'paid' },
+                confirm: { title: 'Refund order?' },
+                fields: [{ name: 'reason', type: 'textarea', required: true }],
+                handler: noop,
+              },
+              {
+                id: 'invoice-url',
+                label: 'View Invoice',
+                scope: 'row',
+                href: 'https://example.com/invoices/{id}',
+                openInNewTab: true,
+              },
+            ],
+            customTabs: [
+              { id: 'timeline', label: 'Timeline', module: 'widgets/orders.js', tag: 'order-timeline', props: { compact: true } },
+            ],
+            slots: {
+              detailFooter: { tag: 'order-footer', module: 'widgets/orders.js' },
+            },
+            handlers: {
+              list: '__FLAREBASE_FUNCTION__' as never,
+            },
+          },
+          {
+            kind: 'page',
+            id: 'ops-board',
+            label: 'Ops Board',
+            section: 'Ops',
+            icon: 'analytics',
+            tag: 'ops-board',
+            module: 'widgets/orders.js',
+            actions: [{ id: 'sync', label: 'Sync', handler: noop }],
+          },
+          {
+            kind: 'link',
+            id: 'docs-link',
+            label: 'External Docs',
+            href: 'https://docs.example.com',
+            openInNewTab: true,
+          },
+        ],
+      },
+    });
+
+    const menu = resolveAdminMenu(config);
+    expect(menu).toHaveLength(4);
+    expect(menu[0]).toMatchObject({
+      kind: 'table',
+      id: 'orders',
+      label: 'Orders',
+      operations: { create: true, update: true, delete: false, import: true, export: true, duplicate: true },
+      hideUnspecifiedColumns: true,
+      pageSize: 50,
+      filters: [{ field: 'status', label: 'status', type: 'select', operator: '==', options: [{ label: 'pending', value: 'pending' }, { label: 'Paid', value: 'paid' }] }],
+      views: [{ id: 'paid', label: 'Paid Orders', filter: [['status', '==', 'paid']], sort: { field: 'total', direction: 'desc' } }],
+      defaultSort: { field: 'total', direction: 'desc' },
+    });
+    const ordersMenu = menu[0];
+    if (ordersMenu.kind === 'table') {
+      expect(ordersMenu.actions?.[0]).toMatchObject({ id: 'refund', hasHandler: true });
+      expect('handler' in (ordersMenu.actions?.[0] ?? {})).toBe(false);
+      expect('handlers' in ordersMenu).toBe(false);
+    }
+    expect(menu[1]).toMatchObject({ kind: 'page', id: 'ops-board', tag: 'ops-board', actions: [{ id: 'sync', scope: 'page', hasHandler: true }] });
+    expect(menu[2]).toMatchObject({ kind: 'link', id: 'docs-link', href: 'https://docs.example.com', openInNewTab: true });
+    expect(menu[3]).toMatchObject({ kind: 'table', id: 'invoices', label: 'Invoices', section: 'Billing' });
+  });
+
+  it('rejects invalid extensions, URLs, tags, actions, tabs, and duplicate plugin ids', () => {
+    const baseTables = { orders: {} };
+
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ kind: 'link', label: 'Bad', href: 'javascript:alert(1)' }] },
+    })).toThrow(/must start with/);
+
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ kind: 'page', id: 'bad-frame', label: 'Bad Frame', iframeSrc: 'http://evil.example/x' }] },
+    })).toThrow(/https:\/\/ URL/);
+
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ kind: 'page', id: 'bad-tag', label: 'Bad Tag', tag: 'div' }] },
+    })).toThrow(/custom element tag/);
+
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: {
+        extensions: { directory: './ext' },
+        menu: [{ kind: 'page', id: 'bad-mod', label: 'Bad Mod', tag: 'my-widget', module: '../secret.js' }],
+      },
+    })).toThrow(/path segments/);
+
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ kind: 'page', id: 'no-dir', label: 'No Dir', tag: 'my-widget', module: 'widget.js' }] },
+    })).toThrow(/admin\.extensions\.directory/);
+
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: {
+        menu: [{
+          table: 'orders',
+          actions: [{ id: 'bad', label: 'Bad', handler: () => {}, href: '/x' }],
+        }],
+      },
+    })).toThrow(/exactly one of 'handler' or 'href'/);
+
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: {
+        menu: [{
+          table: 'orders',
+          customTabs: [{ id: 'records', label: 'Dup', iframeSrc: '/embed' }],
+        }],
+      },
+    })).toThrow(/collides with a built-in table tab/);
+
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      plugins: [
+        { name: 'p1', pluginApiVersion: 1, config: {}, adminMenu: [{ kind: 'link', id: 'shared', label: 'A', href: '/a' }] },
+        { name: 'p2', pluginApiVersion: 1, config: {}, adminMenu: [{ kind: 'link', id: 'shared', label: 'B', href: '/b' }] },
+      ],
+    })).toThrow(/already registered by another plugin/);
+  });
+
+  it('rejects invalid admin.menu definitions', () => {
+    const baseTables = { orders: {}, products: {} };
+
+    expect(() => defineConfig({ admin: null as never })).toThrow(/admin must be an object/);
+    expect(() => defineConfig({ admin: { enabled: 'yes' as never } })).toThrow(/admin\.enabled must be a boolean/);
+    expect(() => defineConfig({ admin: { menu: {} as never } })).toThrow(/admin\.menu must be an array/);
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [null as never] },
+    })).toThrow(/admin\.menu\[0\] must be an object/);
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ table: 'missing' }] },
+    })).toThrow(/is not declared in database\.tables or plugins/);
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ table: ' orders ' }] },
+    })).toThrow(/without surrounding whitespace/);
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ table: 'orders' }, { table: 'Orders' }] },
+    })).toThrow(/not declared|already registered/);
+    expect(() => defineConfig({
+      database: { tables: { orders: {} } },
+      admin: { menu: [{ table: 'orders' }, { table: 'orders' }] },
+    })).toThrow(/already registered in admin\.menu/);
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ table: 'orders', label: '   ' }] },
+    })).toThrow(/between 1 and 40 characters/);
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ table: 'orders', label: 'x'.repeat(41) }] },
+    })).toThrow(/between 1 and 40 characters/);
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ table: 'orders', section: 'bad\nname' }] },
+    })).toThrow(/control characters/);
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ table: 'orders', icon: '<svg>' as never }] },
+    })).toThrow(/admin\.menu\[0\]\.icon must be one of/);
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ table: 'orders', tabs: [] }] },
+    })).toThrow(/must be a non-empty array/);
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ table: 'orders', tabs: ['records', 'records'] }] },
+    })).toThrow(/duplicate tab 'records'/);
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ table: 'orders', tabs: ['invalid' as never] }] },
+    })).toThrow(/admin\.menu\[0\]\.tabs\[0\] must be one of/);
+  });
+
+  it('rejects case-insensitive duplicate table names in admin.menu', () => {
+    expect(() => resolveAdminMenu({
+      database: { tables: { orders: {}, Orders: {} } },
+      admin: { menu: [{ table: 'orders' }, { table: 'Orders' }] },
+    })).toThrow(/duplicate business table|already registered/);
+  });
+
+  it('validates and resolves admin.i18n and LocalizedString values', () => {
+    const baseTables = { orders: {} };
+    expect(resolveAdminI18n({})).toEqual({ locales: ['en', 'zh-CN'], messages: {} });
+
+    const cfg = defineConfig({
+      database: { tables: baseTables },
+      admin: {
+        i18n: {
+          defaultLocale: 'zh-CN',
+          locales: ['en', 'zh-CN', 'ja'],
+          messages: {
+            'zh-CN': { 'ops.orders': '订单运营' },
+            en: { 'ops.orders': 'Order Ops' },
+          },
+        },
+        menu: [
+          {
+            id: 'orders-ops',
+            table: 'orders',
+            label: { en: 'Orders', 'zh-CN': '订单' },
+            section: { en: 'Business', 'zh-CN': '业务' },
+            columns: [{ field: 'id', label: { en: 'Order ID', 'zh-CN': '订单编号' } }],
+            actions: [
+              {
+                id: 'approve',
+                label: { en: 'Approve', 'zh-CN': '审核通过' },
+                handler: () => ({ message: { en: 'Done', 'zh-CN': '完成' } }),
+                confirm: { title: { en: 'Confirm?', 'zh-CN': '确认审核？' }, confirmLabel: { en: 'Yes', 'zh-CN': '确定' } },
+                fields: [{ name: 'note', label: { en: 'Note', 'zh-CN': '备注' }, placeholder: { en: 'Reason', 'zh-CN': '原因' } }],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    expect(resolveAdminI18n(cfg)).toEqual({
+      defaultLocale: 'zh-CN',
+      locales: ['en', 'zh-CN', 'ja'],
+      messages: {
+        'zh-CN': { 'ops.orders': '订单运营' },
+        en: { 'ops.orders': 'Order Ops' },
+      },
+    });
+    expect(resolveAdminMenu(cfg)[0]).toMatchObject({
+      label: { en: 'Orders', 'zh-CN': '订单' },
+      section: { en: 'Business', 'zh-CN': '业务' },
+    });
+
+    expect(resolveLocalizedString('Plain', 'zh-CN')).toBe('Plain');
+    expect(resolveLocalizedString({ en: 'Orders', 'zh-CN': '订单' }, 'zh-CN')).toBe('订单');
+    expect(resolveLocalizedString({ en: 'Orders', 'zh-CN': '订单' }, 'zh-cn')).toBe('订单');
+    expect(resolveLocalizedString({ en: 'Orders', 'zh-CN': '订单' }, 'zh')).toBe('订单');
+    expect(resolveLocalizedString({ en: 'Orders', zh: '订单' }, 'zh-CN')).toBe('订单');
+    expect(resolveLocalizedString({ en: 'Orders', fr: 'Commandes' }, 'fr-CA')).toBe('Commandes');
+    expect(resolveLocalizedString({ en: 'Orders', ja: '注文' }, 'de-DE', 'ja')).toBe('注文');
+    expect(resolveLocalizedString({ en: 'Orders' }, 'de-DE')).toBe('Orders');
+    expect(resolveLocalizedString({ ja: '注文' }, 'de-DE')).toBe('注文');
+    expect(resolveLocalizedString(undefined, 'en')).toBeUndefined();
+
+    expect(() => defineConfig({ admin: { i18n: { defaultLocale: 'bad_locale!' } } })).toThrow(/defaultLocale/);
+    expect(() => defineConfig({ admin: { i18n: { locales: [] } } })).toThrow(/non-empty array/);
+    expect(() => defineConfig({ admin: { i18n: { messages: { en: { bad: 'line\nbreak' } } } } })).toThrow(/control characters/);
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ table: 'orders', label: {} }] },
+    })).toThrow(/non-empty string or locale map/);
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ table: 'orders', label: { en: 'Orders', 'bad locale': 'x' } }] },
+    })).toThrow(/locale/);
   });
 });
 

@@ -492,6 +492,7 @@ export function resolveAdminDataScope(pathname: string, method: string): ScopeSt
 
   if (
     subPath === '/tables' || subPath.startsWith('/tables/')
+    || subPath === '/menu' || subPath.startsWith('/menu/')
     || subPath === '/schema'
     || subPath === '/rules-test'
     || subPath === '/dev' || subPath.startsWith('/dev/')

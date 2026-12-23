@@ -3,6 +3,8 @@
    * MetricCard — summary statistic card for analytics dashboard.
    * Displays a label, formatted value, optional trend indicator, and unit.
    */
+  import { localeStore } from '$lib/i18n';
+
   interface Props {
     label: string;
     value: number | string;
@@ -18,7 +20,7 @@
     if (typeof value === 'string') return value;
     if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
     if (value >= 1_000) return `${(value / 1_000).toFixed(1)}K`;
-    if (Number.isInteger(value)) return value.toLocaleString();
+    if (Number.isInteger(value)) return value.toLocaleString($localeStore);
     return value.toFixed(1);
   });
 

@@ -9,7 +9,9 @@
 	import { buildLoginPath, consumeManualLogout } from '$lib/login-redirect';
 	import { fetchSetupStatus } from '$lib/setup-status';
 	import { schemaStore } from '$lib/stores/schema';
+	import { preloadAdminExtensionModules } from '$lib/admin-extensions';
 	import { initTheme } from '$lib/stores/theme';
+	import { initLocale, tr } from '$lib/i18n';
 	import { clearHistory, clearToasts } from '$lib/stores/toast.svelte';
 	import Sidebar from '$lib/components/layout/Sidebar.svelte';
 	import Header from '$lib/components/layout/Header.svelte';
@@ -24,11 +26,13 @@
 	let setupChecked = $state(false);
 	let cmdPaletteOpen = $state(false);
 	let lastSessionKey: string | null = null;
+	let loadedSchemaSessionKey: string | null = null;
 	let hasObservedSession = false;
 
-	// Initialize theme on mount
+	// Initialize theme and locale on mount
 	$effect(() => {
 		initTheme();
+		initLocale();
 	});
 
 	// Mobile responsive: auto-collapse sidebar on small screens
@@ -67,12 +71,35 @@
 		const nextSessionKey = $authStore.accessToken ? ($authStore.admin?.id ?? '__authed__') : null;
 		if (hasObservedSession && lastSessionKey !== nextSessionKey) {
 			schemaStore.reset();
+			loadedSchemaSessionKey = null;
 			clearToasts();
 			clearHistory();
 			cmdPaletteOpen = false;
 		}
 		hasObservedSession = true;
 		lastSessionKey = nextSessionKey;
+	});
+
+	// Load schema and registered top-level menu items once per authenticated admin session.
+	$effect(() => {
+		if (!authReady || isLoginPage || !$authStore.accessToken) {
+			if (!$authStore.accessToken) {
+				loadedSchemaSessionKey = null;
+			}
+			return;
+		}
+		const sessionKey = $authStore.admin?.id ?? '__authed__';
+		if (loadedSchemaSessionKey === sessionKey) return;
+		loadedSchemaSessionKey = sessionKey;
+		void schemaStore.loadSchema({ silent: true });
+	});
+
+	// Preload declared static JS/Web Component extension modules after schema metadata arrives.
+	$effect(() => {
+		if (!authReady || isLoginPage || !$authStore.accessToken) return;
+		const extensions = $schemaStore.extensions;
+		if (!extensions?.enabled || extensions.modules.length === 0) return;
+		void preloadAdminExtensionModules(extensions);
 	});
 
 	// On app start, verify session is still valid against server setup state.
@@ -115,7 +142,7 @@
 
 {#if !authReady}
 	<div class="app-loading">
-		<span>Loading...</span>
+		<span>{$tr('common.loading')}</span>
 	</div>
 {:else if isLoginPage}
 	<!-- Login page renders without layout chrome -->
@@ -127,11 +154,11 @@
 				<button
 					type="button"
 					class="sidebar-overlay"
-					aria-label="Close navigation menu"
+					aria-label={$tr('nav.closeMenu')}
 					onclick={closeMobileSidebar}
 				></button>
 			{/if}
-		<Sidebar bind:collapsed={sidebarCollapsed} />
+		<Sidebar bind:collapsed={sidebarCollapsed} onNavigate={closeMobileSidebar} />
 		<div class="app-main">
 			{#if isMobile}
 				<button class="mobile-menu-btn" onclick={() => (sidebarCollapsed = !sidebarCollapsed)} aria-label="Toggle menu">

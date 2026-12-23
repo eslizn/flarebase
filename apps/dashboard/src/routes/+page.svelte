@@ -10,6 +10,7 @@
 	import MetricCard from '$lib/components/charts/MetricCard.svelte';
 	import TimeChart from '$lib/components/charts/TimeChart.svelte';
 	import { adminDashboardDocs } from '$lib/docs-links';
+	import { tr } from '$lib/i18n';
 
 	// ─── Types ───
 
@@ -37,11 +38,11 @@
 	let ready = $state(false);
 	let loading = $state(true);
 	let data = $state<OverviewData | null>(null);
-	const rangeOptions: Record<'1h' | '6h' | '24h', { cardLabel: string; chartLabel: string }> = {
-		'1h': { cardLabel: '1H', chartLabel: 'Last 1 hour' },
-		'6h': { cardLabel: '6H', chartLabel: 'Last 6 hours' },
-		'24h': { cardLabel: '24H', chartLabel: 'Last 24 hours' },
-	};
+	const rangeOptions = $derived<Record<'1h' | '6h' | '24h', { cardLabel: string; chartLabel: string }>>({
+		'1h': { cardLabel: '1H', chartLabel: $tr('overview.range.1h') },
+		'6h': { cardLabel: '6H', chartLabel: $tr('overview.range.6h') },
+		'24h': { cardLabel: '24H', chartLabel: $tr('overview.range.24h') },
+	});
 
 	// ─── Data Fetching ───
 
@@ -50,8 +51,8 @@
 			const res = await api.fetch<OverviewData>('data/overview');
 			data = res;
 		} catch (err) {
-			toastError(describeActionError(err, 'Failed to load the dashboard overview.', {
-				hint: 'Check your server connection and try reloading.',
+			toastError(describeActionError(err, $tr('overview.loadFailed'), {
+				hint: $tr('overview.loadHint'),
 			}));
 		} finally {
 			loading = false;
@@ -93,15 +94,15 @@
 
 	// ─── Quick actions ───
 
-	const quickActions = [
-		{ label: 'Users', href: `${base}/auth`, icon: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="5" r="2.5" stroke="currentColor" stroke-width="1.5"/><path d="M3 14C3 11.2386 5.23858 9 8 9C10.7614 9 13 11.2386 13 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>' },
-		{ label: 'Schema', href: `${base}/database/tables`, icon: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><rect x="2" y="2" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.5"/><rect x="9" y="9" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.5"/><path d="M7 4.5H9.5V9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
-		{ label: 'ERD', href: `${base}/database/erd`, icon: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><rect x="1" y="2" width="5" height="4" rx="1" stroke="currentColor" stroke-width="1.5"/><rect x="10" y="10" width="5" height="4" rx="1" stroke="currentColor" stroke-width="1.5"/><path d="M6 4H8.5V12H10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
-		{ label: 'Files', href: `${base}/storage`, icon: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M2 4L8 2L14 4V12L8 14L2 12V4Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M2 4L8 6L14 4" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 6V14" stroke="currentColor" stroke-width="1.5"/></svg>' },
-		{ label: 'Analytics', href: `${base}/analytics`, icon: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><rect x="2" y="9" width="3" height="5" rx="0.5" stroke="currentColor" stroke-width="1.5"/><rect x="6.5" y="5" width="3" height="9" rx="0.5" stroke="currentColor" stroke-width="1.5"/><rect x="11" y="2" width="3" height="12" rx="0.5" stroke="currentColor" stroke-width="1.5"/></svg>' },
-		{ label: 'Logs', href: `${base}/logs`, icon: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M4 4H12M4 7H10M4 10H12M4 13H8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>' },
-		{ label: 'Docs', href: adminDashboardDocs, external: true, icon: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M3 2H10L13 5V14H3V2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M10 2V5H13" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M6 8H10M6 10.5H9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>' },
-	];
+	const quickActions = $derived([
+		{ label: $tr('nav.users'), href: `${base}/auth`, icon: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="5" r="2.5" stroke="currentColor" stroke-width="1.5"/><path d="M3 14C3 11.2386 5.23858 9 8 9C10.7614 9 13 11.2386 13 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>' },
+		{ label: $tr('overview.schema'), href: `${base}/database/tables`, icon: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><rect x="2" y="2" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.5"/><rect x="9" y="9" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.5"/><path d="M7 4.5H9.5V9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
+		{ label: $tr('nav.erd'), href: `${base}/database/erd`, icon: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><rect x="1" y="2" width="5" height="4" rx="1" stroke="currentColor" stroke-width="1.5"/><rect x="10" y="10" width="5" height="4" rx="1" stroke="currentColor" stroke-width="1.5"/><path d="M6 4H8.5V12H10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
+		{ label: $tr('overview.files'), href: `${base}/storage`, icon: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M2 4L8 2L14 4V12L8 14L2 12V4Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M2 4L8 6L14 4" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 6V14" stroke="currentColor" stroke-width="1.5"/></svg>' },
+		{ label: $tr('nav.analytics'), href: `${base}/analytics`, icon: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><rect x="2" y="9" width="3" height="5" rx="0.5" stroke="currentColor" stroke-width="1.5"/><rect x="6.5" y="5" width="3" height="9" rx="0.5" stroke="currentColor" stroke-width="1.5"/><rect x="11" y="2" width="3" height="12" rx="0.5" stroke="currentColor" stroke-width="1.5"/></svg>' },
+		{ label: $tr('nav.logs'), href: `${base}/logs`, icon: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M4 4H12M4 7H10M4 10H12M4 13H8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>' },
+		{ label: $tr('overview.docs'), href: adminDashboardDocs, external: true, icon: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M3 2H10L13 5V14H3V2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M10 2V5H13" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M6 8H10M6 10.5H9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>' },
+	]);
 
 	// ─── Services ───
 
@@ -109,47 +110,47 @@
 		if (!data) return [];
 		const p = data.project;
 		return [
-			{ name: 'Auth', active: true, detail: `${p.authProviders.length} provider${p.authProviders.length !== 1 ? 's' : ''}` },
-			{ name: 'Database', active: p.totalTables > 0, detail: `${p.totalTables} table${p.totalTables !== 1 ? 's' : ''}` },
-			{ name: 'Storage', active: p.storageBuckets.length > 0, detail: `${p.storageBuckets.length} bucket${p.storageBuckets.length !== 1 ? 's' : ''}` },
-			{ name: 'Live', active: true, detail: `${p.liveConnections} conn${p.liveConnections !== 1 ? 's' : ''}` },
+			{ name: $tr('nav.auth'), active: true, detail: $tr('overview.providersCount', { count: p.authProviders.length, suffix: p.authProviders.length !== 1 ? 's' : '' }) },
+			{ name: $tr('nav.database'), active: p.totalTables > 0, detail: $tr('overview.tablesCount', { count: p.totalTables, suffix: p.totalTables !== 1 ? 's' : '' }) },
+			{ name: $tr('nav.storage'), active: p.storageBuckets.length > 0, detail: $tr('overview.bucketsCount', { count: p.storageBuckets.length, suffix: p.storageBuckets.length !== 1 ? 's' : '' }) },
+			{ name: $tr('overview.live'), active: true, detail: $tr('overview.connsCount', { count: p.liveConnections, suffix: p.liveConnections !== 1 ? 's' : '' }) },
 		];
 	});
 </script>
 
 	{#if ready}
-		<PageShell title="Overview" description="Project dashboard" docsHref={adminDashboardDocs}>
+		<PageShell title={$tr('overview.title')} description={$tr('overview.description')} docsHref={adminDashboardDocs}>
 			<!-- Metric Cards -->
 			<div class="overview-metrics">
 			<MetricCard
-				label="Total Users"
+				label={$tr('overview.totalUsers')}
 				value={data?.project?.totalUsers ?? 0}
 				{loading}
 				icon='<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="5" r="2.5" stroke="currentColor" stroke-width="1.5"/><path d="M3 14C3 11.2386 5.23858 9 8 9C10.7614 9 13 11.2386 13 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>'
 			/>
 			<MetricCard
-				label="Tables"
+				label={$tr('overview.tables')}
 				value={data?.project?.totalTables ?? 0}
 				{loading}
 				icon='<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2" y="2" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.5"/><rect x="9" y="9" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.5"/><path d="M7 4.5H9.5V9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 			/>
 			<MetricCard
-				label={`Requests (${selectedRangeMeta.cardLabel})`}
+				label={$tr('overview.requests', { range: selectedRangeMeta.cardLabel })}
 				value={data?.traffic?.summary?.totalRequests ?? 0}
 				{loading}
 				icon='<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M2 14V8L5 4L8 7L11 2L14 6V14H2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>'
 			/>
 			<MetricCard
-				label="5xx Rate"
+				label={$tr('overview.errorRate')}
 				value={errorRate().toFixed(1)}
 				unit="%"
 				{loading}
 				icon='<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.5"/><path d="M8 5V9M8 11V11.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>'
 			/>
 			<MetricCard
-					label="Live"
+					label={$tr('overview.live')}
 					value={data?.project?.liveConnections ?? 0}
-					unit="conns"
+					unit={$tr('overview.connsUnit')}
 				{loading}
 				icon='<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M1 8H3L5 3L8 13L11 6L13 8H15" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 			/>
@@ -161,7 +162,7 @@
 				data={chartData()}
 				type="line"
 				height={240}
-				label={`Requests — ${selectedRangeMeta.chartLabel}`}
+				label={$tr('overview.requestsChart', { range: selectedRangeMeta.chartLabel })}
 				formatTime={chartTimeFormatter}
 				{loading}
 			/>
@@ -171,9 +172,9 @@
 		<div class="overview-panels">
 			<!-- Service Status -->
 			<div class="overview-panel">
-				<h3 class="overview-panel__title">Services</h3>
+				<h3 class="overview-panel__title">{$tr('overview.services')}</h3>
 				{#if loading}
-					<div class="overview-panel__loading">Loading...</div>
+					<div class="overview-panel__loading">{$tr('common.loading')}</div>
 				{:else}
 					<div class="overview-services">
 						{#each services() as svc}
@@ -190,7 +191,7 @@
 					<div class="overview-info">
 						{#if data.project.authProviders.length > 0}
 							<div class="overview-info__row">
-								<span class="overview-info__label">Auth</span>
+								<span class="overview-info__label">{$tr('nav.auth')}</span>
 								<span class="overview-info__value">
 									{data.project.authProviders.map(p => p.charAt(0).toUpperCase() + p.slice(1)).join(', ')}
 								</span>
@@ -198,12 +199,12 @@
 						{/if}
 						{#if data.project.storageBuckets.length > 0}
 							<div class="overview-info__row">
-								<span class="overview-info__label">Buckets</span>
+								<span class="overview-info__label">{$tr('overview.bucketsLabel')}</span>
 								<span class="overview-info__value">{data.project.storageBuckets.join(', ')}</span>
 							</div>
 						{/if}
 						<div class="overview-info__row">
-							<span class="overview-info__label">Service Keys</span>
+							<span class="overview-info__label">{$tr('overview.serviceKeys')}</span>
 							<span class="overview-info__value">{data.project.serviceKeyCount}</span>
 						</div>
 					</div>
@@ -212,7 +213,7 @@
 
 			<!-- Quick Actions -->
 			<div class="overview-panel">
-				<h3 class="overview-panel__title">Quick Actions</h3>
+				<h3 class="overview-panel__title">{$tr('overview.quickActions')}</h3>
 				<div class="overview-actions">
 					{#each quickActions as action}
 						<a

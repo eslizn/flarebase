@@ -11,6 +11,7 @@
 	import Tabs from '$lib/components/ui/Tabs.svelte';
 	import Input from '$lib/components/ui/Input.svelte';
 	import HtmlEditor from '$lib/components/ui/HtmlEditor.svelte';
+	import { t, tr } from '$lib/i18n';
 	import {
 		EMAIL_TYPES,
 		SUPPORTED_LOCALES,
@@ -99,7 +100,7 @@
 				initEditState(type.id, 'en');
 			}
 		} catch (err) {
-			loadError = describeActionError(err, 'Failed to load email templates.');
+			loadError = describeActionError(err, t('auth.loadEmailTemplatesFailed'));
 			toastError(loadError);
 		} finally {
 			loading = false;
@@ -170,10 +171,13 @@
 			const localeName = SUPPORTED_LOCALES.find((l) => l.code === selectedLocale)?.label ?? selectedLocale;
 			addToast({
 				type: 'success',
-				message: `Email template for "${EMAIL_TYPES.find((t) => t.id === currentType)?.label}" (${localeName}) saved.`,
+				message: t('auth.emailTemplateSaved', {
+					type: EMAIL_TYPES.find((item) => item.id === currentType)?.label ?? currentType,
+					locale: localeName,
+				}),
 			});
 		} catch (err) {
-			toastError(describeActionError(err, 'Failed to save the email template.'));
+			toastError(describeActionError(err, t('auth.saveEmailTemplateFailed')));
 		} finally {
 			saving = false;
 		}
@@ -202,25 +206,25 @@
 			});
 			addToast({
 				type: 'success',
-				message: 'All email templates reset to flarebase.config.ts defaults.',
+				message: t('auth.emailTemplatesReset'),
 			});
 		} catch (err) {
-			toastError(describeActionError(err, 'Failed to reset email templates.'));
+			toastError(describeActionError(err, t('auth.resetEmailTemplatesFailed')));
 		} finally {
 			resettingAll = false;
 		}
 	}
 </script>
 
-<PageShell title="Email Templates" description="Customize authentication email templates and subjects" docsHref={emailDocs}>
+<PageShell title={$tr('auth.emailTemplatesTitle')} description={$tr('auth.emailTemplatesDesc')} docsHref={emailDocs}>
 	{#snippet actions()}
 		<a href="{base}/auth/settings">
-			<Button variant="ghost" size="sm">Auth Settings</Button>
+			<Button variant="ghost" size="sm">{$tr('auth.authSettings')}</Button>
 		</a>
 		{#if config}
 			<Badge
 				variant={config.source === 'runtime' ? 'primary' : 'default'}
-				text={config.source === 'runtime' ? 'Runtime override' : 'Config default'}
+				text={config.source === 'runtime' ? $tr('auth.runtimeOverride') : $tr('auth.configDefault')}
 			/>
 			{#if config.source === 'runtime'}
 				<Button
@@ -230,7 +234,7 @@
 					disabled={saving || resettingAll}
 					loading={resettingAll}
 				>
-					Reset All to Config Defaults
+					{$tr('auth.resetAllToConfigDefaults')}
 				</Button>
 			{/if}
 		{/if}
@@ -239,14 +243,14 @@
 	{#if loading}
 		<div class="loading-state">
 			<span class="spinner"></span>
-			Loading email templates...
+			{$tr('auth.loadingEmailTemplates')}
 		</div>
 	{:else if !config}
-		<div class="error-state">{loadError || 'Failed to load email template configuration. Check that the FlareBase admin API is running and retry.'}</div>
+		<div class="error-state">{loadError || $tr('auth.loadEmailTemplatesFallback')}</div>
 	{:else}
 		<!-- Language Selector -->
 		<div class="locale-selector">
-			<label class="locale-label" for="locale-select">Language</label>
+			<label class="locale-label" for="locale-select">{$tr('auth.language')}</label>
 			<select id="locale-select" class="locale-select" bind:value={selectedLocale}>
 				{#each SUPPORTED_LOCALES as locale (locale.code)}
 					<option value={locale.code}>{locale.label}</option>
@@ -254,7 +258,7 @@
 			</select>
 			{#if selectedLocale !== 'en'}
 				<span class="locale-hint">
-					Editing {SUPPORTED_LOCALES.find((l) => l.code === selectedLocale)?.label} template overrides. Built-in translations are used when no override is set.
+					{$tr('auth.editingLocaleHint', { locale: SUPPORTED_LOCALES.find((l) => l.code === selectedLocale)?.label ?? selectedLocale })}
 				</span>
 			{/if}
 		</div>
@@ -264,9 +268,9 @@
 				<!-- Subject -->
 				<div class="editor-section">
 					<div class="section-header">
-						<h3 class="section-title">Subject Line</h3>
+						<h3 class="section-title">{$tr('auth.subjectLine')}</h3>
 						{#if isCustomSubject}
-							<span class="custom-badge">Custom</span>
+							<span class="custom-badge">{$tr('auth.customBadge')}</span>
 						{/if}
 					</div>
 					<Input
@@ -275,23 +279,23 @@
 						oninput={(e) => { editSubjects[currentKey] = e.currentTarget.value; }}
 						placeholder={currentDefaultSubject}
 					/>
-					<p class="hint">Use <code>{'{{appName}}'}</code> to insert the application name.</p>
+					<p class="hint">{$tr('auth.subjectHintPrefix')}<code>{'{{appName}}'}</code>{$tr('auth.subjectHintSuffix')}</p>
 				</div>
 
 				<!-- HTML Template -->
 				<div class="editor-section">
 					<div class="section-header">
-						<h3 class="section-title">HTML Template</h3>
+						<h3 class="section-title">{$tr('auth.htmlTemplate')}</h3>
 						<div class="section-actions">
 							{#if isCustomTemplate}
-								<span class="custom-badge">Custom</span>
+								<span class="custom-badge">{$tr('auth.customBadge')}</span>
 							{/if}
 							<button
 								class="preview-toggle"
 								class:preview-toggle--active={showPreview}
 								onclick={() => (showPreview = !showPreview)}
 							>
-								{showPreview ? 'Hide Preview' : 'Show Preview'}
+								{showPreview ? $tr('auth.hidePreview') : $tr('auth.showPreview')}
 							</button>
 						</div>
 					</div>
@@ -304,10 +308,10 @@
 				<!-- Live Preview -->
 				{#if showPreview}
 					<div class="editor-section">
-						<h3 class="section-title">Preview</h3>
+						<h3 class="section-title">{$tr('auth.preview')}</h3>
 						<div class="preview-frame">
 							<iframe
-								title="Email Preview"
+								title={$tr('auth.emailPreviewTitle')}
 								srcdoc={previewHtml}
 								sandbox=""
 								class="preview-iframe"
@@ -318,11 +322,11 @@
 
 				<!-- Variable Reference -->
 				<div class="editor-section">
-					<h3 class="section-title">Available Variables</h3>
+					<h3 class="section-title">{$tr('auth.availableVariables')}</h3>
 					<div class="var-table">
 						<div class="var-row var-row--header">
-							<span class="var-name">Variable</span>
-							<span class="var-desc">Description</span>
+							<span class="var-name">{$tr('auth.variable')}</span>
+							<span class="var-desc">{$tr('auth.description')}</span>
 						</div>
 						{#each VARIABLE_REFERENCE[currentType] as v (v.name)}
 							<div class="var-row">
@@ -336,17 +340,17 @@
 				<!-- Actions -->
 				<div class="editor-actions">
 					<Button variant="primary" size="sm" onclick={handleSave} disabled={saving || !hasChanges()} loading={saving}>
-						Save Changes
+						{$tr('auth.saveChanges')}
 					</Button>
 					<Button variant="ghost" size="sm" onclick={handleReset} disabled={saving}>
-						Reset Current to Built-in Default
+						{$tr('auth.resetCurrentDefault')}
 					</Button>
 				</div>
 			</div>
 		</Tabs>
 
 		<div class="runtime-notice">
-			Templates are saved at runtime in D1 (<code>_runtime_settings</code>) and override defaults from <code>flarebase.config.ts</code>.
+			{$tr('auth.emailRuntimeNoticePrefix')}<code>_runtime_settings</code>{$tr('auth.emailRuntimeNoticeMid')}<code>flarebase.config.ts</code>{$tr('auth.emailRuntimeNoticeSuffix')}
 		</div>
 	{/if}
 </PageShell>

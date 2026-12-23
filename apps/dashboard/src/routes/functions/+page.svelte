@@ -8,6 +8,7 @@
 	import { functionsDocs } from '$lib/docs-links';
 	import Button from '$lib/components/ui/Button.svelte';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
+	import { t, tr } from '$lib/i18n';
 
 	// ── State ────────────────────────────────────────
 	interface FunctionEntry {
@@ -50,7 +51,7 @@
 				if (active) functions = res.functions ?? [];
 			} catch (err) {
 				if (active) {
-					toastError(describeActionError(err, 'Failed to load functions.'));
+					toastError(describeActionError(err, t('functions.loadFailed')));
 					functions = [];
 				}
 			} finally {
@@ -93,7 +94,7 @@
 					if (!trimmed) continue;
 					const colonIdx = trimmed.indexOf(':');
 					if (colonIdx === -1) {
-						toastError(`Invalid header format: "${trimmed}". Use "Key: Value" format.`);
+						toastError(t('functions.invalidHeader', { line: trimmed }));
 						if (requestId === latestExecRequest) executing = false;
 						return;
 					}
@@ -114,7 +115,7 @@
 				try {
 					JSON.parse(requestBody);
 				} catch {
-					toastError('Invalid JSON in request body. Example: {"key": "value"}');
+					toastError(t('functions.invalidJson'));
 					if (requestId === latestExecRequest) executing = false;
 					return;
 				}
@@ -163,11 +164,11 @@
 			const elapsed = Date.now() - start;
 			response = {
 				status: 0,
-				statusText: 'Network Error',
+				statusText: t('functions.networkError'),
 				body: describeActionError(
 					err,
-					`Failed to execute /${targetFn.path}.`,
-					{ hint: 'Make sure the FlareBase server is running and the function route exists.' },
+					t('functions.executeFailed', { path: targetFn.path }),
+					{ hint: t('functions.executeHint') },
 				),
 				time: elapsed,
 				headers: {},
@@ -180,18 +181,18 @@
 	}
 </script>
 
-<PageShell title="Functions" description="Execute and test your App Functions" docsHref={functionsDocs}>
+<PageShell title={$tr('functions.title')} description={$tr('functions.desc')} docsHref={functionsDocs}>
 	<div class="fn-layout">
 		<!-- Function List -->
 		<div class="fn-sidebar">
 			<div class="fn-sidebar__header">
-				<span class="fn-sidebar__title">Functions</span>
+				<span class="fn-sidebar__title">{$tr('functions.title')}</span>
 				<span class="fn-sidebar__count">{functions.length}</span>
 			</div>
 			{#if loading}
-				<div class="fn-empty">Loading...</div>
+				<div class="fn-empty">{$tr('functions.loading')}</div>
 			{:else if functions.length === 0}
-				<div class="fn-empty">No functions registered</div>
+				<div class="fn-empty">{$tr('functions.empty')}</div>
 			{:else}
 				{#each functions as fn}
 					<button
@@ -214,7 +215,7 @@
 		<!-- Execution Panel -->
 		<div class="fn-main">
 			{#if !selectedFn}
-				<EmptyState title="Select a function" description="Choose a function from the list to execute it." />
+				<EmptyState title={$tr('functions.selectTitle')} description={$tr('functions.selectDesc')} />
 			{:else}
 				<div class="fn-exec">
 					<div class="fn-exec__header">
@@ -222,24 +223,24 @@
 					</div>
 
 					<div class="fn-exec__controls">
-						{#if selectedFn.type !== 'http'}<span class="fn-label">{selectedFn.type} trigger — runs automatically and cannot be invoked manually.</span>{/if}
+						{#if selectedFn.type !== 'http'}<span class="fn-label">{$tr('functions.nonHttpHint', { type: selectedFn.type })}</span>{/if}
 						<select class="fn-select" bind:value={method} disabled={selectedFn.type !== 'http'}>
 							{#each selectedFn.methods as m}
 								<option value={m}>{m}</option>
 							{/each}
 						</select>
-						<Button variant="primary" size="sm" onclick={executeFn} loading={executing} disabled={selectedFn.type !== 'http'}>Execute</Button>
+						<Button variant="primary" size="sm" onclick={executeFn} loading={executing} disabled={selectedFn.type !== 'http'}>{$tr('functions.execute')}</Button>
 					</div>
 
 						{#if method !== 'GET' && method !== 'HEAD'}
 							<div class="fn-field">
-								<label class="fn-label" for={requestBodyId}>Request Body (JSON)</label>
+								<label class="fn-label" for={requestBodyId}>{$tr('functions.requestBodyLabel')}</label>
 								<textarea id={requestBodyId} class="fn-textarea" bind:value={requestBody} rows="6" spellcheck="false"></textarea>
 							</div>
 						{/if}
 
 						<div class="fn-field">
-							<label class="fn-label" for={requestHeadersId}>Custom Headers (one per line: Key: Value)</label>
+							<label class="fn-label" for={requestHeadersId}>{$tr('functions.customHeadersLabel')}</label>
 							<textarea id={requestHeadersId} class="fn-textarea fn-textarea--sm" bind:value={requestHeaders} rows="3" spellcheck="false" placeholder="X-Custom: value"></textarea>
 						</div>
 				</div>
@@ -264,7 +265,7 @@
 				<!-- History -->
 				{#if execHistory.length > 0}
 					<div class="fn-history">
-						<span class="fn-history__title">Recent Executions</span>
+						<span class="fn-history__title">{$tr('functions.recentExecutions')}</span>
 						{#each execHistory as h, i (i)}
 							<div class="fn-history__item">
 								<span class="fn-history__method">{h.method}</span>

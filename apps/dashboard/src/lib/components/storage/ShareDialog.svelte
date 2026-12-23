@@ -7,6 +7,7 @@
 	import Button from '$lib/components/ui/Button.svelte';
 	import Select from '$lib/components/ui/Select.svelte';
 	import { getWorkerUrl } from '$lib/runtime-config';
+	import { t, tr } from '$lib/i18n';
 
 	interface Props {
 		open?: boolean;
@@ -27,12 +28,12 @@
 	let copiedTimer: ReturnType<typeof setTimeout> | null = null;
 	let latestSignRequest = 0;
 
-	const expiryOptions = [
-		{ value: '1h', label: '1 hour' },
-		{ value: '1d', label: '1 day' },
-		{ value: '7d', label: '7 days' },
-		{ value: '30d', label: '30 days' },
-	];
+	const expiryOptions = $derived([
+		{ value: '1h', label: $tr('storage.expiry1h') },
+		{ value: '1d', label: $tr('storage.expiry1d') },
+		{ value: '7d', label: $tr('storage.expiry7d') },
+		{ value: '30d', label: $tr('storage.expiry30d') },
+	]);
 
 	let publicUrl = $derived(
 		getWorkerUrl(`/api/storage/${encodeURIComponent(bucket)}/${fileKey.split('/').map(encodeURIComponent).join('/')}`)
@@ -65,7 +66,7 @@
 			signedUrl = res.url;
 		} catch (err) {
 			if (requestId !== latestSignRequest) return;
-			toastError(describeActionError(err, 'Failed to create signed URL.'));
+			toastError(describeActionError(err, t('storage.signedUrlFailed')));
 		} finally {
 			if (requestId === latestSignRequest) {
 				loading = false;
@@ -78,13 +79,13 @@
 			await navigator.clipboard.writeText(url);
 			clearCopiedTimer();
 			copied = type;
-			toastSuccess('URL copied to clipboard');
+			toastSuccess(t('storage.urlCopied'));
 			copiedTimer = setTimeout(() => {
 				copied = null;
 				copiedTimer = null;
 			}, 2000);
 		} catch {
-			toastError('Failed to copy URL');
+			toastError(t('storage.copyUrlFailed'));
 		}
 	}
 
@@ -108,15 +109,15 @@
 	});
 </script>
 
-<Modal bind:open title="Share File">
+<Modal bind:open title={$tr('storage.shareFileTitle')}>
 	<div class="share">
 		<p class="share__filename">{displayName}</p>
 
 		<!-- Public URL Section -->
 		<div class="share__section">
 			<div class="share__label">
-				<span class="share__label-text">Public URL</span>
-				<span class="share__hint">Works if bucket read rule allows public access</span>
+				<span class="share__label-text">{$tr('storage.publicUrl')}</span>
+				<span class="share__hint">{$tr('storage.publicUrlHint')}</span>
 			</div>
 			<div class="share__url-row">
 				<input
@@ -131,7 +132,7 @@
 					size="sm"
 					onclick={() => copyToClipboard(publicUrl, 'public')}
 				>
-					{copied === 'public' ? 'Copied!' : 'Copy'}
+					{copied === 'public' ? $tr('storage.copied') : $tr('storage.copy')}
 				</Button>
 			</div>
 		</div>
@@ -139,8 +140,8 @@
 		<!-- Signed URL Section -->
 		<div class="share__section">
 			<div class="share__label">
-				<span class="share__label-text">Signed URL</span>
-				<span class="share__hint">Time-limited access, no auth required</span>
+				<span class="share__label-text">{$tr('storage.signedUrl')}</span>
+				<span class="share__hint">{$tr('storage.signedUrlHint')}</span>
 			</div>
 			<div class="share__signed-row">
 				<Select
@@ -153,7 +154,7 @@
 					{loading}
 					onclick={generateSignedUrl}
 				>
-					Generate
+					{$tr('storage.generate')}
 				</Button>
 			</div>
 			{#if signedUrl}
@@ -170,7 +171,7 @@
 						size="sm"
 						onclick={() => copyToClipboard(signedUrl, 'signed')}
 					>
-						{copied === 'signed' ? 'Copied!' : 'Copy'}
+						{copied === 'signed' ? $tr('storage.copied') : $tr('storage.copy')}
 					</Button>
 				</div>
 			{/if}
@@ -178,8 +179,8 @@
 
 		<!-- Usage hint -->
 		<div class="share__usage">
-			<p class="share__usage-title">Usage in HTML</p>
-			<code class="share__code">&lt;img src="<span class="share__code-url">…copied URL…</span>" /&gt;</code>
+			<p class="share__usage-title">{$tr('storage.usageInHtml')}</p>
+			<code class="share__code">&lt;img src="<span class="share__code-url">{$tr('storage.copiedUrlPlaceholder')}</span>" /&gt;</code>
 		</div>
 	</div>
 </Modal>

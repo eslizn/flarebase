@@ -456,6 +456,7 @@ function buildAppBundleGeneration(
     ...(options.configEvaluationEnv ? { env: options.configEvaluationEnv } : {}),
   }) as FlareBaseConfig) as Record<string, unknown> & {
     frontend?: FrontendConfigLike;
+    admin?: { extensions?: { directory: string; modules?: string[] } };
     plugins?: PluginInstance[];
     release?: boolean;
     captcha?: unknown;
@@ -478,6 +479,8 @@ function buildAppBundleGeneration(
   ensureRuntimeScaffold(outputDir, {
     frontend: config.frontend,
     frontendProjectDir: projectDir,
+    adminExtensions: config.admin?.extensions,
+    adminExtensionsProjectDir: projectDir,
     dependencyProjectDir: projectDir,
     configImportPath: '../bundle/config/flarebase.config.bundle.js',
     includeFrontendAssets: options.includeFrontendAssets,

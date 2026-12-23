@@ -18,7 +18,7 @@
 
 未声明 `pluginApiVersion` 时使用 `@flarebase/shared` 的 `CURRENT_PLUGIN_API_VERSION`。函数和认证、存储钩子在运行前把 `pluginConfig` 放进 context，服务端不必理解每个插件的配置类型。
 
-插件函数、表和钩子随后跟业务项目自己的函数、表和钩子使用同一套运行时规则。
+插件函数、表、钩子和 `adminMenu` 随后跟业务项目自己的函数、表、钩子和 `config.admin.menu` 使用同一套运行时规则（应用配置中的同 `id` 菜单项优先覆盖插件贡献项）。
 
 ## 失败
 

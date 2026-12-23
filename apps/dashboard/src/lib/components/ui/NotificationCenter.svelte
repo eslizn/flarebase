@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { toastHistory, getUnreadCount, markAllRead, clearHistory } from '$lib/stores/toast.svelte';
+	import { tr } from '$lib/i18n';
 
 	let open = $state(false);
 	let dropdownEl: HTMLDivElement | undefined = $state();
@@ -16,12 +17,12 @@
 	function formatTime(ts: number): string {
 		const diff = Date.now() - ts;
 		const seconds = Math.floor(diff / 1000);
-		if (seconds < 60) return 'just now';
+		if (seconds < 60) return $tr('ui.justNow');
 		const minutes = Math.floor(seconds / 60);
-		if (minutes < 60) return `${minutes}m ago`;
+		if (minutes < 60) return $tr('ui.minutesAgo', { count: minutes });
 		const hours = Math.floor(minutes / 60);
-		if (hours < 24) return `${hours}h ago`;
-		return `${Math.floor(hours / 24)}d ago`;
+		if (hours < 24) return $tr('ui.hoursAgo', { count: hours });
+		return $tr('ui.daysAgo', { count: Math.floor(hours / 24) });
 	}
 
 	const typeIcons: Record<string, string> = {
@@ -44,7 +45,7 @@
 <svelte:window onkeydown={handleKeydown} />
 
 <div class="notification-center">
-	<button class="nc-btn" onclick={toggle} aria-label="Notifications">
+	<button class="nc-btn" onclick={toggle} aria-label={$tr('header.notifications')}>
 		<svg width="16" height="16" viewBox="0 0 16 16" fill="none">
 			<path d="M8 1.5C5.5 1.5 4 3.5 4 5.5V8L2.5 10.5H13.5L12 8V5.5C12 3.5 10.5 1.5 8 1.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
 			<path d="M6 11.5C6 12.6046 6.89543 13.5 8 13.5C9.10457 13.5 10 12.6046 10 11.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
@@ -58,7 +59,7 @@
 		<button
 			type="button"
 			class="nc-backdrop"
-			aria-label="Close notifications"
+			aria-label={$tr('ui.closeNotifications')}
 			onclick={close}
 		></button>
 		<div
@@ -66,18 +67,18 @@
 			class="nc-dropdown"
 			role="dialog"
 			aria-modal="true"
-			aria-label="Notifications"
+			aria-label={$tr('header.notifications')}
 			tabindex="-1"
 		>
 			<div class="nc-header">
-				<span class="nc-title">Notifications</span>
+				<span class="nc-title">{$tr('header.notifications')}</span>
 				{#if toastHistory.length > 0}
-					<button class="nc-clear" onclick={clearHistory}>Clear all</button>
+					<button class="nc-clear" onclick={clearHistory}>{$tr('header.clearNotifications')}</button>
 				{/if}
 			</div>
 			<div class="nc-list">
 				{#if toastHistory.length === 0}
-					<div class="nc-empty">No notifications</div>
+					<div class="nc-empty">{$tr('header.noNotifications')}</div>
 				{:else}
 					{#each toastHistory as item (item.id)}
 						<div class="nc-item nc-item--{item.type}">

@@ -1,11 +1,23 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import {
+		evaluateActionCondition,
+		isSafeMediaUrl,
+		isSafeNavigationUrl,
+	} from '$lib/admin-extensions';
 	import { ApiError } from '$lib/api';
 	import { describeActionError } from '$lib/error-messages';
 	import { validateCustomRecordId } from '$lib/record-id';
+	import type {
+		AdminActionConfig,
+		AdminBadgeTone,
+		AdminColumnFormat,
+		AdminFieldWidget,
+	} from '$lib/stores/schema';
 	import { toastError, toastSuccess } from '$lib/stores/toast.svelte';
 	import CreateRowPanel from '$lib/components/ui/CreateRowPanel.svelte';
 	import ConfirmDialog from '$lib/components/ui/ConfirmDialog.svelte';
+	import { localeStore, tr, tt } from '$lib/i18n';
 
 	// ── Types ──────────────────────────────────────────
 	export interface GridColumn {
@@ -16,6 +28,14 @@
 		minWidth?: number;
 		editable?: boolean;
 		enumValues?: string[];
+		format?: AdminColumnFormat;
+		badgeColors?: Record<string, AdminBadgeTone>;
+		currency?: string;
+		widget?: AdminFieldWidget;
+		placeholder?: string;
+		helpText?: string;
+		hideInForm?: boolean;
+		defaultHidden?: boolean;
 		/** If set, renders the cell value as a navigable link. Function receives the cell value and returns an href, or null to skip. */
 		linkFn?: (value: unknown) => string | null;
 	}
@@ -25,6 +45,13 @@
 		rows: Record<string, unknown>[];
 		loading?: boolean;
 		readonly?: boolean;
+		canCreate?: boolean;
+		canUpdate?: boolean;
+		canDelete?: boolean;
+		storageKey?: string;
+		rowActions?: AdminActionConfig[];
+		bulkActions?: AdminActionConfig[];
+		onRunAction?: (action: AdminActionConfig, rows: Record<string, unknown>[]) => void;
 		emptyMessage?: string;
 		totalCount?: number;
 		page?: number;
@@ -46,7 +73,14 @@
 		rows = [],
 		loading = false,
 		readonly = false,
-		emptyMessage = 'No data available.',
+		canCreate = true,
+		canUpdate = true,
+		canDelete = true,
+		storageKey = '',
+		rowActions = [],
+		bulkActions = [],
+		onRunAction,
+		emptyMessage,
 		totalCount = 0,
 		page = 1,
 		pageSize = 20,
@@ -62,6 +96,8 @@
 		tableName = '',
 	}: Props = $props();
 
+	let resolvedEmptyMessage = $derived(emptyMessage ?? $tr('grid.noData'));
+
 	// ── State ──────────────────────────────────────────
 	let selectedRows = $state<Set<string>>(new Set());
 	let dirtyRows = $state<Map<string, Map<string, unknown>>>(new Map());
@@ -76,6 +112,7 @@
 	let resizeStartX = $state(0);
 	let resizeStartW = $state(0);
 	let tableWrapEl = $state<HTMLDivElement | null>(null);
+	let openRowMenuId = $state<string | null>(null);
 
 	// Column visibility
 	let hiddenColumns = $state<Set<string>>(new Set());
@@ -93,6 +130,11 @@
 	let pageCount = $derived(Math.max(1, Math.ceil(totalCount / pageSize)));
 	let hasDirty = $derived(dirtyRows.size > 0);
 	let visibleColumns = $derived(columns.filter(c => !hiddenColumns.has(c.key)));
+	let showCheckboxes = $derived(!readonly && (canDelete || bulkActions.length > 0));
+	let showActionsColumn = $derived(!readonly || Boolean(onRowInspect) || rowActions.length > 0);
+	let effectiveStorageKey = $derived(storageKey || tableName);
+	let selectedRowObjects = $derived(rows.filter((r) => selectedRows.has(String(r.id))));
+
 	function escapeSelectorAttr(value: string): string {
 		if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
 			return CSS.escape(value);
@@ -120,13 +162,16 @@
 
 	// ── Column Visibility ───────────────────────────────
 	$effect(() => {
-		if (tableName) {
+		const defaults = new Set(columns.filter((c) => c.defaultHidden && c.key !== 'id').map((c) => c.key));
+		if (effectiveStorageKey) {
 			try {
-				const stored = localStorage.getItem(`flarebase_grid_columns_${tableName}`);
-				hiddenColumns = stored ? new Set(JSON.parse(stored)) : new Set();
+				const stored = localStorage.getItem(`flarebase_grid_columns_${effectiveStorageKey}`);
+				hiddenColumns = stored ? new Set(JSON.parse(stored)) : defaults;
 			} catch {
-				hiddenColumns = new Set();
+				hiddenColumns = defaults;
 			}
+		} else {
+			hiddenColumns = defaults;
 		}
 	});
 
@@ -135,9 +180,9 @@
 		if (next.has(key)) next.delete(key);
 		else next.add(key);
 		hiddenColumns = next;
-		if (tableName) {
+		if (effectiveStorageKey) {
 			try {
-				localStorage.setItem(`flarebase_grid_columns_${tableName}`, JSON.stringify([...next]));
+				localStorage.setItem(`flarebase_grid_columns_${effectiveStorageKey}`, JSON.stringify([...next]));
 			} catch { /* ignore */ }
 		}
 	}
@@ -191,16 +236,39 @@
 
 	function formatCell(val: unknown, col: GridColumn): string {
 		if (val === null || val === undefined) return '';
+		if (col.format === 'masked') return '••••••';
+		if (col.format === 'currency') {
+			const num = Number(val);
+			if (Number.isFinite(num)) {
+				try {
+					return new Intl.NumberFormat($localeStore, {
+						style: 'currency',
+						currency: col.currency ?? 'USD',
+					}).format(num);
+				} catch {
+					return String(val);
+				}
+			}
+		}
+		if (col.format === 'date' && (typeof val === 'string' || typeof val === 'number')) {
+			const date = new Date(val);
+			if (!Number.isNaN(date.getTime())) return date.toLocaleDateString($localeStore);
+		}
 		if (col.type === 'boolean') return val ? 'true' : 'false';
 		if (col.type === 'json' && typeof val === 'object') return JSON.stringify(val);
 		if (col.type === 'datetime' && typeof val === 'string') {
 			try {
-				return new Date(val).toLocaleString();
+				return new Date(val).toLocaleString($localeStore);
 			} catch {
 				return String(val);
 			}
 		}
 		return String(val);
+	}
+
+	function getBadgeTone(val: unknown, col: GridColumn): AdminBadgeTone {
+		const key = String(val ?? '');
+		return col.badgeColors?.[key] ?? 'neutral';
 	}
 
 	function isNull(val: unknown): boolean {
@@ -216,7 +284,7 @@
 		const text = val === null || val === undefined ? '' : typeof val === 'object' ? JSON.stringify(val) : String(val);
 		try {
 			await navigator.clipboard.writeText(text);
-			toastSuccess('Copied to clipboard');
+			toastSuccess($tr('grid.copied'));
 		} catch {
 			/* ignore */
 		}
@@ -247,7 +315,7 @@
 
 	// ── Editing ─────────────────────────────────────────
 	function startEdit(rowId: string, colKey: string, currentVal: unknown) {
-		if (readonly) return;
+		if (readonly || !canUpdate || !onSave) return;
 		const col = columns.find((c) => c.key === colKey);
 		if (!col || col.editable === false) return;
 		if (colKey === 'id' || colKey === 'createdAt' || colKey === 'updatedAt') return;
@@ -286,12 +354,12 @@
 			parsedValue = editValue === 'true' || editValue === '1';
 		} else if (col.type === 'datetime') {
 			parsedValue = fromDateTimeLocalValue(String(editValue));
-			if (parsedValue === null) { toastError('Invalid date'); return; }
+			if (parsedValue === null) { toastError($tr('grid.invalidDate')); return; }
 		} else if (col.type === 'json') {
 			try {
 				parsedValue = editValue ? JSON.parse(String(editValue)) : null;
 			} catch {
-				toastError('Invalid JSON');
+				toastError($tr('grid.invalidJson'));
 				return;
 			}
 		} else {
@@ -336,7 +404,7 @@
 			dirtyRows.delete(rowId);
 			dirtyRows = new Map(dirtyRows);
 		} catch (err) {
-			toastError(describeActionError(err, 'Save failed.'));
+			toastError(describeActionError(err, $tr('grid.saveFailed')));
 		} finally {
 			const next = new Set(savingRows);
 			next.delete(rowId);
@@ -364,7 +432,7 @@
 	let deleting = $state(false);
 
 	function requestBulkDelete() {
-		if (selectedRows.size === 0 || !onDelete || readonly) return;
+		if (selectedRows.size === 0 || !onDelete || readonly || !canDelete) return;
 		confirmDeleteOpen = true;
 	}
 
@@ -376,7 +444,7 @@
 			await onDelete(ids);
 			selectedRows = new Set();
 		} catch (err) {
-			toastError(describeActionError(err, 'Delete failed.'));
+			toastError(describeActionError(err, $tr('grid.deleteFailed')));
 		} finally {
 			deleting = false;
 		}
@@ -384,8 +452,16 @@
 
 	// ── New Row ─────────────────────────────────────────
 	function openNewRow() {
+		if (!canCreate || !onCreate) return;
 		createPanelOpen = true;
 		newRowData = {};
+		newRowErrors = {};
+	}
+
+	export function openCreateWithValues(initial: Record<string, string>) {
+		if (!canCreate || !onCreate) return;
+		createPanelOpen = true;
+		newRowData = { ...initial };
 		newRowErrors = {};
 	}
 
@@ -430,7 +506,7 @@
 				if (col.type === 'number') {
 					const num = Number(v);
 					if (!Number.isFinite(num)) {
-						newRowErrors = { [col.key]: `Invalid number for ${col.label}` };
+						newRowErrors = { [col.key]: $tr('grid.invalidNumberFor', { label: col.label }) };
 						return;
 					}
 					payload[col.key] = num;
@@ -439,7 +515,7 @@
 				} else if (col.type === 'datetime') {
 					const iso = fromDateTimeLocalValue(String(v));
 					if (iso === null) {
-						newRowErrors = { [col.key]: `Invalid date for ${col.label}` };
+						newRowErrors = { [col.key]: $tr('grid.invalidDateFor', { label: col.label }) };
 						return;
 					}
 					payload[col.key] = iso;
@@ -447,7 +523,7 @@
 					try {
 						payload[col.key] = JSON.parse(String(v));
 					} catch {
-						newRowErrors = { [col.key]: `Invalid JSON for ${col.label}` };
+						newRowErrors = { [col.key]: $tr('grid.invalidJsonFor', { label: col.label }) };
 						return;
 					}
 				} else payload[col.key] = v;
@@ -462,7 +538,7 @@
 				newRowErrors = fieldErrors;
 				return;
 			}
-			toastError(describeActionError(err, 'Create failed.'));
+			toastError(describeActionError(err, $tr('grid.createFailed')));
 		} finally {
 			newRowSaving = false;
 		}
@@ -517,6 +593,12 @@
 			return;
 		}
 
+		if (e.key === 'Escape' && openRowMenuId) {
+			openRowMenuId = null;
+			e.preventDefault();
+			return;
+		}
+
 		if (!focusedCell) return;
 
 		const rowIds = rows.map((r) => String(r.id));
@@ -548,7 +630,7 @@
 			const val = getCellValue(targetRow, focusedCell.colKey);
 			copyCell(val);
 			e.preventDefault();
-		} else if (e.key === 'Delete' && someSelected && !readonly) {
+		} else if (e.key === 'Delete' && someSelected && !readonly && canDelete) {
 			requestBulkDelete();
 			e.preventDefault();
 		}
@@ -569,22 +651,36 @@
 		<div class="dg-toolbar">
 			<div class="dg-toolbar__left">
 				{#if someSelected}
-					<button class="dg-btn dg-btn--danger" disabled={deleting} onclick={requestBulkDelete}>
-						Delete {selectedRows.size} row{selectedRows.size > 1 ? 's' : ''}
-					</button>
-					{#if onBulkEdit}
-						<button class="dg-btn" onclick={() => onBulkEdit?.([...selectedRows])}>
-							Edit {selectedRows.size} row{selectedRows.size > 1 ? 's' : ''}
+					{#if canDelete && onDelete}
+						<button class="dg-btn dg-btn--danger" disabled={deleting} onclick={requestBulkDelete}>
+							{$tr('grid.deleteRows', { count: selectedRows.size, suffix: selectedRows.size > 1 ? 's' : '' })}
 						</button>
 					{/if}
+					{#if canUpdate && onBulkEdit}
+						<button class="dg-btn" onclick={() => onBulkEdit?.([...selectedRows])}>
+							{$tr('grid.editRows', { count: selectedRows.size, suffix: selectedRows.size > 1 ? 's' : '' })}
+						</button>
+					{/if}
+					{#if onRunAction}
+						{#each bulkActions as action (action.id)}
+							<button
+								class="dg-btn"
+								class:dg-btn--primary={action.variant === 'primary'}
+								class:dg-btn--danger={action.variant === 'danger'}
+								onclick={() => onRunAction?.(action, selectedRowObjects)}
+							>
+								{$tt(action.label)}
+							</button>
+						{/each}
+					{/if}
 				{/if}
-				{#if hasDirty}
-					<button class="dg-btn dg-btn--primary" onclick={saveAll}>Save All Changes</button>
-					<button class="dg-btn" onclick={revertAll}>Revert All</button>
+				{#if hasDirty && canUpdate}
+					<button class="dg-btn dg-btn--primary" onclick={saveAll}>{$tr('records.saveAllChanges')}</button>
+					<button class="dg-btn" onclick={revertAll}>{$tr('records.revertAll')}</button>
 				{/if}
 			</div>
 			<div class="dg-toolbar__right">
-				{#if tableName}
+				{#if effectiveStorageKey}
 					<div class="dg-col-picker-wrap">
 						<button
 							class="dg-btn"
@@ -592,16 +688,16 @@
 							aria-expanded={showColumnPicker}
 							onclick={() => showColumnPicker = !showColumnPicker}
 						>
-							Columns ({visibleColumns.length}/{columns.length})
+							{$tr('records.columnsBtn', { visible: visibleColumns.length, total: columns.length })}
 						</button>
 						{#if showColumnPicker}
 							<button
 								type="button"
 								class="dg-col-picker-backdrop"
-								aria-label="Close column picker"
+								aria-label={$tr('grid.closeColumnPicker')}
 								onclick={() => showColumnPicker = false}
 							></button>
-							<div class="dg-col-picker" role="dialog" aria-modal="true" aria-label="Column picker">
+							<div class="dg-col-picker" role="dialog" aria-modal="true" aria-label={$tr('grid.columnPicker')}>
 								{#each columns as col (col.key)}
 									<label class="dg-col-picker__item">
 										<input
@@ -617,8 +713,8 @@
 						{/if}
 					</div>
 				{/if}
-				{#if !createPanelOpen}
-					<button class="dg-btn dg-btn--primary" onclick={openNewRow}>+ Add Row</button>
+				{#if !createPanelOpen && canCreate && onCreate}
+					<button class="dg-btn dg-btn--primary" onclick={openNewRow}>{$tr('records.addRow')}</button>
 				{/if}
 			</div>
 		</div>
@@ -629,7 +725,7 @@
 		<table class="dg-table">
 			<thead>
 				<tr>
-					{#if !readonly}
+					{#if showCheckboxes}
 						<th class="dg-th dg-th--checkbox" style="width:36px;">
 							<input type="checkbox" checked={allSelected} onchange={toggleAll} />
 						</th>
@@ -648,37 +744,43 @@
 										type="button"
 										class="dg-resize-handle"
 										tabindex="-1"
-										aria-label={`Resize ${col.label} column`}
+										aria-label={$tr('records.resizeColumn', { column: col.label })}
 										onmousedown={(e) => startResize(e, col.key)}
 									></button>
 								{/if}
 							</div>
 						</th>
 					{/each}
-					{#if !readonly}
-						<th class="dg-th dg-th--actions" style="width:80px;">Actions</th>
+					{#if showActionsColumn}
+						<th
+							class="dg-th dg-th--actions"
+							class:dg-th--actions-wide={rowActions.length > 0}
+						>
+							{$tr('common.actions')}
+						</th>
 					{/if}
 				</tr>
 			</thead>
 			<tbody>
 				{#if loading}
 					<tr>
-						<td class="dg-td dg-td--empty" colspan={visibleColumns.length + (readonly ? 0 : 2)}>
-							<div class="dg-loading"><span class="dg-spinner"></span> Loading...</div>
+						<td class="dg-td dg-td--empty" colspan={visibleColumns.length + (showCheckboxes ? 1 : 0) + (showActionsColumn ? 1 : 0)}>
+							<div class="dg-loading"><span class="dg-spinner"></span> {$tr('common.loading')}</div>
 						</td>
 					</tr>
 				{:else if rows.length === 0}
 					<tr>
-						<td class="dg-td dg-td--empty" colspan={visibleColumns.length + (readonly ? 0 : 2)}>
-							{emptyMessage}
+						<td class="dg-td dg-td--empty" colspan={visibleColumns.length + (showCheckboxes ? 1 : 0) + (showActionsColumn ? 1 : 0)}>
+							{resolvedEmptyMessage}
 						</td>
 					</tr>
 				{:else}
 					{#each rows as row (row.id ?? rows.indexOf(row))}
 						{@const rowId = String(row.id)}
 						{@const rowDirty = dirtyRows.has(rowId)}
+						{@const visibleRowActions = onRunAction ? rowActions.filter((action) => evaluateActionCondition(action.when, row)) : []}
 						<tr class="dg-row" class:dg-row--selected={selectedRows.has(rowId)} class:dg-row--dirty={rowDirty}>
-							{#if !readonly}
+							{#if showCheckboxes}
 								<td class="dg-td dg-td--checkbox">
 									<input type="checkbox" checked={selectedRows.has(rowId)} onchange={() => toggleRow(rowId)} />
 								</td>
@@ -739,11 +841,24 @@
 									{:else}
 										<!-- Display value -->
 										{@const fkHref = col.linkFn && !isNull(cellVal) ? col.linkFn(cellVal) : null}
+										{@const directHref = col.format === 'link' && !isNull(cellVal) && isSafeNavigationUrl(String(cellVal)) ? String(cellVal) : null}
 										{#if fkHref}
 											<a
 												class="dg-cell-link"
 												href={fkHref}
-												title="Navigate to related record"
+												title={$tr('grid.navigateRelated')}
+												data-row-id={rowId}
+												data-col-key={col.key}
+												onfocus={() => { focusedCell = { rowId, colKey: col.key }; }}
+											>
+												{formatCell(cellVal, col)}
+											</a>
+										{:else if directHref}
+											<a
+												class="dg-cell-link"
+												href={directHref}
+												target={directHref.startsWith('http://') || directHref.startsWith('https://') ? '_blank' : undefined}
+												rel={directHref.startsWith('http://') || directHref.startsWith('https://') ? 'noopener noreferrer' : undefined}
 												data-row-id={rowId}
 												data-col-key={col.key}
 												onfocus={() => { focusedCell = { rowId, colKey: col.key }; }}
@@ -765,6 +880,12 @@
 												<span class="dg-cell-value" class:dg-cell-value--null={isNull(cellVal)}>
 													{#if isNull(cellVal)}
 														<em>null</em>
+													{:else if col.format === 'badge'}
+														<span class="dg-badge dg-badge--{getBadgeTone(cellVal, col)}">{formatCell(cellVal, col)}</span>
+													{:else if col.format === 'code'}
+														<code class="dg-code">{formatCell(cellVal, col)}</code>
+													{:else if col.format === 'image' && isSafeMediaUrl(String(cellVal))}
+														<img class="dg-thumb" src={String(cellVal)} alt={col.label} loading="lazy" />
 													{:else if col.type === 'boolean'}
 														<span class="dg-bool">{cellVal ? '\u2714' : '\u2718'}</span>
 													{:else}
@@ -776,27 +897,82 @@
 									{/if}
 								</td>
 							{/each}
-							{#if !readonly}
-								<td class="dg-td dg-td--actions">
-									{#if onDuplicate}
-										<button class="dg-act-btn" title="Duplicate" onclick={() => onDuplicate?.(row)}>
+							{#if showActionsColumn}
+								<td
+									class="dg-td dg-td--actions"
+									class:dg-td--actions-wide={rowActions.length > 0}
+									class:dg-td--actions-open={openRowMenuId === rowId}
+								>
+									{#if !readonly && canCreate && onDuplicate}
+										<button class="dg-act-btn" title={$tr('common.duplicate')} onclick={() => onDuplicate?.(row)}>
 											<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="5" y="5" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M3 11V3.5C3 2.67 3.67 2 4.5 2H11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
 										</button>
 									{/if}
 									{#if onRowInspect}
-										<button class="dg-act-btn" title="Inspect" onclick={() => onRowInspect?.(row)}>
+										<button class="dg-act-btn" title={$tr('grid.inspect')} onclick={() => onRowInspect?.(row)}>
 											<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
 										</button>
 									{/if}
-									{#if rowDirty}
-										<button class="dg-act-btn dg-act-btn--save" title="Save" disabled={savingRows.has(rowId)} onclick={() => saveRow(rowId)}>
+									{#if visibleRowActions.length <= 2}
+										{#each visibleRowActions as action (action.id)}
+											<button
+												type="button"
+												class="dg-act-btn dg-act-btn--text"
+												class:dg-act-btn--primary={action.variant === 'primary'}
+												class:dg-act-btn--danger={action.variant === 'danger'}
+												onclick={() => onRunAction?.(action, [row])}
+											>
+												{$tt(action.label)}
+											</button>
+										{/each}
+									{:else}
+										<div class="dg-row-menu-wrap">
+											<button
+												type="button"
+												class="dg-act-btn"
+												aria-label={$tr('records.moreActions')}
+												aria-haspopup="menu"
+												aria-expanded={openRowMenuId === rowId}
+												onclick={() => { openRowMenuId = openRowMenuId === rowId ? null : rowId; }}
+											>
+												&#x22EF;
+											</button>
+											{#if openRowMenuId === rowId}
+												<button
+													type="button"
+													class="dg-col-picker-backdrop"
+													aria-label={$tr('grid.closeRowActions')}
+													onclick={() => { openRowMenuId = null; }}
+												></button>
+												<div class="dg-row-menu" role="menu">
+													{#each visibleRowActions as action (action.id)}
+														<button
+															type="button"
+															role="menuitem"
+															class="dg-row-menu__item"
+															class:dg-act-btn--primary={action.variant === 'primary'}
+															class:dg-act-btn--danger={action.variant === 'danger'}
+															onclick={() => {
+																openRowMenuId = null;
+																onRunAction?.(action, [row]);
+															}}
+														>
+															{$tt(action.label)}
+														</button>
+													{/each}
+												</div>
+											{/if}
+										</div>
+									{/if}
+									{#if !readonly && canUpdate && rowDirty}
+										<button class="dg-act-btn dg-act-btn--save" title={$tr('common.save')} disabled={savingRows.has(rowId)} onclick={() => saveRow(rowId)}>
 											{#if savingRows.has(rowId)}
 												<span class="dg-spinner-sm"></span>
 											{:else}
 												&#x2714;
 											{/if}
 										</button>
-										<button class="dg-act-btn" title="Revert" onclick={() => revertRow(rowId)}>&#x21A9;</button>
+										<button class="dg-act-btn" title={$tr('grid.revert')} onclick={() => revertRow(rowId)}>&#x21A9;</button>
 									{/if}
 								</td>
 							{/if}
@@ -811,28 +987,28 @@
 	<!-- Footer / Pagination -->
 	<div class="dg-footer">
 		<div class="dg-footer__left">
-			<span class="dg-count">{totalCount} row{totalCount !== 1 ? 's' : ''}</span>
+			<span class="dg-count">{$tr('grid.rowsCount', { count: totalCount, suffix: totalCount !== 1 ? 's' : '' })}</span>
 			{#if !readonly}
 				<select class="dg-page-size" value={String(pageSize)} onchange={changePageSize}>
-					<option value="20">20 / page</option>
-					<option value="50">50 / page</option>
-					<option value="100">100 / page</option>
-					<option value="200">200 / page</option>
-					<option value="500">500 / page</option>
+					<option value="20">{$tr('records.rowsPerPage', { count: 20 })}</option>
+					<option value="50">{$tr('records.rowsPerPage', { count: 50 })}</option>
+					<option value="100">{$tr('records.rowsPerPage', { count: 100 })}</option>
+					<option value="200">{$tr('records.rowsPerPage', { count: 200 })}</option>
+					<option value="500">{$tr('records.rowsPerPage', { count: 500 })}</option>
 				</select>
 			{/if}
 		</div>
 		{#if pageCount > 1}
 			<div class="dg-footer__right">
-				<button class="dg-btn dg-btn--sm" disabled={page <= 1} onclick={prevPage}>&#x2190; Prev</button>
-				<span class="dg-page-info">Page {page} / {pageCount}</span>
-				<button class="dg-btn dg-btn--sm" disabled={page >= pageCount} onclick={nextPage}>Next &#x2192;</button>
+				<button class="dg-btn dg-btn--sm" disabled={page <= 1} onclick={prevPage}>&#x2190; {$tr('grid.prev')}</button>
+				<span class="dg-page-info">{$tr('grid.pageOf', { page, total: pageCount })}</span>
+				<button class="dg-btn dg-btn--sm" disabled={page >= pageCount} onclick={nextPage}>{$tr('grid.next')} &#x2192;</button>
 			</div>
 		{/if}
 	</div>
 </div>
 
-{#if !readonly}
+{#if !readonly && canCreate && onCreate}
 	<CreateRowPanel
 		bind:open={createPanelOpen}
 		bind:values={newRowData}
@@ -842,12 +1018,14 @@
 		onClose={cancelNewRow}
 		onSubmit={saveNewRow}
 	/>
+{/if}
 
+{#if !readonly && canDelete && onDelete}
 	<ConfirmDialog
 		bind:open={confirmDeleteOpen}
-		title="Delete {selectedRows.size} row{selectedRows.size !== 1 ? 's' : ''}"
-		message={`Are you sure you want to delete ${selectedRows.size} selected row${selectedRows.size !== 1 ? 's' : ''}? This action cannot be undone.`}
-		confirmLabel="Delete"
+		title={$tr('grid.deleteRows', { count: selectedRows.size, suffix: selectedRows.size !== 1 ? 's' : '' })}
+		message={$tr('grid.deleteRowsMsg', { count: selectedRows.size, suffix: selectedRows.size !== 1 ? 's' : '' })}
+		confirmLabel={$tr('common.delete')}
 		confirmVariant="danger"
 		onconfirm={performBulkDelete}
 	/>
@@ -955,7 +1133,7 @@
 		width: 36px !important;
 		min-width: 36px !important;
 		text-align: center;
-		padding: var(--space-2);
+		padding: var(--space-1);
 	}
 
 	.dg-th--actions {
@@ -968,6 +1146,11 @@
 		padding: var(--space-2) var(--space-3);
 		background: var(--color-bg-secondary);
 		box-shadow: -12px 0 16px -16px color-mix(in srgb, var(--color-text) 55%, transparent);
+	}
+
+	.dg-th--actions-wide {
+		width: auto !important;
+		min-width: 140px !important;
 	}
 
 	.dg-th__inner {
@@ -1008,14 +1191,29 @@
 		right: 0;
 		top: 0;
 		bottom: 0;
-		width: 4px;
+		width: 8px;
+		padding: 0;
+		border: none;
+		outline: none;
+		appearance: none;
 		cursor: col-resize;
 		background: transparent;
 	}
 
-	.dg-resize-handle:hover, .dg-resize-handle:active {
+	.dg-resize-handle::after {
+		content: '';
+		position: absolute;
+		right: 0;
+		top: 6px;
+		bottom: 6px;
+		width: 1px;
+		background: var(--color-border);
+		transition: background 0.12s, width 0.12s;
+	}
+
+	.dg-resize-handle:hover::after, .dg-resize-handle:active::after {
+		width: 2px;
 		background: var(--color-primary);
-		opacity: 0.5;
 	}
 
 	/* ── Cells ─────────────────────────────── */
@@ -1033,16 +1231,29 @@
 	.dg-td--checkbox {
 		text-align: center;
 		width: 36px;
+		padding: var(--space-1);
+		overflow: visible;
+		text-overflow: clip;
 	}
 
 	.dg-td--actions {
 		position: sticky;
 		right: 0;
 		z-index: 1;
+		overflow: visible;
 		text-align: right;
 		white-space: nowrap;
 		background: var(--dg-row-bg, var(--color-bg));
 		box-shadow: -12px 0 16px -16px color-mix(in srgb, var(--color-text) 55%, transparent);
+	}
+
+	.dg-td--actions-wide {
+		width: auto !important;
+		min-width: 140px !important;
+	}
+
+	.dg-td--actions-open {
+		z-index: 15;
 	}
 
 	.dg-td--empty {
@@ -1108,6 +1319,61 @@
 
 	.dg-bool {
 		font-size: 14px;
+	}
+
+	.dg-badge {
+		display: inline-flex;
+		align-items: center;
+		padding: 1px 7px;
+		border-radius: 999px;
+		font-family: var(--font-sans, inherit);
+		font-size: 11px;
+		font-weight: 600;
+		line-height: 1.5;
+	}
+
+	.dg-badge--neutral {
+		background: var(--color-bg-tertiary);
+		color: var(--color-text-secondary);
+	}
+
+	.dg-badge--info {
+		background: color-mix(in srgb, var(--color-primary) 15%, transparent);
+		color: var(--color-primary);
+	}
+
+	.dg-badge--success {
+		background: color-mix(in srgb, var(--color-success) 16%, transparent);
+		color: var(--color-success);
+	}
+
+	.dg-badge--warning {
+		background: color-mix(in srgb, var(--color-warning) 18%, transparent);
+		color: var(--color-warning);
+	}
+
+	.dg-badge--danger {
+		background: color-mix(in srgb, var(--color-danger) 16%, transparent);
+		color: var(--color-danger);
+	}
+
+	.dg-code {
+		display: inline-block;
+		padding: 1px 5px;
+		border-radius: var(--radius-sm);
+		background: var(--color-bg-secondary);
+		border: 1px solid var(--color-border);
+		font-family: var(--font-mono);
+		font-size: 11px;
+	}
+
+	.dg-thumb {
+		width: 24px;
+		height: 24px;
+		object-fit: cover;
+		border-radius: var(--radius-sm);
+		border: 1px solid var(--color-border);
+		display: block;
 	}
 
 	/* ── Inline Editor ─────────────────────── */
@@ -1178,7 +1444,67 @@
 	.dg-act-btn:hover { background: var(--color-bg-tertiary); color: var(--color-text); }
 	.dg-act-btn--save { color: var(--color-success); }
 	.dg-act-btn--save:hover { background: color-mix(in srgb, var(--color-success) 15%, transparent); }
+	.dg-act-btn--text {
+		width: auto;
+		padding: 0 7px;
+		font-size: 11px;
+		font-weight: 500;
+		border: 1px solid var(--color-border);
+		margin-left: 4px;
+		vertical-align: middle;
+	}
+	.dg-act-btn--primary {
+		color: var(--color-primary);
+		border-color: color-mix(in srgb, var(--color-primary) 45%, transparent);
+	}
+	.dg-act-btn--danger {
+		color: var(--color-danger);
+		border-color: color-mix(in srgb, var(--color-danger) 45%, transparent);
+	}
 	.dg-act-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+	.dg-row-menu-wrap {
+		position: relative;
+		display: inline-flex;
+		vertical-align: middle;
+	}
+
+	.dg-row-menu {
+		position: absolute;
+		right: 0;
+		top: 100%;
+		margin-top: 4px;
+		z-index: 20;
+		min-width: 140px;
+		padding: var(--space-1);
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-md);
+		background: var(--color-bg);
+		box-shadow: var(--shadow-md);
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+
+	.dg-row-menu__item {
+		display: flex;
+		align-items: center;
+		width: 100%;
+		padding: 6px 10px;
+		border: none;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		color: var(--color-text);
+		font: inherit;
+		font-size: 12px;
+		text-align: left;
+		cursor: pointer;
+		white-space: nowrap;
+	}
+
+	.dg-row-menu__item:hover {
+		background: var(--color-bg-secondary);
+	}
 
 	/* ── Footer ────────────────────────────── */
 	.dg-footer {

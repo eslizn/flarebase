@@ -15,6 +15,7 @@
 	import CreateUserModal from '$lib/components/auth/CreateUserModal.svelte';
 	import Select from '$lib/components/ui/Select.svelte';
 	import Skeleton from '$lib/components/ui/Skeleton.svelte';
+	import { localeStore, t, tr } from '$lib/i18n';
 
 	let createUserOpen = $state(false);
 
@@ -48,19 +49,19 @@
 	let statusFilter = $state('all');
 	let roleFilter = $state('all');
 
-	const statusOptions = [
-		{ value: 'all', label: 'All Status' },
-		{ value: 'active', label: 'Active' },
-		{ value: 'suspended', label: 'Suspended' },
-		{ value: 'banned', label: 'Banned' },
-		{ value: 'disabled', label: 'Disabled' },
-	];
+	const statusOptions = $derived([
+		{ value: 'all', label: $tr('auth.allStatus') },
+		{ value: 'active', label: $tr('auth.statusActive') },
+		{ value: 'suspended', label: $tr('auth.statusSuspended') },
+		{ value: 'banned', label: $tr('auth.statusBanned') },
+		{ value: 'disabled', label: $tr('auth.statusDisabled') },
+	]);
 
-	const roleOptions = [
-		{ value: 'all', label: 'All Roles' },
-		{ value: 'user', label: 'User' },
-		{ value: 'admin', label: 'Admin' },
-	];
+	const roleOptions = $derived([
+		{ value: 'all', label: $tr('auth.allRoles') },
+		{ value: 'user', label: $tr('auth.roleUser') },
+		{ value: 'admin', label: $tr('auth.roleAdmin') },
+	]);
 
 	const filteredUsers = $derived(users.filter((u) => {
 		if (statusFilter !== 'all' && u.status !== statusFilter) return false;
@@ -110,18 +111,20 @@
 		selectedUsers = new Set();
 	}
 
-	function bulkActionTitle(): string {
-		if (!bulkAction) return 'Confirm';
-		return `${bulkAction === 'delete' ? 'Delete' : 'Ban'} ${selectedUsers.size} user${selectedUsers.size !== 1 ? 's' : ''}?`;
-	}
+	const bulkActionTitle = $derived.by(() => {
+		if (!bulkAction) return $tr('auth.confirmTitle');
+		return bulkAction === 'delete'
+			? $tr(selectedUsers.size === 1 ? 'auth.bulkDeleteTitleOne' : 'auth.bulkDeleteTitle', { count: selectedUsers.size })
+			: $tr('auth.bulkBanTitle', { count: selectedUsers.size });
+	});
 
-	function bulkActionMessage(): string {
-		if (!bulkAction) return 'Are you sure?';
+	const bulkActionMessage = $derived.by(() => {
+		if (!bulkAction) return $tr('auth.areYouSure');
 		if (bulkAction === 'delete') {
-			return 'This will permanently delete the selected users and all associated data. This action cannot be undone.';
+			return $tr('auth.bulkDeleteMsg');
 		}
-		return 'This will ban the selected users, preventing them from signing in.';
-	}
+		return $tr('auth.bulkBanMsg');
+	});
 
 	async function executeBulkAction() {
 		const action = bulkAction;
@@ -148,9 +151,13 @@
 		const failed = results.filter((r) => r.status === 'rejected').length;
 
 		if (failed === 0) {
-			toastSuccess(`${action === 'delete' ? 'Deleted' : 'Banned'} ${succeeded} user${succeeded !== 1 ? 's' : ''}`);
+			toastSuccess(
+				action === 'delete'
+					? t('auth.deletedUsers', { count: succeeded })
+					: t('auth.bannedUsers', { count: succeeded }),
+			);
 		} else {
-			toastError(`${succeeded} succeeded, ${failed} failed`);
+			toastError(t('auth.partialResult', { succeeded, failed }));
 		}
 
 		selectedUsers = new Set();
@@ -178,7 +185,7 @@
 			if (res.total != null) totalUsers = res.total;
 		} catch (err) {
 			if (requestId !== latestFetchRequest) return;
-			toastError(describeActionError(err, 'Failed to load users.'));
+			toastError(describeActionError(err, t('auth.loadUsersFailed')));
 		} finally {
 			if (requestId === latestFetchRequest) {
 				loading = false;
@@ -235,10 +242,10 @@
 		return role === 'admin' ? 'primary' : 'default';
 	}
 
-	function formatDate(dateStr: string | null): string {
+	function formatDate(dateStr: string | null, locale: string): string {
 		if (!dateStr) return '-';
 		const d = new Date(dateStr);
-		return d.toLocaleDateString('en-US', {
+		return d.toLocaleDateString(locale, {
 			year: 'numeric',
 			month: 'short',
 			day: 'numeric',
@@ -248,18 +255,18 @@
 	}
 </script>
 
-<PageShell title="Users" description="Manage user accounts" docsHref={authDocs}>
+<PageShell title={$tr('auth.usersTitle')} description={$tr('auth.usersDesc')} docsHref={authDocs}>
 	{#snippet actions()}
-		<Button variant="primary" size="sm" onclick={() => (createUserOpen = true)}>+ Create User</Button>
+		<Button variant="primary" size="sm" onclick={() => (createUserOpen = true)}>{$tr('auth.createUserBtn')}</Button>
 		<a href="{base}/auth/settings">
-			<Button variant="secondary" size="sm">Auth Settings</Button>
+			<Button variant="secondary" size="sm">{$tr('auth.authSettings')}</Button>
 		</a>
 	{/snippet}
 
 	<div class="toolbar">
 		<div class="toolbar__search">
 			<Input
-				placeholder="Search by email..."
+				placeholder={$tr('auth.searchByEmail')}
 				bind:value={searchEmail}
 				oninput={handleSearchInput}
 			/>
@@ -272,20 +279,20 @@
 
 	{#if hasClientFilter}
 		<div class="filter-notice">
-			Status and role filters apply only to the {users.length} user{users.length !== 1 ? 's' : ''} loaded on this page.
-			{#if cursor}Load more pages to filter additional users.{/if}
-			Selection and bulk actions affect only the rows shown below.
+			{$tr('auth.filterNotice', { count: users.length })}
+			{#if cursor}{$tr('auth.filterLoadMoreHint')}{/if}
+			{$tr('auth.filterSelectionHint')}
 		</div>
 	{/if}
 
 	{#if selectedUsers.size > 0}
 		<div class="bulk-bar">
-			<span class="bulk-bar__count">{selectedUsers.size} selected</span>
+			<span class="bulk-bar__count">{$tr('auth.selectedCount', { count: selectedUsers.size })}</span>
 			<div class="bulk-bar__actions">
-				<Button variant="secondary" size="sm" onclick={() => (bulkAction = 'ban')} disabled={bulkProcessing}>Ban Selected</Button>
-				<Button variant="danger" size="sm" onclick={() => (bulkAction = 'delete')} disabled={bulkProcessing}>Delete Selected</Button>
+				<Button variant="secondary" size="sm" onclick={() => (bulkAction = 'ban')} disabled={bulkProcessing}>{$tr('auth.banSelected')}</Button>
+				<Button variant="danger" size="sm" onclick={() => (bulkAction = 'delete')} disabled={bulkProcessing}>{$tr('auth.deleteSelected')}</Button>
 			</div>
-			<button class="bulk-bar__clear" onclick={clearSelection}>Clear</button>
+			<button class="bulk-bar__clear" onclick={clearSelection}>{$tr('common.clear')}</button>
 		</div>
 	{/if}
 
@@ -295,11 +302,11 @@
 				<thead>
 					<tr>
 						<th class="table__th table__th--checkbox" style="width:40px"></th>
-						<th class="table__th">ID</th>
-						<th class="table__th">Email</th>
-						<th class="table__th">Status</th>
-						<th class="table__th">Role</th>
-						<th class="table__th">Created</th>
+						<th class="table__th">{$tr('auth.colId')}</th>
+						<th class="table__th">{$tr('auth.colEmail')}</th>
+						<th class="table__th">{$tr('auth.colStatus')}</th>
+						<th class="table__th">{$tr('auth.colRole')}</th>
+						<th class="table__th">{$tr('auth.colCreated')}</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -318,8 +325,8 @@
 		</div>
 	{:else if filteredUsers.length === 0}
 		<EmptyState
-			title="No users found"
-			description={searchEmail || statusFilter !== 'all' || roleFilter !== 'all' ? 'Try adjusting your search or filters.' : 'No users have been created yet.'}
+			title={$tr('auth.noUsersFound')}
+			description={searchEmail || statusFilter !== 'all' || roleFilter !== 'all' ? $tr('auth.noUsersFilteredDesc') : $tr('auth.noUsersEmptyDesc')}
 		/>
 	{:else}
 		<div class="table-wrapper">
@@ -331,15 +338,15 @@
 								type="checkbox"
 								checked={filteredUsers.length > 0 && selectedUsers.size === filteredUsers.length}
 								onchange={toggleAll}
-								aria-label="Select all users"
+								aria-label={$tr('auth.selectAllUsers')}
 							/>
 						</th>
-						<th class="table__th">ID</th>
-						<th class="table__th">Email</th>
-						<th class="table__th">Status</th>
-						<th class="table__th">Role</th>
-						<th class="table__th">Created</th>
-						<th class="table__th">Last Sign-in</th>
+						<th class="table__th">{$tr('auth.colId')}</th>
+						<th class="table__th">{$tr('auth.colEmail')}</th>
+						<th class="table__th">{$tr('auth.colStatus')}</th>
+						<th class="table__th">{$tr('auth.colRole')}</th>
+						<th class="table__th">{$tr('auth.colCreated')}</th>
+						<th class="table__th">{$tr('auth.colLastSignIn')}</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -359,7 +366,7 @@
 										onclick={(e) => e.stopPropagation()}
 										onkeydown={(e) => e.stopPropagation()}
 										onchange={(e) => { e.stopPropagation(); toggleUser(user.id); }}
-										aria-label="Select user {user.email}"
+										aria-label={$tr('auth.selectUser', { email: user.email })}
 									/>
 								</td>
 							<td class="table__td table__td--mono" title={user.id}>{truncateId(user.id)}</td>
@@ -370,8 +377,8 @@
 							<td class="table__td">
 								<Badge variant={roleVariant(user.role)} text={user.role} />
 							</td>
-							<td class="table__td table__td--secondary">{formatDate(user.createdAt)}</td>
-							<td class="table__td table__td--secondary">{formatDate(user.lastSignedInAt)}</td>
+							<td class="table__td table__td--secondary">{formatDate(user.createdAt, $localeStore)}</td>
+							<td class="table__td table__td--secondary">{formatDate(user.lastSignedInAt, $localeStore)}</td>
 						</tr>
 					{/each}
 				</tbody>
@@ -382,14 +389,14 @@
 			<div class="pagination">
 				{#if hasClientFilter}
 					<span class="pagination__info">
-						Showing {filteredUsers.length} of {users.length} loaded{#if totalUsers != null} ({totalUsers} total){/if}
+						{$tr('auth.showingLoaded', { shown: filteredUsers.length, loaded: users.length })}{#if totalUsers != null}{$tr('auth.totalSuffix', { total: totalUsers })}{/if}
 					</span>
 				{:else if totalUsers != null}
-					<span class="pagination__info">Showing {filteredUsers.length} of {totalUsers} users</span>
+					<span class="pagination__info">{$tr('auth.showingTotal', { shown: filteredUsers.length, total: totalUsers })}</span>
 				{/if}
 				{#if cursor}
 					<Button variant="secondary" onclick={handleLoadMore} loading={loadingMore}>
-						Load More
+						{$tr('auth.loadMore')}
 					</Button>
 				{/if}
 			</div>
@@ -568,9 +575,9 @@
 
 <ConfirmDialog
 	open={bulkAction !== null}
-	title={bulkActionTitle()}
-	message={bulkActionMessage()}
-	confirmLabel={bulkAction === 'delete' ? 'Delete' : 'Ban'}
+	title={bulkActionTitle}
+	message={bulkActionMessage}
+	confirmLabel={bulkAction === 'delete' ? $tr('common.delete') : $tr('auth.ban')}
 	confirmVariant={bulkAction === 'delete' ? 'danger' : 'primary'}
 	oncancel={() => (bulkAction = null)}
 	onconfirm={executeBulkAction}

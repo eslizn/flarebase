@@ -6,6 +6,7 @@
 	import PageShell from '$lib/components/layout/PageShell.svelte';
 	import { adminDashboardMonitoringDocs } from '$lib/docs-links';
 	import Badge from '$lib/components/ui/Badge.svelte';
+	import { getLocale, localeStore, t, tr } from '$lib/i18n';
 
 	interface ChannelDetail {
 		channel: string;
@@ -32,10 +33,10 @@
 			const res = await api.fetch<MonitoringData>('data/monitoring');
 			if (requestId !== latestMonitoringRequest) return;
 			data = res;
-			lastUpdated = new Date().toLocaleTimeString();
+			lastUpdated = new Date().toLocaleTimeString(getLocale());
 		} catch (err) {
 			if (requestId !== latestMonitoringRequest) return;
-			toastError(describeActionError(err, 'Failed to load monitoring data.'));
+			toastError(describeActionError(err, t('monitoring.loadFailed')));
 		} finally {
 			if (requestId === latestMonitoringRequest) {
 				loading = false;
@@ -48,11 +49,11 @@
 	}
 
 	/** Known stats shown as primary cards */
-	const knownStats: { key: keyof MonitoringData; label: string; icon: string }[] = [
-		{ key: 'activeConnections', label: 'Active Connections', icon: 'connections' },
-		{ key: 'authenticatedConnections', label: 'Authenticated', icon: 'auth' },
-		{ key: 'channels', label: 'Active Channels', icon: 'channels' },
-	];
+	const knownStats = $derived<{ key: keyof MonitoringData; label: string; icon: string }[]>([
+		{ key: 'activeConnections', label: $tr('monitoring.activeConnections'), icon: 'connections' },
+		{ key: 'authenticatedConnections', label: $tr('monitoring.authenticated'), icon: 'auth' },
+		{ key: 'channels', label: $tr('monitoring.activeChannels'), icon: 'channels' },
+	]);
 
 	onMount(() => {
 		fetchMonitoring();
@@ -70,27 +71,27 @@
 	});
 </script>
 
-<PageShell title="Live Monitoring" description="Active connections and channels" docsHref={adminDashboardMonitoringDocs}>
+<PageShell title={$tr('monitoring.title')} description={$tr('monitoring.desc')} docsHref={adminDashboardMonitoringDocs}>
 	{#snippet actions()}
 		<div class="refresh-controls">
 			{#if lastUpdated}
-				<span class="last-updated">Updated {lastUpdated}</span>
+				<span class="last-updated">{$tr('analytics.updatedAt', { time: lastUpdated })}</span>
 			{/if}
 			<button
 				class="auto-refresh-toggle"
 				class:auto-refresh-toggle--active={autoRefresh}
 				onclick={toggleAutoRefresh}
 				type="button"
-				title={autoRefresh ? 'Pause auto-refresh' : 'Resume auto-refresh'}
+				title={autoRefresh ? $tr('monitoring.pauseRefresh') : $tr('monitoring.resumeRefresh')}
 			>
 				<span class="auto-refresh-dot"></span>
-				{autoRefresh ? 'Live' : 'Paused'}
+				{autoRefresh ? $tr('logs.live') : $tr('logs.paused')}
 			</button>
 		</div>
 	{/snippet}
 
 	{#if loading}
-		<div class="loading-state">Loading monitoring data...</div>
+		<div class="loading-state">{$tr('monitoring.loading')}</div>
 	{:else if data}
 		<div class="stat-grid">
 			{#each knownStats as stat (stat.key)}
@@ -117,7 +118,7 @@
 							</svg>
 						{/if}
 					</div>
-					<div class="stat-card__value">{typeof value === 'number' ? value.toLocaleString() : '--'}</div>
+					<div class="stat-card__value">{typeof value === 'number' ? value.toLocaleString($localeStore) : '--'}</div>
 					<div class="stat-card__label">{stat.label}</div>
 				</div>
 			{/each}
@@ -126,13 +127,13 @@
 		<!-- Channel Details -->
 		{#if data.channelDetails && data.channelDetails.length > 0}
 			<div class="channel-section">
-				<h3 class="section-title">Active Channels</h3>
+				<h3 class="section-title">{$tr('monitoring.activeChannels')}</h3>
 				<div class="channel-table-wrap">
 					<table class="channel-table">
 						<thead>
 							<tr>
-								<th class="channel-th">Channel</th>
-								<th class="channel-th channel-th--right">Subscribers</th>
+								<th class="channel-th">{$tr('monitoring.colChannel')}</th>
+								<th class="channel-th channel-th--right">{$tr('monitoring.colSubscribers')}</th>
 							</tr>
 						</thead>
 						<tbody>
@@ -151,10 +152,10 @@
 				</div>
 			</div>
 		{:else}
-			<div class="channel-empty">No active channel subscriptions.</div>
+			<div class="channel-empty">{$tr('monitoring.noChannels')}</div>
 		{/if}
 	{:else}
-		<div class="loading-state">No monitoring data available.</div>
+		<div class="loading-state">{$tr('monitoring.noData')}</div>
 	{/if}
 </PageShell>
 

@@ -14,6 +14,7 @@
 	import Input from '$lib/components/ui/Input.svelte';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
+	import { localeStore, t, tr } from '$lib/i18n';
 
 	// ── Types ────────────────────────────────────────
 	interface TimelineEvent {
@@ -39,23 +40,23 @@
 	let expandedSet = $state<Set<number>>(new Set());
 	let latestFetchRequest = 0;
 
-	const typeOptions = [
-		{ value: 'all', label: 'All Events' },
-		{ value: 'signup', label: 'Signup' },
-		{ value: 'signin', label: 'Sign In' },
-		{ value: 'signout', label: 'Sign Out' },
-		{ value: 'password_reset', label: 'Password Reset' },
-		{ value: 'oauth', label: 'OAuth' },
-		{ value: 'custom', label: 'Custom' },
-	];
+	const typeOptions = $derived([
+		{ value: 'all', label: $tr('analytics.eventTypeAll') },
+		{ value: 'signup', label: $tr('analytics.eventTypeSignup') },
+		{ value: 'signin', label: $tr('analytics.eventTypeSignin') },
+		{ value: 'signout', label: $tr('analytics.eventTypeSignout') },
+		{ value: 'password_reset', label: $tr('analytics.eventTypePasswordReset') },
+		{ value: 'oauth', label: $tr('analytics.eventTypeOAuth') },
+		{ value: 'custom', label: $tr('analytics.eventTypeCustom') },
+	]);
 
-	const rangeOptions = [
-		{ value: '1h', label: 'Last 1 Hour' },
-		{ value: '6h', label: 'Last 6 Hours' },
-		{ value: '24h', label: 'Last 24 Hours' },
-		{ value: '7d', label: 'Last 7 Days' },
-		{ value: '30d', label: 'Last 30 Days' },
-	];
+	const rangeOptions = $derived([
+		{ value: '1h', label: $tr('analytics.last1h') },
+		{ value: '6h', label: $tr('analytics.last6h') },
+		{ value: '24h', label: $tr('analytics.last24h') },
+		{ value: '7d', label: $tr('analytics.last7d') },
+		{ value: '30d', label: $tr('analytics.last30d') },
+	]);
 
 	// ── Data ─────────────────────────────────────────
 	async function fetchEvents() {
@@ -78,7 +79,7 @@
 			events = res.events ?? res.data ?? [];
 		} catch (err) {
 			if (requestId !== latestFetchRequest) return;
-			toastError(describeActionError(err, 'Failed to load analytics events.'));
+			toastError(describeActionError(err, t('analytics.eventsLoadFailed')));
 			events = [];
 		} finally {
 			if (requestId === latestFetchRequest) {
@@ -118,11 +119,11 @@
 		return event.properties ?? event.metadata ?? event;
 	}
 
-	function formatTimestamp(ts: string | number): string {
+	function formatTimestamp(ts: string | number, locale: string): string {
 		try {
 			const date = new Date(ts);
 			if (Number.isNaN(date.getTime())) return String(ts);
-			return date.toLocaleString();
+			return date.toLocaleString(locale);
 		} catch {
 			return String(ts);
 		}
@@ -133,10 +134,10 @@
 			const ms = new Date(ts).getTime();
 			if (!Number.isFinite(ms)) return '';
 			const diff = Date.now() - ms;
-			if (diff < 60_000) return 'just now';
-			if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
-			if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
-			return `${Math.floor(diff / 86_400_000)}d ago`;
+			if (diff < 60_000) return $tr('analytics.justNow');
+			if (diff < 3_600_000) return $tr('analytics.minutesAgo', { count: Math.floor(diff / 60_000) });
+			if (diff < 86_400_000) return $tr('analytics.hoursAgo', { count: Math.floor(diff / 3_600_000) });
+			return $tr('analytics.daysAgo', { count: Math.floor(diff / 86_400_000) });
 		} catch {
 			return '';
 		}
@@ -167,41 +168,41 @@
 	}
 </script>
 
-<PageShell title="Event Timeline" description="Browse auth and custom events chronologically" docsHref={adminDashboardAnalyticsDocs}>
+<PageShell title={$tr('analytics.eventsTitle')} description={$tr('analytics.eventsDesc')} docsHref={adminDashboardAnalyticsDocs}>
 	<div class="controls">
 		<div class="controls__fields">
 			<Select
-				label="Event Type"
+				label={$tr('analytics.eventTypeLabel')}
 				bind:value={eventType}
 				options={typeOptions}
 			/>
 			<Select
-				label="Time Range"
+				label={$tr('analytics.timeRangeLabel')}
 				bind:value={range}
 				options={rangeOptions}
 			/>
 			<Input
-				label="Event Name"
-				placeholder="Filter by exact event..."
+				label={$tr('analytics.eventNameLabel')}
+				placeholder={$tr('analytics.eventNamePlaceholder')}
 				bind:value={eventFilter}
 			/>
 			<Input
-				label="User ID"
-				placeholder="Filter by user..."
+				label={$tr('analytics.userIdLabel')}
+				placeholder={$tr('analytics.userIdPlaceholder')}
 				bind:value={userFilter}
 			/>
 		</div>
 		<div class="controls__actions">
-			<Button variant="primary" onclick={handleSearch}>Search</Button>
+			<Button variant="primary" onclick={handleSearch}>{$tr('common.search')}</Button>
 		</div>
 	</div>
 
 	{#if loading}
-		<div class="loading-state">Loading events...</div>
+		<div class="loading-state">{$tr('analytics.loadingEvents')}</div>
 	{:else if events.length === 0}
 		<EmptyState
-			title="No events found"
-			description="No events match the current filters."
+			title={$tr('analytics.noEventsTitle')}
+			description={$tr('analytics.noEventsDesc')}
 		/>
 	{:else}
 		<div class="timeline">
@@ -231,7 +232,7 @@
 							{:else if event.userId}
 								<span class="timeline-item__user">{event.userId}</span>
 							{/if}
-							<span class="timeline-item__time" title={formatTimestamp(event.timestamp)}>
+							<span class="timeline-item__time" title={formatTimestamp(event.timestamp, $localeStore)}>
 								{relativeTime(event.timestamp)}
 							</span>
 						</div>

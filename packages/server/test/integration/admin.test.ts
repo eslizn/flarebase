@@ -768,10 +768,14 @@ describe('1-21 admin — storage API', () => {
 // ─── 6. Schema API ────────────────────────────────────────────────────────────
 
 describe('1-21 admin — schema API', () => {
-  it('GET /admin/api/data/schema → { schema: { posts: {...}, ... } }', async () => {
+  it('GET /admin/api/data/schema → { schema: { posts: {...}, ... }, menu: [...], extensions: {...}, i18n: {...} }', async () => {
     const { status, data } = await api('GET', '/admin/api/data/schema');
     expect(status).toBe(200);
     expect(typeof data.schema).toBe('object');
+    expect(Array.isArray(data.menu)).toBe(true);
+    expect(typeof data.extensions).toBe('object');
+    expect(Array.isArray(data.extensions.modules)).toBe(true);
+    expect(typeof data.i18n).toBe('object');
   });
 
   it('schema에 posts/categories 테이블 포함', async () => {
@@ -2520,5 +2524,223 @@ describe('admin — single primary table boundaries', () => {
     expect(denied.data.results.map((entry: { allowed: boolean }) => entry.allowed)).toEqual([false, false, false, false]);
     expect((await send('POST', path, adminOnly, { ...input, namespace: 'shared' })).status).toBe(400);
     expect((await send('POST', path, adminOnly, { ...input, operations: ['access'] })).status).toBe(400);
+  });
+});
+
+describe('admin.menu Phase 2 — actions, custom CRUD handlers & HookCtx.source', () => {
+  const tableName = 'admin_menu_ext_probe';
+  const menuId = 'ext-probe';
+  const hookEvents: Array<{ source: string | undefined; adminId: string | null | undefined }> = [];
+  const handlerCalls: string[] = [];
+  let prevConfig: FlareBaseConfig;
+  let adminJwt = '';
+  let adminUserId = '';
+
+  beforeAll(async () => {
+    prevConfig = parseConfig();
+    hookEvents.length = 0;
+    handlerCalls.length = 0;
+
+    const email = `menu-ext-${crypto.randomUUID().slice(0, 8)}@test.com`;
+    const password = 'MenuExtPassword1!';
+    await api('POST', '/admin/api/data/admins', { email, password });
+    const login = await api('POST', '/admin/api/auth/login', { email, password });
+    expect(login.status).toBe(200);
+    adminJwt = login.data.accessToken;
+    adminUserId = login.data.admin?.id;
+
+    _resetD1SchemaCache();
+    setConfig({
+      ...prevConfig,
+      database: {
+        tables: {
+          ...(prevConfig.database?.tables ?? {}),
+          [tableName]: {
+            schema: {
+              title: { type: 'string' },
+              status: { type: 'string' },
+              note: { type: 'string' },
+            },
+            handlers: {
+              hooks: {
+                beforeInsert: (_auth, data, ctx) => {
+                  hookEvents.push({ source: ctx.source, adminId: ctx.adminId });
+                  return data;
+                },
+              },
+            },
+          },
+        },
+      },
+      admin: {
+        ...prevConfig.admin,
+        menu: [
+          {
+            id: menuId,
+            table: tableName,
+            label: 'Ext Probe',
+            operations: { delete: false },
+            handlers: {
+              list: async (_ctx, _params, defaultList) => {
+                handlerCalls.push('list');
+                const res = await defaultList();
+                return {
+                  ...res,
+                  items: res.items.map((item) => ({ ...item, _fromHandler: true })),
+                };
+              },
+              create: async (_ctx, data, defaultCreate) => {
+                handlerCalls.push('create');
+                return defaultCreate({ ...data, note: data.note ?? 'handler-default' });
+              },
+              update: async (_ctx, _id, changes, defaultUpdate) => {
+                handlerCalls.push('update');
+                return defaultUpdate({ ...changes, note: changes.note ?? 'updated-via-handler' });
+              },
+              delete: async (_ctx, _id, defaultDelete) => {
+                handlerCalls.push('delete');
+                return defaultDelete();
+              },
+            },
+            actions: [
+              {
+                id: 'approve',
+                label: 'Approve',
+                scope: 'row',
+                fields: [{ name: 'reason', label: 'Reason', type: 'text', required: true }],
+                handler: async (ctx) => {
+                  const db = ctx.env.DB as D1Database;
+                  const reason = String(ctx.input.reason ?? '');
+                  if (!ctx.row || ctx.row.id !== ctx.id) {
+                    throw new Error('Expected row to be loaded from D1');
+                  }
+                  await db
+                    .prepare(`UPDATE ${tableName} SET status = ?, note = ? WHERE id = ?`)
+                    .bind('approved', reason, ctx.id)
+                    .run();
+                  return { message: `Approved ${ctx.id}`, refresh: true };
+                },
+              },
+              {
+                id: 'bulk-archive',
+                label: 'Archive Selected',
+                scope: 'bulk',
+                handler: async (ctx) => {
+                  const db = ctx.env.DB as D1Database;
+                  for (const row of ctx.rows) {
+                    await db
+                      .prepare(`UPDATE ${tableName} SET status = ? WHERE id = ?`)
+                      .bind('archived', String(row.id))
+                      .run();
+                  }
+                  return { message: `Archived ${ctx.rows.length}`, data: { count: ctx.rows.length } };
+                },
+              },
+            ],
+          },
+        ],
+      },
+    });
+  });
+
+  afterAll(() => {
+    setConfig(prevConfig);
+    _resetD1SchemaCache();
+  });
+
+  it('delegates CRUD handlers, enforces operations.delete: false on ?menu=, and keeps Tables unrestricted', async () => {
+    const created = await api('POST', `/admin/api/data/tables/${tableName}/records?menu=${menuId}`, {
+      title: 'Item A',
+      status: 'pending',
+    });
+    expect(created.status).toBe(201);
+    expect(created.data.note).toBe('handler-default');
+    const id = created.data.id as string;
+
+    const listed = await api('GET', `/admin/api/data/tables/${tableName}/records?menu=${menuId}`);
+    expect(listed.status).toBe(200);
+    expect(listed.data.items.some((item: any) => item.id === id && item._fromHandler === true)).toBe(true);
+
+    const updated = await api('PUT', `/admin/api/data/tables/${tableName}/records/${id}?menu=${menuId}`, {
+      title: 'Item A updated',
+    });
+    expect(updated.status).toBe(200);
+    expect(updated.data.note).toBe('updated-via-handler');
+
+    const deniedDelete = await api('DELETE', `/admin/api/data/tables/${tableName}/records/${id}?menu=${menuId}`);
+    expect(deniedDelete.status).toBe(403);
+    expect(handlerCalls).toContain('list');
+    expect(handlerCalls).toContain('create');
+    expect(handlerCalls).toContain('update');
+    expect(handlerCalls).not.toContain('delete');
+
+    const allowedDelete = await api('DELETE', `/admin/api/data/tables/${tableName}/records/${id}`);
+    expect(allowedDelete.status).toBe(200);
+  });
+
+  it('executes row and bulk actions against real D1 rows and validates required fields', async () => {
+    const r1 = await api('POST', `/admin/api/data/tables/${tableName}/records`, { title: 'Row 1', status: 'pending' });
+    const r2 = await api('POST', `/admin/api/data/tables/${tableName}/records`, { title: 'Row 2', status: 'pending' });
+    expect(r1.status).toBe(201);
+    expect(r2.status).toBe(201);
+
+    const missingReason = await api('POST', `/admin/api/data/menu/${menuId}/actions/approve`, {
+      ids: [r1.data.id],
+      input: {},
+    });
+    expect(missingReason.status).toBe(400);
+    expect(missingReason.data.slug).toBe('validation-failed');
+
+    const approved = await api('POST', `/admin/api/data/menu/${menuId}/actions/approve`, {
+      ids: [r1.data.id],
+      input: { reason: 'Looks good' },
+    });
+    expect(approved.status).toBe(200);
+    expect(approved.data.ok).toBe(true);
+
+    const afterApprove = await (env.DB as D1Database)
+      .prepare(`SELECT status, note FROM ${tableName} WHERE id = ?`)
+      .bind(r1.data.id)
+      .first<{ status: string; note: string }>();
+    expect(afterApprove).toEqual({ status: 'approved', note: 'Looks good' });
+
+    const bulk = await api('POST', `/admin/api/data/menu/${menuId}/actions/bulk-archive`, {
+      ids: [r1.data.id, r2.data.id],
+      input: {},
+    });
+    expect(bulk.status).toBe(200);
+    expect(bulk.data.data).toEqual({ count: 2 });
+
+    const archived = await (env.DB as D1Database)
+      .prepare(`SELECT COUNT(*) AS n FROM ${tableName} WHERE id IN (?, ?) AND status = 'archived'`)
+      .bind(r1.data.id, r2.data.id)
+      .first<number>('n');
+    expect(archived).toBe(2);
+
+    await api('DELETE', `/admin/api/data/tables/${tableName}/records/${r1.data.id}`);
+    await api('DELETE', `/admin/api/data/tables/${tableName}/records/${r2.data.id}`);
+  });
+
+  it('populates HookCtx.source and adminId differently for Service Key vs Admin JWT', async () => {
+    hookEvents.length = 0;
+
+    const skRes = await api('POST', `/admin/api/data/tables/${tableName}/records`, {
+      title: 'By SK',
+      status: 'pending',
+    });
+    expect(skRes.status).toBe(201);
+    expect(hookEvents[0]).toEqual({ source: 'serviceKey', adminId: null });
+
+    const jwtRes = await api('POST', `/admin/api/data/tables/${tableName}/records`, {
+      title: 'By JWT',
+      status: 'pending',
+    }, adminJwt);
+    expect(jwtRes.status).toBe(201);
+    expect(hookEvents[1]?.source).toBe('admin');
+    expect(typeof hookEvents[1]?.adminId).toBe('string');
+    expect(hookEvents[1]?.adminId).toBe(adminUserId);
+
+    await api('DELETE', `/admin/api/data/tables/${tableName}/records/${skRes.data.id}`);
+    await api('DELETE', `/admin/api/data/tables/${tableName}/records/${jwtRes.data.id}`);
   });
 });

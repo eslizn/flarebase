@@ -12,6 +12,7 @@
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import Select from '$lib/components/ui/Select.svelte';
 	import ConfirmDialog from '$lib/components/ui/ConfirmDialog.svelte';
+	import { localeStore, t, tr } from '$lib/i18n';
 
 	interface UserProfile {
 		id: string;
@@ -47,17 +48,17 @@
 	let sendingReset = $state(false);
 	let latestLoadRequest = 0;
 
-	const statusOptions = [
-		{ value: 'active', label: 'Active' },
-		{ value: 'suspended', label: 'Suspended' },
-		{ value: 'banned', label: 'Banned' },
-		{ value: 'disabled', label: 'Disabled' },
-	];
+	const statusOptions = $derived([
+		{ value: 'active', label: $tr('auth.statusActive') },
+		{ value: 'suspended', label: $tr('auth.statusSuspended') },
+		{ value: 'banned', label: $tr('auth.statusBanned') },
+		{ value: 'disabled', label: $tr('auth.statusDisabled') },
+	]);
 
-	const roleOptions = [
-		{ value: 'user', label: 'User' },
-		{ value: 'admin', label: 'Admin' },
-	];
+	const roleOptions = $derived([
+		{ value: 'user', label: $tr('auth.roleUser') },
+		{ value: 'admin', label: $tr('auth.roleAdmin') },
+	]);
 
 	let hasChanges = $derived(
 		user !== null && (editStatus !== user.status || editRole !== user.role)
@@ -112,9 +113,9 @@
 			if (user) {
 				user = { ...user, status: editStatus, role: editRole };
 			}
-			toastSuccess('User updated successfully');
+			toastSuccess(t('auth.userUpdated'));
 		} catch (err) {
-			toastError(describeActionError(err, 'Failed to update the user.'));
+			toastError(describeActionError(err, t('auth.updateUserFailed')));
 		} finally {
 			saving = false;
 		}
@@ -127,9 +128,9 @@
 			await api.fetch<{ ok: boolean }>(`data/users/${encodedUserId}/sessions`, {
 				method: 'DELETE',
 			});
-			toastSuccess('All sessions revoked');
+			toastSuccess(t('auth.sessionsRevoked'));
 		} catch (err) {
-			toastError(describeActionError(err, 'Failed to revoke the user sessions.'));
+			toastError(describeActionError(err, t('auth.revokeSessionsFailed')));
 		} finally {
 			revoking = false;
 		}
@@ -145,10 +146,10 @@
 		}
 	}
 
-	function formatDate(dateStr: string | null): string {
+	function formatDate(dateStr: string | null, locale: string): string {
 		if (!dateStr) return '-';
 		const d = new Date(dateStr);
-		return d.toLocaleDateString('en-US', {
+		return d.toLocaleDateString(locale, {
 			year: 'numeric',
 			month: 'short',
 			day: 'numeric',
@@ -162,10 +163,10 @@
 		deletingUser = true;
 		try {
 			await api.fetch(`data/users/${encodedUserId}`, { method: 'DELETE' });
-			toastSuccess('User deleted');
+			toastSuccess(t('auth.userDeleted'));
 			goto(`${base}/auth`);
 		} catch (err) {
-			toastError(describeActionError(err, 'Failed to delete the user.'));
+			toastError(describeActionError(err, t('auth.deleteUserFailed')));
 		} finally {
 			deletingUser = false;
 		}
@@ -175,9 +176,9 @@
 		sendingReset = true;
 		try {
 			await api.fetch(`data/users/${encodedUserId}/send-password-reset`, { method: 'POST' });
-			toastSuccess('Password reset email sent');
+			toastSuccess(t('auth.resetEmailSent'));
 		} catch (err) {
-			toastError(describeActionError(err, 'Failed to send the password reset email.'));
+			toastError(describeActionError(err, t('auth.resetEmailFailed')));
 		} finally {
 			sendingReset = false;
 		}
@@ -188,9 +189,9 @@
 		disablingMfa = true;
 		try {
 			await api.fetch(`data/users/${encodedUserId}/mfa`, { method: 'DELETE' });
-			toastSuccess('MFA disabled');
+			toastSuccess(t('auth.mfaDisabled'));
 		} catch (err) {
-			toastError(describeActionError(err, 'Failed to disable MFA.'));
+			toastError(describeActionError(err, t('auth.disableMfaFailed')));
 		} finally {
 			disablingMfa = false;
 		}
@@ -205,23 +206,23 @@
 	let profileEntries = $derived(Object.entries(profile));
 </script>
 
-<PageShell title="User Detail" description="User ID: {userId}" docsHref={authDocs}>
+<PageShell title={$tr('auth.userDetailTitle')} description={$tr('auth.userIdDesc', { id: userId })} docsHref={authDocs}>
 	{#snippet actions()}
 		<a href="{base}/auth">
-			<Button variant="ghost" size="sm">Back to Users</Button>
+			<Button variant="ghost" size="sm">{$tr('auth.backToUsers')}</Button>
 		</a>
 	{/snippet}
 
 	{#if !user && !notFound}
 		<div class="loading-state">
 			<span class="spinner"></span>
-			Loading user...
+			{$tr('auth.loadingUser')}
 		</div>
 	{:else if notFound}
 		<div class="error-state">
-			<p>User not found.</p>
+			<p>{$tr('auth.userNotFound')}</p>
 			<a href="{base}/auth">
-				<Button variant="secondary">Back to Users</Button>
+				<Button variant="secondary">{$tr('auth.backToUsers')}</Button>
 			</a>
 		</div>
 	{:else if user}
@@ -229,37 +230,37 @@
 			<!-- User Info Card -->
 			<div class="card">
 				<div class="card__header">
-					<h3 class="card__title">Account Info</h3>
+					<h3 class="card__title">{$tr('auth.accountInfo')}</h3>
 				</div>
 				<div class="card__body">
 					<div class="info-grid">
 						<div class="info-row">
-							<span class="info-label">ID</span>
+							<span class="info-label">{$tr('auth.colId')}</span>
 							<span class="info-value info-value--mono">{user.id}</span>
 						</div>
 						<div class="info-row">
-							<span class="info-label">Email</span>
+							<span class="info-label">{$tr('auth.colEmail')}</span>
 							<span class="info-value">{user.email}</span>
 						</div>
 						<div class="info-row">
-							<span class="info-label">Status</span>
+							<span class="info-label">{$tr('auth.colStatus')}</span>
 							<span class="info-value">
 								<Badge variant={statusVariant(user.status)} text={user.status} />
 							</span>
 						</div>
 						<div class="info-row">
-							<span class="info-label">Role</span>
+							<span class="info-label">{$tr('auth.colRole')}</span>
 							<span class="info-value">
 								<Badge variant={user.role === 'admin' ? 'primary' : 'default'} text={user.role} />
 							</span>
 						</div>
 						<div class="info-row">
-							<span class="info-label">Created</span>
-							<span class="info-value">{formatDate(user.createdAt)}</span>
+							<span class="info-label">{$tr('auth.colCreated')}</span>
+							<span class="info-value">{formatDate(user.createdAt, $localeStore)}</span>
 						</div>
 						<div class="info-row">
-							<span class="info-label">Last Sign-in</span>
-							<span class="info-value">{formatDate(user.lastSignedInAt)}</span>
+							<span class="info-label">{$tr('auth.colLastSignIn')}</span>
+							<span class="info-value">{formatDate(user.lastSignedInAt, $localeStore)}</span>
 						</div>
 					</div>
 				</div>
@@ -268,17 +269,17 @@
 			<!-- Edit Status/Role Card -->
 			<div class="card">
 				<div class="card__header">
-					<h3 class="card__title">Manage User</h3>
+					<h3 class="card__title">{$tr('auth.manageUser')}</h3>
 				</div>
 				<div class="card__body">
 					<div class="form-fields">
 						<Select
-							label="Status"
+							label={$tr('auth.colStatus')}
 							options={statusOptions}
 							bind:value={editStatus}
 						/>
 						<Select
-							label="Role"
+							label={$tr('auth.colRole')}
 							options={roleOptions}
 							bind:value={editRole}
 						/>
@@ -290,7 +291,7 @@
 							disabled={!hasChanges}
 							loading={saving}
 						>
-							Save Changes
+							{$tr('auth.saveChanges')}
 						</Button>
 					</div>
 				</div>
@@ -299,11 +300,11 @@
 			<!-- Profile Card -->
 			<div class="card">
 				<div class="card__header">
-					<h3 class="card__title">Profile</h3>
+					<h3 class="card__title">{$tr('auth.profile')}</h3>
 				</div>
 				<div class="card__body">
 					{#if profileEntries.length === 0}
-						<p class="no-data">No profile data available.</p>
+						<p class="no-data">{$tr('auth.noProfileData')}</p>
 					{:else}
 						<div class="info-grid">
 							{#each profileEntries as [key, value] (key)}
@@ -321,13 +322,13 @@
 			<!-- Actions Card -->
 			<div class="card">
 				<div class="card__header">
-					<h3 class="card__title">Actions</h3>
+					<h3 class="card__title">{$tr('auth.actions')}</h3>
 				</div>
 				<div class="card__body">
 					<div class="danger-row">
 						<div class="danger-info">
-							<p class="danger-title">Send Password Reset Email</p>
-							<p class="danger-desc">Send a password reset link to the user's email address.</p>
+							<p class="danger-title">{$tr('auth.sendPasswordResetTitle')}</p>
+							<p class="danger-desc">{$tr('auth.sendPasswordResetDesc')}</p>
 						</div>
 						<Button
 							variant="secondary"
@@ -335,7 +336,7 @@
 							onclick={handleSendPasswordReset}
 							loading={sendingReset}
 						>
-							Send Reset Email
+							{$tr('auth.sendResetEmail')}
 						</Button>
 					</div>
 				</div>
@@ -343,13 +344,13 @@
 
 			<div class="card card--danger">
 				<div class="card__header">
-					<h3 class="card__title card__title--danger">Danger Zone</h3>
+					<h3 class="card__title card__title--danger">{$tr('auth.dangerZone')}</h3>
 				</div>
 				<div class="card__body">
 					<div class="danger-row">
 						<div class="danger-info">
-							<p class="danger-title">Revoke All Sessions</p>
-							<p class="danger-desc">Force sign-out from all devices. The user will need to sign in again.</p>
+							<p class="danger-title">{$tr('auth.revokeAllSessionsTitle')}</p>
+							<p class="danger-desc">{$tr('auth.revokeAllSessionsDesc')}</p>
 						</div>
 						<Button
 							variant="danger"
@@ -357,14 +358,14 @@
 							onclick={() => (revokingOpen = true)}
 							loading={revoking}
 						>
-							Revoke Sessions
+							{$tr('auth.revokeSessionsBtn')}
 						</Button>
 					</div>
 					<hr class="danger-divider" />
 					<div class="danger-row">
 						<div class="danger-info">
-							<p class="danger-title">Disable MFA</p>
-							<p class="danger-desc">Remove all multi-factor authentication methods. The user can re-enroll later.</p>
+							<p class="danger-title">{$tr('auth.disableMfaTitle')}</p>
+							<p class="danger-desc">{$tr('auth.disableMfaDesc')}</p>
 						</div>
 						<Button
 							variant="danger"
@@ -372,14 +373,14 @@
 							onclick={() => (disableMfaOpen = true)}
 							loading={disablingMfa}
 						>
-							Disable MFA
+							{$tr('auth.disableMfaTitle')}
 						</Button>
 					</div>
 					<hr class="danger-divider" />
 					<div class="danger-row">
 						<div class="danger-info">
-							<p class="danger-title">Delete User</p>
-							<p class="danger-desc">Permanently delete this user and all associated data. This cannot be undone.</p>
+							<p class="danger-title">{$tr('auth.deleteUserTitle')}</p>
+							<p class="danger-desc">{$tr('auth.deleteUserDesc')}</p>
 						</div>
 						<Button
 							variant="danger"
@@ -387,7 +388,7 @@
 							onclick={() => (deleteOpen = true)}
 							loading={deletingUser}
 						>
-							Delete User
+							{$tr('auth.deleteUserTitle')}
 						</Button>
 					</div>
 				</div>
@@ -398,27 +399,27 @@
 
 <ConfirmDialog
 	bind:open={revokingOpen}
-	title="Revoke All Sessions"
-	message="Are you sure you want to revoke all sessions for this user? They will be signed out from all devices immediately."
-	confirmLabel="Revoke"
+	title={$tr('auth.revokeAllSessionsTitle')}
+	message={$tr('auth.revokeSessionsConfirmMsg')}
+	confirmLabel={$tr('auth.revokeConfirm')}
 	confirmVariant="danger"
 	onconfirm={handleRevokeSessions}
 />
 
 <ConfirmDialog
 	bind:open={disableMfaOpen}
-	title="Disable MFA"
-	message="Are you sure you want to disable all multi-factor authentication methods for this user?"
-	confirmLabel="Disable MFA"
+	title={$tr('auth.disableMfaTitle')}
+	message={$tr('auth.disableMfaConfirmMsg')}
+	confirmLabel={$tr('auth.disableMfaTitle')}
 	confirmVariant="danger"
 	onconfirm={handleDisableMfa}
 />
 
 <ConfirmDialog
 	bind:open={deleteOpen}
-	title="Delete User"
-	message="Are you sure you want to permanently delete this user? All associated data (auth indexes, sessions, push tokens) will be removed. This action cannot be undone."
-	confirmLabel="Delete User"
+	title={$tr('auth.deleteUserTitle')}
+	message={$tr('auth.deleteUserConfirmMsg')}
+	confirmLabel={$tr('auth.deleteUserTitle')}
 	confirmVariant="danger"
 	onconfirm={handleDeleteUser}
 />

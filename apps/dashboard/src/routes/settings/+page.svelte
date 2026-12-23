@@ -13,6 +13,7 @@
 	import Toggle from '$lib/components/ui/Toggle.svelte';
 	import ConfirmDialog from '$lib/components/ui/ConfirmDialog.svelte';
 	import Skeleton from '$lib/components/ui/Skeleton.svelte';
+	import { localeStore, t, tr } from '$lib/i18n';
 
 	type IntegrationSource = 'runtime' | 'config' | 'env' | 'none';
 	type IntegrationSection = 'email' | 'push' | 'sms' | 'captcha';
@@ -55,21 +56,21 @@
 		};
 	}
 
-	const EMAIL_PROVIDER_OPTIONS = [
-		{ value: '', label: 'None (config / env default)' },
+	const EMAIL_PROVIDER_OPTIONS = $derived([
+		{ value: '', label: $tr('settings.providerNoneDefault') },
 		{ value: 'resend', label: 'Resend' },
 		{ value: 'sendgrid', label: 'SendGrid' },
 		{ value: 'mailgun', label: 'Mailgun' },
 		{ value: 'ses', label: 'Amazon SES' },
 		{ value: 'cloudflare', label: 'Cloudflare Email Sending' },
-	];
+	]);
 
-	const SMS_PROVIDER_OPTIONS = [
-		{ value: '', label: 'None (config / env default)' },
+	const SMS_PROVIDER_OPTIONS = $derived([
+		{ value: '', label: $tr('settings.providerNoneDefault') },
 		{ value: 'twilio', label: 'Twilio' },
 		{ value: 'messagebird', label: 'MessageBird' },
 		{ value: 'vonage', label: 'Vonage' },
-	];
+	]);
 
 	// ── State ────────────────────────────────────────
 	let loading = $state(true);
@@ -179,10 +180,10 @@
 	}
 
 	function sourceBadgeLabel(source: IntegrationSource): string {
-		if (source === 'runtime') return 'Runtime override';
-		if (source === 'config') return 'Config default';
-		if (source === 'env') return 'Environment var';
-		return 'Not configured';
+		if (source === 'runtime') return $tr('settings.sourceRuntime');
+		if (source === 'config') return $tr('settings.sourceConfig');
+		if (source === 'env') return $tr('settings.sourceEnv');
+		return $tr('settings.sourceNone');
 	}
 
 	function normalizeOptional(value: string): string | null {
@@ -214,9 +215,9 @@
 				body: { email: payload },
 			});
 			applyIntegrations(updated);
-			toastSuccess('Email integration settings saved');
+			toastSuccess(t('settings.emailSaved'));
 		} catch (err) {
-			toastError(describeActionError(err, 'Failed to save email settings.'));
+			toastError(describeActionError(err, t('settings.emailSaveFailed')));
 		} finally {
 			savingSection = null;
 		}
@@ -239,9 +240,9 @@
 				body: { push: { fcm: fcmPayload } },
 			});
 			applyIntegrations(updated);
-			toastSuccess('Push FCM settings saved');
+			toastSuccess(t('settings.pushSaved'));
 		} catch (err) {
-			toastError(describeActionError(err, 'Failed to save Push FCM settings.'));
+			toastError(describeActionError(err, t('settings.pushSaveFailed')));
 		} finally {
 			savingSection = null;
 		}
@@ -272,9 +273,9 @@
 				body: { sms: payload },
 			});
 			applyIntegrations(updated);
-			toastSuccess('SMS integration settings saved');
+			toastSuccess(t('settings.smsSaved'));
 		} catch (err) {
-			toastError(describeActionError(err, 'Failed to save SMS settings.'));
+			toastError(describeActionError(err, t('settings.smsSaveFailed')));
 		} finally {
 			savingSection = null;
 		}
@@ -285,7 +286,7 @@
 		if (captchaTimeout.trim()) {
 			const parsed = Number(captchaTimeout.trim());
 			if (!Number.isInteger(parsed) || parsed < 250 || parsed > 30000) {
-				toastError('Siteverify timeout must be an integer between 250 and 30000 ms.');
+				toastError(t('settings.siteverifyTimeoutError'));
 				return;
 			}
 			timeoutValue = parsed;
@@ -311,9 +312,9 @@
 				body: { captcha: payload },
 			});
 			applyIntegrations(updated);
-			toastSuccess('CAPTCHA integration settings saved');
+			toastSuccess(t('settings.captchaSaved'));
 		} catch (err) {
-			toastError(describeActionError(err, 'Failed to save CAPTCHA settings.'));
+			toastError(describeActionError(err, t('settings.captchaSaveFailed')));
 		} finally {
 			savingSection = null;
 		}
@@ -332,16 +333,16 @@
 				sms: res.sms,
 				captcha: res.captcha,
 			});
-			toastSuccess(`Reset ${section.toUpperCase()} runtime override`);
+			toastSuccess(t('settings.resetSectionSuccess', { section: section.toUpperCase() }));
 		} catch (err) {
-			toastError(describeActionError(err, `Failed to reset ${section} settings.`));
+			toastError(describeActionError(err, t('settings.resetSectionFailed', { section })));
 		} finally {
 			resettingSection = null;
 		}
 	}
 
-	function formatRequests(requests: number, window: string) {
-		return `${requests.toLocaleString()} / ${window}`;
+	function formatRequests(requests: number, window: string, locale: string) {
+		return `${requests.toLocaleString(locale)} / ${window}`;
 	}
 
 	function formatBinding(binding: {
@@ -349,17 +350,17 @@
 		limit?: number;
 		period?: number;
 		source: 'default' | 'override' | 'disabled' | 'custom';
-	} | null) {
-		if (!binding) return 'No binding';
-		if (!binding.enabled) return 'Binding disabled';
-		if (binding.limit == null || binding.period == null) return 'Binding configured';
-		const label = `${binding.limit.toLocaleString()} / ${binding.period}s`;
-		if (binding.source === 'override' || binding.source === 'custom') return `Binding ${label}`;
-		return `Binding ${label} (default)`;
+	} | null, locale: string) {
+		if (!binding) return $tr('settings.noBinding');
+		if (!binding.enabled) return $tr('settings.bindingDisabled');
+		if (binding.limit == null || binding.period == null) return $tr('settings.bindingConfigured');
+		const label = `${binding.limit.toLocaleString(locale)} / ${binding.period}s`;
+		if (binding.source === 'override' || binding.source === 'custom') return $tr('settings.bindingValue', { value: label });
+		return $tr('settings.bindingValueDefault', { value: label });
 	}
 
 	function formatBindingNames(names: string[]) {
-		return names.length > 0 ? names.join(', ') : 'None configured';
+		return names.length > 0 ? names.join(', ') : $tr('settings.noneConfigured');
 	}
 
 	function getBindingBadgeVariant(binding: {
@@ -381,19 +382,19 @@
 		period?: number;
 		source: 'default' | 'override' | 'disabled' | 'custom';
 	} | null) {
-		if (!binding) return 'Soft only';
-		if (!binding.enabled) return 'Binding off';
-		if (binding.source === 'override') return 'Binding override';
-		if (binding.source === 'custom') return 'Custom group';
-		return 'Default binding';
+		if (!binding) return $tr('settings.softOnly');
+		if (!binding.enabled) return $tr('settings.bindingOff');
+		if (binding.source === 'override') return $tr('settings.bindingOverride');
+		if (binding.source === 'custom') return $tr('settings.customGroup');
+		return $tr('settings.defaultBinding');
 	}
 
 	async function copyKey(keyId: string) {
 		try {
 			await navigator.clipboard.writeText(keyId);
-			toastSuccess('Key ID copied to clipboard');
+			toastSuccess(t('settings.keyCopied'));
 		} catch {
-			toastError('Failed to copy');
+			toastError(t('settings.copyFailed'));
 		}
 	}
 
@@ -405,14 +406,14 @@
 		if (configResult.status === 'fulfilled') {
 			config = configResult.value;
 		} else {
-			loadError = describeActionError(configResult.reason, 'Failed to load configuration.');
+			loadError = describeActionError(configResult.reason, t('settings.loadConfigFailed'));
 			config = null;
 		}
 
 		if (integrationsResult.status === 'fulfilled') {
 			applyIntegrations(integrationsResult.value);
 		} else {
-			integrationsLoadError = describeActionError(integrationsResult.reason, 'Failed to load integration settings.');
+			integrationsLoadError = describeActionError(integrationsResult.reason, t('settings.loadIntegrationsFailed'));
 		}
 
 		loading = false;
@@ -444,7 +445,7 @@
 			admins = res.admins;
 		} catch (err) {
 			admins = [];
-			toastError(describeActionError(err, 'Failed to load admin accounts.'));
+			toastError(describeActionError(err, t('settings.loadAdminsFailed')));
 		} finally {
 			adminsLoading = false;
 		}
@@ -458,13 +459,13 @@
 				method: 'POST',
 				body: { email: newAdminEmail, password: newAdminPassword },
 			});
-			toastSuccess('Admin account created');
+			toastSuccess(t('settings.adminCreated'));
 			showAddAdmin = false;
 			newAdminEmail = '';
 			newAdminPassword = '';
 			await fetchAdmins();
 		} catch (err) {
-			toastError(describeActionError(err, 'Failed to create the admin account.'));
+			toastError(describeActionError(err, t('settings.adminCreateFailed')));
 		} finally {
 			addingAdmin = false;
 		}
@@ -476,10 +477,10 @@
 		deleteTarget = null;
 		try {
 			await api.fetch(`data/admins/${encodeURIComponent(target.id)}`, { method: 'DELETE' });
-			toastSuccess('Admin account deleted');
+			toastSuccess(t('settings.adminDeleted'));
 			await fetchAdmins();
 		} catch (err) {
-			toastError(describeActionError(err, 'Failed to delete the admin account.'));
+			toastError(describeActionError(err, t('settings.adminDeleteFailed')));
 		}
 	}
 
@@ -491,18 +492,18 @@
 				method: 'PUT',
 				body: { password: newPassword },
 			});
-			toastSuccess('Password updated');
+			toastSuccess(t('settings.passwordUpdated'));
 			passwordTarget = null;
 			newPassword = '';
 		} catch (err) {
-			toastError(describeActionError(err, 'Failed to change the admin password.'));
+			toastError(describeActionError(err, t('settings.passwordUpdateFailed')));
 		} finally {
 			changingPassword = false;
 		}
 	}
 </script>
 
-<PageShell title="Project Info" description="Instance configuration, runtime integrations, and admin account controls" docsHref={adminDashboardDocs}>
+<PageShell title={$tr('settings.title')} description={$tr('settings.desc')} docsHref={adminDashboardDocs}>
 	{#if loading}
 		<div class="settings-grid">
 			{#each Array(5) as _}
@@ -520,29 +521,29 @@
 			{/each}
 		</div>
 	{:else if !config}
-		<div class="settings-error">{loadError || 'Failed to load configuration. Check that the FlareBase admin API is running and retry.'}</div>
+		<div class="settings-error">{loadError || $tr('settings.loadConfigFallback')}</div>
 	{:else}
 		<div class="settings-grid">
 			<div class="settings-card">
-				<h3 class="settings-card__title">Instance</h3>
+				<h3 class="settings-card__title">{$tr('settings.instance')}</h3>
 				<div class="settings-rows">
 					<div class="settings-row">
-						<span class="settings-key">Access policy</span>
+						<span class="settings-key">{$tr('settings.accessPolicy')}</span>
 						<Badge variant={config.release ? 'success' : 'default'}>
-							{config.release ? 'Deny by default' : 'Allow by default'}
+							{config.release ? $tr('settings.denyByDefault') : $tr('settings.allowByDefault')}
 						</Badge>
 					</div>
 					<div class="settings-row">
-						<span class="settings-key">Service Keys</span>
-						<span class="settings-value">{config.serviceKeyCount} configured</span>
+						<span class="settings-key">{$tr('settings.serviceKeys')}</span>
+						<span class="settings-value">{$tr('settings.configuredCount', { count: config.serviceKeyCount })}</span>
 					</div>
 					{#if config.serviceKeys && config.serviceKeys.length > 0}
 						{#each config.serviceKeys as key, i}
 							<div class="settings-row">
-								<span class="settings-key">Key ID {i + 1}</span>
+								<span class="settings-key">{$tr('settings.keyIdIndex', { index: i + 1 })}</span>
 								<span class="settings-value settings-value--key">
 									<code class="key-preview">{key}</code>
-									<button class="copy-btn" title="Copy key ID" onclick={() => copyKey(key)}>
+									<button class="copy-btn" title={$tr('settings.copyKeyId')} onclick={() => copyKey(key)}>
 										<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="5" y="5" width="8" height="8" rx="1"/><path d="M3 11V3h8" stroke-linecap="round" stroke-linejoin="round"/></svg>
 									</button>
 								</span>
@@ -554,25 +555,25 @@
 
 			<!-- Primary database -->
 			<div class="settings-card">
-				<h3 class="settings-card__title">Database</h3>
+				<h3 class="settings-card__title">{$tr('settings.database')}</h3>
 				<div class="settings-rows">
 					<div class="settings-row">
-						<span class="settings-key">Primary D1</span>
-						<span class="settings-value">{config.database.tableCount} table{config.database.tableCount !== 1 ? 's' : ''}</span>
+						<span class="settings-key">{$tr('settings.primaryD1')}</span>
+						<span class="settings-value">{$tr('settings.tableCount', { count: config.database.tableCount })}</span>
 					</div>
 				</div>
 			</div>
 
 			<!-- Bindings -->
 			<div class="settings-card">
-				<h3 class="settings-card__title">Bindings</h3>
+				<h3 class="settings-card__title">{$tr('settings.bindings')}</h3>
 				<div class="settings-rows">
 					<div class="settings-row">
-						<span class="settings-key">KV Namespaces</span>
+						<span class="settings-key">{$tr('settings.kvNamespaces')}</span>
 						<span class="settings-value">{formatBindingNames(config.bindings.kv)}</span>
 					</div>
 					<div class="settings-row">
-						<span class="settings-key">Vectorize Indexes</span>
+						<span class="settings-key">{$tr('settings.vectorizeIndexes')}</span>
 						<span class="settings-value">{formatBindingNames(config.bindings.vectorize)}</span>
 					</div>
 				</div>
@@ -580,29 +581,29 @@
 
 			<!-- Auth -->
 			<div class="settings-card">
-				<h3 class="settings-card__title">Auth</h3>
+				<h3 class="settings-card__title">{$tr('settings.auth')}</h3>
 				<div class="settings-rows">
 					<div class="settings-row">
-						<span class="settings-key">Anonymous Auth</span>
+						<span class="settings-key">{$tr('settings.anonymousAuth')}</span>
 						<Badge variant={config.auth.anonymousAuth ? 'success' : 'default'}>
-							{config.auth.anonymousAuth ? 'Enabled' : 'Disabled'}
+							{config.auth.anonymousAuth ? $tr('common.enabled') : $tr('common.disabled')}
 						</Badge>
 					</div>
 					<div class="settings-row">
-						<span class="settings-key">OAuth Providers</span>
+						<span class="settings-key">{$tr('settings.oauthProviders')}</span>
 						<span class="settings-value">
 							{#if config.auth.providers.length > 0}
 								{config.auth.providers.join(', ')}
 							{:else}
-								None configured
+								{$tr('settings.noneConfigured')}
 							{/if}
 						</span>
 					</div>
 					{#if config.miniPrograms}
 						<div class="settings-row">
-							<span class="settings-key">WeChat Mini Program</span>
+							<span class="settings-key">{$tr('settings.wechatMiniProgram')}</span>
 							<Badge variant={config.miniPrograms.wechat ? 'success' : 'default'}>
-								{config.miniPrograms.wechat ? 'Enabled' : 'Disabled'}
+								{config.miniPrograms.wechat ? $tr('common.enabled') : $tr('common.disabled')}
 							</Badge>
 						</div>
 					{/if}
@@ -611,15 +612,15 @@
 
 			<!-- Storage -->
 			<div class="settings-card">
-				<h3 class="settings-card__title">Storage</h3>
+				<h3 class="settings-card__title">{$tr('settings.storage')}</h3>
 				<div class="settings-rows">
 					<div class="settings-row">
-						<span class="settings-key">Buckets</span>
+						<span class="settings-key">{$tr('settings.buckets')}</span>
 						<span class="settings-value">
 							{#if config.storageBuckets.length > 0}
 								{config.storageBuckets.join(', ')}
 							{:else}
-								None configured
+								{$tr('settings.noneConfigured')}
 							{/if}
 						</span>
 					</div>
@@ -628,7 +629,7 @@
 
 			<!-- Rate Limiting -->
 			<div class="settings-card">
-				<h3 class="settings-card__title">Rate Limiting</h3>
+				<h3 class="settings-card__title">{$tr('settings.rateLimiting')}</h3>
 				<div class="settings-rows">
 					{#if config.rateLimiting.length > 0}
 						{#each config.rateLimiting as limit}
@@ -640,17 +641,17 @@
 									</Badge>
 								</span>
 								<span class="settings-value settings-value--stack settings-value--rate">
-									<span><span class="settings-inline-label">Soft</span>{formatRequests(limit.requests, limit.window)}</span>
-									<span class="settings-subvalue">{formatBinding(limit.binding)}</span>
+									<span><span class="settings-inline-label">{$tr('settings.softLabel')}</span>{formatRequests(limit.requests, limit.window, $localeStore)}</span>
+									<span class="settings-subvalue">{formatBinding(limit.binding, $localeStore)}</span>
 								</span>
 							</div>
 						{/each}
 					{:else}
-						<div class="settings-empty">No rate limit settings found</div>
+						<div class="settings-empty">{$tr('settings.noRateLimits')}</div>
 					{/if}
 				</div>
 				<div class="settings-note">
-					Defined in <code>flarebase.config.ts</code> or <code>config/rate-limits.ts</code>.
+					{$tr('settings.rateLimitsNotePrefix')}<code>flarebase.config.ts</code>{$tr('settings.rateLimitsNoteMid')}<code>config/rate-limits.ts</code>{$tr('settings.rateLimitsNoteSuffix')}
 				</div>
 			</div>
 		</div>
@@ -659,9 +660,9 @@
 		<section class="integrations-section">
 			<div class="integrations-section__header">
 				<div>
-					<h3 class="integrations-section__title">Runtime Integrations</h3>
+					<h3 class="integrations-section__title">{$tr('settings.runtimeIntegrations')}</h3>
 					<p class="integrations-section__desc">
-						Configure third-party service credentials at runtime. Secrets are AES-GCM encrypted in D1 and override environment variables and <code>flarebase.config.ts</code> defaults.
+						{$tr('settings.runtimeIntegrationsDescPrefix')}<code>flarebase.config.ts</code>{$tr('settings.runtimeIntegrationsDescSuffix')}
 					</p>
 				</div>
 			</div>
@@ -673,35 +674,35 @@
 					<!-- Email Provider -->
 					<div class="settings-card">
 						<h4 class="settings-card__title">
-							<span>Email Provider</span>
+							<span>{$tr('settings.emailProvider')}</span>
 							<Badge variant={sourceBadgeVariant(integrations.email.source)}>
 								{sourceBadgeLabel(integrations.email.source)}
 							</Badge>
 						</h4>
 						<div class="integration-form">
 							<Select
-								label="Provider"
+								label={$tr('settings.providerLabel')}
 								options={EMAIL_PROVIDER_OPTIONS}
 								bind:value={emailProvider}
 							/>
-							<Input label="From Address" bind:value={emailFrom} placeholder="no-reply@example.com" />
-							<Input label="App Name" bind:value={emailAppName} placeholder="My App" />
+							<Input label={$tr('settings.fromAddress')} bind:value={emailFrom} placeholder="no-reply@example.com" />
+							<Input label={$tr('settings.appName')} bind:value={emailAppName} placeholder="My App" />
 							{#if emailProvider === 'mailgun'}
-								<Input label="Mailgun Domain" bind:value={emailDomain} placeholder="mg.example.com" />
+								<Input label={$tr('settings.mailgunDomain')} bind:value={emailDomain} placeholder="mg.example.com" />
 							{/if}
 							{#if emailProvider === 'ses'}
-								<Input label="AWS SES Region" bind:value={emailRegion} placeholder="us-east-1" />
+								<Input label={$tr('settings.awsSesRegion')} bind:value={emailRegion} placeholder="us-east-1" />
 							{/if}
 							{#if emailProvider === 'cloudflare'}
-								<Input label="Cloudflare Account ID" bind:value={emailAccountId} placeholder="Account ID" />
-								<Input label="Cloudflare Email Binding" bind:value={emailBinding} placeholder="EMAIL" />
+								<Input label={$tr('settings.cfAccountId')} bind:value={emailAccountId} placeholder="Account ID" />
+								<Input label={$tr('settings.cfEmailBinding')} bind:value={emailBinding} placeholder="EMAIL" />
 							{/if}
 							<div class="secret-field">
 								<div class="secret-field__header">
-									<span class="secret-field__label">API Key / Token</span>
+									<span class="secret-field__label">{$tr('settings.apiKeyToken')}</span>
 									<div class="secret-field__meta">
 										{#if integrations.email.hasApiKey && !emailClearApiKey}
-											<Badge variant="success">Configured</Badge>
+											<Badge variant="success">{$tr('auth.configured')}</Badge>
 										{/if}
 										{#if integrations.email.hasApiKey}
 											<label class="clear-toggle">
@@ -710,16 +711,16 @@
 													bind:checked={emailClearApiKey}
 													onchange={() => { if (emailClearApiKey) emailApiKey = ''; }}
 												/>
-												<span>Clear</span>
+												<span>{$tr('common.clear')}</span>
 											</label>
 										{/if}
 									</div>
 								</div>
 								<Input
-									aria-label="Email API Key"
+									aria-label={$tr('settings.emailApiKeyAria')}
 									type="password"
 									bind:value={emailApiKey}
-									placeholder={integrations.email.hasApiKey ? 'Leave blank to keep existing key' : 'Enter API key'}
+									placeholder={integrations.email.hasApiKey ? $tr('settings.keepExistingKey') : $tr('settings.enterApiKey')}
 									disabled={emailClearApiKey}
 								/>
 							</div>
@@ -732,7 +733,7 @@
 										loading={resettingSection === 'email'}
 										disabled={savingSection !== null || resettingSection !== null}
 									>
-										Reset Email
+										{$tr('settings.resetEmail')}
 									</Button>
 								{/if}
 								<Button
@@ -742,7 +743,7 @@
 									loading={savingSection === 'email'}
 									disabled={savingSection !== null || resettingSection !== null}
 								>
-									Save Email
+									{$tr('settings.saveEmail')}
 								</Button>
 							</div>
 						</div>
@@ -751,19 +752,19 @@
 					<!-- Push FCM -->
 					<div class="settings-card">
 						<h4 class="settings-card__title">
-							<span>Push Notifications (FCM)</span>
+							<span>{$tr('settings.pushFcmTitle')}</span>
 							<Badge variant={sourceBadgeVariant(integrations.push.source)}>
 								{sourceBadgeLabel(integrations.push.source)}
 							</Badge>
 						</h4>
 						<div class="integration-form">
-							<Input label="Firebase Project ID" bind:value={pushProjectId} placeholder="my-firebase-project" />
+							<Input label={$tr('settings.firebaseProjectId')} bind:value={pushProjectId} placeholder="my-firebase-project" />
 							<div class="secret-field">
 								<div class="secret-field__header">
-									<span class="secret-field__label">Service Account JSON</span>
+									<span class="secret-field__label">{$tr('settings.serviceAccountJson')}</span>
 									<div class="secret-field__meta">
 										{#if integrations.push.fcm.hasServiceAccount && !pushClearServiceAccount}
-											<Badge variant="success">Configured</Badge>
+											<Badge variant="success">{$tr('auth.configured')}</Badge>
 										{/if}
 										{#if integrations.push.fcm.hasServiceAccount}
 											<label class="clear-toggle">
@@ -772,17 +773,17 @@
 													bind:checked={pushClearServiceAccount}
 													onchange={() => { if (pushClearServiceAccount) pushServiceAccount = ''; }}
 												/>
-												<span>Clear</span>
+												<span>{$tr('common.clear')}</span>
 											</label>
 										{/if}
 									</div>
 								</div>
 								<textarea
-									aria-label="FCM Service Account JSON"
+									aria-label={$tr('settings.fcmJsonAria')}
 									class="integration-textarea"
 									rows="4"
 									bind:value={pushServiceAccount}
-									placeholder={integrations.push.fcm.hasServiceAccount ? 'Leave blank to keep existing service account JSON' : '{"type":"service_account","client_email":"...","private_key":"..."}'}
+									placeholder={integrations.push.fcm.hasServiceAccount ? $tr('settings.keepExistingServiceAccount') : '{"type":"service_account","client_email":"...","private_key":"..."}'}
 									disabled={pushClearServiceAccount}
 								></textarea>
 							</div>
@@ -795,7 +796,7 @@
 										loading={resettingSection === 'push'}
 										disabled={savingSection !== null || resettingSection !== null}
 									>
-										Reset Push
+										{$tr('settings.resetPush')}
 									</Button>
 								{/if}
 								<Button
@@ -805,7 +806,7 @@
 									loading={savingSection === 'push'}
 									disabled={savingSection !== null || resettingSection !== null}
 								>
-									Save Push
+									{$tr('settings.savePush')}
 								</Button>
 							</div>
 						</div>
@@ -814,25 +815,25 @@
 					<!-- SMS Provider -->
 					<div class="settings-card">
 						<h4 class="settings-card__title">
-							<span>SMS Provider</span>
+							<span>{$tr('settings.smsProvider')}</span>
 							<Badge variant={sourceBadgeVariant(integrations.sms.source)}>
 								{sourceBadgeLabel(integrations.sms.source)}
 							</Badge>
 						</h4>
 						<div class="integration-form">
 							<Select
-								label="Provider"
+								label={$tr('settings.providerLabel')}
 								options={SMS_PROVIDER_OPTIONS}
 								bind:value={smsProvider}
 							/>
-							<Input label="Sender Phone Number" bind:value={smsFrom} placeholder="+15551234567" />
+							<Input label={$tr('settings.senderPhone')} bind:value={smsFrom} placeholder="+15551234567" />
 							{#if !smsProvider || smsProvider === 'twilio'}
 								<div class="secret-field">
 									<div class="secret-field__header">
-										<span class="secret-field__label">Twilio Account SID</span>
+										<span class="secret-field__label">{$tr('settings.twilioAccountSid')}</span>
 										<div class="secret-field__meta">
 											{#if integrations.sms.hasAccountSid && !smsClearAccountSid}
-												<Badge variant="success">Configured</Badge>
+												<Badge variant="success">{$tr('auth.configured')}</Badge>
 											{/if}
 											{#if integrations.sms.hasAccountSid}
 												<label class="clear-toggle">
@@ -841,25 +842,25 @@
 														bind:checked={smsClearAccountSid}
 														onchange={() => { if (smsClearAccountSid) smsAccountSid = ''; }}
 													/>
-													<span>Clear</span>
+													<span>{$tr('common.clear')}</span>
 												</label>
 											{/if}
 										</div>
 									</div>
 									<Input
-										aria-label="SMS Account SID"
+										aria-label={$tr('settings.smsAccountSidAria')}
 										type="password"
 										bind:value={smsAccountSid}
-										placeholder={integrations.sms.hasAccountSid ? 'Leave blank to keep existing SID' : 'AC...'}
+										placeholder={integrations.sms.hasAccountSid ? $tr('settings.keepExistingSid') : 'AC...'}
 										disabled={smsClearAccountSid}
 									/>
 								</div>
 								<div class="secret-field">
 									<div class="secret-field__header">
-										<span class="secret-field__label">Twilio Auth Token</span>
+										<span class="secret-field__label">{$tr('settings.twilioAuthToken')}</span>
 										<div class="secret-field__meta">
 											{#if integrations.sms.hasAuthToken && !smsClearAuthToken}
-												<Badge variant="success">Configured</Badge>
+												<Badge variant="success">{$tr('auth.configured')}</Badge>
 											{/if}
 											{#if integrations.sms.hasAuthToken}
 												<label class="clear-toggle">
@@ -868,16 +869,16 @@
 														bind:checked={smsClearAuthToken}
 														onchange={() => { if (smsClearAuthToken) smsAuthToken = ''; }}
 													/>
-													<span>Clear</span>
+													<span>{$tr('common.clear')}</span>
 												</label>
 											{/if}
 										</div>
 									</div>
 									<Input
-										aria-label="SMS Auth Token"
+										aria-label={$tr('settings.smsAuthTokenAria')}
 										type="password"
 										bind:value={smsAuthToken}
-										placeholder={integrations.sms.hasAuthToken ? 'Leave blank to keep existing token' : 'Auth token'}
+										placeholder={integrations.sms.hasAuthToken ? $tr('settings.keepExistingToken') : $tr('settings.authTokenPlaceholder')}
 										disabled={smsClearAuthToken}
 									/>
 								</div>
@@ -885,10 +886,10 @@
 							{#if !smsProvider || smsProvider === 'messagebird' || smsProvider === 'vonage'}
 								<div class="secret-field">
 									<div class="secret-field__header">
-										<span class="secret-field__label">SMS API Key</span>
+										<span class="secret-field__label">{$tr('settings.smsApiKey')}</span>
 										<div class="secret-field__meta">
 											{#if integrations.sms.hasApiKey && !smsClearApiKey}
-												<Badge variant="success">Configured</Badge>
+												<Badge variant="success">{$tr('auth.configured')}</Badge>
 											{/if}
 											{#if integrations.sms.hasApiKey}
 												<label class="clear-toggle">
@@ -897,16 +898,16 @@
 														bind:checked={smsClearApiKey}
 														onchange={() => { if (smsClearApiKey) smsApiKey = ''; }}
 													/>
-													<span>Clear</span>
+													<span>{$tr('common.clear')}</span>
 												</label>
 											{/if}
 										</div>
 									</div>
 									<Input
-										aria-label="SMS API Key"
+										aria-label={$tr('settings.smsApiKey')}
 										type="password"
 										bind:value={smsApiKey}
-										placeholder={integrations.sms.hasApiKey ? 'Leave blank to keep existing key' : 'API key'}
+										placeholder={integrations.sms.hasApiKey ? $tr('settings.keepExistingKey') : $tr('settings.apiKeyPlaceholder')}
 										disabled={smsClearApiKey}
 									/>
 								</div>
@@ -914,10 +915,10 @@
 							{#if !smsProvider || smsProvider === 'vonage'}
 								<div class="secret-field">
 									<div class="secret-field__header">
-										<span class="secret-field__label">Vonage API Secret</span>
+										<span class="secret-field__label">{$tr('settings.vonageApiSecret')}</span>
 										<div class="secret-field__meta">
 											{#if integrations.sms.hasApiSecret && !smsClearApiSecret}
-												<Badge variant="success">Configured</Badge>
+												<Badge variant="success">{$tr('auth.configured')}</Badge>
 											{/if}
 											{#if integrations.sms.hasApiSecret}
 												<label class="clear-toggle">
@@ -926,16 +927,16 @@
 														bind:checked={smsClearApiSecret}
 														onchange={() => { if (smsClearApiSecret) smsApiSecret = ''; }}
 													/>
-													<span>Clear</span>
+													<span>{$tr('common.clear')}</span>
 												</label>
 											{/if}
 										</div>
 									</div>
 									<Input
-										aria-label="SMS API Secret"
+										aria-label={$tr('settings.smsApiSecretAria')}
 										type="password"
 										bind:value={smsApiSecret}
-										placeholder={integrations.sms.hasApiSecret ? 'Leave blank to keep existing secret' : 'API secret'}
+										placeholder={integrations.sms.hasApiSecret ? $tr('settings.keepExistingSecret') : $tr('settings.apiSecretPlaceholder')}
 										disabled={smsClearApiSecret}
 									/>
 								</div>
@@ -949,7 +950,7 @@
 										loading={resettingSection === 'sms'}
 										disabled={savingSection !== null || resettingSection !== null}
 									>
-										Reset SMS
+										{$tr('settings.resetSms')}
 									</Button>
 								{/if}
 								<Button
@@ -959,7 +960,7 @@
 									loading={savingSection === 'sms'}
 									disabled={savingSection !== null || resettingSection !== null}
 								>
-									Save SMS
+									{$tr('settings.saveSms')}
 								</Button>
 							</div>
 						</div>
@@ -968,20 +969,20 @@
 					<!-- CAPTCHA (Turnstile) -->
 					<div class="settings-card">
 						<h4 class="settings-card__title">
-							<span>CAPTCHA (Turnstile)</span>
+							<span>{$tr('settings.captchaTitle')}</span>
 							<Badge variant={sourceBadgeVariant(integrations.captcha.source)}>
 								{sourceBadgeLabel(integrations.captcha.source)}
 							</Badge>
 						</h4>
 						<div class="integration-form">
-							<Toggle label="Enable CAPTCHA Verification" bind:checked={captchaEnabled} />
-							<Input label="Turnstile Site Key" bind:value={captchaSiteKey} placeholder="0x4AAAAAAA..." />
+							<Toggle label={$tr('settings.enableCaptcha')} bind:checked={captchaEnabled} />
+							<Input label={$tr('settings.turnstileSiteKey')} bind:value={captchaSiteKey} placeholder="0x4AAAAAAA..." />
 							<div class="secret-field">
 								<div class="secret-field__header">
-									<span class="secret-field__label">Turnstile Secret Key</span>
+									<span class="secret-field__label">{$tr('settings.turnstileSecretKey')}</span>
 									<div class="secret-field__meta">
 										{#if integrations.captcha.hasSecretKey && !captchaClearSecretKey}
-											<Badge variant="success">Configured</Badge>
+											<Badge variant="success">{$tr('auth.configured')}</Badge>
 										{/if}
 										{#if integrations.captcha.hasSecretKey}
 											<label class="clear-toggle">
@@ -990,21 +991,21 @@
 													bind:checked={captchaClearSecretKey}
 													onchange={() => { if (captchaClearSecretKey) captchaSecretKey = ''; }}
 												/>
-												<span>Clear</span>
+												<span>{$tr('common.clear')}</span>
 											</label>
 										{/if}
 									</div>
 								</div>
 								<Input
-									aria-label="CAPTCHA Secret Key"
+									aria-label={$tr('settings.captchaSecretAria')}
 									type="password"
 									bind:value={captchaSecretKey}
-									placeholder={integrations.captcha.hasSecretKey ? 'Leave blank to keep existing secret key' : '0x4AAAAAAA...'}
+									placeholder={integrations.captcha.hasSecretKey ? $tr('settings.keepExistingSecretKey') : '0x4AAAAAAA...'}
 									disabled={captchaClearSecretKey}
 								/>
 							</div>
 							<label class="textarea-label">
-								<span class="secret-field__label">Allowed Hostnames (one per line)</span>
+								<span class="secret-field__label">{$tr('settings.allowedHostnames')}</span>
 								<textarea
 									class="integration-textarea"
 									rows="3"
@@ -1013,7 +1014,7 @@
 								></textarea>
 							</label>
 							<Input
-								label="Siteverify Timeout (ms)"
+								label={$tr('settings.siteverifyTimeout')}
 								type="number"
 								bind:value={captchaTimeout}
 								placeholder="5000"
@@ -1027,7 +1028,7 @@
 										loading={resettingSection === 'captcha'}
 										disabled={savingSection !== null || resettingSection !== null}
 									>
-										Reset CAPTCHA
+										{$tr('settings.resetCaptcha')}
 									</Button>
 								{/if}
 								<Button
@@ -1037,7 +1038,7 @@
 									loading={savingSection === 'captcha'}
 									disabled={savingSection !== null || resettingSection !== null}
 								>
-									Save CAPTCHA
+									{$tr('settings.saveCaptcha')}
 								</Button>
 							</div>
 						</div>
@@ -1049,8 +1050,8 @@
 		<!-- Admin Accounts -->
 		<div class="settings-card settings-card--full">
 			<h3 class="settings-card__title">
-				Admin Accounts
-				<Button variant="primary" size="sm" onclick={() => (showAddAdmin = true)}>+ Add Admin</Button>
+				{$tr('settings.adminAccounts')}
+				<Button variant="primary" size="sm" onclick={() => (showAddAdmin = true)}>{$tr('settings.addAdminBtn')}</Button>
 			</h3>
 			<div class="settings-rows">
 				{#if adminsLoading}
@@ -1061,15 +1062,15 @@
 						</div>
 					{/each}
 				{:else if admins.length === 0}
-					<div class="settings-empty">No admin accounts found</div>
+					<div class="settings-empty">{$tr('settings.noAdmins')}</div>
 				{:else}
 					{#each admins as admin (admin.id)}
 						<div class="settings-row">
 							<span class="settings-key">{admin.email}</span>
 							<span class="settings-value settings-value--actions">
-								<span class="settings-date">{new Date(admin.createdAt).toLocaleDateString()}</span>
+								<span class="settings-date">{new Date(admin.createdAt).toLocaleDateString($localeStore)}</span>
 								<Button variant="secondary" size="sm" onclick={() => { passwordTarget = admin; newPassword = ''; }}>
-									Change Password
+									{$tr('settings.changePassword')}
 								</Button>
 								<Button
 									variant="danger"
@@ -1077,7 +1078,7 @@
 									onclick={() => (deleteTarget = admin)}
 									disabled={admins.length <= 1}
 								>
-									Delete
+									{$tr('common.delete')}
 								</Button>
 							</span>
 						</div>
@@ -1090,16 +1091,16 @@
 
 <!-- Add Admin Modal -->
 {#if showAddAdmin}
-	<Modal open={true} title="Add Admin Account" onclose={() => (showAddAdmin = false)}>
+	<Modal open={true} title={$tr('settings.addAdminTitle')} onclose={() => (showAddAdmin = false)}>
 		<form onsubmit={(e) => { e.preventDefault(); addAdmin(); }}>
 			<div class="modal-fields">
-				<Input label="Email" type="email" bind:value={newAdminEmail} />
-				<Input label="Password" type="password" bind:value={newAdminPassword} />
+				<Input label={$tr('auth.colEmail')} type="email" bind:value={newAdminEmail} />
+				<Input label={$tr('auth.passwordLabel')} type="password" bind:value={newAdminPassword} />
 			</div>
 			<div class="modal-actions">
-				<Button variant="secondary" onclick={() => (showAddAdmin = false)}>Cancel</Button>
+				<Button variant="secondary" onclick={() => (showAddAdmin = false)}>{$tr('common.cancel')}</Button>
 				<Button variant="primary" type="submit" loading={addingAdmin} disabled={!newAdminEmail.trim() || newAdminPassword.length < 8}>
-					Create Admin
+					{$tr('settings.createAdmin')}
 				</Button>
 			</div>
 		</form>
@@ -1108,16 +1109,16 @@
 
 <!-- Change Password Modal -->
 {#if passwordTarget}
-	<Modal open={true} title="Change Password" onclose={() => (passwordTarget = null)}>
+	<Modal open={true} title={$tr('settings.changePassword')} onclose={() => (passwordTarget = null)}>
 		<form onsubmit={(e) => { e.preventDefault(); changePassword(); }}>
-			<p class="modal-info">Changing password for <strong>{passwordTarget.email}</strong></p>
+			<p class="modal-info">{$tr('settings.changingPasswordForPrefix')}<strong>{passwordTarget.email}</strong></p>
 			<div class="modal-fields">
-				<Input label="New Password" type="password" bind:value={newPassword} />
+				<Input label={$tr('settings.newPassword')} type="password" bind:value={newPassword} />
 			</div>
 			<div class="modal-actions">
-				<Button variant="secondary" onclick={() => (passwordTarget = null)}>Cancel</Button>
+				<Button variant="secondary" onclick={() => (passwordTarget = null)}>{$tr('common.cancel')}</Button>
 				<Button variant="primary" type="submit" loading={changingPassword} disabled={newPassword.length < 8}>
-					Update Password
+					{$tr('settings.updatePassword')}
 				</Button>
 			</div>
 		</form>
@@ -1128,9 +1129,9 @@
 {#if deleteTarget}
 	<ConfirmDialog
 		open={true}
-		title="Delete Admin Account"
-		message="Are you sure you want to delete the admin account {deleteTarget.email}? This cannot be undone."
-		confirmLabel="Delete"
+		title={$tr('settings.deleteAdminTitle')}
+		message={$tr('settings.deleteAdminMsg', { email: deleteTarget.email })}
+		confirmLabel={$tr('common.delete')}
 		confirmVariant="danger"
 		onconfirm={confirmDeleteAdmin}
 		oncancel={() => (deleteTarget = null)}

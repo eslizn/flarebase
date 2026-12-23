@@ -75,6 +75,8 @@ export interface GeneratedAdminApi {
   adminUpdateTableRecord(name: string, id: string, body: unknown): Promise<unknown>;
   /** Delete a table record — DELETE /admin/api/data/tables/{name}/records/{id} */
   adminDeleteTableRecord(name: string, id: string): Promise<unknown>;
+  /** Execute a configured admin menu action — POST /admin/api/data/menu/{menuId}/actions/{actionId} */
+  adminExecuteMenuAction(menuId: string, actionId: string, body: unknown): Promise<unknown>;
   /** List users via D1 index — GET /admin/api/data/users */
   adminListUsers(): Promise<unknown>;
   /** Create a new user — POST /admin/api/data/users */
@@ -311,6 +313,10 @@ export class DefaultAdminApi implements GeneratedAdminApi {
 
   async adminDeleteTableRecord(name: string, id: string): Promise<unknown> {
     return this.transport.request('DELETE', `/admin/api/data/tables/${encodeURIComponent(name)}/records/${encodeURIComponent(id)}`);
+  }
+
+  async adminExecuteMenuAction(menuId: string, actionId: string, body: unknown): Promise<unknown> {
+    return this.transport.request('POST', `/admin/api/data/menu/${encodeURIComponent(menuId)}/actions/${encodeURIComponent(actionId)}`, { body });
   }
 
   async adminListUsers(): Promise<unknown> {

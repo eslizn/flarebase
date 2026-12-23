@@ -15,6 +15,7 @@
   import TimeChart from '$lib/components/charts/TimeChart.svelte';
   import DistributionBar from '$lib/components/charts/DistributionBar.svelte';
   import TopList from '$lib/components/charts/TopList.svelte';
+  import { getLocale, t, tr } from '$lib/i18n';
 
   // ─── Types ───
 
@@ -36,14 +37,14 @@
   let appliedRange = $state<PresetAnalyticsRange | { start: string; end: string }>('24h');
   let latestRequest = 0;
 
-  const ranges: Array<{ value: AnalyticsRange; label: string }> = [
+  const ranges = $derived<Array<{ value: AnalyticsRange; label: string }>>([
     { value: '1h', label: '1H' },
     { value: '6h', label: '6H' },
     { value: '24h', label: '24H' },
     { value: '7d', label: '7D' },
     { value: '30d', label: '30D' },
-    { value: 'custom', label: 'Custom' },
-  ];
+    { value: 'custom', label: $tr('analytics.rangeCustom') },
+  ]);
 
   // Custom date range
   let customStart = $state('');
@@ -53,8 +54,8 @@
     if (range !== 'custom' || !customStart || !customEnd) return '';
     const startMs = new Date(customStart).getTime();
     const endMs = new Date(customEnd).getTime();
-    if (Number.isNaN(startMs) || Number.isNaN(endMs)) return 'Enter a valid start and end time.';
-    if (endMs < startMs) return 'End time must be after the start time.';
+    if (Number.isNaN(startMs) || Number.isNaN(endMs)) return $tr('analytics.invalidRange');
+    if (endMs < startMs) return $tr('analytics.endBeforeStart');
     return '';
   });
 
@@ -77,9 +78,9 @@
       const res = await api.fetch<AnalyticsData>(url);
       if (request !== latestRequest) return;
       data = res;
-      lastUpdated = new Date().toLocaleTimeString();
+      lastUpdated = new Date().toLocaleTimeString(getLocale());
     } catch (err) {
-      if (request === latestRequest) toastError(describeActionError(err, 'Failed to load analytics data.'));
+      if (request === latestRequest) toastError(describeActionError(err, t('analytics.loadFailed')));
     } finally {
       if (request === latestRequest) loading = false;
     }
@@ -154,22 +155,22 @@
   const breakdownItems = $derived(() => {
     if (!data?.breakdown) return [];
     return data.breakdown.map(b => ({
-      label: b.label || 'other',
+      label: b.label || $tr('analytics.other'),
       value: b.count,
     }));
   });
 
   const topItems = $derived(() => {
     if (!data?.topItems) return [];
-    return data.topItems.map(t => ({
-      label: t.label,
-      count: t.count,
-      secondary: `${Math.round(t.avgLatency)}ms avg · ${t.errorRate.toFixed(1)}% 5xx`,
+    return data.topItems.map(item => ({
+      label: item.label,
+      count: item.count,
+      secondary: $tr('analytics.topSecondary', { latency: Math.round(item.avgLatency), errorRate: item.errorRate.toFixed(1) }),
     }));
   });
 </script>
 
-<PageShell title="Analytics" description="API traffic and performance overview" docsHref={adminDashboardAnalyticsDocs}>
+<PageShell title={$tr('analytics.title')} description={$tr('analytics.desc')} docsHref={adminDashboardAnalyticsDocs}>
   {#snippet actions()}
     <div class="analytics-actions">
       <div class="analytics-actions__ranges">
@@ -188,7 +189,7 @@
         class:analytics-actions__filter-btn--active={excludeAdminTraffic}
         onclick={handleExcludeAdminTrafficToggle}
       >
-        Exclude admin traffic
+        {$tr('analytics.excludeAdminTraffic')}
       </button>
 
       {#if range === 'custom'}
@@ -200,19 +201,19 @@
             class="custom-date-apply"
             onclick={applyCustomRange}
             disabled={!customStart || !customEnd || !!customRangeError()}
-          >Apply</button>
+          >{$tr('common.apply')}</button>
         </div>
       {/if}
 
       <div class="analytics-actions__status">
         {#if lastUpdated}
-          <span class="analytics-actions__updated">Updated {lastUpdated}</span>
+          <span class="analytics-actions__updated">{$tr('analytics.updatedAt', { time: lastUpdated })}</span>
         {/if}
         <button
           class="analytics-actions__refresh-btn"
           class:analytics-actions__refresh-btn--active={autoRefresh}
           onclick={() => autoRefresh = !autoRefresh}
-          title={autoRefresh ? 'Auto-refresh ON (30s)' : 'Auto-refresh OFF'}
+          title={autoRefresh ? $tr('analytics.autoRefreshOn') : $tr('analytics.autoRefreshOff')}
         >
           {#if autoRefresh}
             <span class="analytics-actions__dot"></span>
@@ -226,26 +227,26 @@
   <!-- Metric Cards -->
   <div class="analytics-grid">
     <MetricCard
-      label="Total Requests"
+      label={$tr('analytics.totalRequests')}
       value={data?.summary?.totalRequests ?? 0}
       {loading}
       icon='<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M2 14V8L5 4L8 7L11 2L14 6V14H2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>'
     />
     <MetricCard
-      label="Unique Users"
+      label={$tr('analytics.uniqueUsers')}
       value={data?.summary?.uniqueUsers ?? 0}
       {loading}
       icon='<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="5" r="2.5" stroke="currentColor" stroke-width="1.5"/><path d="M3 14C3 11.2386 5.23858 9 8 9C10.7614 9 13 11.2386 13 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>'
     />
     <MetricCard
-      label="5xx Rate"
+      label={$tr('analytics.errorRate5xx')}
       value={errorRate().toFixed(1)}
       unit="%"
       {loading}
       icon='<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.5"/><path d="M8 5V9M8 11V11.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>'
     />
     <MetricCard
-      label="Avg Latency"
+      label={$tr('analytics.avgLatency')}
       value={Math.round(data?.summary?.avgLatency ?? 0)}
       unit="ms"
       {loading}
@@ -259,7 +260,7 @@
       data={chartData()}
       type="line"
       height={260}
-      label="Requests over time"
+      label={$tr('analytics.requestsOverTime')}
       formatTime={chartTimeFormatter}
       {loading}
     />
@@ -273,12 +274,12 @@
   <div class="analytics-bottom">
     <DistributionBar
       items={breakdownItems()}
-      title="Category Distribution"
+      title={$tr('analytics.categoryDist')}
       {loading}
     />
     <TopList
       items={topItems()}
-      title="Top Endpoints"
+      title={$tr('analytics.topEndpoints')}
       {loading}
     />
   </div>

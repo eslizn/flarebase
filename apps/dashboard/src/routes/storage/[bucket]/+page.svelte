@@ -15,6 +15,7 @@
 	import AuthImage from '$lib/components/ui/AuthImage.svelte';
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import ShareDialog from '$lib/components/storage/ShareDialog.svelte';
+	import { localeStore, t, tr } from '$lib/i18n';
 
 	let uploadOpen = $state(false);
 	let shareOpen = $state(false);
@@ -89,9 +90,9 @@
 		const failed = results.filter((r) => r.status === 'rejected').length;
 
 		if (failed === 0) {
-			toastSuccess(`Deleted ${succeeded} file${succeeded !== 1 ? 's' : ''}`);
+			toastSuccess(t('storage.deletedFiles', { count: succeeded }));
 		} else {
-			toastError(`${succeeded} succeeded, ${failed} failed`);
+			toastError(t('storage.partialResult', { succeeded, failed }));
 		}
 
 		selectedFiles = new Set();
@@ -169,7 +170,7 @@
 			cursor = res.cursor;
 		} catch (err) {
 			if (requestId !== latestLoadRequest) return;
-			toastError(describeActionError(err, 'Failed to load storage objects.'));
+			toastError(describeActionError(err, t('storage.loadObjectsFailed')));
 		} finally {
 			if (requestId === latestLoadRequest) {
 				loading = false;
@@ -226,9 +227,9 @@
 			objects = objects.filter((o) => o.key !== target);
 			selectedFiles.delete(target);
 			selectedFiles = new Set(selectedFiles);
-			toastSuccess(`Deleted ${target}`);
+			toastSuccess(t('storage.deletedFile', { name: target }));
 		} catch (err) {
-			toastError(describeActionError(err, 'Failed to delete the storage object.'));
+			toastError(describeActionError(err, t('storage.deleteObjectFailed')));
 		} finally {
 			deleting = false;
 		}
@@ -244,7 +245,7 @@
 			const blob = await resp.blob();
 			downloadBlob(blob, displayKey(key));
 		} catch (err) {
-			toastError(describeActionError(err, 'Failed to download the file.'));
+			toastError(describeActionError(err, t('storage.downloadFailed')));
 		}
 	}
 
@@ -256,9 +257,9 @@
 		return `${value.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
 	}
 
-	function formatDate(iso: string): string {
+	function formatDate(iso: string, locale: string): string {
 		try {
-			return new Date(iso).toLocaleString();
+			return new Date(iso).toLocaleString(locale);
 		} catch {
 			return iso;
 		}
@@ -290,11 +291,11 @@
 	});
 </script>
 
-<PageShell title={bucket} description="Browse files in this bucket" docsHref={storageDocs}>
+<PageShell title={bucket} description={$tr('storage.bucketDesc')} docsHref={storageDocs}>
 	{#snippet actions()}
-		<Button variant="primary" size="sm" onclick={() => (uploadOpen = true)}>Upload Files</Button>
+		<Button variant="primary" size="sm" onclick={() => (uploadOpen = true)}>{$tr('storage.uploadFiles')}</Button>
 		<a href={`${ADMIN_APP_BASE_PATH}/storage`}>
-			<Button variant="secondary" size="sm">Back to Buckets</Button>
+			<Button variant="secondary" size="sm">{$tr('storage.backToBuckets')}</Button>
 		</a>
 	{/snippet}
 
@@ -314,20 +315,20 @@
 	<!-- Bulk action bar -->
 	{#if selectedFiles.size > 0}
 		<div class="bulk-bar">
-			<span class="bulk-bar__count">{selectedFiles.size} selected</span>
+			<span class="bulk-bar__count">{$tr('storage.selectedCount', { count: selectedFiles.size })}</span>
 			<div class="bulk-bar__actions">
-				<Button variant="danger" size="sm" onclick={() => (bulkDeleteOpen = true)} disabled={bulkDeleting}>Delete Selected</Button>
+				<Button variant="danger" size="sm" onclick={() => (bulkDeleteOpen = true)} disabled={bulkDeleting}>{$tr('storage.deleteSelected')}</Button>
 			</div>
-			<button class="bulk-bar__clear" onclick={clearSelection}>Clear</button>
+			<button class="bulk-bar__clear" onclick={clearSelection}>{$tr('common.clear')}</button>
 		</div>
 	{/if}
 
 	{#if loading}
-		<div class="loading-state">Loading files...</div>
+		<div class="loading-state">{$tr('storage.loadingFiles')}</div>
 	{:else if objects.length === 0 && folders.length === 0}
 		<EmptyState
-			title="No files"
-			description={currentPrefix ? 'This folder is empty.' : 'This bucket is empty.'}
+			title={$tr('storage.noFilesTitle')}
+			description={currentPrefix ? $tr('storage.folderEmpty') : $tr('storage.bucketEmpty')}
 		/>
 	{:else}
 		<div class="table-wrapper">
@@ -339,14 +340,14 @@
 								type="checkbox"
 								checked={objects.length > 0 && selectedFiles.size === objects.length}
 								onchange={toggleAll}
-								aria-label="Select all files"
+								aria-label={$tr('storage.selectAllFiles')}
 							/>
 						</th>
 						<th class="col-preview"></th>
-						<th class="col-key">Name</th>
-						<th class="col-size">Size</th>
-						<th class="col-type">Type</th>
-						<th class="col-date">Uploaded</th>
+						<th class="col-key">{$tr('storage.colName')}</th>
+						<th class="col-size">{$tr('storage.colSize')}</th>
+						<th class="col-type">{$tr('storage.colType')}</th>
+						<th class="col-date">{$tr('storage.colUploaded')}</th>
 						<th class="col-actions"></th>
 					</tr>
 				</thead>
@@ -377,7 +378,7 @@
 									type="checkbox"
 									checked={selectedFiles.has(obj.key)}
 									onchange={() => toggleFile(obj.key)}
-									aria-label="Select {displayKey(obj.key)}"
+									aria-label={$tr('storage.selectFile', { name: displayKey(obj.key) })}
 								/>
 							</td>
 							<td class="col-preview">
@@ -385,8 +386,8 @@
 									<button
 										type="button"
 										class="thumb-button"
-										aria-label={`Preview ${displayKey(obj.key)}`}
-										title={`Preview ${displayKey(obj.key)}`}
+										aria-label={$tr('storage.previewFile', { name: displayKey(obj.key) })}
+										title={$tr('storage.previewFile', { name: displayKey(obj.key) })}
 										onclick={() => openPreview(obj)}
 									>
 										<AuthImage
@@ -408,17 +409,17 @@
 							<td class="col-type">
 								<span class="mime-type">{obj.httpMetadata?.contentType ?? '--'}</span>
 							</td>
-							<td class="col-date">{formatDate(obj.uploaded)}</td>
+							<td class="col-date">{formatDate(obj.uploaded, $localeStore)}</td>
 							<td class="col-actions">
 								<div class="action-btns">
-									<button class="icon-btn" title="Download" onclick={() => downloadFile(obj.key)}>
+									<button class="icon-btn" title={$tr('storage.download')} onclick={() => downloadFile(obj.key)}>
 										<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2v9M4 8l4 4 4-4" stroke-linecap="round" stroke-linejoin="round"/><path d="M2 13h12" stroke-linecap="round"/></svg>
 									</button>
-									<button class="icon-btn" title="Share" onclick={() => { shareKey = obj.key; shareOpen = true; }}>
+									<button class="icon-btn" title={$tr('storage.share')} onclick={() => { shareKey = obj.key; shareOpen = true; }}>
 										<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="4" cy="8" r="2"/><circle cx="12" cy="4" r="2"/><circle cx="12" cy="12" r="2"/><path d="M5.7 7l4.6-2M5.7 9l4.6 2"/></svg>
 									</button>
 									<Button variant="danger" size="sm" onclick={() => promptDelete(obj.key)}>
-										Delete
+										{$tr('common.delete')}
 									</Button>
 								</div>
 							</td>
@@ -435,7 +436,7 @@
 					loading={loadingMore}
 					onclick={() => loadObjects(true)}
 				>
-					Load More
+					{$tr('auth.loadMore')}
 				</Button>
 			</div>
 		{/if}
@@ -444,18 +445,18 @@
 
 <ConfirmDialog
 	bind:open={confirmOpen}
-	title="Delete File"
-	message={`Are you sure you want to delete "${deleteTarget ?? ''}"? This action cannot be undone.`}
-	confirmLabel="Delete"
+	title={$tr('storage.deleteFileTitle')}
+	message={$tr('storage.deleteFileMsg', { name: deleteTarget ?? '' })}
+	confirmLabel={$tr('common.delete')}
 	confirmVariant="danger"
 	onconfirm={handleDelete}
 />
 
 <ConfirmDialog
 	bind:open={bulkDeleteOpen}
-	title="Delete {selectedFiles.size} File{selectedFiles.size !== 1 ? 's' : ''}"
-	message={`Are you sure you want to delete ${selectedFiles.size} selected file${selectedFiles.size !== 1 ? 's' : ''}? This action cannot be undone.`}
-	confirmLabel="Delete All"
+	title={$tr('storage.bulkDeleteTitle', { count: selectedFiles.size })}
+	message={$tr('storage.bulkDeleteMsg', { count: selectedFiles.size })}
+	confirmLabel={$tr('storage.deleteAll')}
 	confirmVariant="danger"
 	onconfirm={executeBulkDelete}
 />
@@ -464,7 +465,7 @@
 
 <Modal
 	bind:open={previewOpen}
-	title={previewTarget ? displayKey(previewTarget.key) : 'Image Preview'}
+	title={previewTarget ? displayKey(previewTarget.key) : $tr('storage.imagePreview')}
 	maxWidth="min(92vw, 960px)"
 	onclose={closePreview}
 >
@@ -474,25 +475,25 @@
 				<AuthImage
 					class="image-preview__image"
 					path={getObjectPath(previewTarget.key)}
-					alt={`Preview of ${displayKey(previewTarget.key)}`}
+					alt={$tr('storage.previewAlt', { name: displayKey(previewTarget.key) })}
 				/>
 			</div>
 			<dl class="image-preview__meta">
 				<div class="image-preview__meta-row">
-					<dt>Path</dt>
+					<dt>{$tr('storage.metaPath')}</dt>
 					<dd>{previewTarget.key}</dd>
 				</div>
 				<div class="image-preview__meta-row">
-					<dt>Type</dt>
+					<dt>{$tr('storage.colType')}</dt>
 					<dd>{previewTarget.httpMetadata?.contentType ?? '--'}</dd>
 				</div>
 				<div class="image-preview__meta-row">
-					<dt>Size</dt>
+					<dt>{$tr('storage.colSize')}</dt>
 					<dd>{formatSize(previewTarget.size)}</dd>
 				</div>
 				<div class="image-preview__meta-row">
-					<dt>Uploaded</dt>
-					<dd>{formatDate(previewTarget.uploaded)}</dd>
+					<dt>{$tr('storage.colUploaded')}</dt>
+					<dd>{formatDate(previewTarget.uploaded, $localeStore)}</dd>
 				</div>
 			</dl>
 		</div>

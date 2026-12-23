@@ -3,6 +3,7 @@
 	import { describeActionError } from '$lib/error-messages';
 	import { toastError } from '$lib/stores/toast.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
+	import { tr } from '$lib/i18n';
 
 	let { tableName }: { tableName: string } = $props();
 
@@ -69,7 +70,7 @@
 			try {
 				auth = JSON.parse(customAuth);
 			} catch {
-				toastError('Invalid JSON for custom auth context');
+				toastError($tr('rules.invalidAuthJson'));
 				loading = false;
 				return;
 			}
@@ -81,7 +82,7 @@
 			if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Not an object');
 			record = parsed as Record<string, unknown>;
 		} catch {
-			toastError('Record JSON must be an object');
+			toastError($tr('rules.invalidRecordJson'));
 			loading = false;
 			return;
 		}
@@ -98,7 +99,7 @@
 			results = res.results ?? [];
 			tested = true;
 		} catch (err) {
-			toastError(describeActionError(err, 'Rule test failed.'));
+			toastError(describeActionError(err, $tr('rules.testFailed')));
 		} finally {
 			loading = false;
 		}
@@ -109,25 +110,25 @@
 	<!-- Form -->
 	<div class="rt-form">
 		<fieldset class="rt-field">
-			<legend class="rt-label">Auth Context</legend>
+			<legend class="rt-label">{$tr('rules.authContext')}</legend>
 			<div class="rt-radio-group">
 				<label class="rt-radio">
-					<input type="radio" bind:group={authMode} value="anonymous" /> Anonymous (null)
+					<input type="radio" bind:group={authMode} value="anonymous" /> {$tr('rules.anonymous')}
 				</label>
 				<label class="rt-radio">
-					<input type="radio" bind:group={authMode} value="user" /> Select User
+					<input type="radio" bind:group={authMode} value="user" /> {$tr('rules.selectUser')}
 				</label>
 				<label class="rt-radio">
-					<input type="radio" bind:group={authMode} value="custom" /> Custom JSON
+					<input type="radio" bind:group={authMode} value="custom" /> {$tr('rules.customJson')}
 				</label>
 			</div>
 		</fieldset>
 
 		{#if authMode === 'user'}
 			<div class="rt-field">
-				<label class="rt-label" for={userSelectId}>User</label>
+				<label class="rt-label" for={userSelectId}>{$tr('rules.user')}</label>
 				<select id={userSelectId} class="rt-select" bind:value={selectedUserId}>
-					<option value="">Select a user...</option>
+					<option value="">{$tr('rules.selectUserPlaceholder')}</option>
 					{#each users as u}
 						<option value={u.id}>{u.email} {u.role ? `(${u.role})` : ''}</option>
 					{/each}
@@ -137,7 +138,7 @@
 
 		{#if authMode === 'custom'}
 			<div class="rt-field">
-				<label class="rt-label" for={authJsonId}>Auth JSON</label>
+				<label class="rt-label" for={authJsonId}>{$tr('rules.authJson')}</label>
 				<textarea
 					id={authJsonId}
 					class="rt-textarea"
@@ -149,23 +150,23 @@
 		{/if}
 
 		<div class="rt-field">
-			<label class="rt-label" for={recordJsonId}>Record JSON</label>
+			<label class="rt-label" for={recordJsonId}>{$tr('rules.recordJson')}</label>
 			<textarea id={recordJsonId} class="rt-textarea" bind:value={recordJson} rows="4" spellcheck="false"></textarea>
 		</div>
-		<Button variant="primary" onclick={runTest} {loading}>Test Rules</Button>
+		<Button variant="primary" onclick={runTest} {loading}>{$tr('rules.testTitle')}</Button>
 	</div>
 
 	<!-- Results -->
 	{#if tested}
 		<div class="rt-results">
-			<h3 class="rt-results-title">Results</h3>
+			<h3 class="rt-results-title">{$tr('rules.results')}</h3>
 			<div class="rt-results-grid">
 				{#each results as r}
 					<div class="rt-result-card" class:rt-result-card--allowed={r.allowed} class:rt-result-card--denied={!r.allowed}>
 						<div class="rt-result-header">
 							<span class="rt-result-op">{r.operation}</span>
 							<span class="rt-result-badge" class:rt-badge--allowed={r.allowed} class:rt-badge--denied={!r.allowed}>
-								{r.allowed ? '\u2714 Allowed' : '\u2718 Denied'}
+								{r.allowed ? `\u2714 ${$tr('rules.allowed')}` : `\u2718 ${$tr('rules.denied')}`}
 							</span>
 						</div>
 						<code class="rt-result-rule">{r.rule}</code>

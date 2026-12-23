@@ -15,6 +15,8 @@ describe('admin asset path resolution', () => {
   it('strips the /admin prefix for built assets', () => {
     expect(resolveAdminAssetPath('/admin/_app/version.json')).toBe('/admin/_app/version.json');
     expect(resolveAdminAssetPath('/admin/favicon.png')).toBe('/admin/favicon.png');
+    expect(resolveAdminAssetPath('/admin/extensions/widget.js')).toBe('/admin/extensions/widget.js');
+    expect(resolveAdminAssetPath('/admin/extensions/missing')).toBe('/admin/extensions/missing');
   });
 
   it('falls back to index for client-side admin routes', () => {

@@ -43,9 +43,16 @@ interface RuntimePackageSelection {
   manifestPath: string;
 }
 
+interface AdminExtensionsConfigLike {
+  directory: string;
+  modules?: string[];
+}
+
 interface RuntimeScaffoldOptions {
   frontend?: FrontendConfigLike | null;
   frontendProjectDir?: string;
+  adminExtensions?: AdminExtensionsConfigLike | null;
+  adminExtensionsProjectDir?: string;
   dependencyProjectDir?: string;
   configImportPath?: string;
   testConfigImportPath?: string;
@@ -88,6 +95,8 @@ export function ensureRuntimeScaffold(projectDir: string, options: RuntimeScaffo
     options.frontendProjectDir ?? projectDir,
     includeAdminAssets ? adminBuildDir : null,
     options.includeFrontendAssets === false ? undefined : options.frontend ?? undefined,
+    includeAdminAssets ? options.adminExtensions ?? undefined : undefined,
+    options.adminExtensionsProjectDir ?? projectDir,
   );
   ensureRuntimeNodeModules(
     dependencyProjectDir,
@@ -233,6 +242,8 @@ function prepareRuntimeAssets(
   sourceProjectDir: string,
   adminBuildDir: string | null,
   frontend: FrontendConfigLike | undefined,
+  adminExtensions: AdminExtensionsConfigLike | undefined,
+  adminExtensionsProjectDir: string,
 ): void {
   const assetsDir = getRuntimeAssetsDir(projectDir);
   rmSync(assetsDir, { recursive: true, force: true });
@@ -240,8 +251,39 @@ function prepareRuntimeAssets(
 
   if (adminBuildDir) {
     copyRuntimeDir(adminBuildDir, join(assetsDir, 'admin'));
+    if (adminExtensions?.directory) {
+      copyAdminExtensionsBuild(adminExtensionsProjectDir, assetsDir, adminExtensions);
+    }
   }
   copyFrontendBuild(sourceProjectDir, assetsDir, frontend);
+}
+
+function copyAdminExtensionsBuild(
+  projectDir: string,
+  assetsDir: string,
+  adminExtensions: AdminExtensionsConfigLike,
+): void {
+  const source = resolve(projectDir, adminExtensions.directory);
+  if (!existsSync(source)) {
+    throw new Error(`Admin extensions directory is missing: ${source}`);
+  }
+  const resolvedSource = realpathSync(source);
+  for (const mod of adminExtensions.modules ?? []) {
+    const candidate = resolve(source, mod);
+    if (candidate !== source && !candidate.startsWith(source + sep)) {
+      throw new Error(`Admin extension module '${mod}' escapes admin extensions directory '${adminExtensions.directory}'.`);
+    }
+    if (!existsSync(candidate)) {
+      throw new Error(`Admin extension module is missing: ${candidate}`);
+    }
+    const resolvedCandidate = realpathSync(candidate);
+    if (resolvedCandidate !== resolvedSource && !resolvedCandidate.startsWith(resolvedSource + sep)) {
+      throw new Error(`Admin extension module '${mod}' escapes admin extensions directory '${adminExtensions.directory}'.`);
+    }
+  }
+  const target = join(assetsDir, 'admin', 'extensions');
+  mkdirSync(target, { recursive: true });
+  copyRuntimeDir(source, target);
 }
 
 function copyFrontendBuild(
@@ -445,6 +487,7 @@ export const __runtimeScaffoldTestUtils = {
   readRuntimeSources,
   assertCopyTreeHasNoSymbolicLinks,
   buildDirectoryLinkTarget,
+  copyAdminExtensionsBuild,
   copyRuntimeDir,
   resolvePackageSelectionFromManifestCandidates,
   resolvePackageDirectoryPath,

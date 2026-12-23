@@ -83,6 +83,8 @@ function samplePathParam(name: string): string {
     instanceId: 'default',
     database: 'analytics',
     uploadId: 'smoke-upload-id-000',
+    menuId: 'posts',
+    actionId: 'smoke-action',
   };
   return samples[name] ?? `smoke-${name}`;
 }
@@ -208,6 +210,7 @@ function sampleBody(operationId: string): string {
     // Admin misc
     adminBroadcast: '{ channel: "smoke", event: "test", data: {} }',
     adminImportTable: '{ records: [{ title: "smoke-import" }] }',
+    adminExecuteMenuAction: '{}',
     adminRulesTest: '{ table: "posts", auth: null, operations: ["read"] }',
     adminCreateStorageBucket: '{ name: "smoke-bucket" }',
     adminCreateTable: '{ name: "smoke_table", columns: [] }',

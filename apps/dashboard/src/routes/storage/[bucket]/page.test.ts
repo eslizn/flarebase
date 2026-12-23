@@ -272,6 +272,7 @@ describe('bucket page', () => {
 				expect.objectContaining({
 					headers: {
 						Authorization: 'Bearer access-token',
+						'X-FlareBase-Locale': 'en',
 					},
 				}),
 			);

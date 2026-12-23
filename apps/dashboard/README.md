@@ -10,7 +10,7 @@
 
 ## 入口
 
-侧栏路由：`/`、`/auth`、`/auth/settings`、`/auth/email-templates`、`/database/tables`、`/database/erd`、`/storage`、`/functions`、`/push`、`/analytics` 及其子页、`/logs`、`/monitoring`、`/docs`、`/settings`。实际前缀是 `/admin`。
+侧栏路由：`/`、`/collections/[table]`（由 `config.admin.menu` 的 `table` 项注册，可按菜单 `id` 区分同一张表的不同视图）、`/pages/[id]`（由 `kind: 'page'` 注册的自定义管理页面）、外部或站内链接（`kind: 'link'`）、`/auth`、`/auth/settings`、`/auth/email-templates`、`/database/tables`、`/database/erd`、`/storage`、`/functions`、`/push`、`/analytics` 及其子页、`/logs`、`/monitoring`、`/docs`、`/settings`。实际前缀是 `/admin`。
 
 `/admin/docs` 渲染本实例的 OpenAPI，不读取框架仓库里的散文。
 
@@ -19,6 +19,27 @@
 ### <a id="overview"></a>总览
 
 首页汇总当前实例。说明链接指向本文件。
+
+### <a id="admin-menu"></a>自定义菜单与数据页扩展
+
+- `config.admin.menu`（以及插件 `adminMenu`，应用侧同 `id` 覆盖插件定义）支持 `table`、`page`、`link` 三类入口。
+- `Database → Tables`（`/admin/database/tables`）始终保留完整的 4 个 tab 与不受限的 CRUD。
+- `table` 菜单入口（`/admin/collections/[id]`）支持：
+  - `operations`（`create` / `update` / `delete` / `import` / `export` / `duplicate`）开关，服务端在带 `?menu=` 时也会拒绝被禁用的写/导入操作（`403`）；
+  - `columns` 列顺序、标题、宽度、格式（`badge` / `currency` / `date` / `code` / `masked` / `image` / `link` 等）、表单 `readonly` / `hideInForm` / `widget: 'textarea'` / `placeholder` / `helpText` 及 `hideUnspecifiedColumns`；
+  - `views` 预设筛选视图、`filters` 快捷字段筛选、`defaultSort`、`pageSize`；
+  - `actions` 自定义 `row` / `bulk` / `page` 操作（支持 `confirm`、参数化 `fields`、条件 `when`、安全 `href` 模板或服务端 `handler` -> `POST /admin/api/data/menu/{menuId}/actions/{actionId}`）；
+  - `customTabs` 与 `slots.header` / `slots.detailFooter` 扩展插槽。
+- `config.admin.extensions` 声明的静态 ES/Web Component 模块在构建时复制到 `/admin/extensions/` 并由运行时直接提供静态资源（不回退到 SPA `index.html`）；扩展宿主页向自定义元素提供 `el.flarebase`（`fetch`、`runAction`、`toast`、`navigate`、`refresh`、`basePath`、`locale`、`setLocale`、`t`、`tText`、`onLocaleChange`）、`el.context`、`el.props`，不暴露 refresh token，也不使用 `{@html}`。`iframeSrc` 仅允许同源相对路径、`https://` 或本地 `http://localhost|127.0.0.1` 并以 `sandbox` 挂载。
+
+### <a id="i18n"></a>国际化（i18n）
+
+- 框架内置 `en` 与 `zh-CN` 语言包，覆盖侧栏、顶栏、登录页以及所有内置管理页面。未显式选择语言时按浏览器 `navigator.language` 自动检测（或回退到 `config.admin.i18n.defaultLocale` / `'en'`）。
+- 顶栏与登录页提供语言切换器（`LocaleSwitcher`），切换后实时更新界面并持久化到 `localStorage`（`flarebase_admin_locale`），同时同步 `<html lang>` 并在 `/admin/api` 请求中附加 `X-FlareBase-Locale` 请求头。
+- 业务与插件菜单文案同时支持两种方式：
+  - 内联 `LocalizedString`（`string | Record<string, string>`），例如 `{ en: 'Orders', 'zh-CN': '订单' }`；
+  - `config.admin.i18n.messages` 词典，既支持 `$t:key` 显式引用，也支持裸自定义键名与覆盖框架内置翻译键。
+- Web Component 扩展可通过 `el.flarebase.locale`、`setLocale(locale)`、`t(key, params?, fallback?)`、`tText(value, params?)`、`onLocaleChange(cb)` 读取或响应语言变更，并在切换语言时接收元素级 `flarebase:locale-change` 事件（不会重新挂载自定义元素）。
 
 ### <a id="analytics"></a>分析
 
