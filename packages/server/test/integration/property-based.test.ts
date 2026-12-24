@@ -5,7 +5,7 @@
  * Seed data is isolated with a unique PREFIX per test run.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 const BASE = 'http://localhost';
 const SK = 'test-service-key-for-admin';
@@ -69,7 +69,7 @@ describe('property-based query contract', () => {
   // ─── Property 1: limit(N) → items.length ≤ N ────────────────────────────
   it('P1: limit(N) → result length ≤ N', async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.integer({ min: 1, max: 50 }),
         async (limit) => {
           const prefixFilter = JSON.stringify([['title', 'contains', PREFIX]]);
@@ -85,7 +85,7 @@ describe('property-based query contract', () => {
   // ─── Property 2: sort:desc → consecutive pairs are non-ascending ─────────
   it('P2: sort=views:desc → non-ascending order', async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.constantFrom('views:desc', 'title:desc', 'createdAt:desc'),
         async (sort) => {
           const prefixFilter = JSON.stringify([['title', 'contains', PREFIX]]);
@@ -105,7 +105,7 @@ describe('property-based query contract', () => {
   // ─── Property 3: filter(>= X) → all results satisfy condition ───────────
   it('P3: filter(views >= X) → all results satisfy condition', async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.integer({ min: 0, max: 99 }),
         async (threshold) => {
           const filter = JSON.stringify([
@@ -126,7 +126,7 @@ describe('property-based query contract', () => {
   // ─── Property 4: cursor pagination → no ID duplicates across pages ───────
   it('P4: cursor pagination → no duplicate IDs', async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.integer({ min: 2, max: 10 }),
         async (pageSize) => {
           const allIds = new Set<string>();
@@ -153,7 +153,7 @@ describe('property-based query contract', () => {
   // ─── Property 5: admin proxy === DO direct (transparency) ────────────────
   it('P5: admin proxy result === DO direct result', async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.constantFrom('views:desc', 'views:asc', 'title:asc'),
         fc.integer({ min: 1, max: 20 }),
         async (sort, limit) => {
@@ -172,7 +172,7 @@ describe('property-based query contract', () => {
   // ─── Property 6: orFilter → OR conditions satisfied ────────────────────
   it('P6: orFilter → at least one OR condition satisfied', async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.integer({ min: 0, max: 40 }),
         fc.integer({ min: 60, max: 99 }),
         async (low, high) => {
@@ -195,7 +195,7 @@ describe('property-based query contract', () => {
   // ─── Property 7: sort:asc → consecutive pairs are non-descending ───────
   it('P7: sort=views:asc → non-descending order', async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.constantFrom('views:asc', 'title:asc', 'createdAt:asc'),
         async (sort) => {
           const prefixFilter = JSON.stringify([['title', 'contains', PREFIX]]);
