@@ -869,7 +869,7 @@ oauthRoute.openapi(oauthRedirect, async (c) => {
   // PKCE for providers that require or strongly prefer it.
   let codeChallenge: string | undefined;
   let codeVerifier: string | undefined;
-  if (providerName === 'google' || providerName === 'x' || providerName.startsWith('oidc:')) {
+  if (providerName === 'google' || providerName === 'x' || providerName === 'microsoft' || providerName.startsWith('oidc:')) {
     const pkce = await generatePKCE();
     codeChallenge = pkce.codeChallenge;
     codeVerifier = pkce.codeVerifier;
@@ -1382,7 +1382,7 @@ oauthRoute.openapi(oauthLinkStart, async (c) => {
   // PKCE for providers that require or strongly prefer it.
   let codeChallenge: string | undefined;
   let codeVerifier: string | undefined;
-  if (providerName === 'google' || providerName === 'x' || providerName.startsWith('oidc:')) {
+  if (providerName === 'google' || providerName === 'x' || providerName === 'microsoft' || providerName.startsWith('oidc:')) {
     const pkce = await generatePKCE();
     codeChallenge = pkce.codeChallenge;
     codeVerifier = pkce.codeVerifier;

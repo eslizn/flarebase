@@ -101,8 +101,23 @@ async function renderHomepageResponse(
   }
 
   if (cfg.redirect !== undefined) {
+    const rawTarget = String(cfg.redirect).trim();
+    const hasCtrl = [...rawTarget].some((ch) => ch.charCodeAt(0) <= 0x1f || ch.charCodeAt(0) === 0x7f);
+    if (!rawTarget || hasCtrl || rawTarget.startsWith('//') || rawTarget.startsWith('/\\') || rawTarget.includes('\\')) {
+      return new Response(JSON.stringify({ code: 500, message: 'Invalid homepage redirect URL.' }), {
+        status: 500,
+        headers: { 'content-type': 'application/json; charset=UTF-8' },
+      });
+    }
+    const targetUrl = new URL(rawTarget, request.url);
+    if (targetUrl.protocol !== 'http:' && targetUrl.protocol !== 'https:') {
+      return new Response(JSON.stringify({ code: 500, message: 'Invalid homepage redirect protocol.' }), {
+        status: 500,
+        headers: { 'content-type': 'application/json; charset=UTF-8' },
+      });
+    }
     const headers = new Headers(cfg.headers);
-    headers.set('location', new URL(cfg.redirect, request.url).toString());
+    headers.set('location', targetUrl.toString());
     return new Response(null, { status: cfg.status ?? 302, headers });
   }
 
@@ -361,6 +376,26 @@ function buildCoreApp(): Hono<HonoEnv> {
     return c.json({ code: 404, message: assetUnavailableMessage('admin dashboard') }, 404);
   });
 
+  const applyAdminFrameSecurityHeaders = (response: Response): Response => {
+    const headers = new Headers(response.headers);
+    if (!headers.has('Content-Security-Policy')) {
+      headers.set('Content-Security-Policy', "frame-ancestors 'self'");
+    } else {
+      const existing = headers.get('Content-Security-Policy') ?? '';
+      if (!/frame-ancestors/i.test(existing)) {
+        headers.set('Content-Security-Policy', `${existing}; frame-ancestors 'self'`);
+      }
+    }
+    if (!headers.has('X-Frame-Options')) {
+      headers.set('X-Frame-Options', 'SAMEORIGIN');
+    }
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  };
+
   app.get('/admin/*', async (c) => {
     const env = c.env as Env;
     if (!isAdminEnabled(env, parseConfig(env))) {
@@ -372,7 +407,7 @@ function buildCoreApp(): Hono<HonoEnv> {
     }
     const assets = env.ASSETS;
     if (assets) {
-      return assets.fetch(createAdminAssetRequest(c.req.raw));
+      return applyAdminFrameSecurityHeaders(await assets.fetch(createAdminAssetRequest(c.req.raw)));
     }
     return c.json({ code: 404, message: assetUnavailableMessage('admin dashboard') }, 404);
   });
@@ -388,7 +423,7 @@ function buildCoreApp(): Hono<HonoEnv> {
     }
     const assets = env.ASSETS;
     if (assets) {
-      return assets.fetch(createAdminAssetRequest(c.req.raw));
+      return applyAdminFrameSecurityHeaders(await assets.fetch(createAdminAssetRequest(c.req.raw)));
     }
     return c.json({ code: 404, message: assetUnavailableMessage('admin dashboard') }, 404);
   });

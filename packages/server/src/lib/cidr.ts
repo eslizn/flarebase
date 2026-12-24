@@ -16,8 +16,10 @@ export function isIpInCidr(ip: string, cidr: string): boolean {
   if (slashIdx === -1) return false;
 
   const cidrIp = cidr.substring(0, slashIdx);
-  const prefixLen = parseInt(cidr.substring(slashIdx + 1), 10);
-  if (isNaN(prefixLen) || prefixLen < 0) return false;
+  const prefixStr = cidr.substring(slashIdx + 1);
+  if (!/^\d+$/.test(prefixStr)) return false;
+  const prefixLen = Number(prefixStr);
+  if (!Number.isSafeInteger(prefixLen) || prefixLen < 0) return false;
 
   // Determine IP version
   const isIPv6Input = ip.includes(':');

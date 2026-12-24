@@ -30,7 +30,7 @@ export function wildcardToRegex(pattern: string): RegExp {
   }
   const escaped = pattern
     .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-    .replace(/\*/g, '.*');
+    .replace(/\*/g, '[^/]*');
   return new RegExp(explicitScheme ? `^${escaped}$` : `^https?:\\/\\/${escaped}$`);
 }
 
@@ -72,12 +72,27 @@ export function isOriginAllowed(origin: string, allowedOrigins: string | string[
   return matchOrigin(origin, allowedOrigins).allowed;
 }
 
+function appendVaryOrigin(
+  target: { set(name: string, value: string): void; get?(name: string): string | null | undefined },
+): void {
+  const existing = target.get?.('Vary');
+  if (!existing) {
+    target.set('Vary', 'Origin');
+    return;
+  }
+  const tokens = existing.split(',').map(token => token.trim().toLowerCase());
+  if (!tokens.includes('origin')) {
+    target.set('Vary', `${existing}, Origin`);
+  }
+}
+
 function resolveCorsHeaders(
   origin: string,
   configuredOrigins: CorsConfig['origin'],
   methods: string[],
   credentials: boolean,
   maxAge: number,
+  isRelease: boolean,
 ): ResolvedCorsHeaders | null {
   if (!origin) return null;
 
@@ -87,11 +102,13 @@ function resolveCorsHeaders(
     const match = matchOrigin(origin, configuredOrigins);
     allowed = match.allowed;
     viaWildcard = match.viaWildcard;
-  } else {
-    // Default dev behavior: allow localhost loopback origins (treated as exact).
+  } else if (!isRelease) {
+    // Default dev behavior: allow localhost loopback origins only outside release mode.
     allowed =
       /^http:\/\/localhost(:[0-9]+)?(\/|$)/.test(origin) ||
       /^http:\/\/127\.0\.0\.1(:[0-9]+)?(\/|$)/.test(origin);
+  } else {
+    allowed = false;
   }
 
   if (!allowed) return null;
@@ -106,7 +123,7 @@ function resolveCorsHeaders(
     // non-credentialed wildcard match may safely return '*'.
     allowOrigin: viaWildcard && !effectiveCredentials ? '*' : origin,
     allowMethods: methods.join(', '),
-    allowHeaders: 'Content-Type, Authorization, X-FlareBase-Service-Key, X-FlareBase-Auth-Transport, X-FlareBase-Captcha-Token',
+    allowHeaders: 'Content-Type, Authorization, X-FlareBase-Service-Key, X-FlareBase-Auth-Transport, X-FlareBase-Captcha-Token, X-FlareBase-Locale',
     allowCredentials: effectiveCredentials,
     maxAge: String(maxAge),
   };
@@ -125,7 +142,7 @@ function applyCorsHeaders(
   if (headers.allowCredentials) {
     target.set('Access-Control-Allow-Credentials', 'true');
   }
-  target.set('Vary', 'Origin');
+  appendVaryOrigin(target);
 }
 
 export function decorateResponseHeaders(
@@ -159,7 +176,7 @@ export function decorateResponseHeaders(
  * CORS middleware — config-aware.
  *
  * Reads cors config from bundled flarebase.config.ts.
- * Default: allow localhost origins for development.
+ * Default: allow localhost origins only when release mode is disabled.
  *
  * Validates:
  * - origin: '*' + credentials: true conflict (browser policy violation)
@@ -171,17 +188,26 @@ export const corsMiddleware: MiddlewareHandler<HonoEnv> = async (c, next) => {
   // ── Parse config ──
   const config = parseConfig(c.env);
   const corsConfig = (config as Record<string, unknown>).cors as CorsConfig | undefined;
+  const isRelease = config.release === true;
 
   // ── Determine allowed origins ──
   const configuredOrigins = corsConfig?.origin;
   const methods = corsConfig?.methods ?? ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
   const credentials = corsConfig?.credentials ?? true;
   const maxAge = corsConfig?.maxAge ?? 86400;
-  const corsHeaders = resolveCorsHeaders(origin, configuredOrigins, methods, credentials, maxAge);
+  const corsHeaders = resolveCorsHeaders(origin, configuredOrigins, methods, credentials, maxAge, isRelease);
 
   // Handle preflight
   if (c.req.method === 'OPTIONS') {
-    applyCorsHeaders({ set: c.header.bind(c) }, corsHeaders);
+    const headerTarget = {
+      set: c.header.bind(c),
+      get: (name: string) => c.res.headers.get(name),
+    };
+    if (corsHeaders) {
+      applyCorsHeaders(headerTarget, corsHeaders);
+    } else if (origin) {
+      appendVaryOrigin(headerTarget);
+    }
     return c.body(null, 204);
   }
 

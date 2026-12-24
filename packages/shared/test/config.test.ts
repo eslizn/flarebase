@@ -1790,5 +1790,83 @@ describe('admin.menu', () => {
       admin: { menu: [{ table: 'orders', label: { en: 'Orders', 'bad locale': 'x' } }] },
     })).toThrow(/locale/);
   });
+
+  it('validates serviceKeys.keys constraints and homepage.redirect URL safety', () => {
+    expect(() => defineConfig({
+      serviceKeys: {
+        keys: [{
+          kid: 'badexp',
+          tier: 'root',
+          secretSource: 'inline',
+          inlineSecret: 'jb_badexp_secret',
+          constraints: { expiresAt: 'not-a-date' },
+        }],
+      },
+    })).toThrow(/expiresAt/);
+
+    expect(() => defineConfig({
+      serviceKeys: {
+        keys: [{
+          kid: 'badcidr',
+          tier: 'root',
+          secretSource: 'inline',
+          inlineSecret: 'jb_badcidr_secret',
+          constraints: { ipCidr: ['not-a-cidr'] },
+        }],
+      },
+    })).toThrow(/ipCidr/);
+
+    expect(() => defineConfig({
+      serviceKeys: {
+        keys: [{
+          kid: 'badenv',
+          tier: 'root',
+          secretSource: 'inline',
+          inlineSecret: 'jb_badenv_secret',
+          constraints: { env: [] },
+        }],
+      },
+    })).toThrow(/env/);
+
+    expect(() => defineConfig({
+      serviceKeys: {
+        keys: [{
+          kid: 'unknown',
+          tier: 'root',
+          secretSource: 'inline',
+          inlineSecret: 'jb_unknown_secret',
+          constraints: { foo: 'bar' } as never,
+        }],
+      },
+    })).toThrow(/unsupported constraint/);
+
+    expect(() => defineConfig({
+      serviceKeys: { keys: 'invalid' as never },
+    })).toThrow(/must be an array/);
+
+    expect(() => defineConfig({
+      homepage: { redirect: 'javascript:alert(1)' },
+    })).toThrow(/homepage\.redirect/);
+
+    expect(() => defineConfig({
+      homepage: { redirect: '/\\evil.com' },
+    })).toThrow(/backslashes/);
+
+    expect(() => defineConfig({
+      homepage: { redirect: '//evil.com' },
+    })).toThrow(/protocol-relative/);
+
+    expect(() => defineConfig({
+      homepage: { redirect: 'https://example.com/welcome' },
+    })).not.toThrow();
+
+    expect(() => defineConfig({
+      homepage: { redirect: '/dashboard' },
+    })).not.toThrow();
+
+    expect(() => defineConfig({
+      admin: { menu: [{ kind: 'link', label: 'Bad', href: '/\\evil.com' }] },
+    })).toThrow(/backslashes/);
+  });
 });
 

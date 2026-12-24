@@ -182,8 +182,25 @@ analyticsApi.openapi(trackEvents, async (c) => {
       userId = e.userId;
     }
 
+    const now = Date.now();
+    let eventTimestamp = now;
+    if (e.timestamp !== undefined) {
+      if (typeof e.timestamp !== 'number' || !Number.isFinite(e.timestamp)) {
+        throw new FlareBaseError(400, 'Each event "timestamp" must be a finite number.');
+      }
+      if (isServiceKey) {
+        const minServiceTs = Date.UTC(2020, 0, 1);
+        const maxServiceTs = now + 24 * 3600_000;
+        eventTimestamp = Math.min(Math.max(e.timestamp, minServiceTs), maxServiceTs);
+      } else {
+        const minClientTs = now - 24 * 3600_000;
+        const maxClientTs = now + 5 * 60_000;
+        eventTimestamp = Math.min(Math.max(e.timestamp, minClientTs), maxClientTs);
+      }
+    }
+
     validatedEvents.push({
-      timestamp: typeof e.timestamp === 'number' ? e.timestamp : Date.now(),
+      timestamp: eventTimestamp,
       userId,
       eventName: name.trim(),
       properties,

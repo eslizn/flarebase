@@ -25,7 +25,7 @@ export interface CreateUserInput {
 
 export interface UpdateUserInput {
   email?: string;
-  passwordHash?: string;
+  passwordHash?: string | null;
   displayName?: string | null;
   avatarUrl?: string | null;
   emailVisibility?: string;

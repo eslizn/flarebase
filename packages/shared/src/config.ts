@@ -2128,18 +2128,29 @@ function validateAdminSafeUrl(
   if (trimmed.length === 0) {
     throw new Error(`${fieldPath} must be a non-empty URL.`);
   }
+  if (trimmed.includes('\\')) {
+    throw new Error(`${fieldPath} must not contain backslashes.`);
+  }
   if (trimmed.startsWith('/')) {
     if (trimmed.startsWith('//')) {
       throw new Error(`${fieldPath} must not use protocol-relative URLs.`);
     }
     return trimmed;
   }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`${fieldPath} must be a valid relative '/' path or HTTP(S) URL.`);
+  }
   if (options.iframe) {
-    if (trimmed.startsWith('https://')) return trimmed;
-    if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(trimmed)) return trimmed;
+    if (parsed.protocol === 'https:') return trimmed;
+    if (parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) {
+      return trimmed;
+    }
     throw new Error(`${fieldPath} must be a relative '/' path, https:// URL, or localhost http:// URL.`);
   }
-  if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
+  if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
     return trimmed;
   }
   throw new Error(`${fieldPath} must start with '/', 'https://', or 'http://'.`);
@@ -4061,6 +4072,42 @@ function validateServiceKeysConfig(serviceKeys: ServiceKeysConfig): void {
         `serviceKeys.keys[${index}] (${entry.kid}): secretSource 'inline' requires a non-empty inlineSecret.`,
       );
     }
+
+    if (entry.constraints !== undefined) {
+      if (!entry.constraints || typeof entry.constraints !== 'object' || Array.isArray(entry.constraints)) {
+        throw new Error(
+          `serviceKeys.keys[${index}] (${entry.kid}): constraints must be a plain object.`,
+        );
+      }
+      const { expiresAt, env, ipCidr, ...unsupported } = entry.constraints as Record<string, unknown>;
+      const unsupportedKeys = Object.keys(unsupported);
+      if (unsupportedKeys.length > 0) {
+        throw new Error(
+          `serviceKeys.keys[${index}] (${entry.kid}): unsupported constraint(s): ${unsupportedKeys.join(', ')}.`,
+        );
+      }
+      if (expiresAt !== undefined) {
+        if (typeof expiresAt !== 'string' || !expiresAt.trim() || !Number.isFinite(new Date(expiresAt).getTime())) {
+          throw new Error(
+            `serviceKeys.keys[${index}] (${entry.kid}): constraints.expiresAt must be a valid date string.`,
+          );
+        }
+      }
+      if (env !== undefined) {
+        if (!Array.isArray(env) || env.length === 0 || env.some((v) => typeof v !== 'string' || !v.trim())) {
+          throw new Error(
+            `serviceKeys.keys[${index}] (${entry.kid}): constraints.env must be a non-empty array of strings.`,
+          );
+        }
+      }
+      if (ipCidr !== undefined) {
+        if (!Array.isArray(ipCidr) || ipCidr.length === 0 || ipCidr.some((v) => typeof v !== 'string' || !/^[^/\s]+\/\d+$/.test(v.trim()))) {
+          throw new Error(
+            `serviceKeys.keys[${index}] (${entry.kid}): constraints.ipCidr must be a non-empty array of CIDR strings.`,
+          );
+        }
+      }
+    }
   }
 }
 
@@ -4146,11 +4193,8 @@ export function defineConfig(config: FlareBaseConfig): FlareBaseConfig {
     ) {
       throw new Error('homepage.json must be an object.');
     }
-    if (
-      config.homepage.redirect !== undefined
-      && (typeof config.homepage.redirect !== 'string' || config.homepage.redirect.trim().length === 0)
-    ) {
-      throw new Error('homepage.redirect must be a non-empty string.');
+    if (config.homepage.redirect !== undefined) {
+      validateAdminSafeUrl(config.homepage.redirect, 'homepage.redirect');
     }
     if (config.homepage.handler !== undefined && typeof config.homepage.handler !== 'function') {
       throw new Error('homepage.handler must be a function.');
@@ -4186,7 +4230,10 @@ export function defineConfig(config: FlareBaseConfig): FlareBaseConfig {
     }
   }
 
-  if (config.serviceKeys?.keys?.length) {
+  if (config.serviceKeys?.keys !== undefined) {
+    if (!Array.isArray(config.serviceKeys.keys)) {
+      throw new Error('serviceKeys.keys must be an array.');
+    }
     validateServiceKeysConfig(config.serviceKeys);
   }
   if (config.cloudflare) {

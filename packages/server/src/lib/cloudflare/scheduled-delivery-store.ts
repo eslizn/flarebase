@@ -43,6 +43,8 @@ CREATE TABLE IF NOT EXISTS ${SCHEDULED_DELIVERY_TABLE} (
 );
 CREATE INDEX IF NOT EXISTS _scheduled_delivery_items_settled_idx
   ON ${SCHEDULED_DELIVERY_TABLE} (settled_at, status);
+CREATE INDEX IF NOT EXISTS _scheduled_delivery_items_status_lease_idx
+  ON ${SCHEDULED_DELIVERY_TABLE} (status, lease_expires_at);
 `;
 
 // Only completed initializations are cached; an in-flight Promise would carry

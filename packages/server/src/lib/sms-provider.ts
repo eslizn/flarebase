@@ -54,8 +54,8 @@ export class TwilioProvider implements SmsProvider {
     });
 
     if (!resp.ok) {
-      const text = await resp.text();
-      console.error('[SmsProvider:Twilio] Failed:', resp.status, text);
+      await resp.body?.cancel().catch(() => {});
+      console.error('[SmsProvider:Twilio] Failed:', resp.status);
       return { success: false };
     }
 
@@ -88,8 +88,8 @@ export class MockSmsProvider implements SmsProvider {
     });
 
     if (!resp.ok) {
-      const text = await resp.text();
-      console.error('[SmsProvider:Mock] Failed:', resp.status, text);
+      await resp.body?.cancel().catch(() => {});
+      console.error('[SmsProvider:Mock] Failed:', resp.status);
       return { success: false };
     }
 
@@ -121,8 +121,8 @@ export class MessageBirdProvider implements SmsProvider {
     });
 
     if (!resp.ok) {
-      const text = await resp.text();
-      console.error('[SmsProvider:MessageBird] Failed:', resp.status, text);
+      await resp.body?.cancel().catch(() => {});
+      console.error('[SmsProvider:MessageBird] Failed:', resp.status);
       return { success: false };
     }
 
@@ -156,8 +156,8 @@ export class VonageProvider implements SmsProvider {
     });
 
     if (!resp.ok) {
-      const text = await resp.text();
-      console.error('[SmsProvider:Vonage] Failed:', resp.status, text);
+      await resp.body?.cancel().catch(() => {});
+      console.error('[SmsProvider:Vonage] Failed:', resp.status);
       return { success: false };
     }
 
@@ -166,7 +166,7 @@ export class VonageProvider implements SmsProvider {
     };
     const msg = data.messages?.[0];
     if (msg?.status !== '0') {
-      console.error('[SmsProvider:Vonage] Send failed:', msg);
+      console.error('[SmsProvider:Vonage] Send failed:', { status: msg?.status ?? 'unknown' });
       return { success: false };
     }
     return { success: true, messageId: msg['message-id'] };

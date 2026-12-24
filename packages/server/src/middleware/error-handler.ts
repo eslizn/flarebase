@@ -26,7 +26,13 @@ export const errorHandlerMiddleware: MiddlewareHandler<HonoEnv> = async (c, next
     // Duck-type fallback for cross-module instanceof failures (Cloudflare Workers)
     if (err && typeof err === 'object') {
       const e = err as Record<string, unknown>;
-      if (typeof e.code === 'number' && e.code >= 400 && e.code < 600 && typeof e.message === 'string') {
+      if (
+        e.name === 'FlareBaseError'
+        && typeof e.code === 'number'
+        && e.code >= 400
+        && e.code < 600
+        && typeof e.message === 'string'
+      ) {
         const body: { code: number; message: string; slug?: string; data?: unknown } = { code: e.code, message: e.message };
         if (typeof e.slug === 'string') body.slug = e.slug;
         if (e.data) body.data = e.data;

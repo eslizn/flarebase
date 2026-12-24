@@ -16,6 +16,7 @@ export class FixedWindowCounter {
   private buckets = new Map<string, Bucket>();
   private lastCleanup = Date.now();
   private static readonly CLEANUP_INTERVAL = 120_000; // 2 minutes
+  private static readonly MAX_BUCKETS = 50_000;
 
   /**
    * Check and increment counter. Returns true if within limit.
@@ -34,6 +35,13 @@ export class FixedWindowCounter {
     const bucket = this.buckets.get(key);
 
     if (!bucket || now >= bucket.resetAt) {
+      if (!bucket && this.buckets.size >= FixedWindowCounter.MAX_BUCKETS) {
+        this.pruneExpired(now);
+        if (this.buckets.size >= FixedWindowCounter.MAX_BUCKETS) {
+          const oldestKey = this.buckets.keys().next().value;
+          if (oldestKey !== undefined) this.buckets.delete(oldestKey);
+        }
+      }
       this.buckets.set(key, { count: 1, resetAt: now + windowMs });
       return true;
     }
@@ -59,12 +67,16 @@ export class FixedWindowCounter {
     this.buckets.clear();
   }
 
-  private maybeCleanup(now: number): void {
-    if (now - this.lastCleanup < FixedWindowCounter.CLEANUP_INTERVAL) return;
-    this.lastCleanup = now;
+  private pruneExpired(now: number): void {
     for (const [key, bucket] of this.buckets) {
       if (now >= bucket.resetAt) this.buckets.delete(key);
     }
+  }
+
+  private maybeCleanup(now: number): void {
+    if (now - this.lastCleanup < FixedWindowCounter.CLEANUP_INTERVAL) return;
+    this.lastCleanup = now;
+    this.pruneExpired(now);
   }
 }
 

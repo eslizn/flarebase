@@ -650,7 +650,7 @@ function parseCustomMetadataRecord(raw: unknown): Record<string, string> {
 
 /** Build KV key for multipart part tracking (M17). */
 export function partTrackingKey(bucket: string, key: string, uploadId: string): string {
-  return `upload:${bucket}:${key}:${uploadId}:parts`;
+  return `upload:${encodeURIComponent(bucket)}:${encodeURIComponent(key)}:${encodeURIComponent(uploadId)}:parts`;
 }
 
 export function partTrackingPartKey(bucket: string, key: string, uploadId: string, partNumber: number): string {
@@ -772,7 +772,7 @@ function r2Key(bucket: string, key: string): string {
  * Validate storage key for security issues.
  * Rejects path traversal, null bytes, and overly long keys.
  */
-function validateStorageKey(key: string): void {
+export function validateStorageKey(key: string): void {
   if (!key || !key.trim()) {
     throw new FlareBaseError(400, 'Storage key must not be empty.', undefined, 'validation-failed');
   }
@@ -1005,10 +1005,14 @@ async function getStoredObject(
 }
 
 function decodeStorageKey(rawKey: string): string {
-  return rawKey
-    .split('/')
-    .map((segment) => decodeURIComponent(segment))
-    .join('/');
+  try {
+    return rawKey
+      .split('/')
+      .map((segment) => decodeURIComponent(segment))
+      .join('/');
+  } catch {
+    throw new FlareBaseError(400, 'Malformed percent-encoding in storage key.', undefined, 'validation-failed');
+  }
 }
 
 function getCatchAllTail(c: Context<HonoEnv>, bucketName: string): string | null {
@@ -1072,13 +1076,12 @@ function buildStorageHookCtx(
   workerUrl?: string,
 ): StorageHookCtx {
   const serviceKey = resolveRootServiceKey(parseConfig(env), env);
-  const push = buildFunctionPushProxy(workerUrl, serviceKey);
+  const push = buildFunctionPushProxy(workerUrl, serviceKey, env, executionCtx);
 
   return {
     waitUntil: (p: Promise<unknown>) => executionCtx.waitUntil(p),
     push: {
       async send(userId: string, payload: { title?: string; body: string }): Promise<void> {
-        if (!workerUrl || !serviceKey) return; // No self-call context available — skip push silently
         await push.send(userId, payload).catch((error) => {
           console.warn('[FlareBase] storage hook push.send failed:', error);
         });
@@ -1109,6 +1112,38 @@ const uploadFile = createRoute({
     403: { description: 'Forbidden', content: { 'application/json': { schema: errorResponseSchema } } },
     413: { description: 'Payload too large', content: { 'application/json': { schema: errorResponseSchema } } },
   },
+});
+
+storage.use('/:bucket/upload', async (c, next) => {
+  if (c.req.method === 'POST') {
+    const token = c.req.query('token');
+    const tokenKey = c.req.query('key');
+    const secret = c.env.JWT_USER_SECRET;
+    const rawContentLength = c.req.header('Content-Length');
+    if (token && tokenKey && secret && rawContentLength) {
+      const contentLength = Number(rawContentLength);
+      if (Number.isFinite(contentLength)) {
+        const bucketName = c.req.param('bucket')!;
+        getBucketConfig(c.env, bucketName);
+        const verified = await verifySignedToken(token, tokenKey, bucketName, secret);
+        if (
+          verified.valid
+          && verified.claims.purpose === 'upload'
+          && verified.claims.maxBytes != null
+          && contentLength > verified.claims.maxBytes + 1024 * 1024
+        ) {
+          await consumeSignedUploadGrant(getObjectStorage(c.env), verified.claims);
+          throw new FlareBaseError(
+            413,
+            `Signed upload exceeds maxFileSize of ${verified.claims.maxBytes} bytes.`,
+            undefined,
+            'payload-too-large',
+          );
+        }
+      }
+    }
+  }
+  await next();
 });
 
 storage.openapi(uploadFile, async (c) => {
@@ -1481,6 +1516,7 @@ storage.openapi(getUploadParts, async (c) => {
   if (!key) {
     throw new FlareBaseError(400, 'Missing required query param: key.', undefined, 'validation-failed');
   }
+  validateStorageKey(key);
 
   // Security: check write rule (resume upload = write operation)
   const signedClaims = await verifySignedUploadQuery(c, bucketName, key, uploadId);
@@ -2292,7 +2328,10 @@ storage.openapi(uploadPart, async (c) => {
     }
   }
 
-  const part = await multipartUpload.uploadPart(partNumber, c.req.raw.body!);
+  if (!c.req.raw.body) {
+    throw new FlareBaseError(400, 'Request body is required for multipart upload part.', undefined, 'validation-failed');
+  }
+  const part = await multipartUpload.uploadPart(partNumber, c.req.raw.body);
 
   // M17: Save part info to independent per-part KV key to avoid read-modify-write lost updates
   const partKey = partTrackingPartKey(bucketName, key, uploadId, part.partNumber);

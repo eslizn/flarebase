@@ -452,7 +452,7 @@ describe('validateScopedKey', () => {
     expect(validateScopedKey('jb_expb_payload', 'any:scope', keymap)).toBe('invalid');
   });
 
-  it('expiresAt: invalid date string passes (NaN check)', () => {
+  it('expiresAt: invalid date string fails closed', () => {
     const entry = makeEntry({
       kid: 'expn',
       inlineSecret: 'jb_expn_payload',
@@ -460,7 +460,7 @@ describe('validateScopedKey', () => {
       constraints: { expiresAt: 'not-a-date' },
     });
     const keymap = new Map([['expn', { entry, secret: 'jb_expn_payload' }]]);
-    expect(validateScopedKey('jb_expn_payload', 'any:scope', keymap)).toBe('valid');
+    expect(validateScopedKey('jb_expn_payload', 'any:scope', keymap)).toBe('invalid');
   });
 
   it('env constraint: matching env passes', () => {

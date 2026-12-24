@@ -54,7 +54,7 @@ import { hasStorageBody, type ObjectStorage, type StorageListOptions, type Stora
 import { type WorkerKv } from './cloudflare/binding-types.js';
 import { getObjectStorage } from './worker-storage.js';
 import { getEmailSender, getInternalKv, getNamedKv, getPushSender, getVectorIndex, requireInternalKv } from './worker-bindings.js';
-import { getPushLogs, storePushLog, type PushLogEntry } from './push-token.js';
+import { getPushLogs, redactPushToken, storePushLog, type PushLogEntry } from './push-token.js';
 import type { PushPayload } from './cloudflare/push-types.js';
 import type { VectorQueryOptions, VectorRecord } from './cloudflare/vector-types.js';
 import {
@@ -421,6 +421,12 @@ const PLUGIN_STORAGE_HOOKS = new Set<StorageTrigger['event']>([
   'beforeUpload', 'afterUpload', 'beforeDownload', 'beforeDelete', 'afterDelete', 'onMetadataUpdate',
 ]);
 
+const PLUGIN_AUTH_HOOKS = new Set<AuthTrigger['event']>([
+  'beforeSignUp', 'afterSignUp', 'beforeSignIn', 'afterSignIn', 'onTokenRefresh',
+  'beforePasswordReset', 'afterPasswordReset', 'beforeSignOut', 'afterSignOut',
+  'onDeleteAccount', 'onEmailVerified',
+]);
+
 /** Register shared plugin functions without replacing existing app definitions. */
 export function registerPluginFunctions(plugins?: readonly PluginInstance[]): void {
   if (!plugins?.length) return;
@@ -434,9 +440,15 @@ export function registerPluginFunctions(plugins?: readonly PluginInstance[]): vo
   for (const plugin of plugins) {
     for (const [event, handler] of Object.entries(plugin.hooks ?? {})) {
       if (typeof handler !== 'function') continue;
-      const trigger: StorageTrigger | AuthTrigger = PLUGIN_STORAGE_HOOKS.has(event as StorageTrigger['event'])
-        ? { type: 'storage', event: event as StorageTrigger['event'] }
-        : { type: 'auth', event: event as AuthTrigger['event'] };
+      let trigger: StorageTrigger | AuthTrigger;
+      if (PLUGIN_STORAGE_HOOKS.has(event as StorageTrigger['event'])) {
+        trigger = { type: 'storage', event: event as StorageTrigger['event'] };
+      } else if (PLUGIN_AUTH_HOOKS.has(event as AuthTrigger['event'])) {
+        trigger = { type: 'auth', event: event as AuthTrigger['event'] };
+      } else {
+        console.warn(`[FlareBase] Ignoring unknown plugin hook event '${event}' in plugin '${plugin.name}'.`);
+        continue;
+      }
       registerFunction(`__hook__/${plugin.name}/${event}`, { trigger, handler });
     }
   }
@@ -2106,7 +2118,7 @@ export function buildFunctionPushProxy(
     return typeof val === 'string' && val.length > 0 ? val : undefined;
   };
 
-  const useInProcess = env !== undefined && (!workerUrl || !serviceKey);
+  const useInProcess = env !== undefined;
   if (useInProcess) {
     const requireProvider = () => {
       const config = parseConfig(env);
@@ -2268,7 +2280,7 @@ export function buildFunctionPushProxy(
             probeId: traceValue(payload, 'probeId'),
             title: payload.title,
             body: payload.body,
-            target: token,
+            target: await redactPushToken(token),
           };
           runWaitUntil(storePushLog(kv, '__direct-token__', logEntry));
         }

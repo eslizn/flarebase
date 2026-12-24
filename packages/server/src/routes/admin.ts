@@ -65,7 +65,8 @@ import {
 import * as authView from '../lib/auth-view.js';
 import { resolveAuthDb, type AuthDb } from '../lib/auth-db.js';
 import { getPublicProfileWithCache } from './users.js';
-import { createSignedToken, parseDuration } from './storage.js';
+import { INTERNAL_STORAGE_NAMESPACE } from '../lib/signed-upload-grants.js';
+import { createSignedToken, parseDuration, validateStorageKey } from './storage.js';
 import {
   applyStorageContentSecurityHeaders,
   normalizeStorageContentType,
@@ -552,7 +553,7 @@ adminRoute.openapi(adminRefresh, async (c) => {
   const body = await c.req.json<{ refreshToken?: string }>()
     .catch((): { refreshToken?: string } => ({}));
   const refreshToken = isAdminCookieAuthTransport(c)
-    ? (readAdminRefreshCookie(c) ?? body.refreshToken)
+    ? readAdminRefreshCookie(c)
     : body.refreshToken;
   if (!refreshToken) {
     if (isAdminCookieAuthTransport(c)) {
@@ -693,7 +694,7 @@ adminRoute.openapi(adminLogout, async (c) => {
     .catch((): { refreshToken?: string } => ({}));
   const cookieTransport = isAdminCookieAuthTransport(c);
   const refreshToken = cookieTransport
-    ? (readAdminRefreshCookie(c) ?? body.refreshToken)
+    ? readAdminRefreshCookie(c)
     : body.refreshToken;
   if (!refreshToken && !cookieTransport) {
     throw new FlareBaseError(400, 'Refresh token is required.', undefined, 'validation-failed');
@@ -1268,13 +1269,35 @@ const adminListBucketObjects = createRoute({
   },
 });
 
+function requireAdminStorageBucket(env: Env, bucketName: string): void {
+  if (bucketName === INTERNAL_STORAGE_NAMESPACE) {
+    throw new FlareBaseError(404, `Bucket "${bucketName}" not found.`, undefined, 'not-found');
+  }
+  const config = parseConfig(env);
+  const buckets = config?.storage?.buckets;
+  if (!buckets || !Object.hasOwn(buckets, bucketName)) {
+    throw new FlareBaseError(404, `Bucket "${bucketName}" not found.`, undefined, 'not-found');
+  }
+}
+
+function validateAdminStoragePrefix(userPrefix: string): void {
+  if (!userPrefix) return;
+  const trimmed = userPrefix.endsWith('/') ? userPrefix.slice(0, -1) : userPrefix;
+  if (trimmed) {
+    validateStorageKey(trimmed);
+  }
+}
+
 api.openapi(adminListBucketObjects, async (c) => {
-  const bucketName = c.req.param('name');
+  const bucketName = c.req.param('name')!;
+  requireAdminStorageBucket(c.env, bucketName);
   const userPrefix = c.req.query('prefix') || '';
+  validateAdminStoragePrefix(userPrefix);
   const delimiter = c.req.query('delimiter') || '';
   const prefix = `${bucketName}/${userPrefix}`;
   const cursor = c.req.query('cursor');
-  const limit = parseInt(c.req.query('limit') || '50', 10);
+  const rawLimit = Number.parseInt(c.req.query('limit') || '50', 10);
+  const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(rawLimit, 1000)) : 50;
 
   const listOptions: StorageListOptions = { prefix, limit, include: ['httpMetadata'] };
   if (cursor) listOptions.cursor = cursor;
@@ -1316,7 +1339,9 @@ const adminGetBucketObject = createRoute({
 
 api.openapi(adminGetBucketObject, async (c) => {
   const bucketName = c.req.param('name')!;
+  requireAdminStorageBucket(c.env, bucketName);
   const key = c.req.param('key')!;
+  validateStorageKey(key);
   const fullKey = `${bucketName}/${key}`;
   const obj = await getObjectStorage(c.env).get(fullKey);
   if (!obj || !hasStorageBody(obj)) throw new FlareBaseError(404, 'Object not found.', undefined, 'not-found');
@@ -1342,8 +1367,10 @@ const adminDeleteBucketObject = createRoute({
 });
 
 api.openapi(adminDeleteBucketObject, async (c) => {
-  const bucketName = c.req.param('name');
-  const key = c.req.param('key');
+  const bucketName = c.req.param('name')!;
+  requireAdminStorageBucket(c.env, bucketName);
+  const key = c.req.param('key')!;
+  validateStorageKey(key);
   const fullKey = `${bucketName}/${key}`;
 
   await getObjectStorage(c.env).delete(fullKey);
@@ -1366,7 +1393,8 @@ const adminGetBucketStats = createRoute({
 });
 
 api.openapi(adminGetBucketStats, async (c) => {
-  const bucketName = c.req.param('name');
+  const bucketName = c.req.param('name')!;
+  requireAdminStorageBucket(c.env, bucketName);
   let totalObjects = 0;
   let totalSize = 0;
   let listCursor: string | undefined;
@@ -1416,11 +1444,13 @@ const adminCreateSignedUrl = createRoute({
 
 api.openapi(adminCreateSignedUrl, async (c) => {
   const bucketName = c.req.param('name')!;
+  requireAdminStorageBucket(c.env, bucketName);
   const body = await c.req.json<{ key: string; expiresIn?: string }>();
 
   if (!body.key) {
     throw new FlareBaseError(400, 'Missing required field: key.', undefined, 'validation-failed');
   }
+  validateStorageKey(body.key);
 
   // Check file exists
   const fullKey = `${bucketName}/${body.key}`;
@@ -2803,13 +2833,17 @@ api.openapi(adminGetEmailTemplates, (c) => {
   }
 });
 
+const safeLocaleSchema = z.string()
+  .regex(/^[A-Za-z0-9_-]{2,16}$/)
+  .refine((v) => v !== '__proto__' && v !== 'constructor' && v !== 'prototype', 'Invalid locale key.');
+
 const emailTemplatesUpdateSchema = z.strictObject({
   type: z.enum(EMAIL_TEMPLATE_TYPES).optional(),
-  locale: z.string().regex(/^[A-Za-z0-9_-]{2,16}$/).optional(),
+  locale: safeLocaleSchema.optional(),
   subject: z.string().nullable().optional(),
   template: z.string().nullable().optional(),
   appName: z.string().nullable().optional(),
-  defaultLocale: z.string().regex(/^[A-Za-z0-9_-]{2,16}$/).nullable().optional(),
+  defaultLocale: safeLocaleSchema.nullable().optional(),
   verifyUrl: z.string().nullable().optional(),
   resetUrl: z.string().nullable().optional(),
   magicLinkUrl: z.string().nullable().optional(),
@@ -2870,17 +2904,41 @@ api.openapi(adminUpdateEmailTemplates, async (c) => {
       }
     : {};
 
+  const normalizeEmailUrl = (value: string | null, field: string): string | null => {
+    const normalized = normalizeNullableStringField(value);
+    if (!normalized) return null;
+    const hasCtrl = [...normalized].some((ch) => ch.charCodeAt(0) <= 0x1f || ch.charCodeAt(0) === 0x7f);
+    if (hasCtrl || normalized.includes('\\')) {
+      throw new FlareBaseError(400, `${field} contains disallowed characters.`, undefined, 'validation-failed');
+    }
+    if (normalized.startsWith('/')) {
+      if (normalized.startsWith('//')) {
+        throw new FlareBaseError(400, `${field} must not use protocol-relative URLs.`, undefined, 'validation-failed');
+      }
+      return normalized;
+    }
+    try {
+      const parsed = new URL(normalized);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return normalized;
+      }
+    } catch {
+      // fall through
+    }
+    throw new FlareBaseError(400, `${field} must be a relative '/' path or an http(s) URL.`, undefined, 'validation-failed');
+  };
+
   if (body.appName !== undefined) prevTpl.appName = normalizeNullableStringField(body.appName) ?? null;
   if (body.defaultLocale !== undefined) {
     prevTpl.defaultLocale = normalizeNullableStringField(body.defaultLocale) ?? null;
   }
-  if (body.verifyUrl !== undefined) prevTpl.verifyUrl = normalizeNullableStringField(body.verifyUrl) ?? null;
-  if (body.resetUrl !== undefined) prevTpl.resetUrl = normalizeNullableStringField(body.resetUrl) ?? null;
+  if (body.verifyUrl !== undefined) prevTpl.verifyUrl = normalizeEmailUrl(body.verifyUrl, 'verifyUrl');
+  if (body.resetUrl !== undefined) prevTpl.resetUrl = normalizeEmailUrl(body.resetUrl, 'resetUrl');
   if (body.magicLinkUrl !== undefined) {
-    prevTpl.magicLinkUrl = normalizeNullableStringField(body.magicLinkUrl) ?? null;
+    prevTpl.magicLinkUrl = normalizeEmailUrl(body.magicLinkUrl, 'magicLinkUrl');
   }
   if (body.emailChangeUrl !== undefined) {
-    prevTpl.emailChangeUrl = normalizeNullableStringField(body.emailChangeUrl) ?? null;
+    prevTpl.emailChangeUrl = normalizeEmailUrl(body.emailChangeUrl, 'emailChangeUrl');
   }
 
   if (body.type) {
@@ -3268,6 +3326,21 @@ api.openapi(adminUpdateIntegrationsSettings, async (c) => {
           'validation-failed',
         );
       }
+      if (effectiveConfig.release === true) {
+        const baseHostnames = Array.isArray(baseCaptchaObj?.hostnames) ? baseCaptchaObj.hostnames : [];
+        const envHostnames = c.env.CAPTCHA_HOSTNAMES
+          ? c.env.CAPTCHA_HOSTNAMES.split(',').map((h: string) => h.trim()).filter(Boolean)
+          : [];
+        const effectiveHostnames = Array.isArray(next.hostnames) ? next.hostnames : [...baseHostnames, ...envHostnames];
+        if (effectiveHostnames.length === 0) {
+          throw new FlareBaseError(
+            400,
+            'CAPTCHA requires at least one hostname when enabled in release mode.',
+            undefined,
+            'validation-failed',
+          );
+        }
+      }
     }
     nextCaptcha = next;
   }
@@ -3467,7 +3540,7 @@ api.openapi(adminSendPasswordReset, async (c) => {
     getRequestBackground(c) ?? { waitUntil: () => {} },
     user,
     token,
-    c.req.header('accept-language'),
+    c.req.header('x-flarebase-locale') || c.req.header('accept-language'),
   );
 
   const body = { ok: true, message: 'Password reset token created.' };
@@ -3500,13 +3573,7 @@ const adminUploadFile = createRoute({
 
 api.openapi(adminUploadFile, async (c) => {
   const bucketName = c.req.param('name')!;
-
-  // Validate bucket exists
-  const config = parseConfig(c.env);
-  const buckets = Object.keys(config?.storage?.buckets || {});
-  if (!buckets.includes(bucketName)) {
-    throw new FlareBaseError(404, `Bucket "${bucketName}" not found.`, undefined, 'not-found');
-  }
+  requireAdminStorageBucket(c.env, bucketName);
 
   let formData: FormData;
   try {
@@ -3519,6 +3586,7 @@ api.openapi(adminUploadFile, async (c) => {
 
   const key = (formData.get('key') as string) || file.name;
   if (!key) throw new FlareBaseError(400, 'File key is required.', undefined, 'validation-failed');
+  validateStorageKey(key);
   const contentType = normalizeStorageContentType(file.type);
 
   const fullKey = `${bucketName}/${key}`;

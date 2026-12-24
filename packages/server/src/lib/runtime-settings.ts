@@ -154,6 +154,7 @@ export interface RuntimeSettingsSnapshot {
   sms?: RuntimeSmsSettingsData;
   captcha?: RuntimeCaptchaSettingsData;
   updatedAtByKey: Partial<Record<RuntimeSettingKey, string>>;
+  unreadableKeys?: RuntimeSettingKey[];
 }
 
 interface D1StatementLike {
@@ -276,12 +277,12 @@ export async function encryptSettingPayload(
   return `${ENVELOPE_PREFIX}${toBase64Url(iv)}:${toBase64Url(new Uint8Array(ciphertext))}`;
 }
 
-export async function decryptSettingPayload(
+async function decryptSettingPayloadWithMeta(
   envelope: string,
   secret: string,
   settingKey: string,
   oldSecret?: string,
-): Promise<string> {
+): Promise<{ plaintext: string; usedOldSecret: boolean }> {
   if (!envelope.startsWith(ENVELOPE_PREFIX)) {
     throw new Error('Unsupported encrypted setting envelope version.');
   }
@@ -294,23 +295,38 @@ export async function decryptSettingPayload(
   const ciphertext = fromBase64Url(parts[1]);
   const aad = new TextEncoder().encode(settingKey);
 
-  const secretsToTry = [secret, ...(oldSecret && oldSecret !== secret ? [oldSecret] : [])];
+  const candidates: Array<{ value: string; isOld: boolean }> = [];
+  if (secret) candidates.push({ value: secret, isOld: false });
+  if (oldSecret && oldSecret !== secret) candidates.push({ value: oldSecret, isOld: true });
+
   let lastError: unknown;
-  for (const candidate of secretsToTry) {
-    if (!candidate) continue;
+  for (const candidate of candidates) {
     try {
-      const cryptoKey = await deriveSettingKey(candidate, settingKey);
+      const cryptoKey = await deriveSettingKey(candidate.value, settingKey);
       const plaintextBuf = await crypto.subtle.decrypt(
         { name: 'AES-GCM', iv, additionalData: aad },
         cryptoKey,
         ciphertext,
       );
-      return new TextDecoder().decode(plaintextBuf);
+      return {
+        plaintext: new TextDecoder().decode(plaintextBuf),
+        usedOldSecret: candidate.isOld,
+      };
     } catch (err) {
       lastError = err;
     }
   }
   throw lastError instanceof Error ? lastError : new Error('Failed to decrypt setting payload.');
+}
+
+export async function decryptSettingPayload(
+  envelope: string,
+  secret: string,
+  settingKey: string,
+  oldSecret?: string,
+): Promise<string> {
+  const { plaintext } = await decryptSettingPayloadWithMeta(envelope, secret, settingKey, oldSecret);
+  return plaintext;
 }
 
 interface RawSettingRow {
@@ -405,14 +421,27 @@ export async function hydrateRuntimeSettings(
       if (isEncrypted) {
         if (!secret) {
           console.warn(`[FlareBase] Cannot decrypt runtime setting '${key}': JWT_ADMIN_SECRET is missing.`);
+          (snapshot.unreadableKeys ??= []).push(key);
           continue;
         }
-        jsonStr = await decryptSettingPayload(row.value, secret, key, oldSecret);
+        const decrypted = await decryptSettingPayloadWithMeta(row.value, secret, key, oldSecret);
+        jsonStr = decrypted.plaintext;
+        if (decrypted.usedOldSecret) {
+          try {
+            const reEncrypted = await encryptSettingPayload(jsonStr, secret, key);
+            await db.prepare(
+              'UPDATE _runtime_settings SET value = ?, encrypted = 1 WHERE key = ?',
+            ).bind(reEncrypted, key).run();
+          } catch {
+            console.warn(`[FlareBase] Failed to lazily re-encrypt runtime setting '${key}'.`);
+          }
+        }
       }
       const parsed: unknown = JSON.parse(jsonStr);
       assignSnapshotKey(snapshot, key, parsed, updatedAt);
     } catch {
       console.warn(`[FlareBase] Skipping unreadable runtime setting '${key}'.`);
+      (snapshot.unreadableKeys ??= []).push(key);
     }
   }
 

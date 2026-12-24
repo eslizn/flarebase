@@ -329,9 +329,17 @@ export async function executeAdminMenuCrud(
 function sanitizeActionRedirectUrl(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
-  if (!trimmed) return undefined;
+  const hasCtrl = [...trimmed].some((ch) => ch.charCodeAt(0) <= 0x1f || ch.charCodeAt(0) === 0x7f);
+  if (!trimmed || hasCtrl || trimmed.includes('\\')) return undefined;
   if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
-  if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    return undefined;
+  }
   return undefined;
 }
 

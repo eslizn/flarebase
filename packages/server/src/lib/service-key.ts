@@ -289,10 +289,11 @@ function checkConstraints(entry: ServiceKeyEntry, ctx?: ConstraintContext): bool
   // An unrecognized restriction from an untyped config cannot authorize a request.
   if (Object.keys(unsupported).length) return false;
 
-  // 1. Expiry check
-  if (expiresAt) {
+  // 1. Expiry check (fail-closed on malformed timestamps)
+  if (expiresAt !== undefined) {
+    if (typeof expiresAt !== 'string' || !expiresAt.trim()) return false;
     const deadline = new Date(expiresAt).getTime();
-    if (!isNaN(deadline) && Date.now() >= deadline) return false;
+    if (!Number.isFinite(deadline) || Date.now() >= deadline) return false;
   }
 
   // 2. Environment check — ENVIRONMENT env var must be in allowed list
@@ -490,6 +491,9 @@ export function resolveAdminDataScope(pathname: string, method: string): ScopeSt
   }
   if (!subPath.startsWith('/')) subPath = `/${subPath}`;
 
+  if (/^\/menu\/[^/]+\/actions\/[^/]+(?:\/|$)/.test(subPath)) {
+    return 'admin:data:menu:actions:execute';
+  }
   if (
     subPath === '/tables' || subPath.startsWith('/tables/')
     || subPath === '/menu' || subPath.startsWith('/menu/')

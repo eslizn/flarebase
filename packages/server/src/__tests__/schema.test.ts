@@ -592,7 +592,7 @@ describe('FTS5 definition reconciliation', () => {
       'DROP TRIGGER IF EXISTS "blocks_au";',
       'DROP TABLE IF EXISTS "blocks_fts";',
     ]);
-    expect(ddls[4]).toContain('fts5(plainText, content');
+    expect(ddls[4]).toContain('fts5("plainText", "content"');
     expect(ddls.at(-1)).toBe(
       'INSERT INTO "blocks_fts"("blocks_fts") VALUES (\'rebuild\');',
     );
@@ -1090,7 +1090,7 @@ describe('generateFTS5DDL — mutation-killing', () => {
 
   it('fields listed in fts5() definition', () => {
     const ddl = generateFTS5DDL('t', ['title', 'body']);
-    expect(ddl).toContain('fts5(title, body,');
+    expect(ddl).toContain('fts5("title", "body",');
   });
 
   it("content sync references base table with content='tableName'", () => {
