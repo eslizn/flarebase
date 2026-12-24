@@ -460,4 +460,22 @@ describe('AdminFlareBase — additional methods', () => {
       admin.destroy();
     }).not.toThrow();
   });
+
+  it('throws invalid-url FlareBaseError when URL and FLAREBASE_URL are missing', () => {
+    const prev = process.env.FLAREBASE_URL;
+    delete process.env.FLAREBASE_URL;
+    try {
+      expect(() => createAdminClient()).toThrowError(expect.objectContaining({
+        slug: 'invalid-url',
+      }));
+    } finally {
+      if (prev !== undefined) process.env.FLAREBASE_URL = prev;
+    }
+  });
+
+  it('rejects AdminAuthClient calls locally with 403 when serviceKey is empty or whitespace', async () => {
+    const admin = createAdminClient(DUMMY_URL, { serviceKey: '   ' });
+    await expect(admin.auth.getUser('u1')).rejects.toMatchObject({ status: 403 });
+    admin.destroy();
+  });
 });

@@ -631,6 +631,45 @@ export class TokenManager {
     return this.transport === 'httpOnlyCookie';
   }
 
+  private isAcceptableTokenRefreshMessage(
+    data: unknown,
+    minEpoch?: number,
+  ): data is { accessToken: string; refreshToken: string; authEpoch?: number } {
+    if (this.hasPendingSignOut() || !data || typeof data !== 'object') {
+      return false;
+    }
+    const candidate = data as { accessToken?: unknown; refreshToken?: unknown; authEpoch?: unknown };
+    if (
+      typeof candidate.accessToken !== 'string'
+      || candidate.accessToken.length === 0
+      || typeof candidate.refreshToken !== 'string'
+      || candidate.refreshToken.length === 0
+    ) {
+      return false;
+    }
+    const currentEpoch = this.currentAuthEpoch();
+    if (candidate.authEpoch !== undefined) {
+      if (
+        typeof candidate.authEpoch !== 'number'
+        || !Number.isSafeInteger(candidate.authEpoch)
+        || candidate.authEpoch < currentEpoch
+        || (minEpoch !== undefined && candidate.authEpoch < minEpoch)
+      ) {
+        return false;
+      }
+      return true;
+    }
+    // Legacy peer tabs omit authEpoch; require an active local refresh session
+    // and an unchanged expected epoch before accepting.
+    if (!this.storage.getItem(this.keys.refreshTokenKey)) {
+      return false;
+    }
+    if (minEpoch !== undefined && !this.isAuthEpochCurrent(minEpoch)) {
+      return false;
+    }
+    return true;
+  }
+
   /** Set up cross-tab listener for token changes */
   private setupCrossTabListeners(): void {
     if (typeof window === 'undefined') return;
@@ -639,7 +678,8 @@ export class TokenManager {
     if (typeof BroadcastChannel !== 'undefined') {
       this.broadcastChannel = new BroadcastChannel(this.keys.broadcastChannelName);
       this.broadcastChannel.onmessage = (event: MessageEvent) => {
-        const { type, accessToken, refreshToken } = event.data;
+        if (!event.data || typeof event.data !== 'object') return;
+        const { type } = event.data as { type?: unknown };
         if (type === 'session-refreshed' && this.usesHttpOnlyCookie) {
           if (this.hasPendingSignOut()) return;
           // A peer rotated the shared HttpOnly cookie. Never receive its access
@@ -648,10 +688,14 @@ export class TokenManager {
           this.handleCookieSessionMarkerChange(
             this.storage.getItem(this.keys.cookieSessionKey),
           );
-        } else if (type === 'token-refreshed' && accessToken && refreshToken && !this.usesHttpOnlyCookie) {
-          this.accessToken = accessToken;
-          this.storage.setItem(this.keys.refreshTokenKey, refreshToken);
-          this.updateUser(accessToken);
+        } else if (type === 'token-refreshed' && !this.usesHttpOnlyCookie) {
+          if (!this.isAcceptableTokenRefreshMessage(event.data)) return;
+          if (typeof event.data.authEpoch === 'number') {
+            this.authEpoch = Math.max(this.authEpoch, event.data.authEpoch);
+          }
+          this.accessToken = event.data.accessToken;
+          this.storage.setItem(this.keys.refreshTokenKey, event.data.refreshToken);
+          this.updateUser(event.data.accessToken);
         } else if (type === 'signed-out') {
           this.authEpoch = Math.max(this.authEpoch, this.readPersistedAuthEpoch());
           const preserveRefreshLock = this.usesHttpOnlyCookie && this.hasPendingSignOut();
@@ -909,7 +953,7 @@ export class TokenManager {
         this.assertAuthEpoch(expectedEpoch);
         return this.refreshAfterCookieSignal(doRefresh, expectedEpoch);
       }
-      return this.waitForRefreshResult();
+      return this.waitForRefreshResult(expectedEpoch);
     }
 
     // Acquire lock and verify ownership. Two tabs can otherwise both read an
@@ -930,7 +974,7 @@ export class TokenManager {
         this.assertAuthEpoch(expectedEpoch);
         return this.refreshAfterCookieSignal(doRefresh, expectedEpoch);
       }
-      return this.waitForRefreshResult();
+      return this.waitForRefreshResult(expectedEpoch);
     }
 
     const storedRefreshToken = this.storage.getItem(this.keys.refreshTokenKey);
@@ -1162,7 +1206,7 @@ export class TokenManager {
    * result. On timeout this does NOT refresh here — it clears the (presumed
    * stale) leader lock and rejects so the CALLER can retry and become leader.
    */
-  private waitForRefreshResult(): Promise<string> {
+  private waitForRefreshResult(expectedEpoch?: number): Promise<string> {
     if (!this.storage.getItem(this.keys.refreshTokenKey)) {
       return Promise.reject(new FlareBaseError(401, 'Not authenticated'));
     }
@@ -1195,11 +1239,20 @@ export class TokenManager {
 
       if (this.broadcastChannel) {
         const handler = (event: MessageEvent) => {
+          if (!event.data || typeof event.data !== 'object') return;
+          if (expectedEpoch !== undefined && !this.isAuthEpochCurrent(expectedEpoch)) {
+            rejectSignedOut();
+            return;
+          }
           if (event.data?.type === 'token-refreshed') {
+            if (!this.isAcceptableTokenRefreshMessage(event.data, expectedEpoch)) return;
             if (settled) return;
             settled = true;
             clearTimeout(timeout);
             cleanup();
+            if (typeof event.data.authEpoch === 'number') {
+              this.authEpoch = Math.max(this.authEpoch, event.data.authEpoch);
+            }
             this.accessToken = event.data.accessToken;
             this.storage.setItem(this.keys.refreshTokenKey, event.data.refreshToken);
             this.updateUser(event.data.accessToken);
@@ -1300,6 +1353,7 @@ export class TokenManager {
         type: 'token-refreshed',
         accessToken: tokens.accessToken,
         refreshToken: tokens.refreshToken,
+        authEpoch: this.currentAuthEpoch(),
       });
     } else if (typeof window !== 'undefined') {
       // Fallback: signal via a storage event. Park ONLY the short-lived access
@@ -1308,7 +1362,12 @@ export class TokenManager {
       // timer is a backstop; waiters clear the entry the moment they consume it.
       const result: StoredRefreshResult = { accessToken: tokens.accessToken, timestamp: Date.now() };
       this.storage.setItem(this.keys.refreshResultKey, JSON.stringify(result));
-      setTimeout(() => this.storage.removeItem(this.keys.refreshResultKey), REFRESH_RESULT_TTL_MS);
+      setTimeout(() => {
+        const current = parseRefreshResult(this.storage.getItem(this.keys.refreshResultKey));
+        if (current && current.timestamp === result.timestamp && current.accessToken === result.accessToken) {
+          this.storage.removeItem(this.keys.refreshResultKey);
+        }
+      }, REFRESH_RESULT_TTL_MS);
     }
   }
 
@@ -1454,7 +1513,10 @@ export class TokenManager {
   }
 
   /** Drop the current access token so the next request must re-authenticate or refresh. */
-  invalidateAccessToken(): void {
+  invalidateAccessToken(failedToken?: string): void {
+    if (failedToken !== undefined && this.accessToken !== failedToken) {
+      return;
+    }
     this.accessToken = null;
     if (!this.hasRefreshSession()) {
       this.cachedUser = null;

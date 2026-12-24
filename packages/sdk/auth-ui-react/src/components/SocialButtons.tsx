@@ -4,7 +4,7 @@
  * Renders a button for each configured provider.
  * Uses signInWithOAuth which redirects the browser.
  */
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import { useAuthContext } from '../context.js';
 
 /** Display labels for well-known OAuth providers */
@@ -34,15 +34,35 @@ export function SocialButtons({ className }: SocialButtonsProps) {
   const cx = config.classPrefix;
   const providers = config.providers;
   const [error, setError] = useState<string | null>(null);
+  const [loadingProvider, setLoadingProvider] = useState<string | null>(null);
+  const submittingRef = useRef(false);
 
-  const handleOAuth = useCallback(async (provider: string) => {
+  const handleOAuth = useCallback((provider: string) => {
+    if (submittingRef.current) return;
     setError(null);
+    submittingRef.current = true;
+    setLoadingProvider(provider);
+    const finish = () => {
+      submittingRef.current = false;
+      setLoadingProvider(null);
+    };
     try {
-      await Promise.resolve(client.auth.signInWithOAuth(provider, {
+      const result = client.auth.signInWithOAuth(provider, {
         redirectUrl: config.oauthRedirectUrl,
-      }));
+      }) as unknown;
+      if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
+        return Promise.resolve(result).then(
+          finish,
+          (err: any) => {
+            setError(err?.message || 'OAuth sign-in failed');
+            finish();
+          },
+        );
+      }
+      finish();
     } catch (err: any) {
       setError(err?.message || 'OAuth sign-in failed');
+      finish();
     }
   }, [client, config.oauthRedirectUrl]);
 
@@ -54,7 +74,7 @@ export function SocialButtons({ className }: SocialButtonsProps) {
         <span>{labels.orContinueWith}</span>
       </div>
 
-      {error && <div className={`${cx}-error`}>{error}</div>}
+      {error && <div className={`${cx}-error`} role="alert" aria-live="assertive">{error}</div>}
 
       <div className={`${cx}-social-buttons`}>
         {providers.map((provider) => (
@@ -63,8 +83,9 @@ export function SocialButtons({ className }: SocialButtonsProps) {
             type="button"
             className={`${cx}-button ${cx}-button-social ${cx}-button-${provider}`}
             onClick={() => handleOAuth(provider)}
+            disabled={loadingProvider !== null}
           >
-            {PROVIDER_LABELS[provider] || provider}
+            {Object.hasOwn(PROVIDER_LABELS, provider) ? PROVIDER_LABELS[provider] : provider}
           </button>
         ))}
       </div>

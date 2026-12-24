@@ -4,7 +4,7 @@
  * Headless-first: renders with CSS class hooks, no inline styles.
  * Uses `classPrefix` from AuthProvider context (default: 'eb-auth').
  */
-import React, { useState, useCallback, type FormEvent } from 'react';
+import React, { useState, useCallback, useRef, type FormEvent } from 'react';
 import { useAuthContext } from '../context.js';
 import type { AuthView } from '../context.js';
 
@@ -27,10 +27,13 @@ export function SignIn({ onSuccess, onMfaRequired, onViewChange, className }: Si
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const submittingRef = useRef(false);
 
   const handleSubmit = useCallback(async (e: FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
     setError(null);
+    submittingRef.current = true;
     setLoading(true);
     try {
       const result = await client.auth.signIn({ email, password });
@@ -40,8 +43,9 @@ export function SignIn({ onSuccess, onMfaRequired, onViewChange, className }: Si
         onSuccess?.();
       }
     } catch (err: any) {
-      setError(err.message || 'Sign in failed');
+      setError(err?.message || 'Sign in failed');
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
   }, [client, email, password, onSuccess, onMfaRequired]);
@@ -50,10 +54,11 @@ export function SignIn({ onSuccess, onMfaRequired, onViewChange, className }: Si
     <form
       className={`${cx}-form ${cx}-sign-in ${className || ''}`.trim()}
       onSubmit={handleSubmit}
+      aria-busy={loading}
     >
       <h2 className={`${cx}-title`}>{labels.signIn}</h2>
 
-      {error && <div className={`${cx}-error`}>{error}</div>}
+      {error && <div className={`${cx}-error`} role="alert" aria-live="assertive">{error}</div>}
 
       <div className={`${cx}-field`}>
         <label className={`${cx}-label`} htmlFor={`${cx}-email`}>

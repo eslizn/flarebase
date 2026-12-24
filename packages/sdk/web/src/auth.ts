@@ -757,205 +757,258 @@ export class AuthClient {
       ?? (typeof window !== 'undefined' ? window.location.href : '');
     if (!callbackUrl) return null;
 
+    let parsed: URL;
     try {
-      const parsed = new URL(
+      parsed = new URL(
         callbackUrl,
         typeof window !== 'undefined' ? window.location.origin : 'http://localhost',
       );
-      const shouldScrubBrowserUrl = (() => {
-        if (typeof window === 'undefined') return false;
-        if (!url) return true;
-        try {
-          return new URL(window.location.href).href === parsed.href;
-        } catch {
-          return false;
-        }
-      })();
-      const fragmentParams = new URLSearchParams(parsed.hash.startsWith('#') ? parsed.hash.slice(1) : parsed.hash);
-      const authCallbackKeys = [
-        'access_token',
-        'refresh_token',
-        'oauth_exchange_ticket',
-        'oauth_link_ticket',
-        'auth_transport',
-        OAUTH_RECOVERY_NONCE_PARAM,
-        'error',
-        'error_description',
-      ] as const;
-      type AuthCallbackKey = typeof authCallbackKeys[number];
-      const callbackValues = new Map<AuthCallbackKey, string>();
-      const presentCallbackKeys = new Set<AuthCallbackKey>();
-      for (const key of authCallbackKeys) {
-        if (fragmentParams.has(key) || parsed.searchParams.has(key)) {
-          presentCallbackKeys.add(key);
-          const value = fragmentParams.get(key) ?? parsed.searchParams.get(key);
-          if (value !== null) callbackValues.set(key, value);
-        }
-      }
-      const getCallbackParam = (key: AuthCallbackKey): string | null =>
-        callbackValues.get(key) ?? null;
-      const hasCallbackParam = (key: AuthCallbackKey): boolean =>
-        presentCallbackKeys.has(key);
-      const hasAnyCallbackParam = presentCallbackKeys.size > 0;
+    } catch {
+      return null;
+    }
 
-      if (!hasAnyCallbackParam) {
-        const pending = this.tokenManager.getPendingOAuthCompletion();
-        if (pending) return await this.completePendingOAuthTicket(pending);
+    const shouldScrubBrowserUrl = (() => {
+      if (typeof window === 'undefined') return false;
+      if (!url) return true;
+      try {
+        return new URL(window.location.href).href === parsed.href;
+      } catch {
+        return false;
       }
+    })();
+    const fragmentParams = new URLSearchParams(parsed.hash.startsWith('#') ? parsed.hash.slice(1) : parsed.hash);
+    const authCallbackKeys = [
+      'access_token',
+      'refresh_token',
+      'oauth_exchange_ticket',
+      'oauth_link_ticket',
+      'auth_transport',
+      OAUTH_RECOVERY_NONCE_PARAM,
+      'error',
+      'error_description',
+    ] as const;
+    type AuthCallbackKey = typeof authCallbackKeys[number];
+    const callbackValues = new Map<AuthCallbackKey, string>();
+    const presentCallbackKeys = new Set<AuthCallbackKey>();
+    for (const key of authCallbackKeys) {
+      if (fragmentParams.has(key) || parsed.searchParams.has(key)) {
+        presentCallbackKeys.add(key);
+        const value = fragmentParams.get(key) ?? parsed.searchParams.get(key);
+        if (value !== null) callbackValues.set(key, value);
+      }
+    }
+    const getCallbackParam = (key: AuthCallbackKey): string | null =>
+      callbackValues.get(key) ?? null;
+    const hasCallbackParam = (key: AuthCallbackKey): boolean =>
+      presentCallbackKeys.has(key);
+    const hasAnyCallbackParam = presentCallbackKeys.size > 0;
 
-      // Bearer tokens and OAuth authority leave the current browser URL before
-      // any storage lookup/removal or network request. Preserve application
-      // history state. If History API cleanup is unavailable, navigate to the
-      // clean relative URL and stop this callback attempt immediately.
-      if (shouldScrubBrowserUrl && hasAnyCallbackParam) {
-        const fragmentHasAuthParams = authCallbackKeys.some((key) => fragmentParams.has(key));
-        for (const key of authCallbackKeys) {
-          parsed.searchParams.delete(key);
-          fragmentParams.delete(key);
-        }
-        if (fragmentHasAuthParams) {
-          const remainingFragment = fragmentParams.toString();
-          parsed.hash = remainingFragment ? `#${remainingFragment}` : '';
-        }
-        const nextUrl = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    if (!hasAnyCallbackParam) {
+      const pending = this.tokenManager.getPendingOAuthCompletion();
+      if (pending) {
         try {
-          if (typeof window.history?.replaceState !== 'function') throw new Error('History API unavailable');
-          window.history.replaceState(window.history.state, document.title, nextUrl);
-        } catch {
-          try {
-            if (typeof window.location?.replace !== 'function') throw new Error('Location replace unavailable');
-            window.location.replace(nextUrl);
+          return await this.completePendingOAuthTicket(pending);
+        } catch (error) {
+          if (error instanceof FlareBaseError && error.slug === 'auth-state-changed') {
             return null;
-          } catch {
-            throw new FlareBaseError(
-              0,
-              'OAuth callback credentials could not be removed from the browser URL.',
-              undefined,
-              'oauth-callback-scrub-failed',
-            );
           }
+          throw error;
         }
       }
+    }
 
-      // Any local/cross-tab sign-out or explicit auth cancellation after this
-      // point must supersede both the flow record and slow validation response.
-      const callbackEpoch = this.tokenManager.captureAuthEpoch();
+    // Bearer tokens and OAuth authority leave the current browser URL before
+    // any storage lookup/removal or network request. Preserve application
+    // history state. If History API cleanup is unavailable, navigate to the
+    // clean relative URL and stop this callback attempt immediately.
+    if (shouldScrubBrowserUrl && hasAnyCallbackParam) {
+      const fragmentHasAuthParams = authCallbackKeys.some((key) => fragmentParams.has(key));
+      for (const key of authCallbackKeys) {
+        parsed.searchParams.delete(key);
+        fragmentParams.delete(key);
+      }
+      if (fragmentHasAuthParams) {
+        const remainingFragment = fragmentParams.toString();
+        parsed.hash = remainingFragment ? `#${remainingFragment}` : '';
+      }
+      const nextUrl = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+      try {
+        if (typeof window.history?.replaceState !== 'function') throw new Error('History API unavailable');
+        window.history.replaceState(window.history.state, document.title, nextUrl);
+      } catch {
+        try {
+          if (typeof window.location?.replace !== 'function') throw new Error('Location replace unavailable');
+          window.location.replace(nextUrl);
+          return null;
+        } catch {
+          throw new FlareBaseError(
+            0,
+            'OAuth callback credentials could not be removed from the browser URL.',
+            undefined,
+            'oauth-callback-scrub-failed',
+          );
+        }
+      }
+    }
 
-      if (hasCallbackParam('error')) {
-        // Provider errors are callback attempts too: consume the flow nonce so
-        // neither the error URL nor a later attacker URL can reuse it.
+    // Any local/cross-tab sign-out or explicit auth cancellation after this
+    // point must supersede both the flow record and slow validation response.
+    const callbackEpoch = this.tokenManager.captureAuthEpoch();
+
+    if (hasCallbackParam('error')) {
+      // Provider errors are callback attempts too: consume the flow nonce so
+      // neither the error URL nor a later attacker URL can reuse it.
+      try {
         await this.tokenManager.consumePendingOAuthRecovery(
           getCallbackParam(OAUTH_RECOVERY_NONCE_PARAM),
           callbackEpoch,
         );
+      } catch {
         return null;
       }
+      return null;
+    }
 
-      const exchangeTicket = getCallbackParam('oauth_exchange_ticket');
-      const linkTicket = getCallbackParam('oauth_link_ticket');
-      if (exchangeTicket || linkTicket) {
-        if (exchangeTicket && linkTicket) return null;
-        const recoveryNonce = getCallbackParam(OAUTH_RECOVERY_NONCE_PARAM);
-        const callbackBound = await this.tokenManager.consumePendingOAuthRecovery(
+    const exchangeTicket = getCallbackParam('oauth_exchange_ticket');
+    const linkTicket = getCallbackParam('oauth_link_ticket');
+    if (exchangeTicket || linkTicket) {
+      if (exchangeTicket && linkTicket) return null;
+      const recoveryNonce = getCallbackParam(OAUTH_RECOVERY_NONCE_PARAM);
+      let callbackBound: boolean;
+      try {
+        callbackBound = await this.tokenManager.consumePendingOAuthRecovery(
           recoveryNonce,
           callbackEpoch,
         );
-        if (!callbackBound) return null;
-        const ticket = linkTicket ?? exchangeTicket!;
-        const callbackTransport = getCallbackParam('auth_transport') === 'cookie'
-          ? 'cookie'
-          : 'body';
-        const pending: PendingOAuthCompletion = {
-          ticket,
-          recoveryNonce,
-          kind: linkTicket ? 'link' : 'signin',
-          authTransport: callbackTransport,
-          createdAt: Date.now(),
-          authEpoch: callbackEpoch,
-        };
-        if (!this.tokenManager.storePendingOAuthCompletion(pending)) {
-          throw new FlareBaseError(
-            0,
-            'OAuth completion ticket could not be persisted. Free browser storage and retry.',
-            undefined,
-            'oauth-completion-persist-failed',
-          );
-        }
-        return await this.completePendingOAuthTicket(pending);
+      } catch {
+        return null;
       }
+      if (!callbackBound) return null;
+      const ticket = linkTicket ?? exchangeTicket!;
+      const callbackTransport = getCallbackParam('auth_transport') === 'cookie'
+        ? 'cookie'
+        : 'body';
+      const pending: PendingOAuthCompletion = {
+        ticket,
+        recoveryNonce,
+        kind: linkTicket ? 'link' : 'signin',
+        authTransport: callbackTransport,
+        createdAt: Date.now(),
+        authEpoch: callbackEpoch,
+      };
+      if (!this.tokenManager.storePendingOAuthCompletion(pending)) {
+        throw new FlareBaseError(
+          0,
+          'OAuth completion ticket could not be persisted. Free browser storage and retry.',
+          undefined,
+          'oauth-completion-persist-failed',
+        );
+      }
+      try {
+        return await this.completePendingOAuthTicket(pending);
+      } catch (error) {
+        if (error instanceof FlareBaseError && error.slug === 'auth-state-changed') {
+          return null;
+        }
+        throw error;
+      }
+    }
 
-      if (this.tokenManager.usesHttpOnlyCookie) {
-        const isCookieCallback = getCallbackParam('auth_transport') === 'cookie';
-        const isTransientRecovery = !hasAnyCallbackParam
-          && this.tokenManager.hasCookieOAuthRecovery();
-        // The server marks only a successful cookie OAuth redirect this way.
-        // Never turn an unrelated URL (or provider error callback) into a
-        // successful login merely because an older refresh cookie exists.
-        if (!isCookieCallback && !isTransientRecovery) {
-          if (hasAnyCallbackParam) {
+    if (this.tokenManager.usesHttpOnlyCookie) {
+      const isCookieCallback = getCallbackParam('auth_transport') === 'cookie';
+      const isTransientRecovery = !hasAnyCallbackParam
+        && this.tokenManager.hasCookieOAuthRecovery();
+      // The server marks only a successful cookie OAuth redirect this way.
+      // Never turn an unrelated URL (or provider error callback) into a
+      // successful login merely because an older refresh cookie exists.
+      if (!isCookieCallback && !isTransientRecovery) {
+        if (hasAnyCallbackParam) {
+          try {
             await this.tokenManager.consumePendingOAuthRecovery(
               getCallbackParam(OAUTH_RECOVERY_NONCE_PARAM),
               callbackEpoch,
             );
+          } catch {
+            return null;
           }
-          return null;
         }
-        if (isCookieCallback) {
-          const callbackBound = await this.tokenManager.consumePendingOAuthRecovery(
+        return null;
+      }
+      if (isCookieCallback) {
+        let callbackBound: boolean;
+        try {
+          callbackBound = await this.tokenManager.consumePendingOAuthRecovery(
             getCallbackParam(OAUTH_RECOVERY_NONCE_PARAM),
             callbackEpoch,
           );
-          if (!callbackBound) return null;
-          // The flow nonce is now consumed. Persist a separate non-authorizing
-          // marker only so this verified cookie callback can survive a transient
-          // refresh failure or reload after its URL fields are scrubbed.
-          this.tokenManager.markCookieOAuthRecovery();
+        } catch {
+          return null;
         }
-        return await this.refreshSession();
+        if (!callbackBound) return null;
+        // The flow nonce is now consumed. Persist a separate non-authorizing
+        // marker only so this verified cookie callback can survive a transient
+        // refresh failure or reload after its URL fields are scrubbed.
+        this.tokenManager.markCookieOAuthRecovery();
       }
+      try {
+        return await this.refreshSession();
+      } catch (error) {
+        if (
+          error instanceof FlareBaseError
+          && (error.slug === 'auth-state-changed' || error.code === 0)
+        ) {
+          return null;
+        }
+        throw error;
+      }
+    }
 
-      // Body-token callback authority is one-shot. Remove it synchronously,
-      // before parsing credentials or making the server refresh exchange, and
-      // compare the returned nonce without a data-dependent early exit.
-      const callbackBound = await this.tokenManager.consumePendingOAuthRecovery(
+    // Body-token callback authority is one-shot. Remove it synchronously,
+    // before parsing credentials or making the server refresh exchange, and
+    // compare the returned nonce without a data-dependent early exit.
+    let callbackBound: boolean;
+    try {
+      callbackBound = await this.tokenManager.consumePendingOAuthRecovery(
         getCallbackParam(OAUTH_RECOVERY_NONCE_PARAM),
         callbackEpoch,
       );
-      if (!callbackBound) return null;
-      const accessToken = getCallbackParam('access_token');
-      const refreshToken = getCallbackParam('refresh_token');
-      if (!accessToken || !refreshToken) return null;
-
-      // Never trust bearer credentials merely because they appeared in a
-      // browser URL. Exchange the returned refresh token with the auth server;
-      // only the server-validated and rotated result enters local auth state.
-      const validated = await this.tokenManager.runAuthMutation(
-        () => this.corePublic.authRefresh({ refreshToken }) as Promise<AuthResult>,
-        (value) => { this.syncAuthResult(value, true); },
-      );
-      if (!validated.accessToken || !validated.refreshToken) return null;
-      const user = this.tokenManager.getCurrentUser();
-      if (!user) return null;
-
-      return {
-        ...validated,
-        user,
-        accessToken: validated.accessToken,
-        refreshToken: validated.refreshToken,
-      };
-    } catch (error) {
-      if (
-        error instanceof FlareBaseError
-        && (error.slug === 'oauth-callback-scrub-failed'
-          || error.slug === 'oauth-completion-persist-failed'
-          || error.slug === 'auth-session-persist-failed')
-      ) {
-        throw error;
-      }
-      // A parse/network failure cannot identify a flow and therefore must not
-      // delete unrelated entries from the concurrent pending-flow registry.
+    } catch {
       return null;
     }
+    if (!callbackBound) return null;
+    const accessToken = getCallbackParam('access_token');
+    const refreshToken = getCallbackParam('refresh_token');
+    if (!accessToken || !refreshToken) return null;
+
+    // Never trust bearer credentials merely because they appeared in a
+    // browser URL. Exchange the returned refresh token with the auth server;
+    // only the server-validated and rotated result enters local auth state.
+    let validated: AuthResult;
+    try {
+      validated = await this.tokenManager.runAuthMutation(
+        () => this.corePublic.authRefresh({ refreshToken }) as Promise<AuthResult>,
+        (value) => { this.syncAuthResult(value, true); },
+        callbackEpoch,
+      );
+    } catch (error) {
+      if (error instanceof FlareBaseError && error.slug === 'auth-session-persist-failed') {
+        throw error;
+      }
+      if (error instanceof FlareBaseError && error.slug === 'auth-state-changed') {
+        return null;
+      }
+      return null;
+    }
+    if (!validated.accessToken || !validated.refreshToken) return null;
+    const user = this.tokenManager.getCurrentUser();
+    if (!user) return null;
+
+    return {
+      ...validated,
+      user,
+      accessToken: validated.accessToken,
+      refreshToken: validated.refreshToken,
+    };
   }
 
   /** Sign in anonymously */
@@ -1130,7 +1183,11 @@ export class AuthClient {
 
     if (typeof window !== 'undefined' && resolvedOptions?.navigate !== false) {
       try {
-        window.location.href = result.redirectUrl;
+        const parsedRedirect = new URL(result.redirectUrl);
+        if (parsedRedirect.protocol !== 'https:' && parsedRedirect.protocol !== 'http:') {
+          throw new FlareBaseError(400, 'OAuth link redirectUrl must use HTTP(S).');
+        }
+        window.location.href = parsedRedirect.toString();
       } catch (error) {
         this.tokenManager.clearPendingOAuthRecovery(recoveryNonce);
         throw error;

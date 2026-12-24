@@ -3,7 +3,7 @@
  *
  * Two-step flow: 1) Enter phone → send SMS code, 2) Enter code → verify.
  */
-import React, { useState, useCallback, type FormEvent } from 'react';
+import React, { useState, useCallback, useRef, type FormEvent } from 'react';
 import { useAuthContext } from '../context.js';
 import type { AuthView } from '../context.js';
 
@@ -27,24 +27,30 @@ export function PhoneOTP({ onSuccess, onMfaRequired, onViewChange, className }: 
   const [step, setStep] = useState<'phone' | 'code'>('phone');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const submittingRef = useRef(false);
 
   const handleSendCode = useCallback(async (e: FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
     setError(null);
+    submittingRef.current = true;
     setLoading(true);
     try {
       await client.auth.signInWithPhone({ phone });
       setStep('code');
     } catch (err: any) {
-      setError(err.message || 'Failed to send SMS code');
+      setError(err?.message || 'Failed to send SMS code');
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
   }, [client, phone]);
 
   const handleVerify = useCallback(async (e: FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
     setError(null);
+    submittingRef.current = true;
     setLoading(true);
     try {
       const result = await client.auth.verifyPhone({ phone, code });
@@ -52,23 +58,25 @@ export function PhoneOTP({ onSuccess, onMfaRequired, onViewChange, className }: 
         if (onMfaRequired) {
           onMfaRequired(result.mfaTicket, result.factors ?? []);
         } else {
-          setError('Multi-factor authentication is required.');
+          setError(labels.mfaRequired);
         }
         return;
       }
       onSuccess?.();
     } catch (err: any) {
-      setError(err.message || 'Verification failed');
+      setError(err?.message || 'Verification failed');
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
-  }, [client, phone, code, onSuccess, onMfaRequired]);
+  }, [client, phone, code, onSuccess, onMfaRequired, labels.mfaRequired]);
 
   if (step === 'code') {
     return (
       <form
         className={`${cx}-form ${cx}-phone-otp ${className || ''}`.trim()}
         onSubmit={handleVerify}
+        aria-busy={loading}
       >
         <h2 className={`${cx}-title`}>{labels.verifyCode}</h2>
 
@@ -76,7 +84,7 @@ export function PhoneOTP({ onSuccess, onMfaRequired, onViewChange, className }: 
           Enter the code sent to {phone}
         </p>
 
-        {error && <div className={`${cx}-error`}>{error}</div>}
+        {error && <div className={`${cx}-error`} role="alert" aria-live="assertive">{error}</div>}
 
         <div className={`${cx}-field`}>
           <label className={`${cx}-label`} htmlFor={`${cx}-phone-otp-code`}>
@@ -114,7 +122,7 @@ export function PhoneOTP({ onSuccess, onMfaRequired, onViewChange, className }: 
             setError(null);
           }}
         >
-          Change phone number
+          {labels.changePhone}
         </button>
       </form>
     );
@@ -124,6 +132,7 @@ export function PhoneOTP({ onSuccess, onMfaRequired, onViewChange, className }: 
     <form
       className={`${cx}-form ${cx}-phone-otp ${className || ''}`.trim()}
       onSubmit={handleSendCode}
+      aria-busy={loading}
     >
       <h2 className={`${cx}-title`}>{labels.sendOTP}</h2>
 
@@ -131,7 +140,7 @@ export function PhoneOTP({ onSuccess, onMfaRequired, onViewChange, className }: 
         Enter your phone number to receive a sign-in code via SMS.
       </p>
 
-      {error && <div className={`${cx}-error`}>{error}</div>}
+      {error && <div className={`${cx}-error`} role="alert" aria-live="assertive">{error}</div>}
 
       <div className={`${cx}-field`}>
         <label className={`${cx}-label`} htmlFor={`${cx}-phone-otp-phone`}>

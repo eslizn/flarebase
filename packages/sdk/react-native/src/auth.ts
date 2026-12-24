@@ -206,6 +206,7 @@ export class AuthClient {
   private baseUrl: string;
   private authTransition = 0;
   private pendingRevocationRetry: Promise<void> | null = null;
+  private refreshSessionPromise: Promise<AuthResult> | null = null;
   private readonly pendingOAuthCompletionRetries = new Map<string, Promise<SignInResult | null>>();
 
   constructor(
@@ -530,26 +531,56 @@ export class AuthClient {
 
   /** Refresh the current session using the stored refresh token. */
   async refreshSession(): Promise<AuthResult> {
-    await this.tokenManager.ready();
-    const refreshEpoch = await this.tokenManager.captureAuthEpoch();
-    const refreshToken = this.tokenManager.getRefreshToken();
-    if (!refreshToken) {
-      throw new FlareBaseError(401, 'No refresh token available.');
+    if (this.refreshSessionPromise) {
+      return this.refreshSessionPromise;
     }
-    return this.tokenManager.runAuthMutation(async () => {
-      await this.tokenManager.assertRefreshSource(refreshToken, refreshEpoch);
-      const result = await this.corePublic.authRefresh({ refreshToken }) as AuthResult;
-      await this.tokenManager.setTokensPersisted({
-        accessToken: result.accessToken,
-        refreshToken: result.refreshToken,
-      }, refreshEpoch);
-      return result;
-    }).catch(async (err) => {
-      if (err instanceof FlareBaseError && err.code === 401 && err.slug !== 'auth-state-changed') {
-        await this.tokenManager.clearTokens().catch(() => undefined);
+    const promise = (async () => {
+      await this.tokenManager.ready();
+      const refreshEpoch = await this.tokenManager.captureAuthEpoch();
+      const refreshToken = this.tokenManager.getRefreshToken();
+      if (!refreshToken) {
+        throw new FlareBaseError(401, 'No refresh token available.');
       }
-      throw err;
+      return this.tokenManager.runAuthMutation(async () => {
+        await this.tokenManager.assertRefreshSource(refreshToken, refreshEpoch);
+        const result = await this.corePublic.authRefresh({ refreshToken }) as AuthResult;
+        if (!result?.accessToken || !result?.refreshToken) {
+          throw new FlareBaseError(
+            500,
+            'Auth refresh succeeded but did not return both accessToken and refreshToken.',
+          );
+        }
+        await this.tokenManager.setTokensPersisted({
+          accessToken: result.accessToken,
+          refreshToken: result.refreshToken,
+        }, refreshEpoch);
+        return result;
+      }).catch(async (err) => {
+        if (
+          err instanceof FlareBaseError
+          && err.code === 401
+          && err.slug !== 'auth-state-changed'
+          && this.tokenManager.getRefreshToken() === refreshToken
+        ) {
+          await this.tokenManager.clearTokens().catch(() => undefined);
+        }
+        throw err;
+      });
+    })().finally(() => {
+      if (this.refreshSessionPromise === promise) {
+        this.refreshSessionPromise = null;
+      }
     });
+    this.refreshSessionPromise = promise;
+    return promise;
+  }
+
+  private shouldReturnNullOnOAuthError(error: unknown): boolean {
+    return (
+      error instanceof FlareBaseError
+      && error.code === 401
+      && error.message === 'Auth response returned an invalid access token.'
+    );
   }
 
   /**
@@ -620,13 +651,21 @@ export class AuthClient {
     if (!url) {
       try {
         return await this.completePendingOAuthTicket();
-      } catch {
-        return null;
+      } catch (error) {
+        if (this.shouldReturnNullOnOAuthError(error)) {
+          return null;
+        }
+        throw error;
       }
     }
     const observedTransition = this.authTransition;
+    let parsed: URL;
     try {
-      const parsed = new URL(url);
+      parsed = new URL(url);
+    } catch {
+      return null;
+    }
+    try {
       const fragment = new URLSearchParams(
         parsed.hash.startsWith('#') ? parsed.hash.slice(1) : parsed.hash,
       );
@@ -665,15 +704,10 @@ export class AuthClient {
       }
       return await this.completePendingOAuthTicket(pending);
     } catch (error) {
-      if (
-        error instanceof FlareBaseError
-        && [
-          'auth-token-persistence-failed',
-          'auth-state-changed',
-          'oauth-completion-persist-failed',
-        ].includes(error.slug ?? '')
-      ) throw error;
-      return null;
+      if (this.shouldReturnNullOnOAuthError(error)) {
+        return null;
+      }
+      throw error;
     }
   }
 
@@ -811,9 +845,19 @@ export class AuthClient {
       await this.tokenManager.clearPendingOAuthRecovery(recoveryNonce);
       throw error;
     }
+    let parsedRedirect: URL;
+    try {
+      parsedRedirect = new URL(result.redirectUrl);
+      if (parsedRedirect.protocol !== 'https:' && parsedRedirect.protocol !== 'http:') {
+        throw new FlareBaseError(400, 'OAuth link redirectUrl must use HTTP(S).');
+      }
+    } catch (error) {
+      await this.tokenManager.clearPendingOAuthRecovery(recoveryNonce);
+      throw error;
+    }
     if (this.linking) {
       try {
-        await this.linking.openURL(result.redirectUrl);
+        await this.linking.openURL(parsedRedirect.toString());
       } catch (error) {
         await this.tokenManager.clearPendingOAuthRecovery(recoveryNonce);
         throw error;

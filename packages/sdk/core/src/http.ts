@@ -208,6 +208,11 @@ function validateFunctionCaptchaToken(captchaToken?: string): void {
   }
 }
 
+function extractBearerToken(authorization?: string): string | undefined {
+  if (!authorization) return undefined;
+  return authorization.startsWith('Bearer ') ? authorization.slice(7) : undefined;
+}
+
 export class HttpClient {
   private baseUrl: string;
   private serviceKey?: string;
@@ -220,7 +225,7 @@ export class HttpClient {
     if (!options.baseUrl || typeof options.baseUrl !== 'string') {
       throw new Error(`[FlareBase] HttpClient requires a valid baseUrl string, got: ${String(options.baseUrl)}`);
     }
-    this.baseUrl = options.baseUrl.replace(/\/$/, ''); // strip trailing slash
+    this.baseUrl = options.baseUrl.replace(/\/+$/, ''); // strip trailing slashes
     this.serviceKey = options.serviceKey;
     this.tokenManager = options.tokenManager;
     this.refreshTokenTransport = options.refreshTokenTransport ?? 'body';
@@ -343,6 +348,16 @@ export class HttpClient {
     };
   }
 
+  private buildUrl(path: string): URL {
+    if (/^https?:\/\//i.test(path)) {
+      return new URL(path);
+    }
+    const normalizedPath = !path || path.startsWith('/') || path.startsWith('?')
+      ? path
+      : `/${path}`;
+    return new URL(`${this.baseUrl}${normalizedPath}`);
+  }
+
   /**
    * Bound cookie-mutating auth requests so an unresponsive connection cannot
    * retain the cross-tab refresh lock forever. Aborting also prevents a late
@@ -356,7 +371,7 @@ export class HttpClient {
     callerSignal?: AbortSignal,
   ): Promise<Response> {
     throwIfAborted(callerSignal);
-    const url = new URL(input, this.baseUrl);
+    const url = this.buildUrl(input);
     const shouldBoundCookieAuth = this.refreshTokenTransport === 'httpOnlyCookie'
       && /(?:^|\/)api\/auth(?:\/|$)/.test(url.pathname)
       && String(init.method ?? 'GET').toUpperCase() === 'POST';
@@ -436,7 +451,7 @@ export class HttpClient {
     options: HttpRequestOptions = {},
   ): Promise<Response> {
     throwIfAborted(options.signal);
-    const url = new URL(path, this.baseUrl);
+    const url = this.buildUrl(path);
     const requestLabel = `${method.toUpperCase()} ${url.pathname}`;
     if (options.query) {
       for (const [key, value] of Object.entries(options.query)) {
@@ -526,7 +541,7 @@ export class HttpClient {
         && !this.serviceKey && !options.captchaToken) {
         let token: string | null;
         try {
-          this.tokenManager.invalidateAccessToken();
+          this.tokenManager.invalidateAccessToken(extractBearerToken(headers.Authorization));
           // Use the manager's coordinated refresh, not a second refresh request.
           token = await waitForPromiseOrAbort(Promise.resolve(
             this.tokenManager.getAccessToken((refreshToken) => this.refreshToken(refreshToken)),
@@ -704,7 +719,7 @@ export class HttpClient {
     if (!baseHeaders.Authorization || !this.tokenManager || this.serviceKey) {
       return null;
     }
-    this.tokenManager.invalidateAccessToken();
+    this.tokenManager.invalidateAccessToken(extractBearerToken(baseHeaders.Authorization));
     const token = await waitForPromiseOrAbort(
       Promise.resolve(this.tokenManager.getAccessToken((refreshToken) => this.refreshToken(refreshToken))),
       signal,
@@ -725,18 +740,51 @@ export class HttpClient {
   }
 
   private async requestHead(path: string, allowNotFound = false): Promise<Response> {
-    const url = new URL(path, this.baseUrl);
+    const url = this.buildUrl(path);
+    const requestLabel = `HEAD ${url.pathname}`;
     const headers = await this.buildHeaders(false, undefined, false);
-    let response = await fetch(url.toString(), { method: 'HEAD', headers });
+    let response: Response;
+    try {
+      response = await this.fetchWithRequestTimeout(
+        url.toString(),
+        { method: 'HEAD', headers },
+        this.requestTimeoutMs,
+        true,
+      );
+    } catch (err) {
+      if (err instanceof RequestTimeoutError) {
+        throw requestTimeoutError(`${requestLabel} timed out after ${err.timeoutMs}ms.`);
+      }
+      throw err;
+    }
     if (response.status === 401) {
       const refreshedHeaders = await this.refreshAuthHeadersAfterUnauthorized(headers);
       if (refreshedHeaders) {
         void response.body?.cancel().catch(() => {});
-        response = await fetch(url.toString(), { method: 'HEAD', headers: refreshedHeaders });
+        try {
+          response = await this.fetchWithRequestTimeout(
+            url.toString(),
+            { method: 'HEAD', headers: refreshedHeaders },
+            this.requestTimeoutMs,
+            true,
+          );
+        } catch (err) {
+          if (err instanceof RequestTimeoutError) {
+            throw requestTimeoutError(
+              `${requestLabel} timed out after ${err.timeoutMs}ms while retrying after a 401 response.`,
+            );
+          }
+          throw err;
+        }
       }
     }
     if (!response.ok && !(allowNotFound && response.status === 404)) {
-      const body = await response.json().catch(() => null);
+      let body: unknown = null;
+      try {
+        body = await readBoundedErrorBody(response);
+      } catch {
+        body = null;
+      }
       throw parseErrorResponse(response.status, body);
     }
     return response;

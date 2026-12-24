@@ -12,7 +12,7 @@
  * </AuthProvider>
  * ```
  */
-import React, { useState, useCallback, useEffect, type FormEvent } from 'react';
+import React, { useState, useCallback, useEffect, useRef, type FormEvent } from 'react';
 import { useAuthContext } from '../context.js';
 import type { AuthView } from '../context.js';
 import { useAuth } from '../hooks/useAuth.js';
@@ -34,6 +34,19 @@ function getInitialTokenFromUrl(): string {
   }
 }
 
+function scrubTokenFromUrl(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const parsed = new URL(window.location.href);
+    if (!parsed.searchParams.has('token')) return;
+    parsed.searchParams.delete('token');
+    const nextUrl = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    window.history?.replaceState?.(window.history.state, document.title, nextUrl);
+  } catch {
+    // Ignore restricted History API environments.
+  }
+}
+
 function ResetPasswordView({
   onViewChange,
 }: {
@@ -47,14 +60,21 @@ function ResetPasswordView({
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
   const [loading, setLoading] = useState(false);
+  const submittingRef = useRef(false);
+
+  useEffect(() => {
+    scrubTokenFromUrl();
+  }, []);
 
   const handleSubmit = useCallback(async (e: FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
     setError(null);
     if (password !== confirmPassword) {
-      setError('Passwords do not match');
+      setError(labels.passwordsDoNotMatch);
       return;
     }
+    submittingRef.current = true;
     setLoading(true);
     try {
       await client.auth.resetPassword(token.trim(), password);
@@ -62,13 +82,14 @@ function ResetPasswordView({
     } catch (err: any) {
       setError(err?.message || 'Failed to reset password');
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
-  }, [client, token, password, confirmPassword]);
+  }, [client, token, password, confirmPassword, labels.passwordsDoNotMatch]);
 
   if (success) {
     return (
-      <div className={`${cx}-form ${cx}-reset-password ${cx}-success`}>
+      <div className={`${cx}-form ${cx}-reset-password ${cx}-success`} role="status" aria-live="polite">
         <h2 className={`${cx}-title`}>{labels.resetPassword}</h2>
         <p className={`${cx}-description`}>Your password has been updated. You can now sign in.</p>
         <button type="button" className={`${cx}-link`} onClick={() => onViewChange('sign_in')}>
@@ -79,9 +100,9 @@ function ResetPasswordView({
   }
 
   return (
-    <form className={`${cx}-form ${cx}-reset-password`} onSubmit={handleSubmit}>
+    <form className={`${cx}-form ${cx}-reset-password`} onSubmit={handleSubmit} aria-busy={loading}>
       <h2 className={`${cx}-title`}>{labels.resetPassword}</h2>
-      {error && <div className={`${cx}-error`}>{error}</div>}
+      {error && <div className={`${cx}-error`} role="alert" aria-live="assertive">{error}</div>}
       <div className={`${cx}-field`}>
         <label className={`${cx}-label`} htmlFor={`${cx}-reset-token`}>
           {labels.code}
@@ -147,10 +168,17 @@ function VerifyEmailView({
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
   const [loading, setLoading] = useState(false);
+  const submittingRef = useRef(false);
+
+  useEffect(() => {
+    scrubTokenFromUrl();
+  }, []);
 
   const handleSubmit = useCallback(async (e: FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
     setError(null);
+    submittingRef.current = true;
     setLoading(true);
     try {
       await client.auth.verifyEmail(token.trim());
@@ -158,13 +186,14 @@ function VerifyEmailView({
     } catch (err: any) {
       setError(err?.message || 'Verification failed');
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
   }, [client, token]);
 
   if (success) {
     return (
-      <div className={`${cx}-form ${cx}-verify-email ${cx}-success`}>
+      <div className={`${cx}-form ${cx}-verify-email ${cx}-success`} role="status" aria-live="polite">
         <h2 className={`${cx}-title`}>{labels.verifyCode}</h2>
         <p className={`${cx}-description`}>Your email has been verified.</p>
         <button type="button" className={`${cx}-link`} onClick={() => onViewChange('sign_in')}>
@@ -175,9 +204,9 @@ function VerifyEmailView({
   }
 
   return (
-    <form className={`${cx}-form ${cx}-verify-email`} onSubmit={handleSubmit}>
+    <form className={`${cx}-form ${cx}-verify-email`} onSubmit={handleSubmit} aria-busy={loading}>
       <h2 className={`${cx}-title`}>{labels.verifyCode}</h2>
-      {error && <div className={`${cx}-error`}>{error}</div>}
+      {error && <div className={`${cx}-error`} role="alert" aria-live="assertive">{error}</div>}
       <div className={`${cx}-field`}>
         <label className={`${cx}-label`} htmlFor={`${cx}-verify-email-token`}>
           {labels.code}
@@ -259,8 +288,8 @@ export function AuthForm({ onSuccess, defaultView, className }: AuthFormProps) {
   // Loading state
   if (loading) {
     return (
-      <div className={`${cx}-container ${cx}-loading ${className || ''}`.trim()}>
-        <p>{config.localization?.loading || 'Loading...'}</p>
+      <div className={`${cx}-container ${cx}-loading ${className || ''}`.trim()} role="status" aria-live="polite">
+        <p>{labels.loading}</p>
       </div>
     );
   }
@@ -273,13 +302,13 @@ export function AuthForm({ onSuccess, defaultView, className }: AuthFormProps) {
   // Build alternative sign-in methods links
   const altMethods: Array<{ view: AuthView; label: string }> = [];
   if (config.magicLinkEnabled && view !== 'magic_link') {
-    altMethods.push({ view: 'magic_link', label: 'Sign in with Magic Link' });
+    altMethods.push({ view: 'magic_link', label: labels.signInWithMagicLink });
   }
   if (config.emailOtpEnabled && view !== 'email_otp') {
-    altMethods.push({ view: 'email_otp', label: 'Sign in with Email Code' });
+    altMethods.push({ view: 'email_otp', label: labels.signInWithEmailOtp });
   }
   if (config.phoneOtpEnabled && view !== 'phone_otp') {
-    altMethods.push({ view: 'phone_otp', label: 'Sign in with Phone' });
+    altMethods.push({ view: 'phone_otp', label: labels.signInWithPhone });
   }
 
   return (
@@ -340,8 +369,8 @@ export function AuthForm({ onSuccess, defaultView, className }: AuthFormProps) {
           onCancel={handleMfaCancel}
         />
       ) : (
-        <div className={`${cx}-form ${cx}-mfa`}>
-          <p className={`${cx}-description`}>No active MFA challenge.</p>
+        <div className={`${cx}-form ${cx}-mfa`} role="alert" aria-live="assertive">
+          <p className={`${cx}-description`}>{labels.noActiveMfaChallenge}</p>
           <button type="button" className={`${cx}-link`} onClick={handleMfaCancel}>
             {labels.backToSignIn}
           </button>

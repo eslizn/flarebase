@@ -583,8 +583,8 @@ export class ApiPaths {
   static readonly ADMIN_REFRESH = '/admin/api/auth/refresh';
   static readonly ADMIN_LIST_ADMINS = '/admin/api/data/admins';
   static readonly ADMIN_CREATE_ADMIN = '/admin/api/data/admins';
-  static adminDeleteAdmin(id: string) { return `/admin/api/data/admins/${id}`; }
-  static adminChangePassword(id: string) { return `/admin/api/data/admins/${id}/password`; }
+  static adminDeleteAdmin(id: string) { return `/admin/api/data/admins/${encodeURIComponent(id)}`; }
+  static adminChangePassword(id: string) { return `/admin/api/data/admins/${encodeURIComponent(id)}/password`; }
   static readonly ADMIN_GET_ANALYTICS = '/admin/api/data/analytics';
   static readonly ADMIN_GET_ANALYTICS_EVENTS = '/admin/api/data/analytics/events';
   static readonly ADMIN_GET_AUTH_SETTINGS = '/admin/api/data/auth/settings';
@@ -598,7 +598,7 @@ export class ApiPaths {
   static readonly ADMIN_LIST_FUNCTIONS = '/admin/api/data/functions';
   static readonly ADMIN_GET_LOGS = '/admin/api/data/logs';
   static readonly ADMIN_GET_RECENT_LOGS = '/admin/api/data/logs/recent';
-  static adminExecuteMenuAction(menuId: string, actionId: string) { return `/admin/api/data/menu/${menuId}/actions/${actionId}`; }
+  static adminExecuteMenuAction(menuId: string, actionId: string) { return `/admin/api/data/menu/${encodeURIComponent(menuId)}/actions/${encodeURIComponent(actionId)}`; }
   static readonly ADMIN_GET_MONITORING = '/admin/api/data/monitoring';
   static readonly ADMIN_GET_OVERVIEW = '/admin/api/data/overview';
   static readonly ADMIN_GET_PUSH_LOGS = '/admin/api/data/push/logs';
@@ -610,27 +610,27 @@ export class ApiPaths {
   static readonly ADMIN_UPDATE_INTEGRATIONS_SETTINGS = '/admin/api/data/settings/integrations';
   static readonly ADMIN_RESET_INTEGRATIONS_SETTINGS = '/admin/api/data/settings/integrations';
   static readonly ADMIN_LIST_BUCKETS = '/admin/api/data/storage/buckets';
-  static adminListBucketObjects(name: string) { return `/admin/api/data/storage/buckets/${name}/objects`; }
-  static adminGetBucketObject(name: string, key: string) { return `/admin/api/data/storage/buckets/${name}/objects/${key}`; }
-  static adminDeleteBucketObject(name: string, key: string) { return `/admin/api/data/storage/buckets/${name}/objects/${key}`; }
-  static adminCreateSignedUrl(name: string) { return `/admin/api/data/storage/buckets/${name}/signed-url`; }
-  static adminGetBucketStats(name: string) { return `/admin/api/data/storage/buckets/${name}/stats`; }
-  static adminUploadFile(name: string) { return `/admin/api/data/storage/buckets/${name}/upload`; }
+  static adminListBucketObjects(name: string) { return `/admin/api/data/storage/buckets/${encodeURIComponent(name)}/objects`; }
+  static adminGetBucketObject(name: string, key: string) { return `/admin/api/data/storage/buckets/${encodeURIComponent(name)}/objects/${key.split('/').map(encodeURIComponent).join('/')}`; }
+  static adminDeleteBucketObject(name: string, key: string) { return `/admin/api/data/storage/buckets/${encodeURIComponent(name)}/objects/${key.split('/').map(encodeURIComponent).join('/')}`; }
+  static adminCreateSignedUrl(name: string) { return `/admin/api/data/storage/buckets/${encodeURIComponent(name)}/signed-url`; }
+  static adminGetBucketStats(name: string) { return `/admin/api/data/storage/buckets/${encodeURIComponent(name)}/stats`; }
+  static adminUploadFile(name: string) { return `/admin/api/data/storage/buckets/${encodeURIComponent(name)}/upload`; }
   static readonly ADMIN_LIST_TABLES = '/admin/api/data/tables';
-  static adminImportTable(name: string) { return `/admin/api/data/tables/${name}/import`; }
-  static adminGetTableRecords(name: string) { return `/admin/api/data/tables/${name}/records`; }
-  static adminCreateTableRecord(name: string) { return `/admin/api/data/tables/${name}/records`; }
-  static adminUpdateTableRecord(name: string, id: string) { return `/admin/api/data/tables/${name}/records/${id}`; }
-  static adminDeleteTableRecord(name: string, id: string) { return `/admin/api/data/tables/${name}/records/${id}`; }
+  static adminImportTable(name: string) { return `/admin/api/data/tables/${encodeURIComponent(name)}/import`; }
+  static adminGetTableRecords(name: string) { return `/admin/api/data/tables/${encodeURIComponent(name)}/records`; }
+  static adminCreateTableRecord(name: string) { return `/admin/api/data/tables/${encodeURIComponent(name)}/records`; }
+  static adminUpdateTableRecord(name: string, id: string) { return `/admin/api/data/tables/${encodeURIComponent(name)}/records/${encodeURIComponent(id)}`; }
+  static adminDeleteTableRecord(name: string, id: string) { return `/admin/api/data/tables/${encodeURIComponent(name)}/records/${encodeURIComponent(id)}`; }
   static readonly ADMIN_LIST_USERS = '/admin/api/data/users';
   static readonly ADMIN_CREATE_USER = '/admin/api/data/users';
-  static adminGetUser(id: string) { return `/admin/api/data/users/${id}`; }
-  static adminUpdateUser(id: string) { return `/admin/api/data/users/${id}`; }
-  static adminDeleteUser(id: string) { return `/admin/api/data/users/${id}`; }
-  static adminDeleteUserMfa(id: string) { return `/admin/api/data/users/${id}/mfa`; }
-  static adminGetUserProfile(id: string) { return `/admin/api/data/users/${id}/profile`; }
-  static adminSendPasswordReset(id: string) { return `/admin/api/data/users/${id}/send-password-reset`; }
-  static adminDeleteUserSessions(id: string) { return `/admin/api/data/users/${id}/sessions`; }
+  static adminGetUser(id: string) { return `/admin/api/data/users/${encodeURIComponent(id)}`; }
+  static adminUpdateUser(id: string) { return `/admin/api/data/users/${encodeURIComponent(id)}`; }
+  static adminDeleteUser(id: string) { return `/admin/api/data/users/${encodeURIComponent(id)}`; }
+  static adminDeleteUserMfa(id: string) { return `/admin/api/data/users/${encodeURIComponent(id)}/mfa`; }
+  static adminGetUserProfile(id: string) { return `/admin/api/data/users/${encodeURIComponent(id)}/profile`; }
+  static adminSendPasswordReset(id: string) { return `/admin/api/data/users/${encodeURIComponent(id)}/send-password-reset`; }
+  static adminDeleteUserSessions(id: string) { return `/admin/api/data/users/${encodeURIComponent(id)}/sessions`; }
   static readonly ADMIN_RESET_PASSWORD = '/admin/api/internal/reset-password';
   static readonly ADMIN_SETUP = '/admin/api/setup';
   static readonly ADMIN_SETUP_STATUS = '/admin/api/setup/status';
@@ -639,17 +639,17 @@ export class ApiPaths {
   static readonly TRACK_EVENTS = '/api/analytics/track';
   static readonly ADMIN_AUTH_LIST_USERS = '/api/auth/admin/users';
   static readonly ADMIN_AUTH_CREATE_USER = '/api/auth/admin/users';
-  static adminAuthGetUser(id: string) { return `/api/auth/admin/users/${id}`; }
-  static adminAuthUpdateUser(id: string) { return `/api/auth/admin/users/${id}`; }
-  static adminAuthDeleteUser(id: string) { return `/api/auth/admin/users/${id}`; }
-  static adminAuthSetClaims(id: string) { return `/api/auth/admin/users/${id}/claims`; }
-  static adminAuthDeleteUserMfa(id: string) { return `/api/auth/admin/users/${id}/mfa`; }
-  static adminAuthRevokeUserSessions(id: string) { return `/api/auth/admin/users/${id}/revoke`; }
+  static adminAuthGetUser(id: string) { return `/api/auth/admin/users/${encodeURIComponent(id)}`; }
+  static adminAuthUpdateUser(id: string) { return `/api/auth/admin/users/${encodeURIComponent(id)}`; }
+  static adminAuthDeleteUser(id: string) { return `/api/auth/admin/users/${encodeURIComponent(id)}`; }
+  static adminAuthSetClaims(id: string) { return `/api/auth/admin/users/${encodeURIComponent(id)}/claims`; }
+  static adminAuthDeleteUserMfa(id: string) { return `/api/auth/admin/users/${encodeURIComponent(id)}/mfa`; }
+  static adminAuthRevokeUserSessions(id: string) { return `/api/auth/admin/users/${encodeURIComponent(id)}/revoke`; }
   static readonly ADMIN_AUTH_IMPORT_USERS = '/api/auth/admin/users/import';
   static readonly AUTH_CHANGE_EMAIL = '/api/auth/change-email';
   static readonly AUTH_CHANGE_PASSWORD = '/api/auth/change-password';
   static readonly AUTH_GET_IDENTITIES = '/api/auth/identities';
-  static authDeleteIdentity(identityId: string) { return `/api/auth/identities/${identityId}`; }
+  static authDeleteIdentity(identityId: string) { return `/api/auth/identities/${encodeURIComponent(identityId)}`; }
   static readonly AUTH_LINK_EMAIL = '/api/auth/link/email';
   static readonly AUTH_LINK_PHONE = '/api/auth/link/phone';
   static readonly AUTH_GET_ME = '/api/auth/me';
@@ -660,17 +660,17 @@ export class ApiPaths {
   static readonly AUTH_MFA_TOTP_ENROLL = '/api/auth/mfa/totp/enroll';
   static readonly AUTH_MFA_TOTP_VERIFY = '/api/auth/mfa/totp/verify';
   static readonly AUTH_MFA_VERIFY = '/api/auth/mfa/verify';
-  static oauthRedirect(provider: string) { return `/api/auth/oauth/${provider}`; }
-  static oauthCallback(provider: string) { return `/api/auth/oauth/${provider}/callback`; }
-  static oauthCallbackPost(provider: string) { return `/api/auth/oauth/${provider}/callback`; }
+  static oauthRedirect(provider: string) { return `/api/auth/oauth/${encodeURIComponent(provider)}`; }
+  static oauthCallback(provider: string) { return `/api/auth/oauth/${encodeURIComponent(provider)}/callback`; }
+  static oauthCallbackPost(provider: string) { return `/api/auth/oauth/${encodeURIComponent(provider)}/callback`; }
   static readonly OAUTH_LINK_COMPLETE = '/api/auth/oauth/complete/link';
   static readonly OAUTH_EXCHANGE = '/api/auth/oauth/exchange';
-  static oauthLinkStart(provider: string) { return `/api/auth/oauth/link/${provider}`; }
-  static oauthLinkCallback(provider: string) { return `/api/auth/oauth/link/${provider}/callback`; }
-  static oauthLinkCallbackPost(provider: string) { return `/api/auth/oauth/link/${provider}/callback`; }
-  static oauthLinkContinue(provider: string) { return `/api/auth/oauth/link/${provider}/continue`; }
+  static oauthLinkStart(provider: string) { return `/api/auth/oauth/link/${encodeURIComponent(provider)}`; }
+  static oauthLinkCallback(provider: string) { return `/api/auth/oauth/link/${encodeURIComponent(provider)}/callback`; }
+  static oauthLinkCallbackPost(provider: string) { return `/api/auth/oauth/link/${encodeURIComponent(provider)}/callback`; }
+  static oauthLinkContinue(provider: string) { return `/api/auth/oauth/link/${encodeURIComponent(provider)}/continue`; }
   static readonly AUTH_PASSKEYS_LIST = '/api/auth/passkeys';
-  static authPasskeysDelete(credentialId: string) { return `/api/auth/passkeys/${credentialId}`; }
+  static authPasskeysDelete(credentialId: string) { return `/api/auth/passkeys/${encodeURIComponent(credentialId)}`; }
   static readonly AUTH_PASSKEYS_AUTH_OPTIONS = '/api/auth/passkeys/auth-options';
   static readonly AUTH_PASSKEYS_AUTHENTICATE = '/api/auth/passkeys/authenticate';
   static readonly AUTH_PASSKEYS_REGISTER = '/api/auth/passkeys/register';
@@ -681,7 +681,7 @@ export class ApiPaths {
   static readonly AUTH_REQUEST_PASSWORD_RESET = '/api/auth/request-password-reset';
   static readonly AUTH_RESET_PASSWORD = '/api/auth/reset-password';
   static readonly AUTH_GET_SESSIONS = '/api/auth/sessions';
-  static authDeleteSession(id: string) { return `/api/auth/sessions/${id}`; }
+  static authDeleteSession(id: string) { return `/api/auth/sessions/${encodeURIComponent(id)}`; }
   static readonly AUTH_SIGNIN = '/api/auth/signin';
   static readonly AUTH_SIGNIN_ANONYMOUS = '/api/auth/signin/anonymous';
   static readonly AUTH_SIGNIN_EMAIL_OTP = '/api/auth/signin/email-otp';
@@ -701,17 +701,17 @@ export class ApiPaths {
   static readonly DATABASE_LIVE_BROADCAST = '/api/db/broadcast';
   static readonly CHECK_DATABASE_SUBSCRIPTION_CONNECTION = '/api/db/connect-check';
   static readonly CONNECT_DATABASE_SUBSCRIPTION = '/api/db/subscribe';
-  static dbListRecords(table: string) { return `/api/db/tables/${table}`; }
-  static dbInsertRecord(table: string) { return `/api/db/tables/${table}`; }
-  static dbGetRecord(table: string, id: string) { return `/api/db/tables/${table}/${id}`; }
-  static dbUpdateRecord(table: string, id: string) { return `/api/db/tables/${table}/${id}`; }
-  static dbDeleteRecord(table: string, id: string) { return `/api/db/tables/${table}/${id}`; }
-  static dbBatchRecords(table: string) { return `/api/db/tables/${table}/batch`; }
-  static dbBatchByFilter(table: string) { return `/api/db/tables/${table}/batch-by-filter`; }
-  static dbCountRecords(table: string) { return `/api/db/tables/${table}/count`; }
-  static dbSearchRecords(table: string) { return `/api/db/tables/${table}/search`; }
+  static dbListRecords(table: string) { return `/api/db/tables/${encodeURIComponent(table)}`; }
+  static dbInsertRecord(table: string) { return `/api/db/tables/${encodeURIComponent(table)}`; }
+  static dbGetRecord(table: string, id: string) { return `/api/db/tables/${encodeURIComponent(table)}/${encodeURIComponent(id)}`; }
+  static dbUpdateRecord(table: string, id: string) { return `/api/db/tables/${encodeURIComponent(table)}/${encodeURIComponent(id)}`; }
+  static dbDeleteRecord(table: string, id: string) { return `/api/db/tables/${encodeURIComponent(table)}/${encodeURIComponent(id)}`; }
+  static dbBatchRecords(table: string) { return `/api/db/tables/${encodeURIComponent(table)}/batch`; }
+  static dbBatchByFilter(table: string) { return `/api/db/tables/${encodeURIComponent(table)}/batch-by-filter`; }
+  static dbCountRecords(table: string) { return `/api/db/tables/${encodeURIComponent(table)}/count`; }
+  static dbSearchRecords(table: string) { return `/api/db/tables/${encodeURIComponent(table)}/search`; }
   static readonly GET_HEALTH = '/api/health';
-  static kvOperation(namespace: string) { return `/api/kv/${namespace}`; }
+  static kvOperation(namespace: string) { return `/api/kv/${encodeURIComponent(namespace)}`; }
   static readonly PUSH_BROADCAST = '/api/push/broadcast';
   static readonly GET_PUSH_LOGS = '/api/push/logs';
   static readonly PUSH_REGISTER = '/api/push/register';
@@ -731,21 +731,21 @@ export class ApiPaths {
   static readonly GET_ROOM_SUMMARIES = '/api/room/summaries';
   static readonly GET_ROOM_SUMMARY = '/api/room/summary';
   static readonly GET_SCHEMA = '/api/schema';
-  static listFiles(bucket: string) { return `/api/storage/${bucket}`; }
-  static checkFileExists(bucket: string, key: string) { return `/api/storage/${bucket}/${key}`; }
-  static downloadFile(bucket: string, key: string) { return `/api/storage/${bucket}/${key}`; }
-  static deleteFile(bucket: string, key: string) { return `/api/storage/${bucket}/${key}`; }
-  static getFileMetadata(bucket: string, key: string) { return `/api/storage/${bucket}/${key}/metadata`; }
-  static updateFileMetadata(bucket: string, key: string) { return `/api/storage/${bucket}/${key}/metadata`; }
-  static deleteBatch(bucket: string) { return `/api/storage/${bucket}/delete-batch`; }
-  static abortMultipartUpload(bucket: string) { return `/api/storage/${bucket}/multipart/abort`; }
-  static completeMultipartUpload(bucket: string) { return `/api/storage/${bucket}/multipart/complete`; }
-  static createMultipartUpload(bucket: string) { return `/api/storage/${bucket}/multipart/create`; }
-  static uploadPart(bucket: string) { return `/api/storage/${bucket}/multipart/upload-part`; }
-  static createSignedUploadUrl(bucket: string) { return `/api/storage/${bucket}/signed-upload-url`; }
-  static createSignedDownloadUrl(bucket: string) { return `/api/storage/${bucket}/signed-url`; }
-  static createSignedDownloadUrls(bucket: string) { return `/api/storage/${bucket}/signed-urls`; }
-  static uploadFile(bucket: string) { return `/api/storage/${bucket}/upload`; }
-  static getUploadParts(bucket: string, uploadId: string) { return `/api/storage/${bucket}/uploads/${uploadId}/parts`; }
-  static vectorizeOperation(index: string) { return `/api/vectorize/${index}`; }
+  static listFiles(bucket: string) { return `/api/storage/${encodeURIComponent(bucket)}`; }
+  static checkFileExists(bucket: string, key: string) { return `/api/storage/${encodeURIComponent(bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`; }
+  static downloadFile(bucket: string, key: string) { return `/api/storage/${encodeURIComponent(bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`; }
+  static deleteFile(bucket: string, key: string) { return `/api/storage/${encodeURIComponent(bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`; }
+  static getFileMetadata(bucket: string, key: string) { return `/api/storage/${encodeURIComponent(bucket)}/${key.split('/').map(encodeURIComponent).join('/')}/metadata`; }
+  static updateFileMetadata(bucket: string, key: string) { return `/api/storage/${encodeURIComponent(bucket)}/${key.split('/').map(encodeURIComponent).join('/')}/metadata`; }
+  static deleteBatch(bucket: string) { return `/api/storage/${encodeURIComponent(bucket)}/delete-batch`; }
+  static abortMultipartUpload(bucket: string) { return `/api/storage/${encodeURIComponent(bucket)}/multipart/abort`; }
+  static completeMultipartUpload(bucket: string) { return `/api/storage/${encodeURIComponent(bucket)}/multipart/complete`; }
+  static createMultipartUpload(bucket: string) { return `/api/storage/${encodeURIComponent(bucket)}/multipart/create`; }
+  static uploadPart(bucket: string) { return `/api/storage/${encodeURIComponent(bucket)}/multipart/upload-part`; }
+  static createSignedUploadUrl(bucket: string) { return `/api/storage/${encodeURIComponent(bucket)}/signed-upload-url`; }
+  static createSignedDownloadUrl(bucket: string) { return `/api/storage/${encodeURIComponent(bucket)}/signed-url`; }
+  static createSignedDownloadUrls(bucket: string) { return `/api/storage/${encodeURIComponent(bucket)}/signed-urls`; }
+  static uploadFile(bucket: string) { return `/api/storage/${encodeURIComponent(bucket)}/upload`; }
+  static getUploadParts(bucket: string, uploadId: string) { return `/api/storage/${encodeURIComponent(bucket)}/uploads/${encodeURIComponent(uploadId)}/parts`; }
+  static vectorizeOperation(index: string) { return `/api/vectorize/${encodeURIComponent(index)}`; }
 }

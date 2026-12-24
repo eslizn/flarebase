@@ -29,7 +29,7 @@ export interface CookieStore {
   /** Set a cookie with the given name, value, and options. */
   set(name: string, value: string, options?: CookieOptions): void;
   /** Delete a cookie by name. */
-  delete(name: string): void;
+  delete(name: string, options?: Pick<CookieOptions, 'path' | 'domain'>): void;
 }
 
 export interface ServerAuthCookieNames {

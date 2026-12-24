@@ -3,7 +3,7 @@
  *
  * Sends a reset email to the user.
  */
-import React, { useState, useCallback, type FormEvent } from 'react';
+import React, { useState, useCallback, useRef, type FormEvent } from 'react';
 import { useAuthContext } from '../context.js';
 import type { AuthView } from '../context.js';
 
@@ -22,24 +22,28 @@ export function ForgotPassword({ onViewChange, className }: ForgotPasswordProps)
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
   const [loading, setLoading] = useState(false);
+  const submittingRef = useRef(false);
 
   const handleSubmit = useCallback(async (e: FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
     setError(null);
+    submittingRef.current = true;
     setLoading(true);
     try {
       await client.auth.requestPasswordReset(email);
       setSuccess(true);
     } catch (err: any) {
-      setError(err.message || 'Failed to send reset email');
+      setError(err?.message || 'Failed to send reset email');
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
   }, [client, email]);
 
   if (success) {
     return (
-      <div className={`${cx}-form ${cx}-forgot-password ${cx}-success ${className || ''}`.trim()}>
+      <div className={`${cx}-form ${cx}-forgot-password ${cx}-success ${className || ''}`.trim()} role="status" aria-live="polite">
         <h2 className={`${cx}-title`}>{labels.resetPassword}</h2>
         <p className={`${cx}-description`}>
           Check your email for a password reset link.
@@ -59,6 +63,7 @@ export function ForgotPassword({ onViewChange, className }: ForgotPasswordProps)
     <form
       className={`${cx}-form ${cx}-forgot-password ${className || ''}`.trim()}
       onSubmit={handleSubmit}
+      aria-busy={loading}
     >
       <h2 className={`${cx}-title`}>{labels.resetPassword}</h2>
 
@@ -66,7 +71,7 @@ export function ForgotPassword({ onViewChange, className }: ForgotPasswordProps)
         Enter your email address and we'll send you a link to reset your password.
       </p>
 
-      {error && <div className={`${cx}-error`}>{error}</div>}
+      {error && <div className={`${cx}-error`} role="alert" aria-live="assertive">{error}</div>}
 
       <div className={`${cx}-field`}>
         <label className={`${cx}-label`} htmlFor={`${cx}-reset-email`}>

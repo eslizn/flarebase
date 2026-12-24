@@ -76,6 +76,19 @@ export interface AuthUILabels {
   loading: string;
   displayName: string;
   backToSignIn: string;
+  passwordsDoNotMatch: string;
+  signInWithMagicLink: string;
+  signInWithEmailOtp: string;
+  signInWithPhone: string;
+  twoFactorAuth: string;
+  recoveryCode: string;
+  useAuthenticatorCode: string;
+  useRecoveryCode: string;
+  changeEmail: string;
+  changePhone: string;
+  sendAnotherLink: string;
+  mfaRequired: string;
+  noActiveMfaChallenge: string;
 }
 
 const DEFAULT_LABELS: AuthUILabels = {
@@ -100,6 +113,19 @@ const DEFAULT_LABELS: AuthUILabels = {
   loading: 'Loading...',
   displayName: 'Display Name',
   backToSignIn: 'Back to Sign In',
+  passwordsDoNotMatch: 'Passwords do not match',
+  signInWithMagicLink: 'Sign in with Magic Link',
+  signInWithEmailOtp: 'Sign in with Email Code',
+  signInWithPhone: 'Sign in with Phone',
+  twoFactorAuth: 'Two-Factor Authentication',
+  recoveryCode: 'Recovery Code',
+  useAuthenticatorCode: 'Use authenticator code',
+  useRecoveryCode: 'Use recovery code',
+  changeEmail: 'Change email',
+  changePhone: 'Change phone number',
+  sendAnotherLink: 'Send another link',
+  mfaRequired: 'Multi-factor authentication is required.',
+  noActiveMfaChallenge: 'No active MFA challenge.',
 };
 
 export interface AuthContextValue {

@@ -13,7 +13,55 @@
  * // With dynamic route params
  * const user = await client.functions.get('users/abc123/profile');
  */
+import { FlareBaseError } from './errors.js';
 import type { HttpClient } from './http.js';
+
+const FUNCTION_CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+
+function buildFunctionPath(name: string): string {
+  if (name === '') {
+    return '/api/functions/';
+  }
+  if (
+    typeof name !== 'string'
+    || name.trim().length === 0
+    || name !== name.trim()
+    || name.startsWith('/')
+    || name.includes('?')
+    || name.includes('#')
+    || name.includes('\\')
+    || FUNCTION_CONTROL_CHAR_RE.test(name)
+  ) {
+    throw new FlareBaseError(400, `Invalid function route name: ${String(name)}`);
+  }
+
+  const segments = name.split('/');
+  for (const segment of segments) {
+    if (!segment || segment === '.' || segment === '..') {
+      throw new FlareBaseError(400, `Invalid function route name: ${name}`);
+    }
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      throw new FlareBaseError(400, `Invalid function route name: ${name}`);
+    }
+    if (
+      !decoded
+      || decoded === '.'
+      || decoded === '..'
+      || decoded.includes('/')
+      || decoded.includes('\\')
+      || decoded.includes('?')
+      || decoded.includes('#')
+      || FUNCTION_CONTROL_CHAR_RE.test(decoded)
+    ) {
+      throw new FlareBaseError(400, `Invalid function route name: ${name}`);
+    }
+  }
+
+  return `/api/functions/${name}`;
+}
 
 // ─── Types ───
 
@@ -62,7 +110,7 @@ export class FunctionsClient {
    */
   async call<T = unknown>(name: string, options?: FunctionCallOptions): Promise<T> {
     const method = options?.method ?? 'POST';
-    const path = `/api/functions/${name}`;
+    const path = buildFunctionPath(name);
 
     const needsFunctionTransport =
       options?.captchaToken !== undefined
@@ -115,10 +163,11 @@ export class FunctionsClient {
    */
   async callRaw(name: string, options?: FunctionCallOptions): Promise<Response> {
     const method = options?.method ?? 'POST';
+    const path = buildFunctionPath(name);
     if (options?.signal) {
       return this.httpClient.requestFunctionRaw(
         method,
-        `/api/functions/${name}`,
+        path,
         options.body,
         options.query,
         options.captchaToken,
@@ -128,7 +177,7 @@ export class FunctionsClient {
     }
     return this.httpClient.requestFunctionRaw(
       method,
-      `/api/functions/${name}`,
+      path,
       options?.body,
       options?.query,
       options?.captchaToken,
