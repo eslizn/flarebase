@@ -14,7 +14,7 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { createAdminClient } from '../../src/index.js';
 
 const BASE_URL = process.env['BASE_URL'] || 'http://localhost:8688';
@@ -83,7 +83,7 @@ describe('SDK Property E2E — SDK === HTTP', () => {
   // ─── P1: SDK .where() + .orderBy() + .limit() === raw HTTP ──────────────
   it('P1: SDK filter+sort+limit === HTTP direct', async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.constantFrom('views:desc', 'views:asc', 'title:asc'),
         fc.integer({ min: 1, max: 20 }),
         async (sort, limit) => {
@@ -118,7 +118,7 @@ describe('SDK Property E2E — SDK === HTTP', () => {
   // ─── P2: SDK .where(>=) → same filtered set as HTTP ────────────────────
   it('P2: SDK where(views >= X) === HTTP filter', async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.integer({ min: 0, max: 99 }),
         async (threshold) => {
           // SDK call
@@ -154,7 +154,7 @@ describe('SDK Property E2E — SDK === HTTP', () => {
   // ─── P3: SDK cursor pagination === HTTP cursor pagination ───────────────
   it('P3: SDK cursor pagination === HTTP pagination', async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.integer({ min: 2, max: 8 }),
         async (pageSize) => {
           // SDK: collect all pages
@@ -211,7 +211,7 @@ describe('SDK Property E2E — SDK === HTTP', () => {
   // ─── P4: SDK .limit(N) always returns ≤ N items ────────────────────────
   it('P4: SDK limit(N) → items.length ≤ N', async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.integer({ min: 1, max: SEED_COUNT }),
         async (limit) => {
           const result = await admin
@@ -229,7 +229,7 @@ describe('SDK Property E2E — SDK === HTTP', () => {
   // ─── P5: SDK .orderBy(desc) → non-ascending ────────────────────────────
   it('P5: SDK orderBy(desc) → non-ascending order', async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.constantFrom('views', 'title', 'createdAt'),
         async (field) => {
           const result = await admin
@@ -251,7 +251,7 @@ describe('SDK Property E2E — SDK === HTTP', () => {
   // ─── P6: SDK .or() === HTTP orFilter ─────────────────────────────────────
   it('P6: SDK .or() === HTTP orFilter', async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.integer({ min: 0, max: 50 }),
         fc.integer({ min: 51, max: 99 }),
         async (low, high) => {
@@ -293,7 +293,7 @@ describe('SDK Property E2E — SDK === HTTP', () => {
   // ─── P7: SDK .orderBy(asc) === HTTP sort:asc ────────────────────────────
   it('P7: SDK orderBy(asc) === HTTP sort:asc → non-descending', async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.constantFrom('views', 'title', 'createdAt'),
         async (field) => {
           // SDK call
@@ -331,7 +331,7 @@ describe('SDK Property E2E — SDK === HTTP', () => {
   // ─── P8: SDK .where() with random operators === HTTP filter ─────────────
   it('P8: SDK .where(random op) === HTTP filter', async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.constantFrom('>=', '>', '<=', '<', '==', '!=') as fc.Arbitrary<string>,
         fc.integer({ min: 0, max: 100 }),
         async (op, value) => {

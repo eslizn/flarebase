@@ -468,7 +468,7 @@ describe('2-04 cli — schema DDL: generateFTS5DDL', () => {
     const ddl = generateFTS5DDL('posts', ['title', 'content']);
     expect(ddl).toContain('CREATE VIRTUAL TABLE IF NOT EXISTS "posts_fts"');
     expect(ddl).toContain('USING fts5');
-    expect(ddl).toContain('title, content');
+    expect(ddl).toContain('"title", "content"');
     expect(ddl).toContain("content='posts'");
     expect(ddl).toContain("tokenize='trigram'");
   });
