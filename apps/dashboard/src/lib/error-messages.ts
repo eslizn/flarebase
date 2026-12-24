@@ -1,3 +1,5 @@
+import { t } from '$lib/i18n';
+
 type ErrorLike = {
 	message?: unknown;
 	status?: unknown;
@@ -24,8 +26,8 @@ const GENERIC_MESSAGES = new Set([
 
 function normalizeSentence(text: string): string {
 	const trimmed = text.trim();
-	if (!trimmed) return 'Request failed';
-	return trimmed.replace(/\s+$/, '').replace(/\.+$/, '');
+	if (!trimmed) return t('errors.requestFailed');
+	return trimmed.replace(/\s+$/, '').replace(/[.。]+$/, '');
 }
 
 function extractMessage(error: unknown): string | null {
@@ -68,7 +70,7 @@ export function describeActionError(
 	const status = extractStatus(error);
 
 	if (message && NETWORK_ERROR_PATTERNS.some((pattern) => pattern.test(message))) {
-		return `${base}. Could not reach the FlareBase server. Make sure it is running and try again.`;
+		return t('errors.network', { base });
 	}
 
 	if (message && !isGenericMessage(message)) {
@@ -79,27 +81,27 @@ export function describeActionError(
 	}
 
 	if (status === 0) {
-		return `${base}. Could not reach the FlareBase admin API or dev sidecar. Make sure FlareBase is running and try again.`;
+		return t('errors.status0', { base });
 	}
 	if (status === 401) {
-		return `${base}. Your session may have expired. Sign in again and retry.`;
+		return t('errors.status401', { base });
 	}
 	if (status === 403) {
-		return `${base}. Your account does not have permission for this action.`;
+		return t('errors.status403', { base });
 	}
 	if (status === 404) {
-		return `${base}. The requested resource or admin endpoint was not found.`;
+		return t('errors.status404', { base });
 	}
 	if (status === 409) {
-		return `${base}. The request conflicted with the current server state. Refresh and try again.`;
+		return t('errors.status409', { base });
 	}
 	if (status === 422) {
-		return `${base}. The server rejected the request data. Review the input and try again.`;
+		return t('errors.status422', { base });
 	}
 
 	if (options.hint) {
-		return `${base}. ${options.hint}`;
+		return t('errors.withHint', { base, hint: options.hint });
 	}
 
-	return `${base}. Check that FlareBase is running and inspect the logs for details.`;
+	return t('errors.defaultHint', { base });
 }

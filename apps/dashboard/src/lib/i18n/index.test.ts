@@ -156,4 +156,25 @@ describe('dashboard i18n', () => {
 		expect(get(tt)('bare.label')).toBe('裸键文案');
 		expect(get(tt)('Literal Text')).toBe('Literal Text');
 	});
+
+	it('keeps identical translation keys and placeholder sets between en and zh-CN', async () => {
+		const { en } = await import('./locales/en');
+		const { zhCN } = await import('./locales/zh-CN');
+		const enKeys = Object.keys(en).sort();
+		const zhKeys = Object.keys(zhCN).sort();
+		expect(zhKeys).toEqual(enKeys);
+
+		const extractPlaceholders = (text: string) =>
+			[...new Set([...text.matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map((m) => m[1]))].sort();
+
+		const mismatches: string[] = [];
+		for (const key of enKeys) {
+			const ep = extractPlaceholders(en[key as keyof typeof en]);
+			const zp = extractPlaceholders(zhCN[key as keyof typeof zhCN]);
+			if (ep.join(',') !== zp.join(',')) {
+				mismatches.push(`${key}: en=[${ep.join(',')}] zh-CN=[${zp.join(',')}]`);
+			}
+		}
+		expect(mismatches).toEqual([]);
+	});
 });

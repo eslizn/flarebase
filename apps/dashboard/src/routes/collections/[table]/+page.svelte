@@ -3,6 +3,7 @@
 	import { base } from '$lib/app-base';
 	import TableDetailView from '$lib/components/database/TableDetailView.svelte';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
+	import { findTableMenuItem } from '$lib/database-target';
 	import {
 		schemaStore,
 		type AdminTableMenuItem,
@@ -12,13 +13,7 @@
 
 	let routeParam = $derived(page.params.table ?? '');
 	let menuItem = $derived(
-		($schemaStore.menu ?? []).find(
-			(item): item is AdminTableMenuItem => {
-				if (item.kind && item.kind !== 'table') return false;
-				const tableItem = item as AdminTableMenuItem;
-				return tableItem.id === routeParam || tableItem.table === routeParam;
-			},
-		),
+		findTableMenuItem($schemaStore.menu, routeParam) as AdminTableMenuItem | undefined,
 	);
 	let tableName = $derived(menuItem?.table ?? routeParam);
 	let tableDef = $derived(($schemaStore.schema[tableName] as TableDef | undefined) ?? undefined);

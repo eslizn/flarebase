@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { EditorView, keymap, placeholder as phPlugin } from '@codemirror/view';
-	import { EditorState } from '@codemirror/state';
+	import { Compartment, EditorState } from '@codemirror/state';
 	import { html } from '@codemirror/lang-html';
 	import { autocompletion } from '@codemirror/autocomplete';
 	import { defaultKeymap, indentWithTab } from '@codemirror/commands';
@@ -20,11 +20,16 @@
 	let container: HTMLDivElement;
 	let view: EditorView | undefined;
 	let isDark = $state(false);
+	const themeCompartment = new Compartment();
 
 	function detectDark(): boolean {
 		return document.documentElement.dataset.theme === 'dark' ||
 			(document.documentElement.dataset.theme !== 'light' &&
 			window.matchMedia('(prefers-color-scheme: dark)').matches);
+	}
+
+	function getThemeExtension(dark: boolean) {
+		return dark ? oneDark : syntaxHighlighting(defaultHighlightStyle);
 	}
 
 	function buildExtensions() {
@@ -47,6 +52,7 @@
 				'.cm-content': { minHeight: '200px', padding: '8px 0' },
 				'&.cm-focused': { outline: 'none' },
 			}),
+			themeCompartment.of(getThemeExtension(isDark)),
 		];
 
 		if (placeholder) {
@@ -55,12 +61,6 @@
 
 		if (readonly) {
 			extensions.push(EditorState.readOnly.of(true));
-		}
-
-		if (isDark) {
-			extensions.push(oneDark);
-		} else {
-			extensions.push(syntaxHighlighting(defaultHighlightStyle));
 		}
 
 		return extensions;
@@ -85,13 +85,14 @@
 		isDark = detectDark();
 		createEditor();
 
-		// Watch for theme changes
+		// Watch for theme changes without tearing down undo history or cursor state
 		const observer = new MutationObserver(() => {
 			const newDark = detectDark();
 			if (newDark !== isDark) {
 				isDark = newDark;
-				const currentDoc = view?.state.doc.toString() ?? value;
-				createEditor(currentDoc);
+				view?.dispatch({
+					effects: themeCompartment.reconfigure(getThemeExtension(isDark)),
+				});
 			}
 		});
 		observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });

@@ -39,6 +39,14 @@ vi.mock('$lib/api', () => ({
 }));
 
 vi.mock('$lib/stores/schema', () => ({
+	DATABASE_TABLES_OPERATIONS: {
+		create: true,
+		update: true,
+		delete: true,
+		import: true,
+		export: false,
+		duplicate: false,
+	},
 	schemaStore: mocks.schemaStore,
 }));
 
@@ -234,5 +242,102 @@ describe('RecordsTab', () => {
 				},
 			);
 		});
+	});
+
+	it('keeps multiple filters on the same field separate and preserves numeric select option values', async () => {
+		const { fireEvent } = await import('@testing-library/svelte');
+		render(RecordsTab, {
+			props: {
+				tableName: 'posts',
+				menuItem: {
+					kind: 'table',
+					id: 'range-ops',
+					table: 'posts',
+					label: 'Posts Range',
+					icon: 'list',
+					tabs: ['records'],
+					operations: {
+						create: true,
+						update: true,
+						delete: true,
+						import: true,
+						export: false,
+						duplicate: false,
+					},
+					filters: [
+						{ field: 'views', label: 'Min Views', type: 'number', operator: '>=' },
+						{ field: 'views', label: 'Max Views', type: 'number', operator: '<=' },
+						{
+							field: 'priority',
+							label: 'Priority',
+							type: 'select',
+							operator: '==',
+							options: [
+								{ label: 'Low', value: 1 },
+								{ label: 'High', value: 2 },
+							],
+						},
+					],
+				},
+			},
+		});
+
+		await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledTimes(1));
+
+		await fireEvent.change(screen.getByPlaceholderText('Min Views'), { target: { value: '10' } });
+		await fireEvent.change(screen.getByPlaceholderText('Max Views'), { target: { value: '100' } });
+		await fireEvent.change(screen.getByLabelText('Priority'), { target: { value: '2' } });
+
+		await waitFor(() => expect(mocks.apiFetch.mock.calls.length).toBeGreaterThanOrEqual(4));
+		const lastUrl = decodeURIComponent(String(mocks.apiFetch.mock.calls.at(-1)?.[0] ?? ''));
+		expect(lastUrl).toContain('["views",">=",10]');
+		expect(lastUrl).toContain('["views","<=",100]');
+		expect(lastUrl).toContain('["priority","==",2]');
+	});
+
+	it('redacts masked columns in both CSV and JSON exports', async () => {
+		const { fireEvent } = await import('@testing-library/svelte');
+		mocks.apiFetch.mockResolvedValue({
+			items: [{ id: 'p1', title: 'top-secret-token' }],
+			total: 1,
+		});
+
+		render(RecordsTab, {
+			props: {
+				tableName: 'posts',
+				menuItem: {
+					kind: 'table',
+					id: 'secret-ops',
+					table: 'posts',
+					label: 'Secrets',
+					icon: 'list',
+					tabs: ['records'],
+					columns: [{ field: 'title', label: 'Secret Title', format: 'masked' }],
+					operations: {
+						create: false,
+						update: false,
+						delete: false,
+						import: false,
+						export: true,
+						duplicate: false,
+					},
+				},
+			},
+		});
+
+		await waitFor(() => expect(screen.getByTestId('mock-data-grid-rows')).toBeInTheDocument());
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Export JSON' }));
+
+		expect(mocks.downloadBlob).toHaveBeenCalledTimes(2);
+		const csvBlob = mocks.downloadBlob.mock.calls[0]?.[0] as Blob;
+		const jsonBlob = mocks.downloadBlob.mock.calls[1]?.[0] as Blob;
+		const csvText = await csvBlob.text();
+		const jsonText = await jsonBlob.text();
+		expect(csvText).not.toContain('top-secret-token');
+		expect(csvText).toContain('••••••');
+		expect(jsonText).not.toContain('top-secret-token');
+		expect(jsonText).toContain('••••••');
 	});
 });

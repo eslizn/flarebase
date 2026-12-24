@@ -1,5 +1,18 @@
+function escapeInlineScriptChars(value: string): string {
+	return value
+		.replace(/</g, '\\u003c')
+		.replace(/>/g, '\\u003e')
+		.replace(/&/g, '\\u0026')
+		.replace(/\u2028/g, '\\u2028')
+		.replace(/\u2029/g, '\\u2029');
+}
+
 function escapeInlineJson(value: string): string {
-	return value.replace(/<\/script/gi, '<\\/script');
+	return escapeInlineScriptChars(value);
+}
+
+function serializeInlineScriptValue(value: unknown): string {
+	return escapeInlineScriptChars(JSON.stringify(value));
 }
 
 /**
@@ -159,9 +172,9 @@ ${DOCS_SANDBOX_COMPAT_SCRIPT}
 </head>
 <body>
 <script>
-const FLAREBASE_ORIGIN = ${JSON.stringify(origin)};
-const BRIDGE_NONCE = ${JSON.stringify(bridgeNonce)};
-const PARENT_ORIGIN = ${JSON.stringify(parentOrigin)};
+const FLAREBASE_ORIGIN = ${serializeInlineScriptValue(origin)};
+const BRIDGE_NONCE = ${serializeInlineScriptValue(bridgeNonce)};
+const PARENT_ORIGIN = ${serializeInlineScriptValue(parentOrigin)};
 const ADMIN_API_PREFIX = '/admin/api/';
 const ADMIN_AUTH_SKIP_PATHS = new Set([
 \t'/admin/api/auth/login',

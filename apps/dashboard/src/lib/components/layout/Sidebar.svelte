@@ -277,7 +277,7 @@
 		{/each}
 	</nav>
 
-	<button class="sidebar__toggle" onclick={() => (collapsed = !collapsed)} aria-label="Toggle sidebar">
+	<button class="sidebar__toggle" onclick={() => (collapsed = !collapsed)} aria-label={$tr('nav.toggleSidebar')}>
 		<svg width="16" height="16" viewBox="0 0 16 16" fill="none">
 			{#if collapsed}
 				<path d="M6 3L11 8L6 13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -323,7 +323,7 @@
 			list: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M6 4H13.5M6 8H13.5M6 12H13.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="3" cy="4" r="0.9" fill="currentColor"/><circle cx="3" cy="8" r="0.9" fill="currentColor"/><circle cx="3" cy="12" r="0.9" fill="currentColor"/></svg>',
 			star: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 2L9.85 5.75L14 6.35L11 9.25L11.7 13.4L8 11.45L4.3 13.4L5 9.25L2 6.35L6.15 5.75L8 2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>',
 		};
-		return icons[name] ?? icons.tables;
+		return Object.hasOwn(icons, name) ? icons[name] : icons.tables;
 	}
 </script>
 

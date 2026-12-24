@@ -6,7 +6,7 @@
 	import PageShell from '$lib/components/layout/PageShell.svelte';
 	import { adminDashboardMonitoringDocs } from '$lib/docs-links';
 	import Badge from '$lib/components/ui/Badge.svelte';
-	import { getLocale, localeStore, t, tr } from '$lib/i18n';
+	import { localeStore, t, tr } from '$lib/i18n';
 
 	interface ChannelDetail {
 		channel: string;
@@ -23,7 +23,8 @@
 
 	let loading = $state(true);
 	let data = $state<MonitoringData | null>(null);
-	let lastUpdated = $state<string>('');
+	let lastUpdatedAt = $state<Date | null>(null);
+	let lastUpdated = $derived(lastUpdatedAt ? lastUpdatedAt.toLocaleTimeString($localeStore) : '');
 	let autoRefresh = $state(true);
 	let latestMonitoringRequest = 0;
 
@@ -33,7 +34,7 @@
 			const res = await api.fetch<MonitoringData>('data/monitoring');
 			if (requestId !== latestMonitoringRequest) return;
 			data = res;
-			lastUpdated = new Date().toLocaleTimeString(getLocale());
+			lastUpdatedAt = new Date();
 		} catch (err) {
 			if (requestId !== latestMonitoringRequest) return;
 			toastError(describeActionError(err, t('monitoring.loadFailed')));

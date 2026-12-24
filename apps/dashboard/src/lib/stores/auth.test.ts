@@ -57,6 +57,7 @@ describe('authStore HttpOnly-cookie sessions', () => {
 				headers: {
 					'Content-Type': 'application/json',
 					'X-FlareBase-Auth-Transport': 'cookie',
+					'X-FlareBase-Locale': 'en',
 				},
 				body: JSON.stringify({ refreshToken: 'stored-refresh' }),
 			}),
@@ -528,5 +529,35 @@ describe('authStore HttpOnly-cookie sessions', () => {
 		await expect(authStore.login('admin@example.com', 'bad-password')).rejects.toThrow(
 			'Login failed. Please check your email and password.',
 		);
+	});
+
+	it('sends active X-FlareBase-Locale on auth requests and attaches HTTP status on errors', async () => {
+		const { resetLocaleForTests, setLocale } = await import('$lib/i18n');
+		setLocale('zh-CN');
+		try {
+			const fetchMock = vi.fn().mockResolvedValueOnce(
+				new Response(JSON.stringify({ message: '无效凭据' }), {
+					status: 401,
+					headers: { 'Content-Type': 'application/json' },
+				}),
+			);
+			vi.stubGlobal('fetch', fetchMock);
+
+			const { authStore } = await import('./auth');
+			await expect(authStore.login('admin@example.com', 'bad-password')).rejects.toMatchObject({
+				message: '无效凭据',
+				status: 401,
+			});
+			expect(fetchMock).toHaveBeenCalledWith(
+				'http://admin.test/admin/api/auth/login',
+				expect.objectContaining({
+					headers: expect.objectContaining({
+						'X-FlareBase-Locale': 'zh-CN',
+					}),
+				}),
+			);
+		} finally {
+			resetLocaleForTests();
+		}
 	});
 });

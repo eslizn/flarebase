@@ -161,7 +161,7 @@
 		<Sidebar bind:collapsed={sidebarCollapsed} onNavigate={closeMobileSidebar} />
 		<div class="app-main">
 			{#if isMobile}
-				<button class="mobile-menu-btn" onclick={() => (sidebarCollapsed = !sidebarCollapsed)} aria-label="Toggle menu">
+				<button class="mobile-menu-btn" onclick={() => (sidebarCollapsed = !sidebarCollapsed)} aria-label={$tr('nav.toggleMenu')}>
 					<svg width="20" height="20" viewBox="0 0 20 20" fill="none">
 						<path d="M3 5H17M3 10H17M3 15H17" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
 					</svg>
@@ -176,7 +176,7 @@
 {:else}
 	<!-- Loading / redirecting to login -->
 	<div class="app-loading">
-		<span>Loading...</span>
+		<span>{$tr('common.loading')}</span>
 	</div>
 {/if}
 

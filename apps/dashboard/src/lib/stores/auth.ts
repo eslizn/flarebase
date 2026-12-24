@@ -9,6 +9,7 @@
 import { writable, get } from 'svelte/store';
 import { getAdminApiUrl } from '$lib/runtime-config';
 import { describeActionError } from '$lib/error-messages';
+import { getLocale, t } from '$lib/i18n';
 
 export interface AdminUser {
 	id: string;
@@ -35,14 +36,18 @@ const ADMIN_REFRESH_LOCK_NAME = 'flarebase-admin-refresh';
 const LEASE_TTL_MS = 15_000;
 const LEASE_VERIFY_DELAY_MS = 25;
 const SESSION_REQUEST_TIMEOUT_MS = 15_000;
-const COOKIE_TRANSPORT_HEADERS = {
-	'Content-Type': 'application/json',
-	'X-FlareBase-Auth-Transport': 'cookie',
-} as const;
+
+function getCookieTransportHeaders(): Record<string, string> {
+	return {
+		'Content-Type': 'application/json',
+		'X-FlareBase-Auth-Transport': 'cookie',
+		'X-FlareBase-Locale': getLocale(),
+	};
+}
 
 async function buildAuthError(res: Response, fallback: string): Promise<Error> {
 	const body = await res.json().catch(() => null) as { message?: unknown } | null;
-	return new Error(
+	const err = new Error(
 		describeActionError(
 			{
 				status: res.status,
@@ -50,7 +55,9 @@ async function buildAuthError(res: Response, fallback: string): Promise<Error> {
 			},
 			fallback,
 		),
-	);
+	) as Error & { status?: number };
+	err.status = res.status;
+	return err;
 }
 
 function browserStorage(key: 'localStorage' | 'sessionStorage'): Storage | null {
@@ -256,7 +263,7 @@ async function requestSession(path: string, body: Record<string, unknown>): Prom
 		timeout = setTimeout(() => {
 			timedOut = true;
 			controller.abort();
-			reject(new Error('Admin session request timed out. Please try again.'));
+			reject(new Error(t('auth.sessionTimedOut')));
 		}, SESSION_REQUEST_TIMEOUT_MS);
 	});
 
@@ -265,7 +272,7 @@ async function requestSession(path: string, body: Record<string, unknown>): Prom
 			(async () => {
 				const response = await fetch(getAdminApiUrl(path), {
 					method: 'POST',
-					headers: COOKIE_TRANSPORT_HEADERS,
+					headers: getCookieTransportHeaders(),
 					credentials: 'include',
 					body: JSON.stringify(body),
 					signal: controller.signal,
@@ -284,8 +291,8 @@ async function requestSession(path: string, body: Record<string, unknown>): Prom
 	} catch (error) {
 		if (controller.signal.aborted) {
 			throw new Error(timedOut
-				? 'Admin session request timed out. Please try again.'
-				: 'Admin session request was cancelled.');
+				? t('auth.sessionTimedOut')
+				: t('auth.sessionCancelled'));
 		}
 		throw error;
 	} finally {
@@ -315,7 +322,7 @@ function initialize(): Promise<boolean> {
 async function requireSettledLogout(): Promise<void> {
 	if (!hasPendingLogout()) return;
 	if (!await settlePendingLogout()) {
-		throw new Error('The previous admin sign-out is still pending. Reconnect and try again.');
+		throw new Error(t('auth.logoutPending'));
 	}
 }
 
@@ -323,15 +330,15 @@ async function login(email: string, password: string): Promise<void> {
 	await requireSettledLogout();
 	await withAdminSessionLock(async () => {
 		if (hasPendingLogout()) {
-			throw new Error('The previous admin sign-out is still pending. Reconnect and try again.');
+			throw new Error(t('auth.logoutPending'));
 		}
 		const generation = ++authGeneration;
 		const res = await requestSession('auth/login', { email, password });
 		if (!res.ok) {
-			throw await buildAuthError(res, 'Login failed. Please check your email and password.');
+			throw await buildAuthError(res, t('auth.loginFailed'));
 		}
 		const data = await res.json() as AuthTokenResponse;
-		if (!applySession(data, generation)) throw new Error('Login response did not contain a valid admin session.');
+		if (!applySession(data, generation)) throw new Error(t('auth.loginInvalidSession'));
 		pendingLegacyRefreshToken = null;
 		clearLegacyAuthStorage();
 	});
@@ -341,15 +348,15 @@ async function setup(email: string, password: string): Promise<void> {
 	await requireSettledLogout();
 	await withAdminSessionLock(async () => {
 		if (hasPendingLogout()) {
-			throw new Error('The previous admin sign-out is still pending. Reconnect and try again.');
+			throw new Error(t('auth.logoutPending'));
 		}
 		const generation = ++authGeneration;
 		const res = await requestSession('setup', { email, password });
 		if (!res.ok) {
-			throw await buildAuthError(res, 'Failed to create admin account. Please check your details and try again.');
+			throw await buildAuthError(res, t('auth.setupFailed'));
 		}
 		const data = await res.json() as AuthTokenResponse;
-		if (!applySession(data, generation)) throw new Error('Setup response did not contain a valid admin session.');
+		if (!applySession(data, generation)) throw new Error(t('auth.setupInvalidSession'));
 		pendingLegacyRefreshToken = null;
 		clearLegacyAuthStorage();
 	});

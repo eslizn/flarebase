@@ -75,7 +75,7 @@
 
 				const apiOrigin = getAdminApiOrigin();
 				const specRes = await fetch(`${apiOrigin}/openapi.json`);
-				if (!specRes.ok) throw new Error(`Failed to fetch OpenAPI spec (${specRes.status})`);
+				if (!specRes.ok) throw new Error(t('docs.fetchSpecFailed', { status: specRes.status }));
 				const specJson = await specRes.text();
 				if (disposed) return;
 

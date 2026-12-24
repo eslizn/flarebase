@@ -60,7 +60,7 @@ export function isValidCustomElementTag(tag: string): boolean {
 export function isSafeNavigationUrl(url: string): boolean {
 	const trimmed = url.trim();
 	if (!trimmed) return false;
-	if (trimmed.startsWith('/')) return !trimmed.startsWith('//');
+	if (trimmed.startsWith('/')) return !trimmed.startsWith('//') && !trimmed.startsWith('/\\');
 	try {
 		const parsed = new URL(trimmed);
 		return parsed.protocol === 'https:' || parsed.protocol === 'http:';
@@ -72,7 +72,7 @@ export function isSafeNavigationUrl(url: string): boolean {
 export function isSafeIframeSrc(url: string): boolean {
 	const trimmed = url.trim();
 	if (!trimmed) return false;
-	if (trimmed.startsWith('/')) return !trimmed.startsWith('//');
+	if (trimmed.startsWith('/')) return !trimmed.startsWith('//') && !trimmed.startsWith('/\\');
 	try {
 		const parsed = new URL(trimmed);
 		if (parsed.protocol === 'https:') return true;
@@ -83,6 +83,28 @@ export function isSafeIframeSrc(url: string): boolean {
 	} catch {
 		return false;
 	}
+}
+
+export function isSameOriginUrl(url: string): boolean {
+	const trimmed = url.trim();
+	if (!trimmed) return false;
+	if (trimmed.startsWith('/')) return !trimmed.startsWith('//') && !trimmed.startsWith('/\\');
+	if (typeof window === 'undefined' || !window.location?.origin || window.location.origin === 'null') {
+		return false;
+	}
+	try {
+		return new URL(trimmed, window.location.origin).origin === window.location.origin;
+	} catch {
+		return false;
+	}
+}
+
+export function getIframeSandbox(url: string): string {
+	// Omit allow-same-origin for same-origin iframes so they stay on an opaque
+	// origin and cannot remove their sandbox attribute or read parent state.
+	return isSameOriginUrl(url)
+		? 'allow-scripts allow-forms allow-popups'
+		: 'allow-scripts allow-forms allow-same-origin allow-popups';
 }
 
 export function isSafeMediaUrl(url: string): boolean {
@@ -160,10 +182,6 @@ export function createAdminExtensionHost(
 }
 
 export async function preloadAdminExtensionModules(extensions: AdminExtensionsMeta): Promise<void> {
-	if (typeof window !== 'undefined') {
-		const win = window as unknown as { __FLAREBASE_ADMIN__?: AdminExtensionHost };
-		win.__FLAREBASE_ADMIN__ = createAdminExtensionHost();
-	}
 	if (!extensions.enabled || extensions.modules.length === 0) return;
 	await Promise.allSettled(
 		extensions.modules.map((mod) => loadAdminExtensionModule(extensions.basePath, mod)),

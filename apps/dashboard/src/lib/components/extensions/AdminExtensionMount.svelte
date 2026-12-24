@@ -2,6 +2,7 @@
 	import { untrack } from 'svelte';
 	import {
 		createAdminExtensionHost,
+		getIframeSandbox,
 		isSafeIframeSrc,
 		isValidCustomElementTag,
 		loadAdminExtensionModule,
@@ -44,6 +45,9 @@
 	let mergedContext = $derived({ ...context, locale: $localeStore });
 	let safeIframeUrl = $derived(
 		mount.iframeSrc && isSafeIframeSrc(mount.iframeSrc) ? mount.iframeSrc : null,
+	);
+	let iframeSandbox = $derived(
+		safeIframeUrl ? getIframeSandbox(safeIframeUrl) : 'allow-scripts allow-forms allow-popups',
 	);
 	let errorMessage = $derived.by(() => {
 		if (!mountError) return '';
@@ -150,7 +154,7 @@
 			<iframe
 				src={safeIframeUrl}
 				title={$tr('ext.iframeTitle')}
-				sandbox="allow-scripts allow-forms allow-same-origin allow-popups"
+				sandbox={iframeSandbox}
 				class="ext-iframe"
 				style={`min-height: ${minHeight};`}
 			></iframe>

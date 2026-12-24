@@ -30,12 +30,15 @@ import { applyServerI18n, resetLocaleForTests } from '$lib/i18n';
 import {
 	createAdminExtensionHost,
 	evaluateActionCondition,
+	getIframeSandbox,
 	interpolateHrefTemplate,
+	isSameOriginUrl,
 	isSafeIframeSrc,
 	isSafeMediaUrl,
 	isSafeNavigationUrl,
 	isValidCustomElementTag,
 	isValidExtensionModulePath,
+	preloadAdminExtensionModules,
 } from './admin-extensions';
 
 describe('admin-extensions helpers', () => {
@@ -71,15 +74,41 @@ describe('admin-extensions helpers', () => {
 		expect(isSafeNavigationUrl('https://example.com/path')).toBe(true);
 		expect(isSafeNavigationUrl('http://example.com')).toBe(true);
 		expect(isSafeNavigationUrl('//evil.example')).toBe(false);
+		expect(isSafeNavigationUrl('/\\evil.example')).toBe(false);
 		expect(isSafeNavigationUrl('javascript:alert(1)')).toBe(false);
 		expect(isSafeMediaUrl('data:image/svg+xml,<svg/>')).toBe(false);
 
 		expect(isSafeIframeSrc('/embed/report')).toBe(true);
+		expect(isSafeIframeSrc('/\\evil.example')).toBe(false);
 		expect(isSafeIframeSrc('https://app.example.com/view')).toBe(true);
 		expect(isSafeIframeSrc('http://localhost:3000/embed')).toBe(true);
 		expect(isSafeIframeSrc('http://127.0.0.1:4173/embed')).toBe(true);
 		expect(isSafeIframeSrc('http://example.com/insecure')).toBe(false);
 		expect(isSafeIframeSrc('javascript:alert(1)')).toBe(false);
+	});
+
+	it('omits allow-same-origin for same-origin iframes and keeps it for cross-origin iframes', () => {
+		expect(isSameOriginUrl('/embed/report')).toBe(true);
+		expect(isSameOriginUrl(`${window.location.origin}/embed/report`)).toBe(true);
+		expect(isSameOriginUrl('/\\evil.example')).toBe(false);
+		expect(isSameOriginUrl('https://app.example.com/view')).toBe(false);
+
+		expect(getIframeSandbox('/embed/report')).toBe('allow-scripts allow-forms allow-popups');
+		expect(getIframeSandbox(`${window.location.origin}/embed/report`)).toBe('allow-scripts allow-forms allow-popups');
+		expect(getIframeSandbox('https://app.example.com/view')).toBe(
+			'allow-scripts allow-forms allow-same-origin allow-popups',
+		);
+	});
+
+	it('does not attach window.__FLAREBASE_ADMIN__ when preloading extension modules', async () => {
+		const win = window as unknown as Record<string, unknown>;
+		delete win.__FLAREBASE_ADMIN__;
+		await preloadAdminExtensionModules({
+			enabled: false,
+			basePath: '/admin/extensions',
+			modules: [],
+		});
+		expect('__FLAREBASE_ADMIN__' in win).toBe(false);
 	});
 
 	it('evaluates action conditions accurately', () => {

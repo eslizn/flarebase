@@ -17,6 +17,7 @@
 	let loading = $state(false);
 	let needsSetup = $state<boolean | null>(null);
 	let setupStatusError = $state('');
+	let lastAuthErrorStatus = $state<number | null>(null);
 
 	function isLocalOrigin(url: { hostname: string }): boolean {
 		return url.hostname === 'localhost' || url.hostname === '127.0.0.1';
@@ -28,7 +29,14 @@
 		isLocalDashboard ? 'npm run flarebase -- admin reset-password --local' : 'npm run flarebase -- admin reset-password'
 	);
 	const showInvalidCredentialsHint = $derived(
-		(error.toLowerCase().includes('invalid') || error.toLowerCase().includes('credentials')) && needsSetup === false
+		needsSetup === false
+		&& (
+			lastAuthErrorStatus === 401
+			|| error.toLowerCase().includes('invalid')
+			|| error.toLowerCase().includes('credentials')
+			|| error.includes('密码')
+			|| error.includes('凭据')
+		)
 	);
 
 	// Check if already logged in
@@ -75,6 +83,7 @@
 		}
 
 		error = '';
+		lastAuthErrorStatus = null;
 		loading = true;
 
 		try {
@@ -84,6 +93,8 @@
 				await authStore.login(email, password);
 			}
 		} catch (err) {
+			const status = err && typeof err === 'object' ? (err as { status?: unknown }).status : undefined;
+			lastAuthErrorStatus = typeof status === 'number' ? status : null;
 			error = describeActionError(err, needsSetup ? $tr('login.setupFailed') : $tr('login.authFailed'));
 		} finally {
 			loading = false;

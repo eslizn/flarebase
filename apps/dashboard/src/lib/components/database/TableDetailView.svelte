@@ -112,6 +112,16 @@
 		return defaultTab;
 	}
 
+	let lastModalContext = '';
+	$effect(() => {
+		const nextContext = `${tableName}\0${menuId}`;
+		if (lastModalContext && nextContext !== lastModalContext) {
+			actionModalOpen = false;
+			activeAction = null;
+		}
+		lastModalContext = nextContext;
+	});
+
 	$effect(() => {
 		activeTab = resolveTab(page.url.searchParams);
 	});

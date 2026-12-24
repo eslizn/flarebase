@@ -27,6 +27,16 @@
 	let actionModalOpen = $state(false);
 	let activeAction = $state<AdminActionConfig | null>(null);
 
+	let lastActionPageId = '';
+	$effect(() => {
+		const current = pageId;
+		if (lastActionPageId && current !== lastActionPageId) {
+			actionModalOpen = false;
+			activeAction = null;
+		}
+		lastActionPageId = current;
+	});
+
 	$effect(() => {
 		const current = pageId;
 		if (!current || menuItem || $schemaStore.error || attemptedPageId === current) return;
