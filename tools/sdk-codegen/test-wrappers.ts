@@ -6,7 +6,7 @@
  *   1. wrapper-config.json structure & integrity
  *   2. Every operationId in wrapper-config exists in openapi.json
  *   3. No duplicate wrapper method names within a group
- *   4. All 12 generated wrapper files exist
+ *   4. Configured generated wrapper files exist
  *   5. Generated files contain expected class names and method counts
  *   6. Wrapper method names don't collide with core operationIds
  *   7. Reverse check: every client-tagged operationId is covered or explicitly excluded
@@ -20,6 +20,19 @@ import { readFileSync, existsSync } from 'fs';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
+interface SpecOperation {
+  operationId?: string;
+}
+
+interface WrapperMethod {
+  op: string;
+  name: string;
+}
+
+interface WrapperGroup {
+  methods: WrapperMethod[];
+}
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '../..');
 
@@ -32,7 +45,7 @@ const spec = JSON.parse(readFileSync(resolve(ROOT, config.specPath), 'utf-8'));
 // Collect all operationIds from spec
 const specOperationIds = new Set<string>();
 for (const pathMethods of Object.values(spec.paths)) {
-  for (const op of Object.values(pathMethods as Record<string, any>)) {
+  for (const op of Object.values(pathMethods as Record<string, SpecOperation>)) {
     if (op.operationId) specOperationIds.add(op.operationId);
   }
 }
@@ -70,7 +83,7 @@ assert(groupNames.includes('auth'), 'has auth group');
 assert(groupNames.includes('storage'), 'has storage group');
 assert(groupNames.includes('analytics'), 'has analytics group');
 
-for (const [name, group] of Object.entries(wrapperConfig.groups) as [string, any][]) {
+for (const [name, group] of Object.entries(wrapperConfig.groups) as [string, WrapperGroup][]) {
   assert(Array.isArray(group.methods), `${name}.methods is array`);
   assert(group.methods.length > 0, `${name}.methods is non-empty`);
   for (const m of group.methods) {
@@ -84,7 +97,7 @@ for (const [name, group] of Object.entries(wrapperConfig.groups) as [string, any
 console.log('🧪 Test 2: operationId mapping validation');
 
 let totalMethods = 0;
-for (const [groupName, group] of Object.entries(wrapperConfig.groups) as [string, any][]) {
+for (const [groupName, group] of Object.entries(wrapperConfig.groups) as [string, WrapperGroup][]) {
   for (const m of group.methods) {
     assert(
       specOperationIds.has(m.op),
@@ -99,7 +112,7 @@ assert(totalMethods > 0, `wrapper config defines methods (got ${totalMethods})`)
 
 console.log('🧪 Test 3: no duplicate wrapper names');
 
-for (const [groupName, group] of Object.entries(wrapperConfig.groups) as [string, any][]) {
+for (const [groupName, group] of Object.entries(wrapperConfig.groups) as [string, WrapperGroup][]) {
   const names = new Set<string>();
   for (const m of group.methods) {
     assert(!names.has(m.name), `${groupName}: no duplicate name '${m.name}'`);
@@ -133,7 +146,7 @@ const tsContent = readFileSync(resolve(ROOT, wrapperPaths.typescript), 'utf-8');
 assert(tsContent.includes('DO NOT EDIT'), 'TS: has DO NOT EDIT header');
 assert(tsContent.includes('import type { GeneratedDbApi }'), 'TS: imports GeneratedDbApi');
 
-for (const [groupName, group] of Object.entries(wrapperConfig.groups) as [string, any][]) {
+for (const [groupName, group] of Object.entries(wrapperConfig.groups) as [string, WrapperGroup][]) {
   const className = `Generated${toPascalCase(groupName)}Methods`;
   assert(tsContent.includes(className), `TS: has ${className} class`);
   for (const m of group.methods) {
@@ -147,7 +160,7 @@ for (const [groupName, group] of Object.entries(wrapperConfig.groups) as [string
 console.log('🧪 Test 6: cross-group collision check');
 
 const allWrapperNames = new Map<string, string>();
-for (const [groupName, group] of Object.entries(wrapperConfig.groups) as [string, any][]) {
+for (const [groupName, group] of Object.entries(wrapperConfig.groups) as [string, WrapperGroup][]) {
   for (const m of group.methods) {
     if (allWrapperNames.has(m.name)) {
       // Same name in different groups is OK (e.g. storage.delete vs auth.delete) since they're in different classes
@@ -167,7 +180,7 @@ console.log('🧪 Test 7: reverse coverage — every client operationId accounte
 
 // Collect all operationIds that wrapper-config covers
 const wrappedOps = new Set<string>();
-for (const group of Object.values(wrapperConfig.groups) as any[]) {
+for (const group of Object.values(wrapperConfig.groups) as WrapperGroup[]) {
   for (const m of group.methods) {
     wrappedOps.add(m.op);
   }
@@ -317,8 +330,8 @@ const EXCLUDED_OPS: Record<string, string> = {
 // Collect all client-tagged operationIds from spec
 const clientOps = new Set<string>();
 for (const [, methods] of Object.entries(spec.paths)) {
-  for (const [, operation] of Object.entries(methods as Record<string, any>)) {
-    const op = operation as any;
+  for (const [, operation] of Object.entries(methods as Record<string, SpecOperation>)) {
+    const op = operation;
     if (op.operationId) {
       clientOps.add(op.operationId);
     }

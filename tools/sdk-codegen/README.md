@@ -2,7 +2,7 @@
 
 ## 职责
 
-从 OpenAPI 生成各语言 SDK 的 Core 接口和 HTTP 实现。手写的 QueryBuilder 等封装调用这些生成结果，不反过来改规格。
+从 OpenAPI 生成 TypeScript SDK 的 Core 接口和 HTTP 实现。手写的 QueryBuilder 等封装调用这些生成结果，不反过来改规格。
 
 ## 边界
 
