@@ -252,6 +252,17 @@ functionsRoute.all('/:functionName{.+}', async (c) => {
   }
 
   try {
+    const rawCallDepth = c.req.header('X-FlareBase-Call-Depth');
+    let callDepth = 0;
+    if (rawCallDepth !== undefined) {
+      if (!/^\d+$/.test(rawCallDepth.trim())) {
+        return c.json({ code: 400, message: 'Invalid X-FlareBase-Call-Depth header.' }, 400);
+      }
+      callDepth = Number(rawCallDepth.trim());
+      if (!Number.isSafeInteger(callDepth) || callDepth >= 5) {
+        return c.json({ code: 508, message: 'Function call depth exceeded (max 5). Possible circular call.' }, 508);
+      }
+    }
     const ctx = buildFunctionContext({
       request: functionRequest,
       auth,
@@ -261,6 +272,7 @@ functionsRoute.all('/:functionName{.+}', async (c) => {
       config,
       serviceKey,
       workerUrl,
+      callDepth,
       params: matched.params,
       pluginName: getFunctionPluginName(config, matched.route.name, matched.route.definition),
     });

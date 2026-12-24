@@ -75,7 +75,16 @@ function parseEnvHostnames(value: string | undefined): string[] {
  */
 export function resolveCaptchaConfig(env: Env | undefined, request?: Request): CaptchaConfig | null {
   const config = parseConfig(env);
-  const runtimeCaptcha = getCachedRuntimeSettings(env)?.captcha;
+  const cachedSettings = getCachedRuntimeSettings(env);
+  if (config.release === true && cachedSettings?.unreadableKeys?.includes('captcha')) {
+    throw new FlareBaseError(
+      503,
+      'CAPTCHA runtime settings could not be decrypted.',
+      undefined,
+      'captcha-unavailable',
+    );
+  }
+  const runtimeCaptcha = cachedSettings?.captcha;
   if (runtimeCaptcha?.enabled === false) return null;
   const captcha = config?.captcha;
   if (!captcha && !runtimeCaptcha?.enabled) return null;

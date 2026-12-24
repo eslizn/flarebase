@@ -187,6 +187,7 @@ export async function verifyToken(
   try {
     const { payload } = await jwtVerify(token, textToKey(secret), {
       issuer: expectedIssuer,
+      algorithms: [ALGORITHM],
     });
     return payload as unknown as VerifiedToken;
   } catch (err: unknown) {
@@ -214,6 +215,9 @@ export async function verifyAccessToken(
   if (payload.type === 'refresh') {
     throw new TokenInvalidError('Refresh token cannot be used as access token');
   }
+  if (payload.type !== undefined && payload.type !== 'access') {
+    throw new TokenInvalidError('Invalid access token type');
+  }
   return payload;
 }
 
@@ -239,9 +243,12 @@ export async function verifyAdminToken(
   secret: string,
 ): Promise<VerifiedToken> {
   const payload = await verifyToken(token, secret, ADMIN_ISSUER);
-  // Explicitly reject refresh tokens used as access tokens.
+  // Explicitly reject refresh tokens and unknown token types used as access tokens.
   if (payload.type === 'refresh') {
     throw new TokenInvalidError('Refresh token cannot be used as access token');
+  }
+  if (payload.type !== undefined && payload.type !== 'access') {
+    throw new TokenInvalidError('Invalid admin access token type');
   }
   // Legacy tokens (no type field): reject if TTL exceeds 2 hours.
   // Admin access tokens have 1h TTL; refresh tokens have 28d TTL.

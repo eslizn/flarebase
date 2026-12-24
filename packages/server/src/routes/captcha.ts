@@ -183,7 +183,7 @@ captchaChallengeRoute.openapi(getCaptchaChallenge, (c) => {
   if (requestUrl.protocol !== 'https:') {
     const runtimeConfig = parseConfig(c.env);
     const trustedIp = getTrustedClientIp(c.env, c.req.raw);
-    const loopbackPeer = trustedIp === '::1' || trustedIp?.startsWith('127.') === true;
+    const loopbackPeer = trustedIp === '::1' || trustedIp === '[::1]' || trustedIp?.startsWith('127.') === true;
     const safeLocalDevelopment = c.env?.FLAREBASE_RUNTIME_MODE === 'local-development'
       && runtimeConfig.release !== true
       && loopbackPeer

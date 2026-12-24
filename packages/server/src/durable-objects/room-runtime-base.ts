@@ -474,9 +474,10 @@ export class RoomRuntimeBase {
 
   private handleWebSocketUpgrade(request: Request): Response {
 
-    // Check max players
+    // Check max players (include accepted sockets that have not yet joined or awakened)
     const maxPlayers = this.roomConfig?.maxPlayers ?? DEFAULT_MAX_PLAYERS;
-    if (this.players.size >= maxPlayers) {
+    const activeCount = Math.max(this.players.size, this.actor.getWebSockets().length);
+    if (activeCount >= maxPlayers) {
       return new Response(JSON.stringify({
         type: 'error',
         code: 'ROOM_FULL',
@@ -627,7 +628,10 @@ export class RoomRuntimeBase {
     if (meta) {
       const kicked = code === 4004;
       const explicitLeave = code === ROOM_CLIENT_LEAVE_CLOSE_CODE;
-      this.handleDisconnect(meta, kicked, explicitLeave);
+      const disconnectTask = this.handleDisconnect(meta, kicked, explicitLeave);
+      if (typeof this.actor?.waitUntil === 'function') {
+        this.actor.waitUntil(disconnectTask);
+      }
       this._metaCache.delete(ws);
       this._attachmentExtraCache.delete(ws);
       this.clearRateBuckets(meta.connectionId);
@@ -643,7 +647,10 @@ export class RoomRuntimeBase {
   webSocketError(ws: WebSocket, _error: unknown): void {
     const meta = this.getWSMeta(ws);
     if (meta) {
-      this.handleDisconnect(meta);
+      const disconnectTask = this.handleDisconnect(meta);
+      if (typeof this.actor?.waitUntil === 'function') {
+        this.actor.waitUntil(disconnectTask);
+      }
       this._metaCache.delete(ws);
       this._attachmentExtraCache.delete(ws);
       this.clearRateBuckets(meta.connectionId);
@@ -1095,6 +1102,17 @@ export class RoomRuntimeBase {
       }
     }
 
+    const maxPlayers = this.roomConfig?.maxPlayers ?? DEFAULT_MAX_PLAYERS;
+    if (!meta.joined && !this.players.has(meta.connectionId) && this.players.size >= maxPlayers) {
+      this.safeSend(ws, {
+        type: 'error',
+        code: 'ROOM_FULL',
+        message: `Room is full (${maxPlayers} max)`,
+      });
+      ws.close(4003, 'Room is full');
+      return;
+    }
+
     // Lifecycle: onCreate (first time only)
     if (!this.roomCreated) {
       this.roomCreated = true;
@@ -1130,6 +1148,15 @@ export class RoomRuntimeBase {
     }
 
     if (!meta.joined) {
+      if (!this.players.has(meta.connectionId) && this.players.size >= maxPlayers) {
+        this.safeSend(ws, {
+          type: 'error',
+          code: 'ROOM_FULL',
+          message: `Room is full (${maxPlayers} max)`,
+        });
+        ws.close(4003, 'Room is full');
+        return;
+      }
       if (this.disconnectTimers.delete(meta.userId)) {
         this.syncEphemeralTimersToStorage();
         this._scheduleNextAlarm();
@@ -1865,13 +1892,19 @@ export class RoomRuntimeBase {
       }
     }
 
-    // Clean up state persistence
+    // Clean up state persistence and in-memory room state (keep subclass moderation state such as blockedMembers)
     this.dirty = false;
     this._stateSaveAt = null;
     this._timers.clear();
     this.pendingAuth.clear();
     this.disconnectTimers.clear();
     this._metadata = {};
+    this.sharedState = {};
+    this.sharedVersion = 0;
+    this.serverState = {};
+    this.playerStates.clear();
+    this.playerVersions.clear();
+    this.roomCreated = false;
     await this.actor.storage.delete('roomState');
     await this.actor.storage.delete('roomTimers');
     await this.actor.storage.delete('roomMetadata');
@@ -2123,11 +2156,12 @@ export class RoomRuntimeBase {
   // ─── State Size Enforcement ───
 
   private getTotalStateSize(): number {
-    let size = JSON.stringify(this.sharedState).length;
+    const encoder = new TextEncoder();
+    let size = encoder.encode(JSON.stringify(this.sharedState)).byteLength;
     for (const state of this.playerStates.values()) {
-      size += JSON.stringify(state).length;
+      size += encoder.encode(JSON.stringify(state)).byteLength;
     }
-    size += JSON.stringify(this.serverState).length;
+    size += encoder.encode(JSON.stringify(this.serverState)).byteLength;
     return size;
   }
 

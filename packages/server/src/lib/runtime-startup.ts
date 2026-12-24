@@ -51,7 +51,10 @@ export async function ensureServerStartup(): Promise<void> {
     }
 
     initFunctionRegistry();
-  })();
+  })().catch((err) => {
+    startupPromise = null;
+    throw err;
+  });
 
   return startupPromise;
 }

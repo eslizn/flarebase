@@ -83,7 +83,7 @@ describe('Confirmed review fixes — Server security & functionality', () => {
   it('C3: maps /admin/api/data/* to domain scopes and blocks auth:admin keys from admin data & reset-password', async () => {
     expect(resolveAdminDataScope('/admin/api/data/tables/posts', 'GET')).toBe('admin:data:tables:read');
     expect(resolveAdminDataScope('/admin/api/data/tables/posts/records', 'POST')).toBe('admin:data:tables:write');
-    expect(resolveAdminDataScope('/admin/api/data/menu/posts/actions/publish', 'POST')).toBe('admin:data:tables:write');
+    expect(resolveAdminDataScope('/admin/api/data/menu/posts/actions/publish', 'POST')).toBe('admin:data:menu:actions:execute');
     expect(resolveAdminDataScope('/admin/api/data/schema', 'GET')).toBe('admin:data:tables:read');
     expect(resolveAdminDataScope('/admin/api/data/users', 'GET')).toBe('admin:data:users:read');
     expect(resolveAdminDataScope('/admin/api/data/cleanup-anon', 'POST')).toBe('admin:data:users:write');

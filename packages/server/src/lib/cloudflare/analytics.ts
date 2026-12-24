@@ -205,6 +205,7 @@ export function cloudflareAnalytics<Id>(
       },
       async query(params: AnalyticsEventQuery) {
         const response = await actorFetch(new Request(`http://internal/internal/events/query?${eventQueryParams(params)}`));
+        if (!response.ok) throw new Error(`Logs actor rejected event query (HTTP ${response.status}).`);
         return (await response.json()) as Record<string, unknown>;
       },
     } } : {}),

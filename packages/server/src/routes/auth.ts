@@ -66,7 +66,7 @@ import {
 import * as authView from '../lib/auth-view.js';
 import { zodDefaultHook, jsonResponseSchema, errorResponseSchema } from '../lib/schemas.js';
 import { resolveAuthDb, type AuthDb } from '../lib/auth-db.js';
-import { queuePublicUserProjectionSync, syncPublicUserProjection } from '../lib/public-user-profile.js';
+import { invalidatePublicUserCache, queuePublicUserProjectionSync, syncPublicUserProjection } from '../lib/public-user-profile.js';
 import {
   applyAuthNoStore,
   assertAuthTransportAllowed,
@@ -1258,6 +1258,7 @@ authRoute.use('/signin/magic-link', captchaMiddleware('magic-link'));
 authRoute.use('/signin/email-otp', captchaMiddleware('email-otp'));
 authRoute.use('/signin/phone', captchaMiddleware('phone'));
 authRoute.use('/request-password-reset', captchaMiddleware('password-reset'));
+authRoute.use('/wechat-miniprogram', captchaMiddleware('signin'));
 
 // ─── Signup (D1 Control Plane) ───
 
@@ -1518,15 +1519,15 @@ authRoute.openapi(signin, async (c) => {
   }
   const userId = record.userId;
 
+  // Disabled user check before spending PBKDF2 CPU / DB write on re-hash
+  if (authView.isUserDisabled(user)) {
+    throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
+  }
+
   // Lazy re-hash: if password uses non-native format (e.g. imported bcrypt), upgrade to PBKDF2
   if (needsRehash(storedPasswordHash)) {
     const newHash = await hashPassword(body.password);
     await db.updateUser(userId, { passwordHash: newHash });
-  }
-
-  // Disabled user check
-  if (authView.isUserDisabled(user)) {
-    throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
   }
 
   // beforeSignIn hook — blocking, can reject signin
@@ -1892,11 +1893,14 @@ authRoute.openapi(verifyMagicLink, async (c) => {
     throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
   }
 
-  // Mark email as verified if not already
+  // Mark email as verified if not already, clearing any unverified pre-planted password
   let updatedUser = user;
   if (!user.verified) {
-    await db.updateUser(userId, { verified: true });
-    updatedUser = (await db.getUserById(userId)) || { ...user, verified: 1 };
+    await db.updateUser(userId, {
+      verified: true,
+      ...(user.passwordHash ? { passwordHash: null } : {}),
+    });
+    updatedUser = (await db.getUserById(userId)) || { ...user, verified: 1, ...(user.passwordHash ? { passwordHash: null } : {}) };
   }
 
   // beforeSignIn hook
@@ -2271,9 +2275,11 @@ authRoute.openapi(linkPhone, async (c) => {
   const db = getAuthDb(c);
 
   // Rate limit per phone
-  const phoneRateKey = `phone-rate:${phone}`;
-  if (!counter.check(phoneRateKey, 5, 3600)) {
-    throw new FlareBaseError(429, 'Too many OTP requests. Try again later.', undefined, 'rate-limited');
+  if (c.get('authRateLimitBypass') !== true) {
+    const phoneRateKey = `phone-rate:${phone}`;
+    if (!counter.check(phoneRateKey, 5, 3600)) {
+      throw new FlareBaseError(429, 'Too many OTP requests. Try again later.', undefined, 'rate-limited');
+    }
   }
 
   // Check if phone is already registered
@@ -2865,11 +2871,14 @@ authRoute.openapi(verifyEmailOtp, async (c) => {
     throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
   }
 
-  // Mark email as verified if not already
+  // Mark email as verified if not already, clearing any unverified pre-planted password
   let effectiveUser = user;
   if (!Number(user.verified)) {
-    await db.updateUser(userId, { verified: true });
-    effectiveUser = (await db.getUserById(userId)) || { ...user, verified: 1 };
+    await db.updateUser(userId, {
+      verified: true,
+      ...(user.passwordHash ? { passwordHash: null } : {}),
+    });
+    effectiveUser = (await db.getUserById(userId)) || { ...user, verified: 1, ...(user.passwordHash ? { passwordHash: null } : {}) };
   }
 
   // beforeSignIn hook
@@ -2963,7 +2972,7 @@ authRoute.openapi(mfaTotpEnroll, async (c) => {
   for (const code of recoveryCodes) {
     hashedCodes.push({ id: generateId(), codeHash: await hashRecoveryCode(code) });
   }
-  await db.createRecoveryCodes(userId, hashedCodes);
+  await db.replaceRecoveryCodes(userId, hashedCodes);
 
   return c.json({
     factorId,
@@ -3071,8 +3080,14 @@ authRoute.openapi(mfaVerify, async (c) => {
     throw new FlareBaseError(429, 'Too many failed MFA attempts. Please try again later.', undefined, 'rate-limited');
   }
 
+  if (!getMfaConfig(c.env)?.totp) {
+    throw new FlareBaseError(400, 'TOTP MFA is not enabled.', undefined, 'mfa-disabled');
+  }
   const { userId } = ticketData;
   if (!userId) throw new FlareBaseError(400, 'Invalid MFA ticket owner.', undefined, 'invalid-token');
+  if (c.get('authRateLimitBypass') !== true && !counter.check(`mfa-verify:${userId}`, 10, 300)) {
+    throw new FlareBaseError(429, 'Too many failed MFA attempts. Please try again later.', undefined, 'rate-limited');
+  }
   const ip = getClientIP(c.env, c.req.raw);
 
   // Get verified TOTP factor
@@ -3088,7 +3103,7 @@ authRoute.openapi(mfaVerify, async (c) => {
 
   // Decrypt and verify
   const secret = await decryptTotpFactorSecret(c.env, db, factor);
-  const { valid, counter } = await verifyTOTPWithCounter(secret, body.code);
+  const { valid, counter: totpCounter } = await verifyTOTPWithCounter(secret, body.code);
   if (!valid) {
     await db.recordAuthChallengeFailure('mfa-ticket', body.mfaTicket);
     throw new FlareBaseError(401, 'Invalid TOTP code.', undefined, 'invalid-totp');
@@ -3098,7 +3113,7 @@ authRoute.openapi(mfaVerify, async (c) => {
       ticket: body.mfaTicket,
       userId,
       replayScope: `totp:${userId}:${String(factor.id)}`,
-      counter,
+      counter: totpCounter,
     });
   } catch (error) {
     if (error instanceof Error && error.message === 'MFA_TOTP_CHALLENGE_CONFLICT') {
@@ -3164,9 +3179,21 @@ authRoute.openapi(mfaRecovery, async (c) => {
     throw new FlareBaseError(429, 'Too many failed MFA attempts. Please try again later.', undefined, 'rate-limited');
   }
 
+  if (!getMfaConfig(c.env)?.totp) {
+    throw new FlareBaseError(400, 'TOTP MFA is not enabled.', undefined, 'mfa-disabled');
+  }
   const { userId } = ticketData;
   if (!userId) throw new FlareBaseError(400, 'Invalid MFA ticket owner.', undefined, 'invalid-token');
+  if (c.get('authRateLimitBypass') !== true && !counter.check(`mfa-verify:${userId}`, 10, 300)) {
+    throw new FlareBaseError(429, 'Too many failed MFA attempts. Please try again later.', undefined, 'rate-limited');
+  }
   const ip = getClientIP(c.env, c.req.raw);
+
+  // Require an active verified TOTP factor
+  const factor = await db.getMfaFactorByUser(userId, 'totp');
+  if (!factor || !factor.verified) {
+    throw new FlareBaseError(400, 'No verified TOTP factor found.', undefined, 'invalid-input');
+  }
 
   // Disabled check
   const user = await db.getUserById(userId);
@@ -3792,9 +3819,11 @@ authRoute.openapi(changeEmail, async (c) => {
   await ensureAuthActionAllowed(c, 'changeEmail', { userId, newEmail });
 
   // Rate limit per user
-  const rateKey = `email-change-rate:${userId}`;
-  if (!counter.check(rateKey, 3, 3600)) {
-    throw new FlareBaseError(429, 'Too many email change requests. Try again later.', undefined, 'rate-limited');
+  if (c.get('authRateLimitBypass') !== true) {
+    const rateKey = `email-change-rate:${userId}`;
+    if (!counter.check(rateKey, 3, 3600)) {
+      throw new FlareBaseError(429, 'Too many email change requests. Try again later.', undefined, 'rate-limited');
+    }
   }
 
   const db = getAuthDb(c);
@@ -4459,8 +4488,14 @@ const passkeysDelete = createRoute({
 authRoute.openapi(passkeysDelete, async (c) => {
   const userId = requireAuth(c.get('auth'));
   const db = getAuthDb(c);
+  let decodedCredentialId: string;
+  try {
+    decodedCredentialId = decodeURIComponent(c.req.param('credentialId')!);
+  } catch {
+    throw new FlareBaseError(400, 'Invalid credential ID encoding.', undefined, 'invalid-input');
+  }
   const credentialId = requireWebAuthnBase64Url(
-    decodeURIComponent(c.req.param('credentialId')!),
+    decodedCredentialId,
     'Credential ID',
     1,
     2_048,
@@ -5072,9 +5107,11 @@ authRoute.openapi(requestEmailVerification, async (c) => {
   if (Number(user.isAnonymous) === 1) throw new FlareBaseError(403, 'Anonymous users cannot request verification email.', undefined, 'anonymous-not-allowed');
   if (authView.isUserDisabled(user)) throw new FlareBaseError(403, 'This account has been disabled.', undefined, 'account-disabled');
 
-  const rateKey = `verify-email-rate:${userId}`;
-  if (!counter.check(rateKey, 3, 3600)) {
-    throw new FlareBaseError(429, 'Too many verification email requests. Try again later.', undefined, 'rate-limited');
+  if (c.get('authRateLimitBypass') !== true) {
+    const rateKey = `verify-email-rate:${userId}`;
+    if (!counter.check(rateKey, 3, 3600)) {
+      throw new FlareBaseError(429, 'Too many verification email requests. Try again later.', undefined, 'rate-limited');
+    }
   }
 
   const token = crypto.randomUUID();
@@ -5425,6 +5462,22 @@ authRoute.openapi(signinWeChatMiniProgram, async (c) => {
   const body = await c.req.json<{ code: string }>();
   await ensureAuthActionAllowed(c, 'signIn', { provider: WECHAT_MINIPROGRAM_PROVIDER_ID });
 
+  const ip = getClientIP(c.env, c.req.raw);
+  if (c.get('authRateLimitBypass') !== true) {
+    const config = parseConfig(c.env);
+    const signinLimit = getLimit(config, 'authSignin');
+    const rateKey = `authSignin:wechat-miniprogram:${ip}`;
+    if (!counter.check(rateKey, signinLimit.requests, signinLimit.windowSec)) {
+      throw new FlareBaseError(429, 'Too many login attempts. Try again later.', undefined, 'rate-limited');
+    }
+    const signinLimiter = getRateLimitCeiling(c.env, 'authSignin');
+    if (signinLimiter) {
+      if ((await signinLimiter.limit({ key: rateKey })).success !== true) {
+        throw new FlareBaseError(429, 'Too many login attempts. Try again later.', undefined, 'rate-limited');
+      }
+    }
+  }
+
   const exchanged = await exchangeWeChatMiniProgramCode(body.code, creds);
   const db = getAuthDb(c);
   const bg = getRequestBackground(c);
@@ -5467,11 +5520,25 @@ authRoute.openapi(signinWeChatMiniProgram, async (c) => {
   } catch (hookErr) {
     if (created) {
       await db.deleteProvisionalUser?.(userId).catch(() => {});
+      await invalidatePublicUserCache(userId, { kv: getInternalKv(c.env) }).catch(() => {});
     }
     throw hookErr;
   }
 
-  const ip = getClientIP(c.env, c.req.raw);
+  // MFA Check
+  const mfaConfig = getMfaConfig(c.env);
+  if (mfaConfig?.totp) {
+    const factors = await db.listVerifiedMfaFactors(userId);
+    if (factors.length > 0) {
+      const mfaTicket = await issueMfaTicket(db, userId);
+      return c.json({
+        mfaRequired: true,
+        mfaTicket,
+        factors: factors.map((f: Record<string, unknown>) => ({ id: f.id, type: f.type })),
+      });
+    }
+  }
+
   const session = await createSessionAndTokens(
     c.env,
     userId,

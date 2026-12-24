@@ -40,7 +40,7 @@
 
 ### <a id="auth"></a>认证
 
-用户注册、登录和会话走 `/api/auth`。带 `auth:*:*:bypass` scope 的有效 Service Key 跳过认证速率限制和验证码。无效 key 不会被当成跳过。
+用户注册、登录和会话走 `/api/auth`。带 `auth:*:*:bypass` scope 的有效 Service Key 跳过认证速率限制和验证码。无效 key 不会被当成跳过。`release` 不是 `true` 时，可选认证路由收到无效或畸形的用户 JWT 会降级为匿名请求；`release: true` 时拒绝无效凭据。
 
 托管构建和独立 workerd 构建不会为调试把邮件令牌、操作链接或短信验证码交给请求方，`release: false` 也不例外。未配置投递方时，支持本地调试的流程只在 `flarebase dev` 的非 release 构建、请求主机和来访地址都为回环时回显。专用测试构建另有独立开关。普通用户的密码重置申请不使用本地回显，以免暴露账号是否存在。
 
@@ -76,7 +76,7 @@ OAuth 回调走 `/api/auth/oauth`。请求里仅仅出现 Service Key 头不够�
 
 桶必须先在配置里声明。内部保留桶名返回 404。未声明规则时，`release` 不是 `true` 则放行，是 `true` 则 403 `access-denied`。规则返回 false、抛出，或字符串表达式无法识别，都是 403。无效 Service Key 是 401；没有 key 时继续走规则。
 
-`beforeUpload`、`beforeDelete`、`beforeDownload` 阻塞当前请求。`beforeUpload` 可以返回要合并的自定义元数据。`after*` 经 `waitUntil` 执行，失败只记日志。预签名直传不经过这些钩子。
+`beforeUpload`、`beforeDelete`、`beforeDownload` 阻塞当前请求。`beforeUpload` 可以返回要合并的自定义元数据。`after*` 经 `waitUntil` 执行，失败只记日志。经 Worker 代理的签名上传和下载请求同样执行这些 `before*`/`after*` 钩子。
 
 ### <a id="functions"></a>函数
 
@@ -102,7 +102,7 @@ HTTP 函数按 `functions/` 的文件路径匹配，包含动态段和 `_middlew
 
 ### <a id="push"></a>推送
 
-设备注册和注销使用用户会话。发送、广播和查询令牌使用 Service Key。投递走 FCM。
+设备注册、注销使用用户会话。发送、广播和查询令牌使用 Service Key。投递走 FCM。发送日志仅保存脱敏后的令牌摘要（`sha256:` 前缀），不保存原始设备令牌。未配置 topic 访问规则时，`subscribeTopic` 在 `release: true` 下 fail-closed 拒绝；`unsubscribeTopic` 允许已登录用户退订自己的设备。
 
 ### <a id="room"></a>房间
 
@@ -110,14 +110,19 @@ HTTP 函数按 `functions/` 的文件路径匹配，包含动态段和 `_middlew
 
 ### <a id="analytics"></a>分析
 
-`POST /api/analytics/track` 接受用户、Service Key 或匿名事件。查询日志和自定义事件需要 Service Key。管理端自己的分析查询走 `/admin/api`，不走这条路由。
+`POST /api/analytics/track` 接受用户、Service Key 或匿名事件；匿名/普通用户请求时间戳被钳制到 `[now - 24h, now + 5m]` 窗口内，Service Key 请求钳制到 `[2020-01-01, now + 24h]`。查询日志和自定义事件需要 Service Key。管理端自己的分析查询走 `/admin/api`，不走这条路由。
 
 ### <a id="admin-api"></a>管理端 API
 
-`/admin/api` 要求管理端会话。它以特权身份读写业务表，不再套用行级 access 规则。
+`/admin/api` 要求管理端会话或匹配域 scope 的 Service Key。它以特权身份读写业务表，不再套用行级 access 规则。
+
+- `GET /admin/api/data/schema` 返回表结构及 `menu`、`extensions`、`i18n` 元数据。
+- 表数据路由支持 `?menu=<id>` 绑定菜单项；当菜单项绑定表与请求表不一致时返回 403。
+- `POST /admin/api/data/menu/:menuId/actions/:actionId` 属于高权限执行接口，要求管理端 JWT、root Service Key 或显式 `admin:data:menu:actions:execute` scope（拒绝仅含 `admin:data:tables:write` 的窄权限 key，返回 401）。
+- 管理端扩展静态资源经 `/admin/extensions/*` 提供；请求可通过 `X-FlareBase-Locale` 指定本地化语言。
 
 ## 失败
 
-跨域预检默认允许 `PUT`；显式设置 `cors.methods` 时只使用声明的列表。来源和身份校验不变。
+跨域预检默认允许 `PUT`；显式设置 `cors.methods` 时只使用声明的列表。`Access-Control-Allow-Headers` 包含 `X-FlareBase-Locale`。未配置 `cors.origin` 时，仅在 `release !== true` 下默认放行 `localhost`/`127.0.0.1` 回环来源；`release: true` 下不隐式放行任何跨域来源。来源和身份校验不变。
 
 拒绝访问是 403，身份无效是 401，未配置或关闭的资源是 404。函数错误使用 `FunctionError` 的状态码。邮件提供方失败是 502 `email-delivery-failed`。钩子拒绝是 403 `hook-rejected`。

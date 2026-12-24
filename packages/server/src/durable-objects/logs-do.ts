@@ -143,12 +143,17 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
 
   // ─── Alarm ───
 
-  private scheduleNextAlarm(): void {
-    // Next full hour
-    const next = new Date();
-    next.setMinutes(0, 0, 0);
-    next.setHours(next.getHours() + 1);
-    void this.ctx.storage.setAlarm(next.getTime()).catch((error) => {
+  private scheduleNextAlarm(delayMs?: number): void {
+    const nextTime = delayMs !== undefined
+      ? Date.now() + delayMs
+      : (() => {
+          // Next full hour
+          const next = new Date();
+          next.setMinutes(0, 0, 0);
+          next.setHours(next.getHours() + 1);
+          return next.getTime();
+        })();
+    void this.ctx.storage.setAlarm(nextTime).catch((error) => {
       console.error('[LogsDO] Could not schedule the next aggregation alarm:', error);
     });
   }
@@ -156,50 +161,65 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
   async alarm(): Promise<void> {
     this.ensureSchema();
 
+    let hasBacklog = false;
     try {
-      this.aggregateHourly();
-      this.aggregateDaily();
-      this.aggregateEvents();
-      this.cleanup();
+      const hourlyMore = this.aggregateHourly();
+      const dailyMore = this.aggregateDaily();
+      const eventsMore = this.aggregateEvents();
+      hasBacklog = hourlyMore || dailyMore || eventsMore;
+      if (!hourlyMore) {
+        this.cleanup();
+      }
     } catch (err) {
       console.error('[LogsDO] Alarm aggregation failed:', err);
     }
 
-    // Reschedule
-    this.scheduleNextAlarm();
+    // Reschedule soon when backlog remains, otherwise next full hour
+    this.scheduleNextAlarm(hasBacklog ? 60_000 : undefined);
   }
 
   /**
    * Aggregate raw logs older than 1 hour into _logs_hourly.
-   * Groups by (hour, category, subcategory, target1, target2, operation, region).
+   * Queries distinct buckets present in _logs_raw so sparse/old timestamps cannot stall the alarm.
    */
-  private aggregateHourly(): void {
+  private aggregateHourly(): boolean {
     const sql = this.ctx.storage.sql;
     const now = Date.now();
-    // Aggregate everything older than 1 hour
+    const MAX_HOURS_PER_TICK = 48;
     const cutoff = now - 3600_000;
-
-    // Find the oldest raw log timestamp to determine range
-    const oldest = sql.exec(`SELECT MIN(timestamp) as min_ts FROM _logs_raw WHERE timestamp < ?`, cutoff).toArray();
-    if (!oldest.length || oldest[0].min_ts == null) return;
-
-    const minTs = oldest[0].min_ts as number;
-
-    // Process hour by hour
-    const startHour = Math.floor(minTs / 3600_000) * 3600_000;
     const endHour = Math.floor(cutoff / 3600_000) * 3600_000;
+    const reaggregateFloor = now - 86400_000 - 3600_000;
 
-    for (let hourTs = startHour; hourTs <= endHour; hourTs += 3600_000) {
+    const bucketRows = sql.exec(
+      `SELECT DISTINCT (CAST(timestamp / 3600000 AS INTEGER) * 3600000) as hour_ts
+       FROM _logs_raw
+       WHERE timestamp < ?
+       ORDER BY hour_ts ASC
+       LIMIT ?`,
+      endHour,
+      MAX_HOURS_PER_TICK + 1,
+    ).toArray();
+    if (!bucketRows.length) return false;
+
+    const hasMore = bucketRows.length > MAX_HOURS_PER_TICK;
+    const buckets = hasMore ? bucketRows.slice(0, MAX_HOURS_PER_TICK) : bucketRows;
+
+    for (const row of buckets) {
+      const hourTs = Number(row.hour_ts);
+      if (!Number.isFinite(hourTs)) continue;
       const hourEnd = hourTs + 3600_000;
 
-      // Check if already aggregated
       const existing = sql.exec(
         `SELECT COUNT(*) as cnt FROM _logs_hourly WHERE hour_ts = ?`,
         hourTs,
       ).toArray();
-      if (existing.length && (existing[0].cnt as number) > 0) continue;
+      const hasExisting = existing.length > 0 && Number(existing[0].cnt) > 0;
+      if (hasExisting) {
+        if (hourTs < reaggregateFloor) continue;
+        // Re-aggregate complete recent hours still retained in _logs_raw to capture late arrivals.
+        sql.exec(`DELETE FROM _logs_hourly WHERE hour_ts = ?`, hourTs);
+      }
 
-      // Aggregate
       sql.exec(`
         INSERT INTO _logs_hourly (hour_ts, category, subcategory, target1, target2, operation, region,
           request_count, error_count, avg_duration, p95_duration, unique_users,
@@ -225,34 +245,46 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
         GROUP BY category, subcategory, target1, target2, operation, region
       `, hourTs, hourTs, hourEnd);
     }
+
+    return hasMore;
   }
 
   /**
-   * Aggregate hourly data older than 90 days into _logs_daily.
+   * Aggregate complete hourly days older than 90 days into _logs_daily.
    */
-  private aggregateDaily(): void {
+  private aggregateDaily(): boolean {
     const sql = this.ctx.storage.sql;
-    const now = Date.now();
-    const cutoff90d = now - 90 * 86400_000;
+    const MAX_DAYS_PER_TICK = 30;
+    const cutoff90d = Date.now() - 90 * 86400_000;
+    const cutoffDayStart = Math.floor(cutoff90d / 86400_000) * 86400_000;
 
-    const oldest = sql.exec(
-      `SELECT MIN(hour_ts) as min_ts FROM _logs_hourly WHERE hour_ts < ?`,
-      cutoff90d,
+    const bucketRows = sql.exec(
+      `SELECT DISTINCT (CAST(hour_ts / 86400000 AS INTEGER) * 86400000) as day_ts
+       FROM _logs_hourly
+       WHERE hour_ts < ?
+       ORDER BY day_ts ASC
+       LIMIT ?`,
+      cutoffDayStart,
+      MAX_DAYS_PER_TICK + 1,
     ).toArray();
-    if (!oldest.length || oldest[0].min_ts == null) return;
+    if (!bucketRows.length) return false;
 
-    const minTs = oldest[0].min_ts as number;
-    const startDay = Math.floor(minTs / 86400_000) * 86400_000;
-    const endDay = Math.floor(cutoff90d / 86400_000) * 86400_000;
+    const hasMore = bucketRows.length > MAX_DAYS_PER_TICK;
+    const buckets = hasMore ? bucketRows.slice(0, MAX_DAYS_PER_TICK) : bucketRows;
+    let processedUntil: number | null = null;
 
-    for (let dayTs = startDay; dayTs <= endDay; dayTs += 86400_000) {
+    for (const row of buckets) {
+      const dayTs = Number(row.day_ts);
+      if (!Number.isFinite(dayTs)) continue;
       const dayEnd = dayTs + 86400_000;
 
       const existing = sql.exec(
         `SELECT COUNT(*) as cnt FROM _logs_daily WHERE day_ts = ?`,
         dayTs,
       ).toArray();
-      if (existing.length && (existing[0].cnt as number) > 0) continue;
+      if (existing.length && Number(existing[0].cnt) > 0) {
+        sql.exec(`DELETE FROM _logs_daily WHERE day_ts = ?`, dayTs);
+      }
 
       sql.exec(`
         INSERT INTO _logs_daily (day_ts, category, subcategory, target1, target2, operation, region,
@@ -275,37 +307,52 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
         WHERE hour_ts >= ? AND hour_ts < ?
         GROUP BY category, subcategory, target1, target2, operation, region
       `, dayTs, dayTs, dayEnd);
+      processedUntil = dayEnd;
     }
 
-    // Delete aggregated hourly rows
-    sql.exec(`DELETE FROM _logs_hourly WHERE hour_ts < ?`, cutoff90d);
+    // Only delete fully aggregated complete days so incomplete boundary days are preserved.
+    if (processedUntil !== null) {
+      sql.exec(`DELETE FROM _logs_hourly WHERE hour_ts < ?`, Math.min(processedUntil, cutoffDayStart));
+    }
+    return hasMore;
   }
 
   /**
-   * Aggregate custom events older than 90 days into _events_daily.
+   * Aggregate complete custom event days older than 90 days into _events_daily.
    */
-  private aggregateEvents(): void {
+  private aggregateEvents(): boolean {
     const sql = this.ctx.storage.sql;
+    const MAX_DAYS_PER_TICK = 30;
     const cutoff90d = Date.now() - 90 * 86400_000;
+    const cutoffDayStart = Math.floor(cutoff90d / 86400_000) * 86400_000;
 
-    const oldest = sql.exec(
-      `SELECT MIN(timestamp) as min_ts FROM _events WHERE timestamp < ?`,
-      cutoff90d,
+    const bucketRows = sql.exec(
+      `SELECT DISTINCT (CAST(timestamp / 86400000 AS INTEGER) * 86400000) as day_ts
+       FROM _events
+       WHERE timestamp < ?
+       ORDER BY day_ts ASC
+       LIMIT ?`,
+      cutoffDayStart,
+      MAX_DAYS_PER_TICK + 1,
     ).toArray();
-    if (!oldest.length || oldest[0].min_ts == null) return;
+    if (!bucketRows.length) return false;
 
-    const minTs = oldest[0].min_ts as number;
-    const startDay = Math.floor(minTs / 86400_000) * 86400_000;
-    const endDay = Math.floor(cutoff90d / 86400_000) * 86400_000;
+    const hasMore = bucketRows.length > MAX_DAYS_PER_TICK;
+    const buckets = hasMore ? bucketRows.slice(0, MAX_DAYS_PER_TICK) : bucketRows;
+    let processedUntil: number | null = null;
 
-    for (let dayTs = startDay; dayTs <= endDay; dayTs += 86400_000) {
+    for (const row of buckets) {
+      const dayTs = Number(row.day_ts);
+      if (!Number.isFinite(dayTs)) continue;
       const dayEnd = dayTs + 86400_000;
 
       const existing = sql.exec(
         `SELECT COUNT(*) as cnt FROM _events_daily WHERE day_ts = ?`,
         dayTs,
       ).toArray();
-      if (existing.length && (existing[0].cnt as number) > 0) continue;
+      if (existing.length && Number(existing[0].cnt) > 0) {
+        sql.exec(`DELETE FROM _events_daily WHERE day_ts = ?`, dayTs);
+      }
 
       sql.exec(`
         INSERT INTO _events_daily (day_ts, eventName, event_count, unique_users)
@@ -318,10 +365,14 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
         WHERE timestamp >= ? AND timestamp < ?
         GROUP BY eventName
       `, dayTs, dayTs, dayEnd);
+      processedUntil = dayEnd;
     }
 
-    // Delete aggregated events
-    sql.exec(`DELETE FROM _events WHERE timestamp < ?`, cutoff90d);
+    // Only delete fully aggregated complete days.
+    if (processedUntil !== null) {
+      sql.exec(`DELETE FROM _events WHERE timestamp < ?`, Math.min(processedUntil, cutoffDayStart));
+    }
+    return hasMore;
   }
 
   /**
@@ -441,11 +492,21 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
       const table = this.selectTable(startTs, endTs);
       const tsCol = table === '_logs_raw' ? 'timestamp' : table === '_logs_hourly' ? 'hour_ts' : 'day_ts';
 
-      // Build combined category filter
+      // Build combined parameterized category filter
       const catParts: string[] = [];
-      if (category) catParts.push(`category = '${escapeSql(category)}'`);
-      if (excludeCategory) catParts.push(`category != '${escapeSql(excludeCategory)}'`);
-      const catFilter = catParts.length > 0 ? ` AND ${catParts.join(' AND ')}` : '';
+      const catParams: Array<string | number> = [];
+      if (category) {
+        catParts.push('category = ?');
+        catParams.push(category);
+      }
+      if (excludeCategory) {
+        catParts.push('category != ?');
+        catParams.push(excludeCategory);
+      }
+      const catFilter: CatFilter = {
+        sql: catParts.length > 0 ? ` AND ${catParts.join(' AND ')}` : '',
+        params: catParams,
+      };
 
       const sql = this.ctx.storage.sql;
 
@@ -474,7 +535,8 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
 
   private handleRecent(url: URL): Response {
     try {
-      const limit = Math.max(1, Math.min(parseInt(url.searchParams.get('limit') || '50', 10), 200));
+      const parsedLimit = Number.parseInt(url.searchParams.get('limit') || '50', 10);
+      const limit = Number.isFinite(parsedLimit) ? Math.max(1, Math.min(parsedLimit, 200)) : 50;
       const level = (url.searchParams.get('level') || '').toLowerCase();
       const pathFilter = url.searchParams.get('path') || '';
       const category = (url.searchParams.get('category') || '').toLowerCase();
@@ -565,8 +627,15 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
       const category = url.searchParams.get('category') || '';
       const excludeCategory = url.searchParams.get('excludeCategory') || '';
       const catParts: string[] = [];
-      if (category) catParts.push(`category = '${escapeSql(category)}'`);
-      if (excludeCategory) catParts.push(`category != '${escapeSql(excludeCategory)}'`);
+      const catParams: Array<string | number> = [];
+      if (category) {
+        catParts.push('category = ?');
+        catParams.push(category);
+      }
+      if (excludeCategory) {
+        catParts.push('category != ?');
+        catParams.push(excludeCategory);
+      }
       const whereClause = catParts.length > 0 ? ` WHERE ${catParts.join(' AND ')}` : '';
 
       const sql = this.ctx.storage.sql;
@@ -582,6 +651,9 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
           )
           WHERE ts IS NOT NULL
         `,
+        ...catParams,
+        ...catParams,
+        ...catParams,
       ).toArray();
 
       const oldestTimestamp = rows[0]?.oldestTimestamp;
@@ -601,7 +673,7 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
 
   private queryOverview(
     sql: SqlStorage, table: string, tsCol: string,
-    startTs: number, endTs: number, catFilter: string, groupBy: string,
+    startTs: number, endTs: number, catFilter: CatFilter, groupBy: string,
   ): Response {
 
     // Summary
@@ -614,8 +686,8 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
           AVG(duration) as avgLatency,
           COUNT(DISTINCT userId) as uniqueUsers
         FROM ${table}
-        WHERE ${tsCol} >= ? AND ${tsCol} < ?${catFilter}
-      `, startTs, endTs).toArray();
+        WHERE ${tsCol} >= ? AND ${tsCol} < ?${catFilter.sql}
+      `, startTs, endTs, ...catFilter.params).toArray();
       summary = rows[0] || { totalRequests: 0, totalErrors: 0, avgLatency: 0, uniqueUsers: 0 };
     } else {
       const rows = sql.exec(`
@@ -627,8 +699,8 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
             ELSE 0 END as avgLatency,
           SUM(unique_users) as uniqueUsers
         FROM ${table}
-        WHERE ${tsCol} >= ? AND ${tsCol} < ?${catFilter}
-      `, startTs, endTs).toArray();
+        WHERE ${tsCol} >= ? AND ${tsCol} < ?${catFilter.sql}
+      `, startTs, endTs, ...catFilter.params).toArray();
       summary = rows[0] || { totalRequests: 0, totalErrors: 0, avgLatency: 0, uniqueUsers: 0 };
     }
 
@@ -641,20 +713,20 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
           (CAST(${tsCol} / ? AS INTEGER) * ?) as ts,
           COUNT(*) as value
         FROM ${table}
-        WHERE ${tsCol} >= ? AND ${tsCol} < ?${catFilter}
+        WHERE ${tsCol} >= ? AND ${tsCol} < ?${catFilter.sql}
         GROUP BY ts
         ORDER BY ts
-      `, bucketMs, bucketMs, startTs, endTs).toArray();
+      `, bucketMs, bucketMs, startTs, endTs, ...catFilter.params).toArray();
     } else {
       timeSeries = sql.exec(`
         SELECT
           (CAST(${tsCol} / ? AS INTEGER) * ?) as ts,
           SUM(request_count) as value
         FROM ${table}
-        WHERE ${tsCol} >= ? AND ${tsCol} < ?${catFilter}
+        WHERE ${tsCol} >= ? AND ${tsCol} < ?${catFilter.sql}
         GROUP BY ts
         ORDER BY ts
-      `, bucketMs, bucketMs, startTs, endTs).toArray();
+      `, bucketMs, bucketMs, startTs, endTs, ...catFilter.params).toArray();
     }
 
     // Breakdown by category
@@ -665,22 +737,22 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
           COALESCE(category, 'other') as label,
           COUNT(*) as count
         FROM ${table}
-        WHERE ${tsCol} >= ? AND ${tsCol} < ?${catFilter}
+        WHERE ${tsCol} >= ? AND ${tsCol} < ?${catFilter.sql}
         GROUP BY category
         ORDER BY count DESC
         LIMIT 20
-      `, startTs, endTs).toArray();
+      `, startTs, endTs, ...catFilter.params).toArray();
     } else {
       breakdown = sql.exec(`
         SELECT
           category as label,
           SUM(request_count) as count
         FROM ${table}
-        WHERE ${tsCol} >= ? AND ${tsCol} < ?${catFilter}
+        WHERE ${tsCol} >= ? AND ${tsCol} < ?${catFilter.sql}
         GROUP BY category
         ORDER BY count DESC
         LIMIT 20
-      `, startTs, endTs).toArray();
+      `, startTs, endTs, ...catFilter.params).toArray();
     }
 
     // Add percentages
@@ -700,11 +772,11 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
           AVG(duration) as avgLatency,
           ROUND(SUM(CASE WHEN status >= ${SERVER_ERROR_STATUS} THEN 1.0 ELSE 0.0 END) / COUNT(*) * 100, 1) as errorRate
         FROM ${table}
-        WHERE ${tsCol} >= ? AND ${tsCol} < ?${catFilter}
+        WHERE ${tsCol} >= ? AND ${tsCol} < ?${catFilter.sql}
         GROUP BY path
         ORDER BY count DESC
         LIMIT 10
-      `, startTs, endTs).toArray();
+      `, startTs, endTs, ...catFilter.params).toArray();
     } else {
       topItems = sql.exec(`
         SELECT
@@ -717,11 +789,11 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
             THEN ROUND(SUM(error_count) * 100.0 / SUM(request_count), 1)
             ELSE 0 END as errorRate
         FROM ${table}
-        WHERE ${tsCol} >= ? AND ${tsCol} < ?${catFilter}
+        WHERE ${tsCol} >= ? AND ${tsCol} < ?${catFilter.sql}
         GROUP BY category, operation
         ORDER BY count DESC
         LIMIT 10
-      `, startTs, endTs).toArray();
+      `, startTs, endTs, ...catFilter.params).toArray();
     }
 
     return jsonResponse({
@@ -734,7 +806,7 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
 
   private queryTimeSeries(
     sql: SqlStorage, table: string, tsCol: string,
-    startTs: number, endTs: number, catFilter: string, groupBy: string,
+    startTs: number, endTs: number, catFilter: CatFilter, groupBy: string,
   ): Response {
     const bucketMs = this.groupByToMs(groupBy);
 
@@ -748,10 +820,10 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
           AVG(duration) as avgLatency,
           COUNT(DISTINCT userId) as uniqueUsers
         FROM ${table}
-        WHERE ${tsCol} >= ? AND ${tsCol} < ?${catFilter}
+        WHERE ${tsCol} >= ? AND ${tsCol} < ?${catFilter.sql}
         GROUP BY ts
         ORDER BY ts
-      `, bucketMs, bucketMs, startTs, endTs).toArray();
+      `, bucketMs, bucketMs, startTs, endTs, ...catFilter.params).toArray();
     } else {
       rows = sql.exec(`
         SELECT
@@ -763,10 +835,10 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
             ELSE 0 END as avgLatency,
           SUM(unique_users) as uniqueUsers
         FROM ${table}
-        WHERE ${tsCol} >= ? AND ${tsCol} < ?${catFilter}
+        WHERE ${tsCol} >= ? AND ${tsCol} < ?${catFilter.sql}
         GROUP BY ts
         ORDER BY ts
-      `, bucketMs, bucketMs, startTs, endTs).toArray();
+      `, bucketMs, bucketMs, startTs, endTs, ...catFilter.params).toArray();
     }
 
     return jsonResponse({
@@ -782,7 +854,7 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
 
   private queryBreakdown(
     sql: SqlStorage, table: string, tsCol: string,
-    startTs: number, endTs: number, catFilter: string, category: string,
+    startTs: number, endTs: number, catFilter: CatFilter, category: string,
   ): Response {
 
     // If filtering by category, break down by subcategory; otherwise by category
@@ -799,11 +871,11 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
           AVG(duration) as avgLatency,
           ROUND(SUM(CASE WHEN status >= ${SERVER_ERROR_STATUS} THEN 1.0 ELSE 0.0 END) / COUNT(*) * 100, 1) as errorRate
         FROM ${table}
-        WHERE ${tsCol} >= ? AND ${tsCol} < ?${catFilter}
+        WHERE ${tsCol} >= ? AND ${tsCol} < ?${catFilter.sql}
         GROUP BY ${groupCol}
         ORDER BY count DESC
         LIMIT 20
-      `, startTs, endTs).toArray();
+      `, startTs, endTs, ...catFilter.params).toArray();
     } else {
       rows = sql.exec(`
         SELECT
@@ -816,11 +888,11 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
             THEN ROUND(SUM(error_count) * 100.0 / SUM(request_count), 1)
             ELSE 0 END as errorRate
         FROM ${table}
-        WHERE ${tsCol} >= ? AND ${tsCol} < ?${catFilter}
+        WHERE ${tsCol} >= ? AND ${tsCol} < ?${catFilter.sql}
         GROUP BY ${groupCol}
         ORDER BY count DESC
         LIMIT 20
-      `, startTs, endTs).toArray();
+      `, startTs, endTs, ...catFilter.params).toArray();
     }
 
     const total = rows.reduce((sum, r) => sum + ((r.count as number) || 0), 0);
@@ -834,7 +906,7 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
 
   private queryTopEndpoints(
     sql: SqlStorage, table: string, tsCol: string,
-    startTs: number, endTs: number, catFilter: string,
+    startTs: number, endTs: number, catFilter: CatFilter,
   ): Response {
 
     let rows: Record<string, unknown>[];
@@ -846,11 +918,11 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
           AVG(duration) as avgLatency,
           ROUND(SUM(CASE WHEN status >= ${SERVER_ERROR_STATUS} THEN 1.0 ELSE 0.0 END) / COUNT(*) * 100, 1) as errorRate
         FROM ${table}
-        WHERE ${tsCol} >= ? AND ${tsCol} < ?${catFilter}
+        WHERE ${tsCol} >= ? AND ${tsCol} < ?${catFilter.sql}
         GROUP BY path
         ORDER BY count DESC
         LIMIT 20
-      `, startTs, endTs).toArray();
+      `, startTs, endTs, ...catFilter.params).toArray();
     } else {
       rows = sql.exec(`
         SELECT
@@ -863,11 +935,11 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
             THEN ROUND(SUM(error_count) * 100.0 / SUM(request_count), 1)
             ELSE 0 END as errorRate
         FROM ${table}
-        WHERE ${tsCol} >= ? AND ${tsCol} < ?${catFilter}
+        WHERE ${tsCol} >= ? AND ${tsCol} < ?${catFilter.sql}
         GROUP BY target1, target2
         ORDER BY count DESC
         LIMIT 20
-      `, startTs, endTs).toArray();
+      `, startTs, endTs, ...catFilter.params).toArray();
     }
 
     return jsonResponse({ topItems: rows });
@@ -1017,13 +1089,23 @@ export class LogsDO extends DurableObject<LogsDOEnv> {
     const items = rows.slice(0, limit);
 
     return jsonResponse({
-      events: items.map(r => ({
-        id: r.id,
-        timestamp: r.timestamp,
-        userId: r.userId,
-        eventName: r.eventName,
-        properties: r.properties ? JSON.parse(r.properties as string) : null,
-      })),
+      events: items.map(r => {
+        let properties: unknown = null;
+        if (typeof r.properties === 'string' && r.properties) {
+          try {
+            properties = JSON.parse(r.properties);
+          } catch {
+            properties = null;
+          }
+        }
+        return {
+          id: r.id,
+          timestamp: r.timestamp,
+          userId: r.userId,
+          eventName: r.eventName,
+          properties,
+        };
+      }),
       cursor: hasMore && items.length > 0 ? String(items[items.length - 1].id) : undefined,
       hasMore,
     });
@@ -1243,7 +1325,7 @@ function jsonResponse(data: unknown, status = 200): Response {
   });
 }
 
-/** Basic SQL string escaping to prevent injection in category/subcategory filters */
-function escapeSql(str: string): string {
-  return str.replace(/'/g, "''");
-}
+type CatFilter = {
+  sql: string;
+  params: Array<string | number>;
+};

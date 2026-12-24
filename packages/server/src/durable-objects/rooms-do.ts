@@ -121,6 +121,23 @@ export class RoomRuntime extends RoomRuntimeBase {
   private readonly members = new Map<string, RoomMemberPresence>();
   private readonly blockedMembers = new Set<string>();
   private readonly memberRoles = new Map<string, string>();
+  private blockedMembersLoaded = false;
+
+  private async ensureBlockedMembersLoaded(): Promise<void> {
+    if (this.blockedMembersLoaded) return;
+    if (this.actor?.storage?.get) {
+      const savedBlocked = await this.actor.storage.get<string[]>('__blocked_members');
+      this.blockedMembers.clear();
+      if (Array.isArray(savedBlocked)) {
+        for (const id of savedBlocked) {
+          if (typeof id === 'string' && id) {
+            this.blockedMembers.add(id);
+          }
+        }
+      }
+    }
+    this.blockedMembersLoaded = true;
+  }
 
   protected override buildWSAttachmentExtra(_ws: WebSocket, meta: RoomWSMeta): unknown {
     if (!meta.userId) {
@@ -144,17 +161,9 @@ export class RoomRuntime extends RoomRuntimeBase {
     this.members.clear();
     this.blockedMembers.clear();
     this.memberRoles.clear();
+    this.blockedMembersLoaded = false;
 
-    if (this.actor?.storage?.get) {
-      const savedBlocked = await this.actor.storage.get<string[]>('__blocked_members');
-      if (Array.isArray(savedBlocked)) {
-        for (const id of savedBlocked) {
-          if (typeof id === 'string' && id) {
-            this.blockedMembers.add(id);
-          }
-        }
-      }
-    }
+    await this.ensureBlockedMembersLoaded();
 
     for (const ws of this.actor.getWebSockets()) {
       const meta = this.getWSMeta(ws);
@@ -352,6 +361,7 @@ export class RoomRuntime extends RoomRuntimeBase {
     meta: RoomWSMeta,
     msg: Record<string, unknown>,
   ): Promise<void> {
+    await this.ensureBlockedMembersLoaded();
     const userId = meta.userId;
     if (userId && this.blockedMembers.has(userId)) {
       this.safeSend(ws, {
@@ -601,6 +611,7 @@ export class RoomRuntime extends RoomRuntimeBase {
           await this.kickPlayer(memberId);
           break;
         case 'block':
+          await this.ensureBlockedMembersLoaded();
           this.blockedMembers.add(memberId);
           if (this.actor?.storage?.put) {
             await this.actor.storage.put('__blocked_members', Array.from(this.blockedMembers));

@@ -53,14 +53,9 @@ describe('sort direction allowlist', () => {
     expect(sql).toContain('DESC');
   });
 
-  it('rejects malicious direction — falls back to ASC', () => {
+  it('rejects malicious direction explicitly with 400', () => {
     const opts = parseQueryParams({ sort: 'name:ASC;DROP TABLE posts--' });
-    const { sql } = buildListQuery('posts', opts);
-    // Should NOT contain the injected SQL
-    expect(sql).not.toContain('DROP');
-    expect(sql).not.toContain(';');
-    // Should fall back to ASC
-    expect(sql).toContain('ASC');
+    expect(() => buildListQuery('posts', opts)).toThrow(/Invalid sort direction/);
   });
 
   it('empty direction defaults to ASC', () => {

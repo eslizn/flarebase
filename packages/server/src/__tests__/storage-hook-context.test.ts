@@ -33,7 +33,7 @@ describe('Storage hook context', () => {
     vi.clearAllMocks();
   });
 
-  it('routes push self-calls through the request origin using the root service key', async () => {
+  it('uses in-process push instead of HTTP self-calls with the root service key when env is available', async () => {
     setConfig(defineConfig({
       release: true,
       serviceKeys: {
@@ -97,19 +97,6 @@ describe('Storage hook context', () => {
     }), createEnv(), executionCtx);
 
     expect(response.status).toBe(201);
-    expect(fetchMock).toHaveBeenCalledWith(
-      'https://storage.example.test/api/push/send',
-      expect.objectContaining({
-        method: 'POST',
-        headers: expect.objectContaining({
-          'Content-Type': 'application/json',
-          'X-FlareBase-Service-Key': 'sk-root',
-        }),
-        body: JSON.stringify({
-          userId: 'user-123',
-          payload: { body: 'Uploaded notify/upload.txt' },
-        }),
-      }),
-    );
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

@@ -10,9 +10,10 @@ export function generateFTS5DDL(
   ftsFields: string[],
 ): string {
   const ftsTableName = `${tableName}_fts`;
-  const fields = ftsFields.join(', ');
+  const fields = ftsFields.map(esc).join(', ');
+  const contentTable = tableName.replace(/'/g, "''");
   // content-sync with base table
-  return `CREATE VIRTUAL TABLE IF NOT EXISTS ${esc(ftsTableName)} USING fts5(${fields}, content='${tableName}', content_rowid='rowid', tokenize='trigram');`;
+  return `CREATE VIRTUAL TABLE IF NOT EXISTS ${esc(ftsTableName)} USING fts5(${fields}, content='${contentTable}', content_rowid='rowid', tokenize='trigram');`;
 }
 
 /**

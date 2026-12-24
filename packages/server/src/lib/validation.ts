@@ -140,7 +140,7 @@ function validateType(value: unknown, field: SchemaField): string | null {
       return validateStringConstraints(value, field);
 
     case 'number':
-      if (typeof value !== 'number' || Number.isNaN(value)) return 'Must be a number.';
+      if (typeof value !== 'number' || !Number.isFinite(value)) return 'Must be a finite number.';
       return validateNumberConstraints(value, field);
 
     case 'boolean':
@@ -161,6 +161,21 @@ function validateType(value: unknown, field: SchemaField): string | null {
   }
 }
 
+const MAX_REGEX_CACHE = 256;
+const patternRegexCache = new Map<string, RegExp>();
+
+function getCachedPatternRegex(pattern: string): RegExp {
+  const existing = patternRegexCache.get(pattern);
+  if (existing) return existing;
+  const compiled = new RegExp(pattern);
+  if (patternRegexCache.size >= MAX_REGEX_CACHE) {
+    const oldest = patternRegexCache.keys().next().value;
+    if (oldest !== undefined) patternRegexCache.delete(oldest);
+  }
+  patternRegexCache.set(pattern, compiled);
+  return compiled;
+}
+
 function validateStringConstraints(value: string, field: SchemaField): string | null {
   if (field.min !== undefined && value.length < field.min) {
     return `Must be at least ${field.min} characters.`;
@@ -169,7 +184,12 @@ function validateStringConstraints(value: string, field: SchemaField): string | 
     return `Must be at most ${field.max} characters.`;
   }
   if (field.pattern !== undefined) {
-    const regex = new RegExp(field.pattern);
+    let regex: RegExp;
+    try {
+      regex = getCachedPatternRegex(field.pattern);
+    } catch {
+      return `Invalid validation pattern: ${field.pattern}`;
+    }
     if (!regex.test(value)) return `Must match pattern: ${field.pattern}`;
   }
   if (field.enum !== undefined && !field.enum.includes(value)) {

@@ -1,3 +1,22 @@
+function normalizeAssetSubpath(subpath: string): string {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(subpath);
+  } catch {
+    return '/';
+  }
+  const normalized: string[] = [];
+  for (const segment of decoded.replace(/\\/g, '/').split('/')) {
+    if (!segment || segment === '.') continue;
+    if (segment === '..') {
+      normalized.pop();
+      continue;
+    }
+    normalized.push(segment);
+  }
+  return normalized.length > 0 ? `/${normalized.join('/')}` : '/';
+}
+
 export function resolveAdminAssetPath(pathname: string): string {
   // Wrangler serves the directory index at this URL. Fetching index.html
   // explicitly can return a canonical redirect to /admin/ instead of HTML.
@@ -9,7 +28,7 @@ export function resolveAdminAssetPath(pathname: string): string {
     return pathname;
   }
 
-  const assetPath = pathname.slice('/admin'.length) || '/';
+  const assetPath = normalizeAssetSubpath(pathname.slice('/admin'.length) || '/');
   if (assetPath.startsWith('/_app/') || assetPath.startsWith('/extensions/')) {
     return `/admin${assetPath}`;
   }
@@ -37,9 +56,10 @@ export function resolveHarnessAssetPath(pathname: string): string {
     return '/harness.html';
   }
 
-  const lastSegment = pathname.split('/').pop() ?? '';
+  const normalized = normalizeAssetSubpath(pathname.slice('/harness'.length) || '/');
+  const lastSegment = normalized.split('/').pop() ?? '';
   if (lastSegment.includes('.')) {
-    return pathname;
+    return `/harness${normalized}`;
   }
 
   return '/harness.html';

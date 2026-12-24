@@ -224,10 +224,16 @@ describe('auth-email-otp — existing user', () => {
     expect(typeof data.accessToken).toBe('string');
   });
 
-  it('email OTP 로그인 후 비밀번호 로그인도 여전히 가능', async () => {
+  it('이메일 인증된 유저는 email OTP 로그인 후 비밀번호 로그인도 여전히 가능', async () => {
     const email = randomEmail();
     const password = 'StillWorks1!';
-    await api('POST', '/signup', { email, password });
+    const { data: signupData } = await api('POST', '/signup', { email, password });
+
+    // Verify email first so the password belongs to a verified account
+    const { data: verifyReq } = await api('POST', '/request-email-verification', {}, signupData.accessToken);
+    expect(typeof verifyReq.token).toBe('string');
+    const { status: verifyStatus } = await api('POST', '/verify-email', { token: verifyReq.token });
+    expect(verifyStatus).toBe(200);
 
     // Login via email OTP
     const { data: otpData } = await api('POST', '/signin/email-otp', { email });
@@ -236,6 +242,19 @@ describe('auth-email-otp — existing user', () => {
     // Password login still works
     const { status } = await api('POST', '/signin', { email, password });
     expect(status).toBe(200);
+  });
+
+  it('미인증 유저가 email OTP 로 처음 검증되면 사전 설정된 비밀번호는 제거됨 (Pre-ATO 방지)', async () => {
+    const email = randomEmail();
+    const password = 'PrePlantedPassword1!';
+    await api('POST', '/signup', { email, password });
+
+    const { data: otpData } = await api('POST', '/signin/email-otp', { email });
+    const { status: otpStatus } = await api('POST', '/verify-email-otp', { email, code: otpData.code });
+    expect(otpStatus).toBe(200);
+
+    const { status } = await api('POST', '/signin', { email, password });
+    expect(status).toBe(401);
   });
 });
 

@@ -263,11 +263,11 @@ function compileRelatedWhereAll(
     const value = where[2];
     if (operator === '==') {
       conditions.push(`${column} = ?`);
-      params.push(value);
+      params.push(typeof value === 'boolean' ? (value ? 1 : 0) : value);
       continue;
     }
 
-    const values = value as unknown[];
+    const values = (value as unknown[]).map(v => (typeof v === 'boolean' ? (v ? 1 : 0) : v));
     conditions.push(`${column} IN (${Array(values.length).fill('?').join(', ')})`);
     params.push(...values);
   }
@@ -390,7 +390,7 @@ WITH RECURSIVE ${esc(ancestryAlias)} (${esc('id')}, ${esc('parent_id')}, ${esc('
   JOIN ${esc(ancestryAlias)} ON ${qualified(parentAlias, 'id')} = ${qualified(ancestryAlias, 'parent_id')}
   WHERE ${qualified(ancestryAlias, 'parent_id')} IS NOT NULL
     AND CAST(${qualified(ancestryAlias, 'parent_id')} AS TEXT) <> ''
-    AND ${qualified(ancestryAlias, 'parent_type')} <> ?
+    AND ${qualified(ancestryAlias, 'parent_type')} IS NOT ?
     AND ${qualified(ancestryAlias, 'depth')} < ?
     AND NOT (${parentAlreadyVisited})
 )
@@ -408,7 +408,7 @@ WHERE EXISTS (SELECT 1 FROM ${esc(ancestryAlias)})
       ON ${qualified(nextAlias, 'id')} = ${qualified(currentAlias, 'parent_id')}
     WHERE ${qualified(currentAlias, 'parent_id')} IS NOT NULL
       AND CAST(${qualified(currentAlias, 'parent_id')} AS TEXT) <> ''
-      AND ${qualified(currentAlias, 'parent_type')} <> ?
+      AND ${qualified(currentAlias, 'parent_type')} IS NOT ?
       AND (${qualified(currentAlias, 'depth')} >= ? OR ${nextAlreadyVisited})
   )
 ${authoritySql}
@@ -755,7 +755,11 @@ function sqliteFtsTerms(searchTerm: string): string[] {
  * that compatibility lane instead of treating the indexed zero as terminal.
  */
 export function sqliteFtsNeedsSubstringFallback(searchTerm: string): boolean {
-  return sqliteFtsTerms(searchTerm).some(
+  const terms = sqliteFtsTerms(searchTerm);
+  if (terms.length === 0) {
+    return true;
+  }
+  return terms.some(
     (term) => [...term].length < SQLITE_TRIGRAM_MIN_CODE_POINTS,
   );
 }
@@ -875,7 +879,7 @@ function buildFilterCondition(
     case 'contains-any':
       // One JSON bind keeps the statement inside D1's parameter budget.
       return {
-        condition: `EXISTS (SELECT 1 FROM json_each(${col}) WHERE value IN (SELECT value FROM json_each(?)))`,
+        condition: `CASE WHEN json_valid(${col}) THEN EXISTS (SELECT 1 FROM json_each(${col}) WHERE value IN (SELECT value FROM json_each(?))) ELSE 0 END`,
         condParams: [JSON.stringify(value)],
       };
     default:
@@ -895,8 +899,11 @@ function buildOrderByClause(
 
   if (sort?.length) {
     for (const s of sort) {
-      const dir = s.direction.toUpperCase() === 'DESC' ? 'DESC' : 'ASC';
-      parts.push(`${column(s.field)} ${dir}`);
+      const upper = typeof s.direction === 'string' ? s.direction.toUpperCase() : '';
+      if (upper !== 'ASC' && upper !== 'DESC') {
+        throw new FlareBaseError(400, `Invalid sort direction: ${String(s.direction)}. Expected ASC or DESC.`);
+      }
+      parts.push(`${column(s.field)} ${upper}`);
     }
   }
 

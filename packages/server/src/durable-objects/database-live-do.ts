@@ -697,7 +697,7 @@ export class DatabaseLiveDO extends DurableObject<DOEnv> {
       if (typeof allowed === 'boolean') return allowed;
       return (await Promise.race([
         allowed,
-        new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), 500); }),
+        new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), 50); }),
       ])) === true;
     } catch {
       return false;
@@ -723,6 +723,17 @@ export class DatabaseLiveDO extends DurableObject<DOEnv> {
   ): void {
     if (!channel || !meta.subscribedChannels.includes(channel)) {
       ws.send(JSON.stringify({ type: 'error', code: 'NOT_SUBSCRIBED', message: `Not subscribed to channel: ${channel}` }));
+      return;
+    }
+
+    const target = parseFlatLiveChannel(channel);
+    const hasFilterEntries = (value: unknown) => Array.isArray(value) && value.length > 0;
+    if (target && target.kind !== 'records' && (hasFilterEntries(filters) || hasFilterEntries(orFilters))) {
+      ws.send(JSON.stringify({
+        type: 'error',
+        code: 'INVALID_FILTERS',
+        message: 'Filters require a table channel.',
+      }));
       return;
     }
 

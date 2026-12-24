@@ -28,7 +28,7 @@ import { runtimeSettingsMiddleware } from '../lib/runtime-settings.js';
 import { validateKey, buildConstraintCtx } from '../lib/service-key.js';
 import { zodDefaultHook, jsonResponseSchema, errorResponseSchema } from '../lib/schemas.js';
 import { resolveAuthDb, type AuthDb } from '../lib/auth-db.js';
-import { storePushLog, getPushLogs, type PushLogEntry } from '../lib/push-token.js';
+import { storePushLog, getPushLogs, redactPushToken, type PushLogEntry } from '../lib/push-token.js';
 import { requireInternalKv, getPushSender, getRequestBackground } from '../lib/worker-bindings.js';
 import type { PushPayload, PushSender } from '../lib/cloudflare/push-types.js';
 
@@ -702,7 +702,7 @@ pushRoute.openapi(pushSendToToken, async (c) => {
     probeId: extractPushTraceValue(payload, 'probeId'),
     title: payload.title,
     body: payload.body,
-    target: token,
+    target: await redactPushToken(token),
   };
   await storePushLog(requireInternalKv(c.env), '__direct-token__', directLogEntry);
 
