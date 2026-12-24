@@ -28,14 +28,24 @@ export function buildAdminRecordsPath(
   return query ? `${path}?${query}` : path;
 }
 
+export function findTableMenuItem<T extends { kind?: string; id?: string; table?: string }>(
+  menu: readonly T[] | undefined,
+  target: string,
+): T | undefined {
+  if (!menu || !target) return undefined;
+  const tableItems = menu.filter((item) => (item.kind ?? 'table') === 'table');
+  return (
+    tableItems.find((item) => item.id === target) ??
+    tableItems.find((item) => item.table === target)
+  );
+}
+
 export function buildTableHref(
   basePath: string,
   tableName: string,
   options: TableTargetOptions = {},
 ): string {
-  const menuEntry = options.preferMenu?.find(
-    (item) => (item.kind ?? 'table') === 'table' && item.table === tableName,
-  );
+  const menuEntry = findTableMenuItem(options.preferMenu, tableName);
   const routePrefix = menuEntry ? 'collections' : 'database/tables';
   const targetSegment = menuEntry?.id || tableName;
   const url = new URL(

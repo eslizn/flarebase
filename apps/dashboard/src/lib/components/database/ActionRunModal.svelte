@@ -28,6 +28,18 @@
 	let errorMessage = $state('');
 	let submitting = $state(false);
 
+	let lastMenuId = '';
+
+	$effect(() => {
+		const currentMenuId = menuId;
+		if (lastMenuId && currentMenuId !== lastMenuId) {
+			open = false;
+			errorMessage = '';
+			submitting = false;
+		}
+		lastMenuId = currentMenuId;
+	});
+
 	$effect(() => {
 		if (!open || !action) return;
 		const nextValues: Record<string, string> = {};
@@ -45,7 +57,7 @@
 	});
 
 	async function handleSubmit() {
-		if (!action) return;
+		if (!action || submitting) return;
 		errorMessage = '';
 		const input: Record<string, unknown> = {};
 
@@ -68,6 +80,9 @@
 				input[field.name] = num;
 			} else if (field.type === 'boolean') {
 				input[field.name] = raw === 'true';
+			} else if (field.type === 'select') {
+				const matched = (field.options ?? []).find((opt) => String(opt.value) === raw);
+				input[field.name] = matched ? matched.value : raw;
 			} else if (field.type === 'json') {
 				try {
 					input[field.name] = JSON.parse(raw);
@@ -114,7 +129,7 @@
 			{/if}
 			{#if action.scope !== 'page' && targetRows.length > 0}
 				<div class="action-target-meta">
-					{$tr('action.applyingTo', { count: targetRows.length, suffix: targetRows.length > 1 ? 's' : '' })}
+					{$tr(targetRows.length === 1 ? 'action.applyingToOne' : 'action.applyingTo', { count: targetRows.length })}
 				</div>
 			{/if}
 			{#if errorMessage}
@@ -216,8 +231,9 @@
 	.action-error {
 		padding: var(--space-2) var(--space-3);
 		font-size: 12px;
-		color: #991b1b;
-		background: #fee2e2;
+		color: var(--color-danger);
+		background: color-mix(in srgb, var(--color-danger) 10%, transparent);
+		border: 1px solid color-mix(in srgb, var(--color-danger) 25%, transparent);
 		border-radius: var(--radius-md);
 	}
 

@@ -66,6 +66,7 @@
 		onDuplicate?: (row: Record<string, unknown>) => void;
 		onBulkEdit?: (rowIds: string[]) => void;
 		tableName?: string;
+		selectionResetKey?: string | number;
 	}
 
 	let {
@@ -94,6 +95,7 @@
 		onDuplicate,
 		onBulkEdit,
 		tableName = '',
+		selectionResetKey = '',
 	}: Props = $props();
 
 	let resolvedEmptyMessage = $derived(emptyMessage ?? $tr('grid.noData'));
@@ -134,6 +136,43 @@
 	let showActionsColumn = $derived(!readonly || Boolean(onRowInspect) || rowActions.length > 0);
 	let effectiveStorageKey = $derived(storageKey || tableName);
 	let selectedRowObjects = $derived(rows.filter((r) => selectedRows.has(String(r.id))));
+
+	let lastStorageScope = '';
+	$effect(() => {
+		const nextScope = `${tableName}\0${effectiveStorageKey}`;
+		if (lastStorageScope && nextScope !== lastStorageScope) {
+			selectedRows = new Set();
+			dirtyRows = new Map();
+			editingCell = null;
+			focusedCell = null;
+			openRowMenuId = null;
+		}
+		lastStorageScope = nextScope;
+	});
+
+	let lastSelectionReset = '';
+	$effect(() => {
+		const nextReset = `${page}\0${pageSize}\0${selectionResetKey}`;
+		if (lastSelectionReset && nextReset !== lastSelectionReset) {
+			selectedRows = new Set();
+			openRowMenuId = null;
+		}
+		lastSelectionReset = nextReset;
+	});
+
+	$effect(() => {
+		const currentIds = new Set(rows.map((r) => String(r.id)));
+		if (selectedRows.size === 0) return;
+		let pruned = false;
+		const next = new Set<string>();
+		for (const id of selectedRows) {
+			if (currentIds.has(id)) next.add(id);
+			else pruned = true;
+		}
+		if (pruned) {
+			selectedRows = next;
+		}
+	});
 
 	function escapeSelectorAttr(value: string): string {
 		if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
@@ -268,7 +307,7 @@
 
 	function getBadgeTone(val: unknown, col: GridColumn): AdminBadgeTone {
 		const key = String(val ?? '');
-		return col.badgeColors?.[key] ?? 'neutral';
+		return col.badgeColors && Object.hasOwn(col.badgeColors, key) ? col.badgeColors[key] : 'neutral';
 	}
 
 	function isNull(val: unknown): boolean {
@@ -280,8 +319,14 @@
 	}
 
 	// ── Clipboard ───────────────────────────────────────
-	async function copyCell(val: unknown) {
-		const text = val === null || val === undefined ? '' : typeof val === 'object' ? JSON.stringify(val) : String(val);
+	async function copyCell(val: unknown, col?: GridColumn) {
+		const text = col?.format === 'masked'
+			? $tr('records.maskedValue')
+			: val === null || val === undefined
+				? ''
+				: typeof val === 'object'
+					? JSON.stringify(val)
+					: String(val);
 		try {
 			await navigator.clipboard.writeText(text);
 			toastSuccess($tr('grid.copied'));
@@ -333,7 +378,7 @@
 
 		// Focus the input after render
 		requestAnimationFrame(() => {
-			const el = document.querySelector('.dg-cell-editor') as HTMLElement;
+			const el = tableWrapEl?.querySelector<HTMLElement>('.dg-cell-editor');
 			el?.focus();
 		});
 	}
@@ -438,7 +483,12 @@
 
 	async function performBulkDelete() {
 		if (selectedRows.size === 0 || !onDelete) return;
-		const ids = [...selectedRows];
+		const currentIds = new Set(rows.map((r) => String(r.id)));
+		const ids = [...selectedRows].filter((id) => currentIds.has(id));
+		if (ids.length === 0) {
+			selectedRows = new Set();
+			return;
+		}
 		deleting = true;
 		try {
 			await onDelete(ids);
@@ -460,8 +510,24 @@
 
 	export function openCreateWithValues(initial: Record<string, string>) {
 		if (!canCreate || !onCreate) return;
+		const filtered: Record<string, string> = {};
+		for (const [key, value] of Object.entries(initial)) {
+			const col = columns.find((c) => c.key === key);
+			if (
+				!col
+				|| col.key === 'id'
+				|| col.key === 'createdAt'
+				|| col.key === 'updatedAt'
+				|| col.editable === false
+				|| col.hideInForm
+				|| col.format === 'masked'
+			) {
+				continue;
+			}
+			filtered[key] = value;
+		}
 		createPanelOpen = true;
-		newRowData = { ...initial };
+		newRowData = filtered;
 		newRowErrors = {};
 	}
 
@@ -490,7 +556,7 @@
 		try {
 			const payload: Record<string, unknown> = {};
 			for (const col of columns) {
-				if (col.key === 'createdAt' || col.key === 'updatedAt') continue;
+				if (col.key === 'createdAt' || col.key === 'updatedAt' || col.hideInForm) continue;
 				const v = newRowData[col.key];
 				if (col.key === 'id') {
 					const idValue = String(v ?? '').trim();
@@ -502,6 +568,7 @@
 					if (idValue) payload.id = idValue;
 					continue;
 				}
+				if (col.editable === false) continue;
 				if (v === undefined || v === null || v === '') continue;
 				if (col.type === 'number') {
 					const num = Number(v);
@@ -627,8 +694,9 @@
 		} else if (e.key === 'c' && (e.metaKey || e.ctrlKey)) {
 			const targetRow = rows.find((r) => String(r.id) === focusedCell!.rowId);
 			if (!targetRow) return;
+			const col = columns.find((c) => c.key === focusedCell!.colKey);
 			const val = getCellValue(targetRow, focusedCell.colKey);
-			copyCell(val);
+			copyCell(val, col);
 			e.preventDefault();
 		} else if (e.key === 'Delete' && someSelected && !readonly && canDelete) {
 			requestBulkDelete();
@@ -653,12 +721,16 @@
 				{#if someSelected}
 					{#if canDelete && onDelete}
 						<button class="dg-btn dg-btn--danger" disabled={deleting} onclick={requestBulkDelete}>
-							{$tr('grid.deleteRows', { count: selectedRows.size, suffix: selectedRows.size > 1 ? 's' : '' })}
+							{$tr(selectedRows.size === 1 ? 'grid.deleteRowsOne' : 'grid.deleteRows', { count: selectedRows.size })}
 						</button>
 					{/if}
 					{#if canUpdate && onBulkEdit}
-						<button class="dg-btn" onclick={() => onBulkEdit?.([...selectedRows])}>
-							{$tr('grid.editRows', { count: selectedRows.size, suffix: selectedRows.size > 1 ? 's' : '' })}
+						<button class="dg-btn" onclick={() => {
+							const currentIds = new Set(rows.map((r) => String(r.id)));
+							const visibleIds = [...selectedRows].filter((id) => currentIds.has(id));
+							if (visibleIds.length > 0) onBulkEdit?.(visibleIds);
+						}}>
+							{$tr(selectedRows.size === 1 ? 'grid.editRowsOne' : 'grid.editRows', { count: selectedRows.size })}
 						</button>
 					{/if}
 					{#if onRunAction}
@@ -775,7 +847,7 @@
 						</td>
 					</tr>
 				{:else}
-					{#each rows as row (row.id ?? rows.indexOf(row))}
+					{#each rows as row, rowIndex (row.id ?? rowIndex)}
 						{@const rowId = String(row.id)}
 						{@const rowDirty = dirtyRows.has(rowId)}
 						{@const visibleRowActions = onRunAction ? rowActions.filter((action) => evaluateActionCondition(action.when, row)) : []}
@@ -840,8 +912,9 @@
 										{/if}
 									{:else}
 										<!-- Display value -->
-										{@const fkHref = col.linkFn && !isNull(cellVal) ? col.linkFn(cellVal) : null}
-										{@const directHref = col.format === 'link' && !isNull(cellVal) && isSafeNavigationUrl(String(cellVal)) ? String(cellVal) : null}
+										{@const isMasked = col.format === 'masked'}
+										{@const fkHref = !isMasked && col.linkFn && !isNull(cellVal) ? col.linkFn(cellVal) : null}
+										{@const directHref = !isMasked && col.format === 'link' && !isNull(cellVal) && isSafeNavigationUrl(String(cellVal)) ? String(cellVal) : null}
 										{#if fkHref}
 											<a
 												class="dg-cell-link"
@@ -880,6 +953,8 @@
 												<span class="dg-cell-value" class:dg-cell-value--null={isNull(cellVal)}>
 													{#if isNull(cellVal)}
 														<em>null</em>
+													{:else if isMasked}
+														{$tr('records.maskedValue')}
 													{:else if col.format === 'badge'}
 														<span class="dg-badge dg-badge--{getBadgeTone(cellVal, col)}">{formatCell(cellVal, col)}</span>
 													{:else if col.format === 'code'}
@@ -987,7 +1062,7 @@
 	<!-- Footer / Pagination -->
 	<div class="dg-footer">
 		<div class="dg-footer__left">
-			<span class="dg-count">{$tr('grid.rowsCount', { count: totalCount, suffix: totalCount !== 1 ? 's' : '' })}</span>
+			<span class="dg-count">{$tr(totalCount === 1 ? 'grid.rowsCountOne' : 'grid.rowsCount', { count: totalCount })}</span>
 			{#if !readonly}
 				<select class="dg-page-size" value={String(pageSize)} onchange={changePageSize}>
 					<option value="20">{$tr('records.rowsPerPage', { count: 20 })}</option>
@@ -1023,8 +1098,8 @@
 {#if !readonly && canDelete && onDelete}
 	<ConfirmDialog
 		bind:open={confirmDeleteOpen}
-		title={$tr('grid.deleteRows', { count: selectedRows.size, suffix: selectedRows.size !== 1 ? 's' : '' })}
-		message={$tr('grid.deleteRowsMsg', { count: selectedRows.size, suffix: selectedRows.size !== 1 ? 's' : '' })}
+		title={$tr(selectedRows.size === 1 ? 'grid.deleteRowsOne' : 'grid.deleteRows', { count: selectedRows.size })}
+		message={$tr(selectedRows.size === 1 ? 'grid.deleteRowsMsgOne' : 'grid.deleteRowsMsg', { count: selectedRows.size })}
 		confirmLabel={$tr('common.delete')}
 		confirmVariant="danger"
 		onconfirm={performBulkDelete}

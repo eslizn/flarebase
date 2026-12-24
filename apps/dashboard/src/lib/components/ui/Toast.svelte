@@ -16,6 +16,12 @@
 						<svg width="16" height="16" viewBox="0 0 16 16" fill="none">
 							<path d="M5 5L11 11M11 5L5 11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
 						</svg>
+					{:else if toast.type === 'warning'}
+						<svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+							<path d="M8 2.5L14 13H2L8 2.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+							<path d="M8 6.5V9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+							<circle cx="8" cy="11.25" r="0.7" fill="currentColor"/>
+						</svg>
 					{:else}
 						<svg width="16" height="16" viewBox="0 0 16 16" fill="none">
 							<circle cx="8" cy="5" r="0.75" fill="currentColor"/>
@@ -75,6 +81,14 @@
 
 	.toast--error .toast__icon {
 		color: var(--color-danger);
+	}
+
+	.toast--warning {
+		border-left: 3px solid var(--color-warning);
+	}
+
+	.toast--warning .toast__icon {
+		color: var(--color-warning);
 	}
 
 	.toast--info {

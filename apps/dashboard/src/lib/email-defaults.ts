@@ -412,35 +412,35 @@ export const DEFAULT_SUBJECTS: Record<EmailType, string> = {
 	emailChange: '[{{appName}}] Confirm email change',
 };
 
-export const VARIABLE_REFERENCE: Record<EmailType, { name: string; description: string }[]> = {
+export const VARIABLE_REFERENCE: Record<EmailType, { name: string; description: string; descriptionKey: string }[]> = {
 	verification: [
-		{ name: '{{appName}}', description: 'Application name' },
-		{ name: '{{verifyUrl}}', description: 'Full verification URL' },
-		{ name: '{{token}}', description: 'Verification token' },
-		{ name: '{{expiresInHours}}', description: 'Expiration time in hours' },
+		{ name: '{{appName}}', description: 'Application name', descriptionKey: 'auth.emailVar.appName' },
+		{ name: '{{verifyUrl}}', description: 'Full verification URL', descriptionKey: 'auth.emailVar.verifyUrl' },
+		{ name: '{{token}}', description: 'Verification token', descriptionKey: 'auth.emailVar.token' },
+		{ name: '{{expiresInHours}}', description: 'Expiration time in hours', descriptionKey: 'auth.emailVar.expiresInHours' },
 	],
 	passwordReset: [
-		{ name: '{{appName}}', description: 'Application name' },
-		{ name: '{{resetUrl}}', description: 'Full password reset URL' },
-		{ name: '{{token}}', description: 'Reset token' },
-		{ name: '{{expiresInMinutes}}', description: 'Expiration time in minutes' },
+		{ name: '{{appName}}', description: 'Application name', descriptionKey: 'auth.emailVar.appName' },
+		{ name: '{{resetUrl}}', description: 'Full password reset URL', descriptionKey: 'auth.emailVar.resetUrl' },
+		{ name: '{{token}}', description: 'Reset token', descriptionKey: 'auth.emailVar.token' },
+		{ name: '{{expiresInMinutes}}', description: 'Expiration time in minutes', descriptionKey: 'auth.emailVar.expiresInMinutes' },
 	],
 	magicLink: [
-		{ name: '{{appName}}', description: 'Application name' },
-		{ name: '{{magicLinkUrl}}', description: 'Full magic link URL' },
-		{ name: '{{expiresInMinutes}}', description: 'Expiration time in minutes' },
+		{ name: '{{appName}}', description: 'Application name', descriptionKey: 'auth.emailVar.appName' },
+		{ name: '{{magicLinkUrl}}', description: 'Full magic link URL', descriptionKey: 'auth.emailVar.magicLinkUrl' },
+		{ name: '{{expiresInMinutes}}', description: 'Expiration time in minutes', descriptionKey: 'auth.emailVar.expiresInMinutes' },
 	],
 	emailOtp: [
-		{ name: '{{appName}}', description: 'Application name' },
-		{ name: '{{code}}', description: 'OTP verification code' },
-		{ name: '{{expiresInMinutes}}', description: 'Expiration time in minutes' },
+		{ name: '{{appName}}', description: 'Application name', descriptionKey: 'auth.emailVar.appName' },
+		{ name: '{{code}}', description: 'OTP verification code', descriptionKey: 'auth.emailVar.code' },
+		{ name: '{{expiresInMinutes}}', description: 'Expiration time in minutes', descriptionKey: 'auth.emailVar.expiresInMinutes' },
 	],
 	emailChange: [
-		{ name: '{{appName}}', description: 'Application name' },
-		{ name: '{{verifyUrl}}', description: 'Full verification URL' },
-		{ name: '{{token}}', description: 'Verification token' },
-		{ name: '{{newEmail}}', description: 'New email address' },
-		{ name: '{{expiresInHours}}', description: 'Expiration time in hours' },
+		{ name: '{{appName}}', description: 'Application name', descriptionKey: 'auth.emailVar.appName' },
+		{ name: '{{verifyUrl}}', description: 'Full verification URL', descriptionKey: 'auth.emailVar.verifyUrl' },
+		{ name: '{{token}}', description: 'Verification token', descriptionKey: 'auth.emailVar.token' },
+		{ name: '{{newEmail}}', description: 'New email address', descriptionKey: 'auth.emailVar.newEmail' },
+		{ name: '{{expiresInHours}}', description: 'Expiration time in hours', descriptionKey: 'auth.emailVar.expiresInHours' },
 	],
 };
 

@@ -4,6 +4,7 @@
 	import { api } from '$lib/api';
 	import { describeActionError } from '$lib/error-messages';
 	import {
+		DATABASE_TABLES_OPERATIONS,
 		schemaStore,
 		type AdminActionConfig,
 		type AdminColumnConfig,
@@ -26,15 +27,6 @@
 	import { downloadBlob } from '$lib/download';
 	import { generateCSV, parseCSV } from '$lib/csv';
 	import { tr, tt } from '$lib/i18n';
-
-	const FALLBACK_OPERATIONS: AdminTableOperations = {
-		create: true,
-		update: true,
-		delete: true,
-		import: true,
-		export: false,
-		duplicate: false,
-	};
 
 	let {
 		tableName,
@@ -88,7 +80,7 @@
 	let csvError = $state('');
 
 	// ── Derived ──────────────────────────────────────────
-	let ops = $derived<AdminTableOperations>(menuItem?.operations ?? FALLBACK_OPERATIONS);
+	let ops = $derived<AdminTableOperations>(menuItem?.operations ?? DATABASE_TABLES_OPERATIONS);
 	let menuId = $derived(menuItem ? (menuItem.id || menuItem.table) : undefined);
 	let rowActions = $derived<AdminActionConfig[]>(
 		(menuItem?.actions ?? []).filter((action) => action.scope === 'row'),
@@ -103,9 +95,25 @@
 		Object.values(filterValues).some((value) => value.trim() !== ''),
 	);
 
-	let editableFields = $derived(
-		Object.entries(fields).filter(([name]) => !AUTO_FIELDS.includes(name as typeof AUTO_FIELDS[number]))
-	);
+	let editableFields = $derived.by(() => {
+		const readonlySet = new Set(
+			(menuItem?.columns ?? []).filter((col) => col.readonly).map((col) => col.field),
+		);
+		return Object.entries(fields).filter(
+			([name]) => !AUTO_FIELDS.includes(name as typeof AUTO_FIELDS[number]) && !readonlySet.has(name),
+		);
+	});
+
+	function getFilterKey(filterCfg: { field: string; operator: string }, index: number): string {
+		return `${filterCfg.field}:${filterCfg.operator}:${index}`;
+	}
+
+	function toDateTimeLocalValue(value: string): string {
+		const date = new Date(value);
+		if (Number.isNaN(date.getTime())) return value;
+		const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+		return localDate.toISOString().slice(0, 16);
+	}
 
 	let gridColumns = $derived.by<GridColumn[]>(() => {
 		const configuredColumns = menuItem?.columns ?? [];
@@ -165,7 +173,7 @@
 				key: name,
 				label: colCfg?.label ? $tt(colCfg.label) : name,
 				type,
-				editable: !isAuto && !isVirtual && name !== 'id' && !colCfg?.readonly && ops.update,
+				editable: !isAuto && !isVirtual && name !== 'id' && !colCfg?.readonly,
 				width: colCfg?.width ?? (name === 'id' ? 280 : type === 'json' ? 200 : 150),
 				enumValues: field?.enum,
 				format: colCfg?.format,
@@ -199,10 +207,13 @@
 		if (activeView?.filter) {
 			combined.push(...activeView.filter);
 		}
-		for (const filterCfg of fieldFilters) {
-			const raw = (filterValues[filterCfg.field] ?? '').trim();
+		for (const [idx, filterCfg] of fieldFilters.entries()) {
+			const raw = (filterValues[getFilterKey(filterCfg, idx)] ?? '').trim();
 			if (raw === '') continue;
-			if (filterCfg.type === 'boolean') {
+			if (filterCfg.type === 'select') {
+				const matchedOpt = (filterCfg.options ?? []).find((opt) => String(opt.value) === raw);
+				combined.push([filterCfg.field, filterCfg.operator, matchedOpt ? matchedOpt.value : raw]);
+			} else if (filterCfg.type === 'boolean') {
 				combined.push([filterCfg.field, filterCfg.operator, raw === 'true']);
 			} else if (filterCfg.type === 'number') {
 				const num = Number(raw);
@@ -261,29 +272,40 @@
 		}
 	}
 
-	// Reload when tableName or menuId changes
+	// Keep schema field definitions synchronized without resetting filters/pagination.
+	$effect(() => {
+		const table = tableName ? $schemaStore.schema[tableName] : undefined;
+		fields = table ? (table.fields as Record<string, SchemaField>) : {};
+	});
+
+	// Reload and reset local view state only when tableName, menuId, or initialSearch changes.
+	let lastContextKey = '';
 	$effect(() => {
 		const currentTableName = tableName;
-		const _currentMenuId = menuId;
-		if (currentTableName) {
-			const table = $schemaStore.schema[tableName];
-			fields = table ? (table.fields as Record<string, SchemaField>) : {};
-			detailOpen = false;
-			detailRow = null;
-			pageNum = 1;
-			pageSize = menuItem?.pageSize ?? 20;
-			search = initialSearch;
-			searchInput = initialSearch;
-			const initialView = menuItem?.views?.[0] ?? null;
-			activeViewId = initialView?.id ?? null;
-			filterValues = {};
-			const initialSort = initialView?.sort ?? menuItem?.defaultSort;
-			sortKey = initialSort?.field ?? '';
-			sortDir = initialSort?.direction ?? 'asc';
-			// Use untrack to prevent loadRecords' reactive reads (sortKey, pageSize, etc.)
-			// from becoming dependencies of this effect
-			untrack(() => loadRecords());
-		}
+		const currentMenuId = menuId ?? '';
+		const currentInitialSearch = initialSearch;
+		const contextKey = `${currentTableName}\0${currentMenuId}\0${currentInitialSearch}`;
+		if (!currentTableName || contextKey === lastContextKey) return;
+		lastContextKey = contextKey;
+
+		detailOpen = false;
+		detailRow = null;
+		actionModalOpen = false;
+		activeAction = null;
+		activeActionRows = [];
+		pageNum = 1;
+		pageSize = menuItem?.pageSize ?? 20;
+		search = currentInitialSearch;
+		searchInput = currentInitialSearch;
+		const initialView = menuItem?.views?.[0] ?? null;
+		activeViewId = initialView?.id ?? null;
+		filterValues = {};
+		const initialSort = initialView?.sort ?? menuItem?.defaultSort;
+		sortKey = initialSort?.field ?? '';
+		sortDir = initialSort?.direction ?? 'asc';
+		// Use untrack to prevent loadRecords' reactive reads (sortKey, pageSize, etc.)
+		// from becoming dependencies of this effect
+		untrack(() => loadRecords());
 	});
 
 	let lastRefreshSignal = 0;
@@ -332,14 +354,29 @@
 	}
 
 	// ── Export ───────────────────────────────────────────
+	function getSanitizedExportRecords(): Record<string, unknown>[] {
+		const maskedKeys = gridColumns.filter((col) => col.format === 'masked').map((col) => col.key);
+		if (maskedKeys.length === 0) return records;
+		const maskedLabel = $tr('records.maskedValue');
+		return records.map((row) => {
+			const clone: Record<string, unknown> = { ...row };
+			for (const key of maskedKeys) {
+				if (clone[key] !== null && clone[key] !== undefined) {
+					clone[key] = maskedLabel;
+				}
+			}
+			return clone;
+		});
+	}
+
 	function exportCsv() {
 		const columns = gridColumns.map((col) => col.key);
-		const csv = generateCSV(columns, records);
+		const csv = generateCSV(columns, getSanitizedExportRecords());
 		downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8;' }), `${tableName}.csv`);
 	}
 
 	function exportJson() {
-		const json = JSON.stringify(records, null, 2);
+		const json = JSON.stringify(getSanitizedExportRecords(), null, 2);
 		downloadBlob(new Blob([json], { type: 'application/json;charset=utf-8;' }), `${tableName}.json`);
 	}
 
@@ -386,9 +423,9 @@
 			throw failedResults[0].reason;
 		}
 		if (failedResults.length > 0) {
-			toastError($tr('records.deletedPartial', { succeeded, suffix: succeeded > 1 ? 's' : '', failed: failedResults.length }));
+			toastError($tr(succeeded === 1 ? 'records.deletedPartialOne' : 'records.deletedPartial', { succeeded, failed: failedResults.length }));
 		} else {
-			toastSuccess($tr('records.deletedCount', { count: succeeded, suffix: succeeded > 1 ? 's' : '' }));
+			toastSuccess($tr(succeeded === 1 ? 'records.deletedCountOne' : 'records.deletedCount', { count: succeeded }));
 		}
 		await loadRecords();
 	}
@@ -405,10 +442,25 @@
 
 	function handleDuplicate(row: Record<string, unknown>) {
 		const initial: Record<string, string> = {};
-		for (const [name] of editableFields) {
-			const val = row[name];
+		for (const col of gridColumns) {
+			if (
+				col.key === 'id'
+				|| AUTO_FIELDS.includes(col.key as typeof AUTO_FIELDS[number])
+				|| col.editable === false
+				|| col.hideInForm
+				|| col.format === 'masked'
+			) {
+				continue;
+			}
+			const val = row[col.key];
 			if (val === undefined || val === null) continue;
-			initial[name] = typeof val === 'object' ? JSON.stringify(val, null, 2) : String(val);
+			if (col.type === 'datetime' && typeof val === 'string') {
+				initial[col.key] = toDateTimeLocalValue(val);
+			} else if (typeof val === 'object') {
+				initial[col.key] = JSON.stringify(val, null, 2);
+			} else {
+				initial[col.key] = String(val);
+			}
 		}
 		gridRef?.openCreateWithValues(initial);
 	}
@@ -506,9 +558,21 @@
 						record[fieldName] = num;
 					} else if (fieldDef?.type === 'boolean') {
 						const normalized = val.trim().toLowerCase();
-						record[fieldName] = normalized === 'true' || normalized === '1';
+						if (normalized === 'true' || normalized === '1') {
+							record[fieldName] = true;
+						} else if (normalized === 'false' || normalized === '0') {
+							record[fieldName] = false;
+						} else {
+							csvError = $tr('records.csvInvalidBoolean', { row: ri + 1, field: fieldName, value: val });
+							return;
+						}
 					} else if (fieldDef?.type === 'json') {
-						try { record[fieldName] = JSON.parse(val); } catch { record[fieldName] = val; }
+						try {
+							record[fieldName] = JSON.parse(val);
+						} catch {
+							csvError = $tr('records.csvInvalidJson', { row: ri + 1, field: fieldName, value: val });
+							return;
+						}
 					} else {
 						record[fieldName] = val;
 					}
@@ -588,7 +652,7 @@
 		</form>
 		<div class="toolbar__right">
 			<div class="toolbar__meta">
-				{$tr('records.countLabel', { count: totalCount, suffix: totalCount !== 1 ? 's' : '' })}
+				{$tr(totalCount === 1 ? 'records.countLabelOne' : 'records.countLabel', { count: totalCount })}
 			</div>
 			{#if ops.export}
 				<Button variant="ghost" size="sm" onclick={exportCsv}>{$tr('records.exportCsv')}</Button>
@@ -602,14 +666,15 @@
 
 	{#if fieldFilters.length > 0}
 		<div class="filters-bar">
-			{#each fieldFilters as filterCfg (`${filterCfg.field}:${filterCfg.operator}`)}
+			{#each fieldFilters as filterCfg, idx (getFilterKey(filterCfg, idx))}
+				{@const filterKey = getFilterKey(filterCfg, idx)}
 				<label class="filter-item">
 					<span class="filter-item__label">{$tt(filterCfg.label)}</span>
 					{#if filterCfg.type === 'select'}
 						<select
 							class="filter-input"
-							value={filterValues[filterCfg.field] ?? ''}
-							onchange={(e) => updateFilterValue(filterCfg.field, e.currentTarget.value)}
+							value={filterValues[filterKey] ?? ''}
+							onchange={(e) => updateFilterValue(filterKey, e.currentTarget.value)}
 						>
 							<option value="">{$tr('common.all')}</option>
 							{#each filterCfg.options ?? [] as option (String(option.value))}
@@ -619,8 +684,8 @@
 					{:else if filterCfg.type === 'boolean'}
 						<select
 							class="filter-input"
-							value={filterValues[filterCfg.field] ?? ''}
-							onchange={(e) => updateFilterValue(filterCfg.field, e.currentTarget.value)}
+							value={filterValues[filterKey] ?? ''}
+							onchange={(e) => updateFilterValue(filterKey, e.currentTarget.value)}
 						>
 							<option value="">{$tr('common.all')}</option>
 							<option value="true">{$tr('records.boolTrueLabel')}</option>
@@ -631,8 +696,8 @@
 							class="filter-input"
 							type={filterCfg.type === 'number' ? 'number' : 'text'}
 							placeholder={$tt(filterCfg.label)}
-							value={filterValues[filterCfg.field] ?? ''}
-							onchange={(e) => updateFilterValue(filterCfg.field, e.currentTarget.value)}
+							value={filterValues[filterKey] ?? ''}
+							onchange={(e) => updateFilterValue(filterKey, e.currentTarget.value)}
 						/>
 					{/if}
 				</label>
@@ -649,6 +714,7 @@
 		rows={records}
 		{tableName}
 		storageKey={menuId ? `menu_${menuId}` : tableName}
+		selectionResetKey={`${tableName}\0${menuId ?? ''}\0${activeViewId ?? ''}\0${search}\0${JSON.stringify(filterValues)}\0${sortKey}\0${sortDir}\0${pageNum}\0${pageSize}`}
 		canCreate={ops.create}
 		canUpdate={ops.update}
 		canDelete={ops.delete}

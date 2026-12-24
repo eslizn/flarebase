@@ -15,7 +15,7 @@
   import TimeChart from '$lib/components/charts/TimeChart.svelte';
   import DistributionBar from '$lib/components/charts/DistributionBar.svelte';
   import TopList from '$lib/components/charts/TopList.svelte';
-  import { getLocale, t, tr } from '$lib/i18n';
+  import { localeStore, t, tr } from '$lib/i18n';
 
   // ─── Types ───
 
@@ -32,7 +32,8 @@
   let data = $state<AnalyticsData | null>(null);
   let range = $state<AnalyticsRange>('24h');
   let autoRefresh = $state(true);
-  let lastUpdated = $state('');
+  let lastUpdatedAt = $state<Date | null>(null);
+  let lastUpdated = $derived(lastUpdatedAt ? lastUpdatedAt.toLocaleTimeString($localeStore) : '');
   let excludeAdminTraffic = $state(false);
   let appliedRange = $state<PresetAnalyticsRange | { start: string; end: string }>('24h');
   let latestRequest = 0;
@@ -78,7 +79,7 @@
       const res = await api.fetch<AnalyticsData>(url);
       if (request !== latestRequest) return;
       data = res;
-      lastUpdated = new Date().toLocaleTimeString(getLocale());
+      lastUpdatedAt = new Date();
     } catch (err) {
       if (request === latestRequest) toastError(describeActionError(err, t('analytics.loadFailed')));
     } finally {

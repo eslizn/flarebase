@@ -1,9 +1,12 @@
 <script lang="ts">
 	import { toastHistory, getUnreadCount, markAllRead, clearHistory } from '$lib/stores/toast.svelte';
+	import { isTopDialogLayer, registerDialogLayer, trapFocusInContainer } from '$lib/dialog-stack';
 	import { tr } from '$lib/i18n';
 
 	let open = $state(false);
 	let dropdownEl: HTMLDivElement | undefined = $state();
+	let previouslyFocused: HTMLElement | null = null;
+	const layerId = Symbol('notification-center');
 
 	function toggle() {
 		open = !open;
@@ -33,12 +36,25 @@
 	};
 
 	function handleKeydown(e: KeyboardEvent) {
-		if (e.key === 'Escape') close();
+		if (!open || !isTopDialogLayer(layerId)) return;
+		if (e.key === 'Escape') {
+			e.preventDefault();
+			close();
+			return;
+		}
+		trapFocusInContainer(dropdownEl, e);
 	}
 
 	$effect(() => {
-		if (!open) return;
+		if (!open || typeof document === 'undefined') return;
+		const unregister = registerDialogLayer(layerId);
+		previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		requestAnimationFrame(() => dropdownEl?.focus());
+		return () => {
+			unregister();
+			previouslyFocused?.focus?.();
+			previouslyFocused = null;
+		};
 	});
 </script>
 

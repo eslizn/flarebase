@@ -1,6 +1,7 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import { evaluateActionCondition } from '$lib/admin-extensions';
+	import { isTopDialogLayer, registerDialogLayer, trapFocusInContainer } from '$lib/dialog-stack';
 	import { describeActionError } from '$lib/error-messages';
 	import { toastError } from '$lib/stores/toast.svelte';
 	import { localeStore, tr, tt } from '$lib/i18n';
@@ -36,6 +37,10 @@
 	let draftValues = $state<Record<string, string>>({});
 	let baselineRow = $state<Record<string, unknown> | null>(null);
 	let saving = $state(false);
+	let activeRowId = '';
+	let wasOpen = false;
+	let previouslyFocused: HTMLElement | null = null;
+	const layerId = Symbol('row-detail-panel');
 
 	let editableColumns = $derived(
 		columns.filter((col) => !AUTO_FIELDS.has(col.key) && col.editable !== false && !col.hideInForm),
@@ -80,15 +85,42 @@
 	let hasChanges = $derived(evaluateDraft().hasAnyDraftChange);
 
 	$effect(() => {
-		if (!open || !row) return;
+		if (!open || typeof document === 'undefined') return;
+		const unregister = registerDialogLayer(layerId);
+		previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		return () => {
+			unregister();
+			previouslyFocused?.focus?.();
+			previouslyFocused = null;
+		};
+	});
 
-		baselineRow = { ...row };
-		draftValues = buildDraftValues(row);
+	$effect(() => {
+		if (!open || !row) {
+			wasOpen = false;
+			activeRowId = '';
+			return;
+		}
 
-		requestAnimationFrame(() => {
-			const firstField = panelEl?.querySelector<HTMLElement>('input, select, textarea');
-			firstField?.focus();
-		});
+		const nextRowId = String(row.id ?? '');
+		if (!wasOpen || nextRowId !== activeRowId) {
+			wasOpen = true;
+			activeRowId = nextRowId;
+			baselineRow = { ...row };
+			draftValues = buildDraftValues(row);
+
+			requestAnimationFrame(() => {
+				const firstField = panelEl?.querySelector<HTMLElement>('input, select, textarea');
+				(firstField ?? panelEl)?.focus();
+			});
+			return;
+		}
+
+		const dirty = untrack(() => evaluateDraft().hasAnyDraftChange);
+		if (!dirty) {
+			baselineRow = { ...row };
+			draftValues = buildDraftValues(row);
+		}
 	});
 
 	function buildDraftValues(sourceRow: Record<string, unknown>): Record<string, string> {
@@ -134,14 +166,18 @@
 	}
 
 	function handleWindowKeydown(event: KeyboardEvent) {
-		if (!open) return;
+		if (!open || !isTopDialogLayer(layerId)) return;
 		if (event.key === 'Escape' && !saving) {
+			event.preventDefault();
 			onClose();
+			return;
 		}
+		trapFocusInContainer(panelEl, event);
 	}
 
 	function formatValue(val: unknown, col: GridColumn): string {
 		if (val === null || val === undefined) return 'null';
+		if (col.format === 'masked') return $tr('records.maskedValue');
 		if (col.type === 'boolean') return val ? 'true' : 'false';
 		if (col.type === 'json' && typeof val === 'object') return JSON.stringify(val, null, 2);
 		if (col.type === 'datetime' && typeof val === 'string') {
@@ -202,6 +238,7 @@
 	}
 
 	function getInputType(col: GridColumn): string {
+		if (col.format === 'masked') return 'password';
 		if (col.type === 'number') return 'number';
 		if (col.type === 'datetime') return 'datetime-local';
 		return 'text';
@@ -355,6 +392,8 @@
 						<div class="rdp-field__value" class:rdp-field__value--null={isNull(value)}>
 							{#if isNull(value)}
 								<em>null</em>
+							{:else if col.format === 'masked'}
+								{$tr('records.maskedValue')}
 							{:else if col.type === 'boolean'}
 								<span class="rdp-bool">{value ? 'true' : 'false'}</span>
 							{:else if col.type === 'json' && isJson(value)}

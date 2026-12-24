@@ -126,7 +126,9 @@ function neutralizeFormula(val: string): string {
 		|| first === '\t'
 		|| first === '\r'
 		|| first === '\n'
-		|| /^[\t\r\n ]+[=+\-@]/.test(val)
+		|| first === '\f'
+		|| first === '\v'
+		|| /^[\t\r\n\f\v \u00a0]+[=+\-@]/.test(val)
 	) {
 		return `'${val}`;
 	}

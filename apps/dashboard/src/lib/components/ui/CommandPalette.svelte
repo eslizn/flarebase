@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { isSafeNavigationUrl } from '$lib/admin-extensions';
 	import { base } from '$lib/app-base';
+	import { isTopDialogLayer, registerDialogLayer, trapFocusInContainer } from '$lib/dialog-stack';
 	import { schemaStore } from '$lib/stores/schema';
 	import { tr, tt } from '$lib/i18n';
 
@@ -9,8 +11,12 @@
 	let query = $state('');
 	let selectedIndex = $state(0);
 	let inputEl: HTMLInputElement | undefined = $state();
+	let dialogEl: HTMLDivElement | undefined = $state();
+	let previouslyFocused: HTMLElement | null = null;
+	const layerId = Symbol('command-palette');
 
 	interface PaletteItem {
+		id: string;
 		label: string;
 		description: string;
 		href: string;
@@ -18,19 +24,19 @@
 	}
 
 	let navItems = $derived<PaletteItem[]>([
-		{ label: $tr('nav.overview'), description: $tr('palette.desc.home'), href: `${base}/`, category: $tr('palette.group.navigation') },
-		{ label: $tr('nav.users'), description: $tr('palette.desc.users'), href: `${base}/auth`, category: $tr('nav.group.auth') },
-		{ label: $tr('nav.authSettings'), description: $tr('palette.desc.authSettings'), href: `${base}/auth/settings`, category: $tr('nav.group.auth') },
-		{ label: $tr('nav.tables'), description: $tr('palette.desc.tables'), href: `${base}/database/tables`, category: $tr('nav.group.database') },
-		{ label: $tr('nav.erd'), description: $tr('palette.desc.erd'), href: `${base}/database/erd`, category: $tr('nav.group.database') },
-		{ label: $tr('nav.storage'), description: $tr('palette.desc.storage'), href: `${base}/storage`, category: $tr('nav.group.storage') },
-		{ label: $tr('nav.functions'), description: $tr('palette.desc.functions'), href: `${base}/functions`, category: $tr('nav.group.functions') },
-		{ label: $tr('nav.push'), description: $tr('palette.desc.push'), href: `${base}/push`, category: $tr('nav.group.push') },
-		{ label: $tr('nav.analytics'), description: $tr('palette.desc.analytics'), href: `${base}/analytics`, category: $tr('nav.group.analytics') },
-		{ label: $tr('nav.analyticsEvents'), description: $tr('palette.desc.events'), href: `${base}/analytics/events`, category: $tr('nav.group.analytics') },
-		{ label: $tr('nav.logs'), description: $tr('palette.desc.logs'), href: `${base}/logs`, category: $tr('nav.group.monitoring') },
-		{ label: $tr('nav.live'), description: $tr('palette.desc.live'), href: `${base}/monitoring`, category: $tr('nav.group.monitoring') },
-		{ label: $tr('nav.projectInfo'), description: $tr('palette.desc.projectInfo'), href: `${base}/settings`, category: $tr('nav.group.system') },
+		{ id: `nav:${base}/`, label: $tr('nav.overview'), description: $tr('palette.desc.home'), href: `${base}/`, category: $tr('palette.group.navigation') },
+		{ id: `nav:${base}/auth`, label: $tr('nav.users'), description: $tr('palette.desc.users'), href: `${base}/auth`, category: $tr('nav.group.auth') },
+		{ id: `nav:${base}/auth/settings`, label: $tr('nav.authSettings'), description: $tr('palette.desc.authSettings'), href: `${base}/auth/settings`, category: $tr('nav.group.auth') },
+		{ id: `nav:${base}/database/tables`, label: $tr('nav.tables'), description: $tr('palette.desc.tables'), href: `${base}/database/tables`, category: $tr('nav.group.database') },
+		{ id: `nav:${base}/database/erd`, label: $tr('nav.erd'), description: $tr('palette.desc.erd'), href: `${base}/database/erd`, category: $tr('nav.group.database') },
+		{ id: `nav:${base}/storage`, label: $tr('nav.storage'), description: $tr('palette.desc.storage'), href: `${base}/storage`, category: $tr('nav.group.storage') },
+		{ id: `nav:${base}/functions`, label: $tr('nav.functions'), description: $tr('palette.desc.functions'), href: `${base}/functions`, category: $tr('nav.group.functions') },
+		{ id: `nav:${base}/push`, label: $tr('nav.push'), description: $tr('palette.desc.push'), href: `${base}/push`, category: $tr('nav.group.push') },
+		{ id: `nav:${base}/analytics`, label: $tr('nav.analytics'), description: $tr('palette.desc.analytics'), href: `${base}/analytics`, category: $tr('nav.group.analytics') },
+		{ id: `nav:${base}/analytics/events`, label: $tr('nav.analyticsEvents'), description: $tr('palette.desc.events'), href: `${base}/analytics/events`, category: $tr('nav.group.analytics') },
+		{ id: `nav:${base}/logs`, label: $tr('nav.logs'), description: $tr('palette.desc.logs'), href: `${base}/logs`, category: $tr('nav.group.monitoring') },
+		{ id: `nav:${base}/monitoring`, label: $tr('nav.live'), description: $tr('palette.desc.live'), href: `${base}/monitoring`, category: $tr('nav.group.monitoring') },
+		{ id: `nav:${base}/settings`, label: $tr('nav.projectInfo'), description: $tr('palette.desc.projectInfo'), href: `${base}/settings`, category: $tr('nav.group.system') },
 	]);
 
 	let menuItems = $derived<PaletteItem[]>(
@@ -38,21 +44,24 @@
 			.filter((item) => {
 				if ((item.kind ?? 'table') !== 'link') return true;
 				const link = item as Extract<typeof item, { kind: 'link' }>;
-				return !link.openInNewTab && !link.href.startsWith('http://') && !link.href.startsWith('https://');
+				return !link.openInNewTab && isSafeNavigationUrl(link.href) && !/^https?:\/\//i.test(link.href.trim());
 			})
-			.map((item) => {
+			.map((item, idx) => {
 				const section = item.section ? $tt(item.section) : '';
 				if ((item.kind ?? 'table') === 'page') {
+					const href = `${base}/pages/${encodeURIComponent(item.id)}`;
 					return {
+						id: `menu:page:${item.id || idx}:${href}`,
 						label: $tt(item.label),
 						description: section ? $tr('palette.desc.sectionPage', { section }) : $tr('palette.desc.customPage'),
-						href: `${base}/pages/${encodeURIComponent(item.id)}`,
+						href,
 						category: section || $tr('nav.pages'),
 					};
 				}
 				if ((item.kind ?? 'table') === 'link') {
 					const link = item as Extract<typeof item, { kind: 'link' }>;
 					return {
+						id: `menu:link:${link.id || idx}:${link.href}`,
 						label: $tt(link.label),
 						description: section ? $tr('palette.desc.sectionLink', { section }) : $tr('palette.desc.link', { href: link.href }),
 						href: link.href,
@@ -60,12 +69,14 @@
 					};
 				}
 				const tbl = item as Extract<typeof item, { kind: 'table' }>;
+				const href = `${base}/collections/${encodeURIComponent(tbl.id || tbl.table)}`;
 				return {
+					id: `menu:table:${tbl.id || idx}:${href}`,
 					label: $tt(tbl.label),
 					description: section
 						? $tr('palette.desc.sectionTable', { section, table: tbl.table })
 						: $tr('palette.desc.table', { table: tbl.table }),
-					href: `${base}/collections/${encodeURIComponent(tbl.id || tbl.table)}`,
+					href,
 					category: section || $tr('palette.group.menu'),
 				};
 			})
@@ -73,6 +84,7 @@
 
 	let tableItems = $derived<PaletteItem[]>(
 		Object.keys($schemaStore.schema || {}).map((name) => ({
+			id: `table:${name}`,
 			label: name,
 			description: $tr('palette.desc.table', { table: name }),
 			href: `${base}/database/tables/${encodeURIComponent(name)}`,
@@ -96,12 +108,17 @@
 	let results = $derived(filtered());
 
 	$effect(() => {
-		if (open) {
-			query = '';
-			selectedIndex = 0;
-			// Focus input after mount
-			requestAnimationFrame(() => inputEl?.focus());
-		}
+		if (!open || typeof document === 'undefined') return;
+		const unregister = registerDialogLayer(layerId);
+		previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		query = '';
+		selectedIndex = 0;
+		requestAnimationFrame(() => inputEl?.focus());
+		return () => {
+			unregister();
+			previouslyFocused?.focus?.();
+			previouslyFocused = null;
+		};
 	});
 
 	// Reset selection when query changes
@@ -111,6 +128,7 @@
 	});
 
 	function handleKeydown(e: KeyboardEvent) {
+		if (!isTopDialogLayer(layerId)) return;
 		if (e.key === 'ArrowDown') {
 			e.preventDefault();
 			selectedIndex = Math.min(selectedIndex + 1, Math.max(0, results.length - 1));
@@ -123,7 +141,10 @@
 				navigate(results[selectedIndex].href);
 			}
 		} else if (e.key === 'Escape') {
+			e.preventDefault();
 			open = false;
+		} else {
+			trapFocusInContainer(dialogEl, e);
 		}
 	}
 
@@ -150,6 +171,7 @@
 			onclick={close}
 		></button>
 		<div
+			bind:this={dialogEl}
 			class="palette"
 			role="dialog"
 			aria-modal="true"
@@ -175,7 +197,7 @@
 				{#if results.length === 0}
 					<div class="palette__empty">{$tr('palette.empty')}</div>
 				{:else}
-					{#each results as item, i (item.href)}
+					{#each results as item, i (item.id)}
 						<button
 							class="palette__item"
 							class:palette__item--selected={i === selectedIndex}

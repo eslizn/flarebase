@@ -4,6 +4,7 @@
 	import { base } from '$lib/app-base';
 	import { authStore } from '$lib/stores/auth';
 	import { schemaStore, type AdminMenuItem } from '$lib/stores/schema';
+	import { findTableMenuItem } from '$lib/database-target';
 	import { tr, tt } from '$lib/i18n';
 	import { markManualLogout } from '$lib/login-redirect';
 	import LocaleSwitcher from '$lib/components/ui/LocaleSwitcher.svelte';
@@ -42,11 +43,7 @@
 
 		if (segments[0] === 'collections' && segments[1]) {
 			const target = safeDecodeSegment(segments[1]);
-			const menuItem = menu.find(
-				(item): item is Extract<AdminMenuItem, { kind: 'table' }> =>
-					(item.kind ?? 'table') === 'table' &&
-					(item.id === target || (item as Extract<AdminMenuItem, { kind: 'table' }>).table === target),
-			);
+			const menuItem = findTableMenuItem(menu, target) as Extract<AdminMenuItem, { kind: 'table' }> | undefined;
 			if (menuItem?.section) {
 				crumbs.push({ label: resolveText(menuItem.section), href: null });
 			}
@@ -101,7 +98,7 @@
 			// Truncate UUID-like segments (8-4-4-4-12 or 32+ hex chars)
 			const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(decoded)
 				|| (/^[0-9a-f]{20,}$/i.test(decoded));
-			let label = labelMap[seg] ?? (isUuid ? decoded.slice(0, 8) + '...' : decoded);
+			let label = Object.hasOwn(labelMap, seg) ? labelMap[seg] : (isUuid ? decoded.slice(0, 8) + '...' : decoded);
 			if (seg === 'settings') {
 				label = segments[index - 1] === 'auth' ? resolveKey('nav.authSettings') : resolveKey('nav.projectInfo');
 			}

@@ -232,6 +232,20 @@ export const DEFAULT_ADMIN_OPERATIONS: AdminTableOperations = {
   duplicate: false,
 };
 
+/**
+ * Default operations for Database -> Tables (`/admin/database/tables`),
+ * which intentionally keeps CSV/JSON export disabled (export is enabled by
+ * default on `config.admin.menu` table views via `DEFAULT_ADMIN_OPERATIONS`).
+ */
+export const DATABASE_TABLES_OPERATIONS: AdminTableOperations = {
+  create: true,
+  update: true,
+  delete: true,
+  import: true,
+  export: false,
+  duplicate: false,
+};
+
 export const DEFAULT_ADMIN_EXTENSIONS: AdminExtensionsMeta = {
   enabled: false,
   basePath: '/admin/extensions',

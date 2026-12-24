@@ -110,10 +110,10 @@
 		if (!data) return [];
 		const p = data.project;
 		return [
-			{ name: $tr('nav.auth'), active: true, detail: $tr('overview.providersCount', { count: p.authProviders.length, suffix: p.authProviders.length !== 1 ? 's' : '' }) },
-			{ name: $tr('nav.database'), active: p.totalTables > 0, detail: $tr('overview.tablesCount', { count: p.totalTables, suffix: p.totalTables !== 1 ? 's' : '' }) },
-			{ name: $tr('nav.storage'), active: p.storageBuckets.length > 0, detail: $tr('overview.bucketsCount', { count: p.storageBuckets.length, suffix: p.storageBuckets.length !== 1 ? 's' : '' }) },
-			{ name: $tr('overview.live'), active: true, detail: $tr('overview.connsCount', { count: p.liveConnections, suffix: p.liveConnections !== 1 ? 's' : '' }) },
+			{ name: $tr('nav.auth'), active: true, detail: $tr(p.authProviders.length === 1 ? 'overview.providersCountOne' : 'overview.providersCount', { count: p.authProviders.length }) },
+			{ name: $tr('nav.database'), active: p.totalTables > 0, detail: $tr(p.totalTables === 1 ? 'overview.tablesCountOne' : 'overview.tablesCount', { count: p.totalTables }) },
+			{ name: $tr('nav.storage'), active: p.storageBuckets.length > 0, detail: $tr(p.storageBuckets.length === 1 ? 'overview.bucketsCountOne' : 'overview.bucketsCount', { count: p.storageBuckets.length }) },
+			{ name: $tr('overview.live'), active: true, detail: $tr(p.liveConnections === 1 ? 'overview.connsCountOne' : 'overview.connsCount', { count: p.liveConnections }) },
 		];
 	});
 </script>

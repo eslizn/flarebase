@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { GridColumn } from '$lib/components/ui/DataGrid.svelte';
+	import { isTopDialogLayer, registerDialogLayer, trapFocusInContainer } from '$lib/dialog-stack';
 	import { tr } from '$lib/i18n';
 
 	interface Props {
@@ -24,6 +25,8 @@
 
 	const AUTO_GENERATED_FIELDS = new Set(['createdAt', 'updatedAt']);
 	let panelEl = $state<HTMLDivElement | null>(null);
+	let previouslyFocused: HTMLElement | null = null;
+	const layerId = Symbol('create-row-panel');
 
 	let idColumn = $derived(columns.find((col) => col.key === 'id') ?? null);
 	let editableColumns = $derived(
@@ -39,18 +42,28 @@
 	let hasNoManualFields = $derived(createColumns.length === 0);
 
 	$effect(() => {
-		if (!open) return;
+		if (!open || typeof document === 'undefined') return;
+		const unregister = registerDialogLayer(layerId);
+		previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		requestAnimationFrame(() => {
 			const firstField = panelEl?.querySelector<HTMLElement>('input, select, textarea');
-			firstField?.focus();
+			(firstField ?? panelEl)?.focus();
 		});
+		return () => {
+			unregister();
+			previouslyFocused?.focus?.();
+			previouslyFocused = null;
+		};
 	});
 
 	function handleWindowKeydown(event: KeyboardEvent) {
-		if (!open) return;
+		if (!open || !isTopDialogLayer(layerId)) return;
 		if (event.key === 'Escape' && !saving) {
+			event.preventDefault();
 			onClose();
+			return;
 		}
+		trapFocusInContainer(panelEl, event);
 	}
 
 	function getInputType(col: GridColumn): string {

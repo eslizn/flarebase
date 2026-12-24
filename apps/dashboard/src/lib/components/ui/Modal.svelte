@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { isTopDialogLayer, registerDialogLayer, trapFocusInContainer } from '$lib/dialog-stack';
 	import { tr } from '$lib/i18n';
 
 	interface Props {
@@ -22,6 +23,7 @@
 
 	let dialogEl: HTMLDivElement | undefined = $state();
 	let previouslyFocused: HTMLElement | null = null;
+	const layerId = Symbol('modal');
 
 	function close() {
 		open = false;
@@ -29,18 +31,23 @@
 	}
 
 	function handleWindowKeydown(e: KeyboardEvent) {
-		if (!open) return;
+		if (!open || !isTopDialogLayer(layerId)) return;
 		if (e.key === 'Escape') {
+			e.preventDefault();
 			close();
+			return;
 		}
+		trapFocusInContainer(dialogEl, e);
 	}
 
 	$effect(() => {
 		if (!open || typeof document === 'undefined') return;
+		const unregister = registerDialogLayer(layerId);
 		previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		requestAnimationFrame(() => dialogEl?.focus());
 
 		return () => {
+			unregister();
 			previouslyFocused?.focus?.();
 			previouslyFocused = null;
 		};

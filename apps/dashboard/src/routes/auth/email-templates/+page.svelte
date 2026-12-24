@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { base } from '$lib/app-base';
-	import { onMount } from 'svelte';
+	import { onMount, type Component } from 'svelte';
 	import { api } from '$lib/api';
 	import { describeActionError } from '$lib/error-messages';
 	import { toastError, addToast } from '$lib/stores/toast.svelte';
@@ -10,7 +10,6 @@
 	import Button from '$lib/components/ui/Button.svelte';
 	import Tabs from '$lib/components/ui/Tabs.svelte';
 	import Input from '$lib/components/ui/Input.svelte';
-	import HtmlEditor from '$lib/components/ui/HtmlEditor.svelte';
 	import { t, tr } from '$lib/i18n';
 	import {
 		EMAIL_TYPES,
@@ -23,6 +22,13 @@
 		type EmailType,
 		type LocalizedString,
 	} from '$lib/email-defaults';
+
+	interface HtmlEditorProps {
+		value: string;
+		onchange: (value: string) => void;
+		placeholder?: string;
+		readonly?: boolean;
+	}
 
 	interface EmailTemplateConfig {
 		source?: 'runtime' | 'config';
@@ -38,6 +44,7 @@
 	let resettingAll = $state(false);
 	let config = $state<EmailTemplateConfig | null>(null);
 	let loadError = $state('');
+	let HtmlEditorComponent = $state<Component<HtmlEditorProps> | null>(null);
 
 	// Language selector
 	let selectedLocale = $state('en');
@@ -50,7 +57,7 @@
 	let activeTab = $state('verification');
 	let showPreview = $state(false);
 
-	const tabs = EMAIL_TYPES.map((t) => ({ id: t.id, label: t.label }));
+	const tabs = $derived(EMAIL_TYPES.map((item) => ({ id: item.id, label: $tr(`auth.emailType.${item.id}`) })));
 
 	function editKey(type: EmailType, locale: string): string {
 		return `${type}:${locale}`;
@@ -93,18 +100,35 @@
 		}
 	}
 
-	onMount(async () => {
-		try {
-			config = await api.fetch<EmailTemplateConfig>('data/email/templates');
-			for (const type of EMAIL_TYPES) {
-				initEditState(type.id, 'en');
+	onMount(() => {
+		let active = true;
+		void import('$lib/components/ui/HtmlEditor.svelte')
+			.then((mod) => {
+				if (active) {
+					HtmlEditorComponent = mod.default as Component<HtmlEditorProps>;
+				}
+			})
+			.catch(() => {
+				// Keep textarea fallback if dynamic chunk fails to load.
+			});
+
+		void (async () => {
+			try {
+				config = await api.fetch<EmailTemplateConfig>('data/email/templates');
+				for (const type of EMAIL_TYPES) {
+					initEditState(type.id, 'en');
+				}
+			} catch (err) {
+				loadError = describeActionError(err, t('auth.loadEmailTemplatesFailed'));
+				toastError(loadError);
+			} finally {
+				loading = false;
 			}
-		} catch (err) {
-			loadError = describeActionError(err, t('auth.loadEmailTemplatesFailed'));
-			toastError(loadError);
-		} finally {
-			loading = false;
-		}
+		})();
+
+		return () => {
+			active = false;
+		};
 	});
 
 	$effect(() => {
@@ -299,10 +323,19 @@
 							</button>
 						</div>
 					</div>
-					<HtmlEditor
-						value={currentTemplate}
-						onchange={(v) => (editTemplates[currentKey] = v)}
-					/>
+					{#if HtmlEditorComponent}
+						<HtmlEditorComponent
+							value={currentTemplate}
+							onchange={(v) => (editTemplates[currentKey] = v)}
+						/>
+					{:else}
+						<textarea
+							class="html-editor-fallback"
+							value={currentTemplate}
+							oninput={(e) => (editTemplates[currentKey] = e.currentTarget.value)}
+							rows="10"
+						></textarea>
+					{/if}
 				</div>
 
 				<!-- Live Preview -->
@@ -331,7 +364,7 @@
 						{#each VARIABLE_REFERENCE[currentType] as v (v.name)}
 							<div class="var-row">
 								<code class="var-name">{v.name}</code>
-								<span class="var-desc">{v.description}</span>
+								<span class="var-desc">{$tr(v.descriptionKey)}</span>
 							</div>
 						{/each}
 					</div>
@@ -385,6 +418,20 @@
 		padding: var(--space-7);
 		text-align: center;
 		color: var(--color-danger);
+	}
+
+	.html-editor-fallback {
+		width: 100%;
+		min-height: 200px;
+		padding: var(--space-3);
+		font-family: var(--font-mono);
+		font-size: 13px;
+		line-height: 1.5;
+		color: var(--color-text);
+		background: var(--color-bg);
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-md);
+		resize: vertical;
 	}
 
 	/* ─── Language Selector ─── */

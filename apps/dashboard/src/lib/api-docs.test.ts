@@ -212,4 +212,21 @@ describe('sandboxed API docs document', () => {
 			window.parent.postMessage = originalPostMessage;
 		}
 	});
+
+	it('escapes inline script delimiters and line separators in specJson and constants', () => {
+		const html = buildScalarHtml(
+			'{"title":"</script><img src=x onerror=1>&\u2028\u2029"}',
+			'https://api.example.com?a=1&b=2</script>',
+			{
+				bridgeNonce: 'n<1>&\u2028',
+				parentOrigin: 'https://parent.example.com>\u2029',
+			},
+		);
+
+		expect(html).not.toContain('</script><img');
+		expect(html).toContain('\\u003c/script\\u003e');
+		expect(html).toContain('\\u0026');
+		expect(html).toContain('\\u2028');
+		expect(html).toContain('\\u2029');
+	});
 });
