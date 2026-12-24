@@ -31,6 +31,7 @@ export {
   getRoomLifecycleHandlers,
   getRoomActionHandlers,
   getRoomTimerHandlers,
+  normalizeCaptchaHostname,
   normalizeFrontendMountPath,
   validateFrontendMountPath,
   validateAdminConfig,

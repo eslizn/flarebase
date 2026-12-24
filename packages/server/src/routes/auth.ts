@@ -8,13 +8,13 @@ import type { WorkerBackground } from '../lib/cloudflare/runtime-types.js';
 import { getInternalKv, getEmailSender, getPushSender, getRateLimitCeiling, getRequestBackground, requireRequestBackground } from '../lib/worker-bindings.js';
 import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
 import type { Env } from '../types.js';
-import { FlareBaseError, getAuthAccess, getAuthHandlers } from '@flarebase/shared';
+import { FlareBaseError, getAuthHandlers } from '@flarebase/shared';
 import type {
-  AuthAccess,
   AuthTrigger, EmailConfig, EmailTemplateOverrides, EmailSubjectOverrides,
   EmailOtpConfig, MagicLinkConfig, MailType, MailHookCtx, MfaConfig,
   PasskeysConfig, PasswordPolicyConfig, SmsConfig, SmsHookCtx, SmsType,
 } from '@flarebase/shared';
+import { ensureAuthActionAllowed, normalizePhone } from '../lib/auth-helpers.js';
 import type { AuthContext } from '../middleware/auth.js';
 import {
   validateKey,
@@ -113,36 +113,6 @@ function requireAuth(auth: AuthContext | null): string {
     throw new FlareBaseError(401, 'Authentication required.', undefined, 'unauthenticated');
   }
   return auth.id;
-}
-
-type AuthAccessAction = Extract<keyof AuthAccess, string>;
-
-async function ensureAuthActionAllowed(
-  c: { env: Env; req: { raw: Request }; get(name: string): unknown },
-  action: AuthAccessAction,
-  input: Record<string, unknown> | null,
-): Promise<void> {
-  const config = parseConfig(c.env);
-  const rule = getAuthAccess(config.auth)?.[action];
-  if (!rule) return;
-
-  const auth = (c.get('auth') as AuthContext | null | undefined) ?? null;
-  const allowed = await Promise.resolve(rule(input, {
-    request: c.req.raw,
-    auth: auth ? {
-      id: auth.id,
-      role: auth.role,
-      email: auth.email ?? undefined,
-      isAnonymous: auth.isAnonymous,
-      custom: auth.custom ?? undefined,
-      meta: auth.meta,
-    } : null,
-    ip: getClientIP(c.env, c.req.raw),
-  }));
-
-  if (!allowed) {
-    throw new FlareBaseError(403, `Auth action '${action}' is not allowed.`, undefined, 'action-not-allowed');
-  }
 }
 
 function isEmailProviderName(value: unknown): value is EmailConfig['provider'] {
@@ -1941,18 +1911,6 @@ authRoute.openapi(verifyMagicLink, async (c) => {
 
 // ─── Phone/SMS OTP Routes ───
 
-/**
- * E.164 phone number normalization.
- * Strips whitespace, dashes, parentheses. Must start with '+'.
- */
-function normalizePhone(phone: string): string {
-  const cleaned = phone.replace(/[\s\-()]/g, '');
-  if (!/^\+[1-9]\d{6,14}$/.test(cleaned)) {
-    throw new FlareBaseError(400, 'Invalid phone number. Must be in E.164 format (e.g. +15551234567).', undefined, 'invalid-phone');
-  }
-  return cleaned;
-}
-
 function getPhoneAuthEnabled(env: Env): boolean {
   try {
     const config = parseConfig(env);
@@ -1989,7 +1947,7 @@ authRoute.openapi(signinPhone, async (c) => {
 
   const body = await c.req.json<{ phone: string }>();
   if (!body.phone) throw new FlareBaseError(400, 'Phone number is required.', undefined, 'invalid-input');
-  const phone = normalizePhone(body.phone);
+  const phone = normalizePhone(body.phone, 'invalid-phone');
 
   await ensureAuthActionAllowed(c, 'signInPhone', { phone });
 
@@ -2154,7 +2112,7 @@ authRoute.openapi(verifyPhone, async (c) => {
   if (!body.phone || !body.code) {
     throw new FlareBaseError(400, 'Phone number and OTP code are required.', undefined, 'invalid-input');
   }
-  const phone = normalizePhone(body.phone);
+  const phone = normalizePhone(body.phone, 'invalid-phone');
 
   await ensureAuthActionAllowed(c, 'verifyPhoneOtp', {
     phone,
@@ -2270,7 +2228,7 @@ authRoute.openapi(linkPhone, async (c) => {
   const userId = requireAuth(c.get('auth'));
   const body = await c.req.json<{ phone: string }>();
   if (!body.phone) throw new FlareBaseError(400, 'Phone number is required.', undefined, 'invalid-input');
-  const phone = normalizePhone(body.phone);
+  const phone = normalizePhone(body.phone, 'invalid-phone');
   await ensureAuthActionAllowed(c, 'linkPhone', { phone, userId });
   const db = getAuthDb(c);
 
@@ -2383,7 +2341,7 @@ authRoute.openapi(verifyLinkPhone, async (c) => {
   if (!body.phone || !body.code) {
     throw new FlareBaseError(400, 'Phone number and OTP code are required.', undefined, 'invalid-input');
   }
-  const phone = normalizePhone(body.phone);
+  const phone = normalizePhone(body.phone, 'invalid-phone');
   const submittedCode = body.code.trim();
   const db = getAuthDb(c);
 

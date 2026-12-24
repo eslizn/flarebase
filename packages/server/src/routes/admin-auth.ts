@@ -19,6 +19,7 @@ import {
   prepareImportedPasswordHash,
   updateManagedAdminUser,
 } from '../lib/admin-user-management.js';
+import { normalizeOptionalRole } from '../lib/auth-helpers.js';
 
 /** Resolve AuthDb from Hono context. Defaults to D1 (DB binding). */
 function getAuthDb(c: { env: unknown }): AuthDb {
@@ -26,23 +27,6 @@ function getAuthDb(c: { env: unknown }): AuthDb {
 }
 
 export const adminAuthRoute = new OpenAPIHono<HonoEnv>({ defaultHook: zodDefaultHook });
-
-function normalizeOptionalRole(role: unknown): string | undefined {
-  if (role === undefined) {
-    return undefined;
-  }
-  if (typeof role !== 'string') {
-    throw new FlareBaseError(400, 'Role must be a non-empty string.');
-  }
-  const normalized = role.trim();
-  if (!normalized) {
-    throw new FlareBaseError(400, 'Role must be a non-empty string.');
-  }
-  if (normalized.length > 100) {
-    throw new FlareBaseError(400, 'Role must not exceed 100 characters.');
-  }
-  return normalized;
-}
 
 // Error handler for admin sub-app — ensures FlareBaseError returns correct status
 adminAuthRoute.onError((err, c) => handleRouteError(err, c, {

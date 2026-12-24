@@ -7,6 +7,7 @@ import chalk from 'chalk';
 import { isQuiet } from './cli-context.js';
 import type { TurnstileOwnership } from './cloudflare-turnstile-ownership.js';
 import {
+  normalizeCaptchaHostname as normalizeBoundCaptchaHostname,
   resolveCaptchaHostnames, type TurnstileIdentity,
   type CaptchaConfig,
   type FlareBaseConfig,
@@ -51,28 +52,6 @@ interface LiveWorkerCaptchaVersion {
 interface LiveWorkerCaptchaState {
   snapshot: WorkerDeploymentSnapshot;
   versions: LiveWorkerCaptchaVersion[];
-}
-
-function normalizeBoundCaptchaHostname(value: string): string | null {
-  const trimmed = value.trim();
-  if (!trimmed || trimmed.includes('*')) return null;
-  try {
-    const parsed = new URL(`https://${trimmed}`);
-    if (
-      parsed.username
-      || parsed.password
-      || parsed.port
-      || parsed.pathname !== '/'
-      || parsed.search
-      || parsed.hash
-    ) return null;
-    return parsed.hostname
-      .replace(/^\[|\]$/g, '')
-      .replace(/\.$/, '')
-      .toLowerCase();
-  } catch {
-    return null;
-  }
 }
 
 function parseBoundCaptchaHostnames(value: string, versionId: string): string[] {

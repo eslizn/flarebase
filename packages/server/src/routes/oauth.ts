@@ -11,8 +11,8 @@ import { getOAuthStateCoordinator, getRateLimitCeiling, requireRequestBackground
 import { OpenAPIHono, createRoute, z, type HonoEnv } from '../lib/hono.js';
 import type { Context, MiddlewareHandler } from 'hono';
 import type { Env } from '../types.js';
-import { FlareBaseError, getAuthAccess } from '@flarebase/shared';
-import type { AuthAccess } from '@flarebase/shared';
+import { FlareBaseError } from '@flarebase/shared';
+import { ensureAuthActionAllowed } from '../lib/auth-helpers.js';
 import { parseConfig } from '../lib/runtime-config.js';
 import { runtimeSettingsMiddleware } from '../lib/runtime-settings.js';
 import {
@@ -670,44 +670,6 @@ function parseOAuthRecoveryNonce(value: unknown): string | null {
 
 function getClientIP(env: Env, request: Request): string {
   return getTrustedClientIp(env, request) ?? 'unknown';
-}
-
-type AuthAccessAction = Extract<keyof AuthAccess, string>;
-
-async function ensureAuthActionAllowed(
-  c: { env: Env; req: { raw: Request }; get(name: string): unknown },
-  action: AuthAccessAction,
-  input: Record<string, unknown> | null,
-): Promise<void> {
-  const config = parseConfig(c.env);
-  const rule = getAuthAccess(config.auth)?.[action];
-  if (!rule) return;
-
-  const auth = (c.get('auth') as {
-    id: string;
-    role?: string;
-    email?: string | null;
-    isAnonymous?: boolean;
-    custom?: Record<string, unknown> | null;
-    meta?: Record<string, unknown>;
-  } | null | undefined) ?? null;
-
-  const allowed = await Promise.resolve(rule(input, {
-    request: c.req.raw,
-    auth: auth ? {
-      id: auth.id,
-      role: auth.role,
-      email: auth.email ?? undefined,
-      isAnonymous: auth.isAnonymous,
-      custom: auth.custom ?? undefined,
-      meta: auth.meta,
-    } : null,
-    ip: getClientIP(c.env, c.req.raw),
-  }));
-
-  if (!allowed) {
-    throw new FlareBaseError(403, `Auth action '${action}' is not allowed.`, undefined, 'action-not-allowed');
-  }
 }
 
 /**

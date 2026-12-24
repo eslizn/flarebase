@@ -53,9 +53,10 @@ function textToKey(secret: string): Uint8Array {
 }
 
 /**
- * Parse duration string like '15m', '7d', '1h' to seconds.
+ * Parse duration string like '15m', '7d', '1h' to **seconds** (max 365 days; throws on invalid input).
+ * Note: `routes/storage.ts` `parseDurationMs` returns **milliseconds** instead.
  */
-export function parseDuration(duration: string): number {
+export function parseDurationSeconds(duration: string): number {
   const match = duration.match(/^(\d+)(s|m|h|d)$/);
   if (!match) throw new Error(`Invalid duration: ${duration}`);
   const [, value, unit] = match;
@@ -75,6 +76,9 @@ export function parseDuration(duration: string): number {
   }
   return seconds;
 }
+
+/** Alias of {@link parseDurationSeconds} (returns **seconds**). */
+export const parseDuration = parseDurationSeconds;
 
 // ─── Sign ───
 

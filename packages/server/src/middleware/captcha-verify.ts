@@ -14,7 +14,7 @@ import { parseConfig } from '../lib/runtime-config.js';
 import { getCachedRuntimeSettings } from '../lib/runtime-settings.js';
 import { resolveServiceKeyCandidate, validateKey, buildConstraintCtx } from '../lib/service-key.js';
 import { getTrustedClientIp } from '../lib/client-ip.js';
-import { FlareBaseError, resolveCaptchaHostnames } from '@flarebase/shared';
+import { FlareBaseError, normalizeCaptchaHostname as normalizeHostname, resolveCaptchaHostnames } from '@flarebase/shared';
 
 interface CaptchaConfig {
   siteKey: string;
@@ -29,28 +29,6 @@ const captchaWarnings = new Set<string>();
 
 const MAX_CAPTCHA_TOKEN_LENGTH = 2048;
 const MAX_CAPTCHA_JSON_BODY_BYTES = 64 * 1024;
-
-function normalizeHostname(value: string): string | null {
-  const trimmed = value.trim();
-  if (!trimmed || trimmed.includes('*')) return null;
-  try {
-    const parsed = new URL(`https://${trimmed}`);
-    if (
-      parsed.username
-      || parsed.password
-      || parsed.port
-      || parsed.pathname !== '/'
-      || parsed.search
-      || parsed.hash
-    ) return null;
-    return parsed.hostname
-      .replace(/^\[|\]$/g, '')
-      .replace(/\.$/, '')
-      .toLowerCase();
-  } catch {
-    return null;
-  }
-}
 
 function parseEnvHostnames(value: string | undefined): string[] {
   if (!value?.trim()) return [];

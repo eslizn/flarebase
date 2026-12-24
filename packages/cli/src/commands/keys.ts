@@ -2,11 +2,13 @@ import { Command } from 'commander';
 import { execFileSync } from 'node:child_process';
 import { wranglerArgs, wranglerCommand } from '../lib/wrangler.js';
 import { randomBytes } from 'node:crypto';
-import { readFileSync, writeFileSync, mkdirSync, existsSync, chmodSync, renameSync, unlinkSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import chalk from 'chalk';
 import { raiseCliError } from '../lib/agent-contract.js';
 import { isJson, isQuiet } from '../lib/cli-context.js';
+import { extractCommandFailure } from '../lib/command-error.js';
+import { writePrivateFileAtomic } from '../lib/local-secrets.js';
 import { listWranglerSecretNames } from '../lib/wrangler-secrets.js';
 
 /**
@@ -25,20 +27,6 @@ export function generateServiceKey(): string {
 export function maskKey(key: string): string {
   if (key.length <= 8) return '****';
   return `sk_${'*'.repeat(12)}${key.slice(-4)}`;
-}
-
-function extractCommandFailure(error: unknown): string {
-  if (!(error instanceof Error)) return 'Command failed for an unknown reason.';
-  const execError = error as Error & { stderr?: string | Buffer; stdout?: string | Buffer };
-  if (typeof execError.stderr === 'string' && execError.stderr.trim()) return execError.stderr.trim();
-  if (Buffer.isBuffer(execError.stderr) && execError.stderr.length > 0) {
-    return execError.stderr.toString('utf-8').trim();
-  }
-  if (typeof execError.stdout === 'string' && execError.stdout.trim()) return execError.stdout.trim();
-  if (Buffer.isBuffer(execError.stdout) && execError.stdout.length > 0) {
-    return execError.stdout.toString('utf-8').trim();
-  }
-  return error.message;
 }
 
 /** Run wrangler secret put and pipe value via stdin. Throws on failure. */
@@ -79,24 +67,7 @@ function readSecretsJsonStrict(projectDir: string): Record<string, string> | nul
 
 /** Write .flarebase/secrets.json (creates directory if needed, atomic chmod 0o600) */
 function writeSecretsJson(projectDir: string, data: Record<string, string>): void {
-  const flarebaseDir = join(projectDir, '.flarebase');
-  if (!existsSync(flarebaseDir)) {
-    mkdirSync(flarebaseDir, { recursive: true });
-  }
-  const secretsPath = join(flarebaseDir, 'secrets.json');
-  const tmpPath = `${secretsPath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
-  try {
-    writeFileSync(tmpPath, JSON.stringify(data, null, 2) + '\n', { encoding: 'utf-8', mode: 0o600 });
-    chmodSync(tmpPath, 0o600);
-    renameSync(tmpPath, secretsPath);
-  } catch (error) {
-    try {
-      unlinkSync(tmpPath);
-    } catch {
-      // Ignore cleanup failures for transient temp files.
-    }
-    throw error;
-  }
+  writePrivateFileAtomic(join(projectDir, '.flarebase', 'secrets.json'), JSON.stringify(data, null, 2) + '\n');
 }
 
 /** Exported for testing */

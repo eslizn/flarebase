@@ -23,7 +23,8 @@ import type { Env } from '../types.js';
 import { hasStorageBody, type StorageListOptions } from '../lib/cloudflare/r2-types.js';
 import { getObjectStorage } from '../lib/worker-storage.js';
 import { createD1TableStorage } from '../lib/cloudflare/database/d1-database.js';
-import { FlareBaseError, getTableAccess, resolveAdminExtensions, resolveAdminI18n, resolveAdminMenu, resolveDatabaseTables, type AuthContext } from '@flarebase/shared';
+import { FlareBaseError, getTableAccess, normalizeCaptchaHostname, resolveAdminExtensions, resolveAdminI18n, resolveAdminMenu, resolveDatabaseTables, type AuthContext } from '@flarebase/shared';
+import { normalizeOptionalRole } from '../lib/auth-helpers.js';
 import {
   assertMenuTableAccess,
   executeAdminMenuAction,
@@ -236,23 +237,6 @@ const DEFAULT_RATE_LIMIT_BINDING = {
   limit: 10_000_000,
   period: 60 as const,
 };
-
-function normalizeOptionalRole(role: unknown): string | undefined {
-  if (role === undefined) {
-    return undefined;
-  }
-  if (typeof role !== 'string') {
-    throw new FlareBaseError(400, 'Role must be a non-empty string.', undefined, 'validation-failed');
-  }
-  const normalized = role.trim();
-  if (!normalized) {
-    throw new FlareBaseError(400, 'Role must be a non-empty string.', undefined, 'validation-failed');
-  }
-  if (normalized.length > 100) {
-    throw new FlareBaseError(400, 'Role must not exceed 100 characters.', undefined, 'validation-failed');
-  }
-  return normalized;
-}
 
 function buildRateLimitSummary(config: ReturnType<typeof parseConfig>) {
   const configured = config.rateLimiting ?? {};
@@ -2241,8 +2225,8 @@ function assertValidPasskeyOrigin(entry: string, release: boolean): string {
 }
 
 function normalizeCaptchaHostnameInput(entry: string): string {
-  const trimmed = entry.trim();
-  if (!trimmed || trimmed.includes('*')) {
+  const normalized = normalizeCaptchaHostname(entry);
+  if (!normalized) {
     throw new FlareBaseError(
       400,
       `Invalid CAPTCHA hostname '${entry}'. Provide an exact hostname without wildcards, schemes, ports, or paths.`,
@@ -2250,27 +2234,7 @@ function normalizeCaptchaHostnameInput(entry: string): string {
       'validation-failed',
     );
   }
-  try {
-    const parsed = new URL(`https://${trimmed}`);
-    if (
-      parsed.username
-      || parsed.password
-      || parsed.port
-      || parsed.pathname !== '/'
-      || parsed.search
-      || parsed.hash
-    ) {
-      throw new Error('invalid');
-    }
-    return parsed.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
-  } catch {
-    throw new FlareBaseError(
-      400,
-      `Invalid CAPTCHA hostname '${entry}'. Provide an exact hostname without wildcards, schemes, ports, or paths.`,
-      undefined,
-      'validation-failed',
-    );
-  }
+  return normalized;
 }
 
 function normalizeNullableStringField(value: string | null | undefined): string | null | undefined {
@@ -3439,7 +3403,7 @@ api.openapi(adminCreateUser, async (c) => {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email)) throw new FlareBaseError(400, 'Invalid email format.', undefined, 'invalid-email');
   if (body.password.length < 8) throw new FlareBaseError(400, 'Password must be at least 8 characters.', undefined, 'password-too-short');
   if (body.password.length > 256) throw new FlareBaseError(400, 'Password must not exceed 256 characters.', undefined, 'password-too-long');
-  body.role = normalizeOptionalRole(body.role);
+  body.role = normalizeOptionalRole(body.role, 'validation-failed');
   if (body.displayName && body.displayName.length > 200) throw new FlareBaseError(400, 'Display name must not exceed 200 characters.', undefined, 'display-name-too-long');
 
   await getAuthDb(c).ensureAuthSchema();

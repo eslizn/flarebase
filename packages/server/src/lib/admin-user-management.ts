@@ -3,6 +3,7 @@ import type { WorkerBackground } from './cloudflare/runtime-types.js';
 import type { UpdateUserInput } from './cloudflare/database/auth-record-types.js';
 import { FlareBaseError } from '@flarebase/shared';
 import type { AuthDb } from './auth-db.js';
+import { normalizeOptionalRole, normalizePhone } from './auth-helpers.js';
 import * as authView from './auth-view.js';
 import { invalidatePublicUserCache, syncPublicUserProjection } from './public-user-profile.js';
 import { hashPassword, isVerifiablePasswordHash } from './password.js';
@@ -35,29 +36,6 @@ export interface CreateManagedUserInput {
 
 function hasOwn<T extends object>(value: T, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
-}
-
-function normalizeOptionalRole(role: unknown): string | undefined {
-  if (role === undefined) return undefined;
-  if (typeof role !== 'string') {
-    throw new FlareBaseError(400, 'Role must be a non-empty string.');
-  }
-  const normalized = role.trim();
-  if (!normalized) {
-    throw new FlareBaseError(400, 'Role must be a non-empty string.');
-  }
-  if (normalized.length > 100) {
-    throw new FlareBaseError(400, 'Role must not exceed 100 characters.');
-  }
-  return normalized;
-}
-
-function normalizePhone(phone: string): string {
-  const cleaned = phone.replace(/[\s\-()]/g, '');
-  if (!/^\+[1-9]\d{6,14}$/.test(cleaned)) {
-    throw new FlareBaseError(400, 'Invalid phone number. Must be in E.164 format (e.g. +15551234567).');
-  }
-  return cleaned;
 }
 
 function toNullableString(value: unknown): string | null {

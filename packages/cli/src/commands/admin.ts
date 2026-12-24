@@ -20,6 +20,7 @@ import {
 } from '../lib/agent-contract.js';
 import { ensureCloudflareAuth } from '../lib/cf-auth.js';
 import { isJson, isQuiet } from '../lib/cli-context.js';
+import { extractCommandFailure } from '../lib/command-error.js';
 import {
   readProjectWranglerContext,
   resolveManagedD1DatabaseName,
@@ -62,20 +63,6 @@ async function hashPassword(password: string): Promise<string> {
   );
 
   return `pbkdf2:sha256:${HASH_ITERATIONS}:${toBase64(salt.buffer)}:${toBase64(hash)}`;
-}
-
-function extractCommandFailure(error: unknown): string {
-  if (!(error instanceof Error)) return 'Command failed for an unknown reason.';
-  const execError = error as Error & { stderr?: string | Buffer; stdout?: string | Buffer };
-  if (typeof execError.stderr === 'string' && execError.stderr.trim()) return execError.stderr.trim();
-  if (Buffer.isBuffer(execError.stderr) && execError.stderr.length > 0) {
-    return execError.stderr.toString('utf-8').trim();
-  }
-  if (typeof execError.stdout === 'string' && execError.stdout.trim()) return execError.stdout.trim();
-  if (Buffer.isBuffer(execError.stdout) && execError.stdout.length > 0) {
-    return execError.stdout.toString('utf-8').trim();
-  }
-  return error.message;
 }
 
 export function toSqliteStringLiteral(value: string): string {

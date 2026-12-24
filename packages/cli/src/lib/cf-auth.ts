@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync, mkdirSync, chmodSync, renameSync, unlinkSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import chalk from 'chalk';
 import { raiseCliError, raiseNeedsUserAction } from './agent-contract.js';
 import { isJson, isNonInteractive, isQuiet } from './cli-context.js';
+import { writePrivateFileAtomic } from './local-secrets.js';
 import { buildDefaultWranglerToml, deriveProjectSlug } from './runtime-scaffold.js';
 import { wranglerArgs, wranglerCommand, wranglerHint } from './wrangler.js';
 
@@ -345,24 +345,8 @@ export function saveCachedAccountId(
   const flarebaseDir = join(projectDir, '.flarebase');
   const cachePath = join(flarebaseDir, 'cloudflare.json');
 
-  if (!existsSync(flarebaseDir)) {
-    mkdirSync(flarebaseDir, { recursive: true });
-  }
-
   const payload = JSON.stringify({ accountId, accountName, updatedAt: new Date().toISOString() }, null, 2);
-  const tmpPath = `${cachePath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
-  try {
-    writeFileSync(tmpPath, payload, { encoding: 'utf-8', mode: 0o600 });
-    chmodSync(tmpPath, 0o600);
-    renameSync(tmpPath, cachePath);
-  } catch (error) {
-    try {
-      unlinkSync(tmpPath);
-    } catch {
-      // Ignore cleanup failures for transient temp files.
-    }
-    throw error;
-  }
+  writePrivateFileAtomic(cachePath, payload);
 }
 
 // ─── API Token Resolution ───

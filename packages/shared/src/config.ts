@@ -3085,7 +3085,7 @@ export interface FlareBaseConfig {
   actors?: Record<string, ActorDefinition>;
 }
 
-function normalizeCaptchaHostname(value: string): string | null {
+export function normalizeCaptchaHostname(value: string): string | null {
   const trimmed = value.trim();
   if (!trimmed || trimmed.includes('*')) return null;
   try {

@@ -751,8 +751,11 @@ async function assertSignedMultipartSizeWithinLimit(
   }
 }
 
-/** Parse duration string (e.g. '1h', '30m') to milliseconds. Max 7 days. */
-export function parseDuration(str: string): number {
+/**
+ * Parse duration string (e.g. '1h', '30m') to **milliseconds** (max 7 days; defaults to 1h on invalid input).
+ * Note: `lib/jwt.ts` `parseDurationSeconds` returns **seconds** instead and throws on invalid input.
+ */
+export function parseDurationMs(str: string): number {
   const match = str.match(/^(\d+)(s|m|h|d)$/);
   if (!match) return 3600 * 1000; // default 1h
   const value = parseInt(match[1], 10);
@@ -762,6 +765,9 @@ export function parseDuration(str: string): number {
   const MAX_MS = 7 * 86400 * 1000; // 7 days max for signed URLs
   return Math.min(ms, MAX_MS);
 }
+
+/** Alias of {@link parseDurationMs} (returns **milliseconds**). */
+export const parseDuration = parseDurationMs;
 
 /** Build R2 object key with bucket prefix. */
 function r2Key(bucket: string, key: string): string {
