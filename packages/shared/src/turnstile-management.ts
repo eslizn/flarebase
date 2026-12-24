@@ -104,17 +104,39 @@ function widgetUrl(accountId: string, token: string, proof: TurnstileIdentity): 
   return `https://api.cloudflare.com/client/v4/accounts/${accountId}/challenges/widgets/${proof.siteKey}`;
 }
 
-export async function verifyTurnstileWidget(accountId: string, token: string, proof: TurnstileIdentity): Promise<void> {
+function isTurnstileNotFound(
+  status: number,
+  body: { success?: unknown; errors?: Array<{ code?: unknown }> } | null | undefined,
+): boolean {
+  return status === 404
+    && body?.success === false
+    && Array.isArray(body.errors)
+    && body.errors.length > 0
+    && body.errors.some((e) => Number.isInteger(e?.code));
+}
+
+export async function verifyTurnstileWidget(
+  accountId: string,
+  token: string,
+  proof: TurnstileIdentity,
+  options?: { allowMissing?: boolean },
+): Promise<boolean> {
   const response = await callTurnstileApi<{
-    success?: unknown; result?: { sitekey?: unknown; name?: unknown; created_on?: unknown };
+    success?: unknown;
+    result?: { sitekey?: unknown; name?: unknown; created_on?: unknown };
+    errors?: Array<{ code?: unknown }>;
   }>(widgetUrl(accountId, token, proof), { headers: { Authorization: `Bearer ${token}` } });
+  if (options?.allowMissing && isTurnstileNotFound(response.status, response.body)) {
+    return false;
+  }
   if (!response.ok || response.body?.success !== true || !matchesTurnstileIdentity(proof, response.body.result)) {
     throw new Error(`Cloudflare did not confirm the recorded Turnstile widget identity (HTTP ${response.status}).`);
   }
+  return true;
 }
 
 export async function deleteOwnedTurnstile(accountId: string, token: string, proof: TurnstileIdentity): Promise<void> {
-  await verifyTurnstileWidget(accountId, token, proof);
+  if (!(await verifyTurnstileWidget(accountId, token, proof, { allowMissing: true }))) return;
   const response = await callTurnstileApi<{ success?: unknown }>(widgetUrl(accountId, token, proof), {
     method: 'DELETE', headers: { Authorization: `Bearer ${token}` },
   });

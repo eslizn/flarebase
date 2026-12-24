@@ -1960,11 +1960,18 @@ function validateAdminLocaleCode(value: unknown, fieldPath: string): string {
   return value.trim();
 }
 
+const FORBIDDEN_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 function lookupLocalizedCandidate(map: Record<string, string>, candidate: string): string | undefined {
   const lower = candidate.toLowerCase();
   const aliases = [candidate];
-  if (lower === 'zh-cn' || lower === 'zh-hans') aliases.push('zh', 'zh-CN', 'zh-cn');
-  else if (lower === 'zh') aliases.push('zh-CN', 'zh-cn', 'zh-Hans');
+  if (lower === 'zh-cn' || lower === 'zh-sg' || lower === 'zh-hans' || lower.startsWith('zh-hans-')) {
+    aliases.push('zh-CN', 'zh-cn', 'zh-Hans', 'zh');
+  } else if (lower === 'zh-tw' || lower === 'zh-hk' || lower === 'zh-mo' || lower === 'zh-hant' || lower.startsWith('zh-hant-')) {
+    aliases.push('zh-TW', 'zh-Hant', 'zh-HK');
+  } else if (lower === 'zh') {
+    aliases.push('zh-CN', 'zh-cn', 'zh-Hans');
+  }
   const base = candidate.split(/[-_]/)[0];
   if (base && base !== candidate) aliases.push(base);
 
@@ -2031,7 +2038,7 @@ export function resolveAdminI18n(config: FlareBaseConfig): ResolvedAdminI18nConf
       }
       const cleanDict: Record<string, string> = {};
       for (const [msgKey, msgVal] of Object.entries(dict)) {
-        if (!msgKey.trim() || hasControlChar(msgKey)) {
+        if (!msgKey.trim() || hasControlChar(msgKey) || FORBIDDEN_OBJECT_KEYS.has(msgKey)) {
           throw new Error(`admin.i18n.messages['${localeKey}'] contains an invalid message key.`);
         }
         if (typeof msgVal !== 'string' || hasControlChar(msgVal) || msgVal.length > 2000) {
@@ -2179,6 +2186,20 @@ function validateAdminFilterScalar(value: unknown): value is AdminFilterScalar {
     || (typeof value === 'number' && Number.isFinite(value));
 }
 
+const ALLOWED_ADMIN_FILTER_OPERATORS = new Set([
+  '==',
+  '!=',
+  '>',
+  '>=',
+  '<',
+  '<=',
+  'contains',
+  'contains-any',
+  'in',
+  'not in',
+  'not-in',
+]);
+
 function validateAdminFilterTuples(value: unknown, fieldPath: string): AdminFilterTuple[] {
   if (!Array.isArray(value)) {
     throw new Error(`${fieldPath} must be an array of [field, operator, value] tuples.`);
@@ -2191,11 +2212,11 @@ function validateAdminFilterTuples(value: unknown, fieldPath: string): AdminFilt
       throw new Error(`${tuplePath} must be a [field, operator, value] tuple.`);
     }
     const [field, operator, operand] = tuple;
-    if (typeof field !== 'string' || field.trim().length === 0 || hasControlChar(field)) {
-      throw new Error(`${tuplePath}[0] must be a non-empty field name.`);
+    if (typeof field !== 'string' || field.trim().length === 0 || hasControlChar(field) || FORBIDDEN_OBJECT_KEYS.has(field)) {
+      throw new Error(`${tuplePath}[0] must be a non-empty valid field name.`);
     }
-    if (typeof operator !== 'string' || operator.trim().length === 0 || hasControlChar(operator)) {
-      throw new Error(`${tuplePath}[1] must be a non-empty operator string.`);
+    if (typeof operator !== 'string' || !ALLOWED_ADMIN_FILTER_OPERATORS.has(operator)) {
+      throw new Error(`${tuplePath}[1] must be a supported filter operator.`);
     }
     const isArrayOp = operator === 'in' || operator === 'not in' || operator === 'not-in' || operator === 'contains-any';
     if (isArrayOp) {
@@ -2520,6 +2541,7 @@ function resolveSingleAdminMenuItem(
   index: number,
   tables: Record<string, TableConfig>,
   hasExtensionsDir: boolean,
+  defaultLinkIdPrefix = 'link',
 ): ResolvedAdminMenuItem {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
     throw new Error(`${itemPath} must be an object.`);
@@ -2544,7 +2566,7 @@ function resolveSingleAdminMenuItem(
 
   if (kind === 'link') {
     const id = raw.id === undefined
-      ? `link-${index}`
+      ? `${defaultLinkIdPrefix}-${index}`
       : validateAdminSlug(raw.id, `${itemPath}.id`);
     const label = validateAdminMenuText(raw.label, `${itemPath}.label`);
     const href = validateAdminSafeUrl(raw.href, `${itemPath}.href`);
@@ -2919,6 +2941,7 @@ export function resolveAdminMenu(config: FlareBaseConfig): ResolvedAdminMenuItem
     if (!Array.isArray(plugin.adminMenu)) {
       throw new Error(`plugins['${plugin.name}'].adminMenu must be an array.`);
     }
+    const pluginSlug = plugin.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'plugin';
     for (let i = 0; i < plugin.adminMenu.length; i += 1) {
       const item = resolveSingleAdminMenuItem(
         plugin.adminMenu[i],
@@ -2926,6 +2949,7 @@ export function resolveAdminMenu(config: FlareBaseConfig): ResolvedAdminMenuItem
         i,
         tables,
         extensions.enabled,
+        `plugin-${pluginSlug}-link`,
       );
       const canonicalId = item.id.toLowerCase();
       if (seenAppIds.has(canonicalId)) {
@@ -3240,7 +3264,10 @@ export function resolvePluginFunctions(
     for (const [name, definition] of Object.entries(plugin.functions ?? {})) {
       const segments = name.split('/');
       if (segments[0] === '__hook__' || segments.some(
-        segment => !/^[A-Za-z0-9._~-]+$/.test(segment) || segment === '.' || segment === '..',
+        segment => FORBIDDEN_OBJECT_KEYS.has(segment)
+          || !/^[A-Za-z0-9._~-]+$/.test(segment)
+          || segment === '.'
+          || segment === '..',
       )) {
         throw new Error(`Plugin '${plugin.name}': invalid or reserved function name '${name}'.`);
       }
@@ -3322,7 +3349,7 @@ export function resolveDatabaseTables(config: FlareBaseConfig): Record<string, T
   const addTables = (tables: Record<string, TableConfig>, owner: string) => {
     for (const [name, table] of Object.entries(tables)) {
       const canonical = name.toLowerCase();
-      if (!/^[a-z][a-z0-9_]*$/i.test(name) || canonical.startsWith('sqlite_')) {
+      if (FORBIDDEN_OBJECT_KEYS.has(canonical) || !/^[a-z][a-z0-9_]*$/i.test(name) || canonical.startsWith('sqlite_')) {
         throw new Error(`${owner}: invalid or reserved table name '${name}'.`);
       }
       if (!table || typeof table !== 'object' || Array.isArray(table)) {

@@ -238,7 +238,7 @@ jobs:
         id: release
         env:
           FLAREBASE_DASHBOARD_BUILD_VERSION: ${{ github.sha }}
-          AUDIT_CANDIDATE: ${{ format('{0}', github.event_name == 'workflow_dispatch' && inputs.publish) }}
+          AUDIT_CANDIDATE: ${{ needs.plan.outputs.should_publish }}
           INPUT_PUBLISH: ${{ format('{0}', github.event_name == 'workflow_dispatch' && inputs.publish) }}
           RELEASE_SMOKE_FULL: ${{ needs.plan.outputs.release_smoke_full }}
         run: |

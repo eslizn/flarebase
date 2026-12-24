@@ -1082,26 +1082,26 @@ export function generateTempWranglerToml(
 
   if (kvBindings.length > 0) {
     for (const b of kvBindings) {
-      appendManagedSection(`[[kv_namespaces]]\nbinding = "${b.binding}"\nid = "${b.id}"`);
+      appendManagedSection(`[[kv_namespaces]]\nbinding = ${JSON.stringify(b.binding)}\nid = ${JSON.stringify(b.id)}`);
     }
   }
 
   if (d1Bindings.length > 0) {
     for (const b of d1Bindings) {
       appendManagedSection(
-        `[[d1_databases]]\nbinding = "${b.binding}"\ndatabase_name = "${b.resourceName ?? buildManagedD1DatabaseName(workerName, b.name)}"\ndatabase_id = "${b.id}"`,
+        `[[d1_databases]]\nbinding = ${JSON.stringify(b.binding)}\ndatabase_name = ${JSON.stringify(b.resourceName ?? buildManagedD1DatabaseName(workerName, b.name))}\ndatabase_id = ${JSON.stringify(b.id)}`,
       );
     }
   }
 
   for (const b of vecBindings) {
-    appendManagedSection(`[[vectorize]]\nbinding = "${b.binding}"\nindex_name = "${b.id}"`);
+    appendManagedSection(`[[vectorize]]\nbinding = ${JSON.stringify(b.binding)}\nindex_name = ${JSON.stringify(b.id)}`);
   }
 
   if (rateLimitBindings.length > 0) {
     for (const binding of rateLimitBindings) {
       appendManagedSection(
-        `[[unsafe.bindings]]\nname = "${binding.binding}"\ntype = "ratelimit"\nnamespace_id = "${binding.namespaceId}"\nsimple = { limit = ${binding.limit}, period = ${binding.period} }`,
+        `[[unsafe.bindings]]\nname = ${JSON.stringify(binding.binding)}\ntype = "ratelimit"\nnamespace_id = ${JSON.stringify(binding.namespaceId)}\nsimple = { limit = ${binding.limit}, period = ${binding.period} }`,
       );
     }
   }

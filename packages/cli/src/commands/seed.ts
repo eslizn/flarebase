@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import chalk from 'chalk';
 import { raiseCliError } from '../lib/agent-contract.js';
 import { isJson, isQuiet } from '../lib/cli-context.js';
-import { fetchWithTimeout } from '../lib/fetch-with-timeout.js';
+import { assertHttpUrl, fetchWithTimeout } from '../lib/fetch-with-timeout.js';
 import { loadConfigSafe } from '../lib/load-config.js';
 import { assertSingleD1ProjectConfig } from '../lib/project-runtime.js';
 import { resolveOptionalServiceKey, resolveServerUrl } from '../lib/resolve-options.js';
@@ -33,10 +33,12 @@ async function createSeedRecord(
   headers: Record<string, string>,
   record: SeedRecord,
 ): Promise<{ ok: true } | { ok: false; status: number; body: string }> {
+  assertHttpUrl(url, 'seed URL');
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
       const response = await fetchWithTimeout(url, {
         method: 'POST',
+        redirect: 'error',
         headers,
         body: JSON.stringify(record),
       });
@@ -62,6 +64,7 @@ async function createSeedRecord(
 }
 
 async function resetSeedTable(url: string, headers: Record<string, string>): Promise<void> {
+  assertHttpUrl(url, 'seed URL');
   // Preserve the normal read authorization boundary before sending explicit
   // IDs to the atomic batch endpoint, which separately checks delete Rules.
   const query = new URLSearchParams({
@@ -69,7 +72,7 @@ async function resetSeedTable(url: string, headers: Record<string, string>): Pro
     fields: 'id',
     includeTotal: 'true',
   });
-  const response = await fetchWithTimeout(`${url}?${query}`, { headers });
+  const response = await fetchWithTimeout(`${url}?${query}`, { headers, redirect: 'error' });
   if (!response.ok) throw new Error(`Could not list seed records (HTTP ${response.status}).`);
   const listing: unknown = await response.json();
   if (!listing || typeof listing !== 'object' || !('items' in listing) || !Array.isArray(listing.items)
@@ -88,6 +91,7 @@ async function resetSeedTable(url: string, headers: Record<string, string>): Pro
   if (ids.length === 0) return;
   const deleted = await fetchWithTimeout(`${url}/batch`, {
     method: 'POST',
+    redirect: 'error',
     headers,
     body: JSON.stringify({ deletes: ids }),
   });

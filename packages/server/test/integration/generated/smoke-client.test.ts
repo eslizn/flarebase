@@ -89,7 +89,7 @@ describe('Smoke: client', () => {
   it('authSignup: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/signup', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -106,7 +106,7 @@ describe('Smoke: client', () => {
   it('authSignin: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/signin', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -131,7 +131,7 @@ describe('Smoke: client', () => {
   it('authSigninMagicLink: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/signin/magic-link', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -148,7 +148,7 @@ describe('Smoke: client', () => {
   it('authVerifyMagicLink: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/verify-magic-link', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -165,7 +165,7 @@ describe('Smoke: client', () => {
   it('authSigninPhone: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/signin/phone', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -182,7 +182,7 @@ describe('Smoke: client', () => {
   it('authVerifyPhone: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/verify-phone', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -199,7 +199,7 @@ describe('Smoke: client', () => {
   it('authLinkPhone: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/link/phone', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -216,7 +216,7 @@ describe('Smoke: client', () => {
   it('authVerifyLinkPhone: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/verify-link-phone', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -233,7 +233,7 @@ describe('Smoke: client', () => {
   it('authSigninEmailOtp: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/signin/email-otp', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -250,7 +250,7 @@ describe('Smoke: client', () => {
   it('authVerifyEmailOtp: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/verify-email-otp', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -286,7 +286,7 @@ describe('Smoke: client', () => {
   it('authMfaTotpVerify: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/mfa/totp/verify', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -303,7 +303,7 @@ describe('Smoke: client', () => {
   it('authMfaVerify: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/mfa/verify', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -320,7 +320,7 @@ describe('Smoke: client', () => {
   it('authMfaRecovery: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/mfa/recovery', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -344,7 +344,7 @@ describe('Smoke: client', () => {
   it('authMfaRecoveryCodesRegenerate: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/mfa/recovery-codes', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -368,7 +368,7 @@ describe('Smoke: client', () => {
   it('authMfaTotpDelete: bad input → 400', async () => {
     const { status } = await api('DELETE', '/api/auth/mfa/totp', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -397,7 +397,7 @@ describe('Smoke: client', () => {
   it('authRefresh: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/refresh', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -414,7 +414,7 @@ describe('Smoke: client', () => {
   it('authSignout: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/signout', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -431,7 +431,7 @@ describe('Smoke: client', () => {
   it('authChangePassword: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/change-password', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -448,7 +448,7 @@ describe('Smoke: client', () => {
   it('authChangeEmail: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/change-email', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -465,7 +465,7 @@ describe('Smoke: client', () => {
   it('authVerifyEmailChange: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/verify-email-change', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -501,7 +501,7 @@ describe('Smoke: client', () => {
   it('authPasskeysRegister: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/passkeys/register', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -526,7 +526,7 @@ describe('Smoke: client', () => {
   it('authPasskeysAuthenticate: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/passkeys/authenticate', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -574,7 +574,7 @@ describe('Smoke: client', () => {
   it('authUpdateProfile: bad input → 400', async () => {
     const { status } = await api('PATCH', '/api/auth/profile', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -629,7 +629,7 @@ describe('Smoke: client', () => {
   it('authLinkEmail: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/link/email', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -653,7 +653,7 @@ describe('Smoke: client', () => {
   it('authRequestEmailVerification: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/request-email-verification', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -670,7 +670,7 @@ describe('Smoke: client', () => {
   it('authVerifyEmail: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/verify-email', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -687,7 +687,7 @@ describe('Smoke: client', () => {
   it('authRequestPasswordReset: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/request-password-reset', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -704,7 +704,7 @@ describe('Smoke: client', () => {
   it('authResetPassword: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/reset-password', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -721,7 +721,7 @@ describe('Smoke: client', () => {
   it('authSigninWeChatMiniProgram: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/wechat-miniprogram', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -745,7 +745,7 @@ describe('Smoke: client', () => {
   it('oauthExchange: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/oauth/exchange', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -769,7 +769,7 @@ describe('Smoke: client', () => {
   it('oauthCallbackPost: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/oauth/smoke-provider/callback', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -786,7 +786,7 @@ describe('Smoke: client', () => {
   it('oauthLinkStart: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/oauth/link/smoke-provider', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -810,7 +810,7 @@ describe('Smoke: client', () => {
   it('oauthLinkComplete: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/oauth/complete/link', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -834,7 +834,7 @@ describe('Smoke: client', () => {
   it('oauthLinkCallbackPost: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/oauth/link/smoke-provider/callback', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -858,7 +858,7 @@ describe('Smoke: client', () => {
   it('dbInsertRecord: bad input → 400', async () => {
     const { status } = await api('POST', '/api/db/tables/posts', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -896,7 +896,7 @@ describe('Smoke: client', () => {
   it('dbUpdateRecord: bad input → 400', async () => {
     const { status } = await api('PATCH', '/api/db/tables/posts/smoke-test-id-000', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -928,7 +928,7 @@ describe('Smoke: client', () => {
   it('dbBatchByFilter: bad input → 400', async () => {
     const { status } = await api('POST', '/api/db/tables/posts/batch-by-filter', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -969,7 +969,7 @@ describe('Smoke: client', () => {
   it('uploadFile: bad input → 400', async () => {
     const { status } = await api('POST', '/api/storage/documents/upload', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -993,7 +993,7 @@ describe('Smoke: client', () => {
   it('updateFileMetadata: bad input → 400', async () => {
     const { status } = await api('PATCH', '/api/storage/documents/smoke-test-file.txt/metadata', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -1043,7 +1043,7 @@ describe('Smoke: client', () => {
   it('deleteBatch: bad input → 400', async () => {
     const { status } = await api('POST', '/api/storage/documents/delete-batch', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -1060,7 +1060,7 @@ describe('Smoke: client', () => {
   it('createSignedDownloadUrl: bad input → 400', async () => {
     const { status } = await api('POST', '/api/storage/documents/signed-url', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -1077,7 +1077,7 @@ describe('Smoke: client', () => {
   it('createSignedDownloadUrls: bad input → 400', async () => {
     const { status } = await api('POST', '/api/storage/documents/signed-urls', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -1101,7 +1101,7 @@ describe('Smoke: client', () => {
   it('createSignedUploadUrl: bad input → 400', async () => {
     const { status } = await api('POST', '/api/storage/documents/signed-upload-url', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -1125,7 +1125,7 @@ describe('Smoke: client', () => {
   it('createMultipartUpload: bad input → 400', async () => {
     const { status } = await api('POST', '/api/storage/documents/multipart/create', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -1149,7 +1149,7 @@ describe('Smoke: client', () => {
   it('uploadPart: bad input → 400', async () => {
     const { status } = await api('POST', '/api/storage/documents/multipart/upload-part', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -1166,7 +1166,7 @@ describe('Smoke: client', () => {
   it('completeMultipartUpload: bad input → 400', async () => {
     const { status } = await api('POST', '/api/storage/documents/multipart/complete', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -1183,7 +1183,7 @@ describe('Smoke: client', () => {
   it('abortMultipartUpload: bad input → 400', async () => {
     const { status } = await api('POST', '/api/storage/documents/multipart/abort', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -1228,7 +1228,7 @@ describe('Smoke: client', () => {
     await withPushMocks(async () => {
     const { status } = await api('POST', '/api/push/register', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -1258,7 +1258,7 @@ describe('Smoke: client', () => {
     await withPushMocks(async () => {
     const { status } = await api('POST', '/api/push/unregister', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -1288,7 +1288,7 @@ describe('Smoke: client', () => {
     await withPushMocks(async () => {
     const { status } = await api('POST', '/api/push/topic/subscribe', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -1318,7 +1318,7 @@ describe('Smoke: client', () => {
     await withPushMocks(async () => {
     const { status } = await api('POST', '/api/push/topic/unsubscribe', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -1362,7 +1362,7 @@ describe('Smoke: client', () => {
   it('getRoomSummaries: bad input → 400', async () => {
     const { status } = await api('POST', '/api/room/summaries', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -1371,7 +1371,7 @@ describe('Smoke: client', () => {
   it('trackEvents: POST /api/analytics/track → not 5xx', async () => {
     const { status, data } = await api('POST', '/api/analytics/track', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { events: [{ name: "smoke_test", timestamp: 0 }] },
+      body: { events: [{ name: "smoke_test", timestamp: Date.now() }] },
     });
     expect(status).toBeLessThan(500);
   });
@@ -1379,7 +1379,7 @@ describe('Smoke: client', () => {
   it('trackEvents: bad input → 400', async () => {
     const { status } = await api('POST', '/api/analytics/track', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);

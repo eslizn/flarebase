@@ -17,7 +17,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, relative, resolve, join } from 'node:path';
 import chalk from 'chalk';
-import { resolveDatabaseTables, type PluginInstance } from '@flarebase/shared';
+import { resolveDatabaseTables, validateAdminConfig, type FlareBaseConfig, type PluginInstance } from '@flarebase/shared';
 import { loadConfigSafe } from '../lib/load-config.js';
 import { resolveRateLimitBindings } from '../lib/rate-limit-bindings.js';
 import { readExplicitEnvFile } from '../lib/env-file.js';
@@ -59,7 +59,7 @@ const LOCAL_DEV_BUILD_MARKER = 'FLAREBASE_LOCAL_DEV_BUILD';
 const LOCAL_DEV_BUILD_DEFINE = `${LOCAL_DEV_BUILD_MARKER}:true`;
 const PORT_RESERVATION_DIR = process.env.FLAREBASE_DEV_PORT_RESERVATION_DIR
   ? resolve(process.env.FLAREBASE_DEV_PORT_RESERVATION_DIR)
-  : join(tmpdir(), 'flarebase-dev-port-reservations');
+  : join(tmpdir(), `flarebase-dev-port-reservations-${typeof process.getuid === 'function' ? process.getuid() : 'user'}`);
 
 export { resolveLocalDevBindings };
 
@@ -535,12 +535,22 @@ async function readReservedPid(reservationPath: string): Promise<number | null> 
 }
 
 async function clearStalePortReservation(reservationPath: string): Promise<boolean> {
-  let stats: Awaited<ReturnType<typeof fsPromises.stat>>;
+  let stats: Awaited<ReturnType<typeof fsPromises.lstat>>;
   try {
-    stats = await fsPromises.stat(reservationPath);
+    stats = await fsPromises.lstat(reservationPath);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true;
     throw error;
+  }
+
+  if (stats.isSymbolicLink()) {
+    try {
+      await fsPromises.unlink(reservationPath);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true;
+      throw error;
+    }
   }
 
   const reservedPid = await readReservedPid(reservationPath);
@@ -578,14 +588,14 @@ async function tryReservePort(
 ): Promise<PortReservation | null> {
   if (exclude.has(port)) return null;
 
-  await fsPromises.mkdir(PORT_RESERVATION_DIR, { recursive: true });
+  await fsPromises.mkdir(PORT_RESERVATION_DIR, { recursive: true, mode: 0o700 });
   ensurePortReservationCleanup();
 
   const reservationPath = getPortReservationPath(port);
 
   while (true) {
     try {
-      const handle = await fsPromises.open(reservationPath, 'wx');
+      const handle = await fsPromises.open(reservationPath, 'wx', 0o600);
       try {
         await handle.writeFile(
           JSON.stringify({
@@ -796,6 +806,7 @@ function evaluateDevConfig(
     env: envValues,
   });
   assertSingleD1ProjectConfig(config);
+  validateAdminConfig(config as FlareBaseConfig);
   return config;
 }
 
@@ -982,8 +993,8 @@ export const devCommand = new Command('dev')
       );
     }
 
-    let initialConfig: Record<string, unknown> | undefined;
-    let initialBundleReady = false;
+    let preparedBundleConfig: Record<string, unknown> | null = null;
+    let isBundleSyncing = false;
 
     // Display release mode
     try {
@@ -999,8 +1010,7 @@ export const devCommand = new Command('dev')
       recordTableStorage();
       writeDevBundleVars(initialBundle.outputDir, envValues);
       devBundleDir = initialBundle.outputDir;
-      initialConfig = config;
-      initialBundleReady = true;
+      preparedBundleConfig = config;
       if (config.release) {
         console.log(
           chalk.yellow('🔒'),
@@ -1037,6 +1047,8 @@ export const devCommand = new Command('dev')
 
     const functionsDir = join(projectDir, 'functions');
     const syncDevBundle = (): boolean => {
+      if (isBundleSyncing) return false;
+      isBundleSyncing = true;
       try {
         const envValues = readReadyRuntimeEnv();
         const config = evaluateDevConfig(configPath, projectDir, envValues);
@@ -1049,6 +1061,7 @@ export const devCommand = new Command('dev')
         recordTableStorage();
         writeDevBundleVars(result.outputDir, envValues);
         devBundleDir = result.outputDir;
+        preparedBundleConfig = config;
         return true;
       } catch (err) {
         console.error(
@@ -1058,9 +1071,13 @@ export const devCommand = new Command('dev')
         );
         console.log(chalk.dim(`  → Check ${configPath} and the frontend/functions inputs, then save again.`));
         return false;
+      } finally {
+        isBundleSyncing = false;
       }
     };
     const syncDevFunctions = (): boolean => {
+      if (isBundleSyncing) return false;
+      isBundleSyncing = true;
       try {
         const config = evaluateDevConfig(configPath, projectDir, readReadyRuntimeEnv());
         syncAppBundleFunctions(projectDir, devBundleDir, config.plugins as PluginInstance[] | undefined);
@@ -1073,6 +1090,8 @@ export const devCommand = new Command('dev')
         );
         console.log(chalk.dim(`  → Check ${functionsDir}, then save again.`));
         return false;
+      } finally {
+        isBundleSyncing = false;
       }
     };
     let functionsDebounce: ReturnType<typeof setTimeout> | null = null;
@@ -1080,6 +1099,7 @@ export const devCommand = new Command('dev')
     let configPathDebounce: ReturnType<typeof setTimeout> | null = null;
     const configDirDebounces = new Map<string, ReturnType<typeof setTimeout>>();
     let envPathDebounce: ReturnType<typeof setTimeout> | null = null;
+    let extensionsDebounce: ReturnType<typeof setTimeout> | null = null;
     let respawnTimer: ReturnType<typeof setTimeout> | null = null;
     let wranglerProcess: ChildProcess | null = null;
     let lastConfigSignature = getPathSignature(configPath);
@@ -1150,6 +1170,10 @@ export const devCommand = new Command('dev')
         clearTimeout(envPathDebounce);
         envPathDebounce = null;
       }
+      if (extensionsDebounce) {
+        clearTimeout(extensionsDebounce);
+        extensionsDebounce = null;
+      }
       if (respawnTimer) {
         clearTimeout(respawnTimer);
         respawnTimer = null;
@@ -1194,6 +1218,10 @@ export const devCommand = new Command('dev')
 
     const onConfigChange = (label: string) => {
       if (!keepRunning || sessionSettled) return;
+      if (functionsDebounce) {
+        clearTimeout(functionsDebounce);
+        functionsDebounce = null;
+      }
       if (configDebounce) clearTimeout(configDebounce);
       configDebounce = setTimeout(() => {
         configDebounce = null;
@@ -1263,6 +1291,28 @@ export const devCommand = new Command('dev')
       }
     }
 
+    const adminExtensionsDir = (preparedBundleConfig?.admin as { extensions?: { directory?: string } } | undefined)?.extensions?.directory;
+    if (typeof adminExtensionsDir === 'string' && adminExtensionsDir.trim()) {
+      const resolvedExtensionsDir = resolve(projectDir, adminExtensionsDir);
+      if (existsSync(resolvedExtensionsDir)) {
+        try {
+          const watcher = watch(resolvedExtensionsDir, { recursive: true }, (_eventType, filename) => {
+            if (filename && filename.split(/[\\/]/).some((part) => part.startsWith('.'))) return;
+            if (extensionsDebounce) clearTimeout(extensionsDebounce);
+            extensionsDebounce = setTimeout(() => {
+              extensionsDebounce = null;
+              if (!keepRunning || sessionSettled) return;
+              onConfigChange(`admin extensions (${adminExtensionsDir})`);
+            }, 250);
+          });
+          cleanupHandles.push(watcher);
+          console.log(chalk.dim(`  👀 Watching ${adminExtensionsDir} for admin extension changes`));
+        } catch {
+          // watch may not support recursive on all platforms
+        }
+      }
+    }
+
     if (envFile) {
       let lastEnvSignature = getPathSignature(envFile);
       try {
@@ -1324,9 +1374,9 @@ export const devCommand = new Command('dev')
       cleanupTempWrangler();
 
       let config: Record<string, unknown> | undefined;
-      if (initialBundleReady && initialConfig) {
-        config = initialConfig;
-        initialBundleReady = false;
+      if (preparedBundleConfig) {
+        config = preparedBundleConfig;
+        preparedBundleConfig = null;
       } else {
         try {
           const envValues = readReadyRuntimeEnv();

@@ -132,7 +132,7 @@ export function findCommandByPath(root: Command, rawPath: string): Command | nul
 
 export const describeCommand = new Command('describe')
   .description('Describe the CLI surface in a machine-readable format')
-  .option('--command <path>', 'Limit the output to one command path, for example "backup restore"')
+  .option('--command <path>', 'Limit the output to one command path, for example "migration create"')
   .addHelpText('after', `
 Examples:
   flarebase --json describe

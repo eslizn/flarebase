@@ -19,7 +19,7 @@ import {
   NewLineKind,
   ts,
 } from 'ts-morph';
-import { copyFileSync, readFileSync, writeFileSync, renameSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, readFileSync, realpathSync, writeFileSync, renameSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { SchemaField, FieldType, IndexConfig, FkReference } from '@flarebase/shared';
 
@@ -162,17 +162,35 @@ function getConfigObject(sourceFile: SourceFile): ObjectLiteralExpression {
   throw new Error('Cannot find config object in flarebase.config.ts. Expected defineConfig({ ... }) or export default { ... }');
 }
 
+function propertyNameMatches(entry: PropertyAssignment, key: string): boolean {
+  const nameNode = entry.getNameNode();
+  if (nameNode.isKind(SyntaxKind.StringLiteral)) {
+    return nameNode.getLiteralValue() === key;
+  }
+  return entry.getName() === key;
+}
+
+function findObjectProperty(parent: ObjectLiteralExpression, key: string): PropertyAssignment | undefined {
+  for (const prop of parent.getProperties()) {
+    if (prop.isKind(SyntaxKind.PropertyAssignment) && propertyNameMatches(prop, key)) {
+      return prop;
+    }
+  }
+  return undefined;
+}
+
 function tablesBlock(config: ObjectLiteralExpression, create: boolean): ObjectLiteralExpression | undefined {
-  if (config.getProperty('databases')) {
+  if (findObjectProperty(config, 'databases')) {
     throw new Error('The Schema Editor requires a single database.tables config; the old databases layout is not supported.');
   }
   const getObject = (parent: ObjectLiteralExpression, name: string) => {
-    const property = parent.getProperty(name);
+    const property = findObjectProperty(parent, name);
     if (!property && !create) return undefined;
-    if (property && !property.isKind(SyntaxKind.PropertyAssignment)) {
+    const existingAny = property ?? parent.getProperty(name);
+    if (existingAny && !existingAny.isKind(SyntaxKind.PropertyAssignment)) {
       throw new Error(`Expected an inline object for '${name}'.`);
     }
-    const assignment = property ?? parent.addPropertyAssignment({ name, initializer: '{}' });
+    const assignment = property ?? parent.addPropertyAssignment({ name: toObjectPropertyName(name), initializer: '{}' });
     return assignment.getInitializerIfKindOrThrow(SyntaxKind.ObjectLiteralExpression);
   };
   const database = getObject(config, 'database');
@@ -182,17 +200,20 @@ function tablesBlock(config: ObjectLiteralExpression, create: boolean): ObjectLi
 function findTable(config: ObjectLiteralExpression, name: string) {
   validateTableName(name);
   const tables = tablesBlock(config, false);
-  const prop = tables?.getProperty(name);
-  if (!tables || !prop || !prop.isKind(SyntaxKind.PropertyAssignment)) {
+  const prop = tables ? findObjectProperty(tables, name) : undefined;
+  if (!tables || !prop) {
     throw new Error(`Table '${name}' not found in database.tables. Plugin tables must be edited in their own source.`);
   }
   return { tablesBlock: tables, tableBlock: prop.getInitializerIfKindOrThrow(SyntaxKind.ObjectLiteralExpression), prop };
 }
 
 function assertUnusedTableName(tables: ObjectLiteralExpression, name: string): void {
-  if (tables.getProperties().some((entry) =>
-    entry.isKind(SyntaxKind.PropertyAssignment) && entry.getName().toLowerCase() === name.toLowerCase()
-  )) {
+  if (tables.getProperties().some((entry) => {
+    if (!entry.isKind(SyntaxKind.PropertyAssignment)) return false;
+    const nameNode = entry.getNameNode();
+    const key = nameNode.isKind(SyntaxKind.StringLiteral) ? nameNode.getLiteralValue() : entry.getName();
+    return key.toLowerCase() === name.toLowerCase();
+  })) {
     throw new Error(`Table '${name}' already exists in database.tables.`);
   }
 }
@@ -275,13 +296,14 @@ function atomicSave(sourceFile: SourceFile, configPath: string, formatting: Form
     indentStyle: ts.IndentStyle.Smart,
   });
 
-  // Atomic rename needs both paths to be on the same filesystem.
-  const mode = statSync(configPath).mode & 0o777;
-  const tempDir = mkdtempSync(join(dirname(configPath), '.flarebase-config-'));
+  // Resolve symlinks so atomic rename replaces the target file rather than unlinking the link.
+  const targetPath = realpathSync(configPath);
+  const mode = statSync(targetPath).mode & 0o777;
+  const tempDir = mkdtempSync(join(dirname(targetPath), '.flarebase-config-'));
   try {
     const tempPath = join(tempDir, 'flarebase.config.ts');
     writeFileSync(tempPath, sourceFile.getFullText(), { encoding: 'utf-8', mode });
-    renameSync(tempPath, configPath);
+    renameSync(tempPath, targetPath);
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
   }
@@ -531,69 +553,27 @@ export async function updateColumn(
     throw new Error(`Column '${columnName}' not found in table '${tableName}'.`);
   }
 
-  // Read current field, merge with update, rewrite
+  // Update in place so properties not handled by serializeSchemaField are preserved.
   const currentObj = prop.getInitializerIfKindOrThrow(SyntaxKind.ObjectLiteralExpression);
-  const currentField: Record<string, unknown> = {};
-
-  const parseAstValue = (node: ReturnType<PropertyAssignment['getInitializer']>): unknown => {
-    if (!node) return '';
-    if (node.isKind(SyntaxKind.TrueKeyword)) return true;
-    if (node.isKind(SyntaxKind.FalseKeyword)) return false;
-    if (node.isKind(SyntaxKind.NullKeyword)) return null;
-    if (node.isKind(SyntaxKind.StringLiteral) || node.isKind(SyntaxKind.NoSubstitutionTemplateLiteral)) {
-      return node.getLiteralValue();
+  for (const [key, value] of Object.entries(fieldDef)) {
+    if (value === undefined) {
+      removeProperty(currentObj, key);
+      continue;
     }
-    if (node.isKind(SyntaxKind.NumericLiteral)) {
-      return Number(node.getLiteralValue());
-    }
-    if (node.isKind(SyntaxKind.PrefixUnaryExpression)) {
-      const operand = node.getOperand();
-      if (operand.isKind(SyntaxKind.NumericLiteral)) {
-        const val = Number(operand.getLiteralValue());
-        if (node.getOperatorToken() === SyntaxKind.MinusToken) return -val;
-        if (node.getOperatorToken() === SyntaxKind.PlusToken) return val;
+    const serialized = serializeSchemaField({ type: 'string', [key]: value } as SchemaField);
+    const match = serialized.match(/type:\s*'string'(?:,\s*(.+))?\s*\}$/);
+    const assignment = match?.[1];
+    if (key === 'type') {
+      upsertProperty(currentObj, 'type', quoteString(String(value)));
+    } else if (assignment) {
+      const colonIdx = assignment.indexOf(':');
+      if (colonIdx !== -1) {
+        upsertProperty(currentObj, key, assignment.slice(colonIdx + 1).trim());
       }
-      return node.getText();
+    } else {
+      upsertProperty(currentObj, key, JSON.stringify(value));
     }
-    if (node.isKind(SyntaxKind.ArrayLiteralExpression)) {
-      return node.getElements().map((element) => parseAstValue(element));
-    }
-    if (node.isKind(SyntaxKind.ObjectLiteralExpression)) {
-      const obj: Record<string, unknown> = {};
-      for (const entry of node.getProperties()) {
-        if (entry.isKind(SyntaxKind.PropertyAssignment)) {
-          const nameNode = entry.getNameNode();
-          const key = nameNode.isKind(SyntaxKind.StringLiteral)
-            ? nameNode.getLiteralValue()
-            : entry.getName().replace(/['"]/g, '');
-          obj[key] = parseAstValue(entry.getInitializer());
-        }
-      }
-      return obj;
-    }
-    return node.getText();
-  };
-
-  for (const p of currentObj.getProperties()) {
-    if (!p.isKind(SyntaxKind.PropertyAssignment)) continue;
-    const nameNode = p.getNameNode();
-    const name = nameNode.isKind(SyntaxKind.StringLiteral)
-      ? nameNode.getLiteralValue()
-      : p.getName().replace(/['"]/g, '');
-    const initializer = p.getInitializer();
-    if (!initializer) continue;
-    currentField[name] = parseAstValue(initializer);
   }
-
-  // Merge
-  const merged = { ...currentField, ...fieldDef };
-  // Remove undefined keys
-  for (const [k, v] of Object.entries(merged)) {
-    if (v === undefined) delete (merged as Record<string, unknown>)[k];
-  }
-
-  // Replace the entire initializer
-  prop.setInitializer(serializeSchemaField(merged as SchemaField));
 
   saveWithBackup(opts, sourceFile, formatting);
 }
@@ -741,7 +721,7 @@ function upsertProperty(
   key: string,
   initializer: string,
 ): void {
-  const existing = parent.getProperty(key) as PropertyAssignment | undefined;
+  const existing = findObjectProperty(parent, key);
   if (existing) {
     existing.setInitializer(initializer);
     return;
@@ -757,7 +737,7 @@ function removeProperty(
   parent: ObjectLiteralExpression,
   key: string,
 ): void {
-  const existing = parent.getProperty(key) as PropertyAssignment | undefined;
+  const existing = findObjectProperty(parent, key);
   existing?.remove();
 }
 
@@ -1072,15 +1052,15 @@ function ensureNestedBlock(
 ): ObjectLiteralExpression {
   let current = configObj;
   for (const key of path) {
-    let prop = current.getProperty(key) as PropertyAssignment | undefined;
+    let prop = findObjectProperty(current, key);
     if (!prop) {
       current.addPropertyAssignment({
-        name: key,
+        name: toObjectPropertyName(key),
         initializer: '{}',
       });
-      prop = current.getProperty(key) as PropertyAssignment;
+      prop = findObjectProperty(current, key);
     }
-    current = prop.getInitializerIfKindOrThrow(SyntaxKind.ObjectLiteralExpression);
+    current = prop!.getInitializerIfKindOrThrow(SyntaxKind.ObjectLiteralExpression);
   }
   return current;
 }
@@ -1099,7 +1079,7 @@ function removeNestedProperty(
   const ancestors: { obj: ObjectLiteralExpression; key: string }[] = [];
 
   for (const segment of parentPath) {
-    const prop = current.getProperty(segment) as PropertyAssignment | undefined;
+    const prop = findObjectProperty(current, segment);
     if (!prop) return; // Path doesn't exist, nothing to remove
     ancestors.push({ obj: current, key: segment });
     try {
@@ -1110,14 +1090,14 @@ function removeNestedProperty(
   }
 
   // Remove the target property
-  const targetProp = current.getProperty(key) as PropertyAssignment | undefined;
+  const targetProp = findObjectProperty(current, key);
   if (!targetProp) return;
   targetProp.remove();
 
   // Clean up empty parent objects (bottom-up)
   for (let i = ancestors.length - 1; i >= 0; i--) {
     const { obj, key: parentKey } = ancestors[i];
-    const parentProp = obj.getProperty(parentKey) as PropertyAssignment | undefined;
+    const parentProp = findObjectProperty(obj, parentKey);
     if (!parentProp) break;
     try {
       const parentObj = parentProp.getInitializerIfKindOrThrow(SyntaxKind.ObjectLiteralExpression);

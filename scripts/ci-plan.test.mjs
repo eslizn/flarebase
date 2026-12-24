@@ -153,7 +153,7 @@ test('eslint.config.js runs full workspace lint and unit tests without release s
   assert.equal(result.should_publish, false);
 });
 
-test('packages/server source change runs targeted server unit tests and core release smoke, publishing on master push only', () => {
+test('packages/server source change runs targeted server unit tests, domain integration tests, and core release smoke, publishing on master push only', () => {
   const onPush = plan({ changedFiles: ['packages/server/src/lib/log-writer.ts'] });
   assert.equal(onPush.mode, 'smart');
   assert.equal(onPush.run_unit, true);
@@ -161,7 +161,8 @@ test('packages/server source change runs targeted server unit tests and core rel
   assert.deepEqual(onPush.unit_filters, ['@flarebase/server']);
   assert.equal(onPush.run_sdk_unit, false);
   assert.equal(onPush.run_integration_full, false);
-  assert.equal(onPush.run_integration_targeted, false);
+  assert.equal(onPush.run_integration_targeted, true);
+  assert.deepEqual(onPush.integration_files, ['test/integration/analytics.test.ts']);
   assert.equal(onPush.run_sdk_e2e, false);
   assert.equal(onPush.run_dashboard_e2e, false);
   assert.equal(onPush.run_release_smoke, true);
@@ -242,10 +243,24 @@ test('OpenAPI and sdk-*.test.ts changes trigger sdk-e2e', () => {
   assert.deepEqual(openApiTest.integration_files, ['test/integration/openapi-spec.test.ts']);
 });
 
-test('route-only changes still compare the live Worker contract to the committed OpenAPI', () => {
-  for (const file of ['routes/storage.ts', 'index.ts', 'lib/schemas.ts', 'lib/route-domains.ts']) {
+test('route-only changes compare live contract and run domain or full integration tests', () => {
+  const storageResult = plan({ changedFiles: ['packages/server/src/routes/storage.ts'] });
+  assert.deepEqual(storageResult.integration_files, [
+    'test/integration/openapi-spec.test.ts',
+    'test/integration/storage.test.ts',
+  ]);
+  assert.equal(storageResult.run_integration_full, false);
+  assert.equal(storageResult.run_sdk_e2e, false);
+
+  const indexResult = plan({ changedFiles: ['packages/server/src/index.ts'] });
+  assert.equal(indexResult.run_integration_full, true);
+
+  for (const file of ['lib/schemas.ts', 'lib/route-domains.ts']) {
     const result = plan({ changedFiles: [`packages/server/src/${file}`] });
-    assert.deepEqual(result.integration_files, ['test/integration/openapi-spec.test.ts'], file);
+    assert.deepEqual(result.integration_files, [
+      'test/integration/openapi-spec.test.ts',
+      'test/integration/security.test.ts',
+    ], file);
     assert.equal(result.run_integration_full, false, file);
     assert.equal(result.run_sdk_e2e, false, file);
   }
@@ -308,12 +323,22 @@ test('packages/sdk/core triggers server + SDK unit filters, sdk-e2e, and release
   assert.equal(result.run_release_smoke, true);
 });
 
-test('packages/shared triggers full unit suite, sdk-unit, and release smoke', () => {
+test('packages/shared runtime changes trigger full unit suite, sdk-unit, full integration, and release smoke', () => {
   const result = plan({ changedFiles: ['packages/shared/src/index.ts'] });
   assert.equal(result.unit_scope, 'all');
   assert.equal(result.run_sdk_unit, true);
   assert.equal(result.run_release_smoke, true);
-  assert.equal(result.run_integration_full, false);
+  assert.equal(result.run_integration_full, true);
+
+  const docOnly = plan({ changedFiles: ['packages/shared/README.md'] });
+  assert.equal(docOnly.run_integration_full, false);
+});
+
+test('run-with-services.mjs triggers sdk-e2e, dashboard-e2e, and release smoke', () => {
+  const result = plan({ changedFiles: ['scripts/run-with-services.mjs'] });
+  assert.equal(result.run_sdk_e2e, true);
+  assert.equal(result.run_dashboard_e2e, true);
+  assert.equal(result.run_release_smoke, true);
 });
 
 test('heavy packaging smoke scripts enable release_smoke_full', () => {

@@ -87,7 +87,7 @@ describe('Smoke: admin', () => {
   it('adminAuthUpdateUser: bad input → 400', async () => {
     const { status } = await api('PATCH', '/api/auth/admin/users/smoke-test-id-000', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -118,7 +118,7 @@ describe('Smoke: admin', () => {
   it('adminAuthCreateUser: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/admin/users', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -157,7 +157,7 @@ describe('Smoke: admin', () => {
   it('adminAuthImportUsers: bad input → 400', async () => {
     const { status } = await api('POST', '/api/auth/admin/users/import', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -174,7 +174,7 @@ describe('Smoke: admin', () => {
   it('databaseLiveBroadcast: bad input → 400', async () => {
     const { status } = await api('POST', '/api/db/broadcast', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -198,7 +198,7 @@ describe('Smoke: admin', () => {
   it('kvOperation: bad input → 400', async () => {
     const { status } = await api('POST', '/api/kv/test', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -215,7 +215,7 @@ describe('Smoke: admin', () => {
   it('vectorizeOperation: bad input → 400', async () => {
     const { status } = await api('POST', '/api/vectorize/embeddings', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -244,7 +244,7 @@ describe('Smoke: admin', () => {
     await withPushMocks(async () => {
     const { status } = await api('POST', '/api/push/send', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -274,7 +274,7 @@ describe('Smoke: admin', () => {
     await withPushMocks(async () => {
     const { status } = await api('POST', '/api/push/send-many', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -304,7 +304,7 @@ describe('Smoke: admin', () => {
     await withPushMocks(async () => {
     const { status } = await api('POST', '/api/push/send-to-token', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -334,7 +334,7 @@ describe('Smoke: admin', () => {
     await withPushMocks(async () => {
     const { status } = await api('POST', '/api/push/send-to-topic', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -364,7 +364,7 @@ describe('Smoke: admin', () => {
     await withPushMocks(async () => {
     const { status } = await api('POST', '/api/push/broadcast', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -426,7 +426,7 @@ describe('Smoke: admin', () => {
     await withPushMocks(async () => {
     const { status } = await api('PUT', '/api/push/tokens', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -456,7 +456,7 @@ describe('Smoke: admin', () => {
     await withPushMocks(async () => {
     const { status } = await api('PATCH', '/api/push/tokens', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -505,7 +505,7 @@ describe('Smoke: admin', () => {
   it('adminSetup: bad input → 400', async () => {
     const { status } = await api('POST', '/admin/api/setup', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -522,7 +522,7 @@ describe('Smoke: admin', () => {
   it('adminLogin: bad input → 400', async () => {
     const { status } = await api('POST', '/admin/api/auth/login', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -539,7 +539,7 @@ describe('Smoke: admin', () => {
   it('adminRefresh: bad input → 400', async () => {
     const { status } = await api('POST', '/admin/api/auth/refresh', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -556,7 +556,7 @@ describe('Smoke: admin', () => {
   it('adminLogout: bad input → 400', async () => {
     const { status } = await api('POST', '/admin/api/auth/logout', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -573,7 +573,7 @@ describe('Smoke: admin', () => {
   it('adminResetPassword: bad input → 400', async () => {
     const { status } = await api('POST', '/admin/api/internal/reset-password', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -604,7 +604,7 @@ describe('Smoke: admin', () => {
   it('adminCreateTableRecord: bad input → 400', async () => {
     const { status } = await api('POST', '/admin/api/data/tables/categories/records', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -621,7 +621,7 @@ describe('Smoke: admin', () => {
   it('adminUpdateTableRecord: bad input → 400', async () => {
     const { status } = await api('PUT', '/admin/api/data/tables/posts/records/smoke-test-id-000', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -645,7 +645,7 @@ describe('Smoke: admin', () => {
   it('adminExecuteMenuAction: bad input → 400', async () => {
     const { status } = await api('POST', '/admin/api/data/menu/posts/actions/smoke-action', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -669,7 +669,7 @@ describe('Smoke: admin', () => {
   it('adminCreateUser: bad input → 400', async () => {
     const { status } = await api('POST', '/admin/api/data/users', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -693,7 +693,7 @@ describe('Smoke: admin', () => {
   it('adminUpdateUser: bad input → 400', async () => {
     const { status } = await api('PUT', '/admin/api/data/users/smoke-test-id-000', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -773,7 +773,7 @@ describe('Smoke: admin', () => {
   it('adminCreateSignedUrl: bad input → 400', async () => {
     const { status } = await api('POST', '/admin/api/data/storage/buckets/documents/signed-url', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -832,7 +832,7 @@ describe('Smoke: admin', () => {
   it('adminImportTable: bad input → 400', async () => {
     const { status } = await api('POST', '/admin/api/data/tables/posts/import', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -849,7 +849,7 @@ describe('Smoke: admin', () => {
   it('adminRulesTest: bad input → 400', async () => {
     const { status } = await api('POST', '/admin/api/data/rules-test', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -894,7 +894,7 @@ describe('Smoke: admin', () => {
   it('adminUpdateAuthSettings: bad input → 400', async () => {
     const { status } = await api('PUT', '/admin/api/data/auth/settings', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -925,7 +925,7 @@ describe('Smoke: admin', () => {
   it('adminUpdateEmailTemplates: bad input → 400', async () => {
     const { status } = await api('PUT', '/admin/api/data/email/templates', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -956,7 +956,7 @@ describe('Smoke: admin', () => {
   it('adminUpdateIntegrationsSettings: bad input → 400', async () => {
     const { status } = await api('PUT', '/admin/api/data/settings/integrations', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -994,7 +994,7 @@ describe('Smoke: admin', () => {
   it('adminUploadFile: bad input → 400', async () => {
     const { status } = await api('POST', '/admin/api/data/storage/buckets/documents/upload', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -1032,7 +1032,7 @@ describe('Smoke: admin', () => {
     await withPushMocks(async () => {
     const { status } = await api('POST', '/admin/api/data/push/test-send', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -1057,7 +1057,7 @@ describe('Smoke: admin', () => {
   it('adminCreateAdmin: bad input → 400', async () => {
     const { status } = await api('POST', '/admin/api/data/admins', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);
@@ -1081,7 +1081,7 @@ describe('Smoke: admin', () => {
   it('adminChangePassword: bad input → 400', async () => {
     const { status } = await api('PUT', '/admin/api/data/admins/smoke-test-id-000/password', {
       headers: { 'X-FlareBase-Service-Key': SK },
-      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },
+      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },
     });
     expect(status).toBeGreaterThanOrEqual(400);
     expect(status).toBeLessThan(500);

@@ -42,6 +42,7 @@ const BUSINESS_README_PATHS = [
   'packages/sdk/react-native/README.md',
   'packages/cli/README.md',
   'packages/plugins/core/README.md',
+  'apps/dashboard/README.md',
 ];
 
 export function businessReadme(repositoryRoot) {

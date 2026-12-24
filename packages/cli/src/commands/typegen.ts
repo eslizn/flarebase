@@ -65,14 +65,23 @@ function loadConfig(configPath: string, cwd: string): ParsedConfig {
 
 // ─── Type Generation ───
 
+function sanitizeDocComment(value: string): string {
+  return value.replace(/\*\//g, '*\\/').replace(/[\r\n]+/g, ' ');
+}
+
+function sanitizeLineComment(value: string): string {
+  return value.replace(/[\r\n]+/g, ' ');
+}
+
 function toPascalCase(s: string): string {
   const parts = splitIdentifierParts(s);
   if (parts.length === 0) return 'Table';
   const normalized = [...parts];
   normalized[normalized.length - 1] = singularizeWord(normalized[normalized.length - 1]);
-  return normalized
+  const pascal = normalized
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join('');
+  return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(pascal) ? pascal : `Table${pascal}`;
 }
 
 function splitIdentifierParts(value: string): string[] {
@@ -120,7 +129,7 @@ const SYSTEM_FIELD_DEFINITIONS: Array<{
 
 function generateInterface(name: string, typeName: string, config: TableConfig): string {
   const lines: string[] = [];
-  lines.push(`/** Table: ${name} */`);
+  lines.push(`/** Table: ${sanitizeDocComment(name)} */`);
   lines.push(`export interface ${typeName} {`);
 
   for (const sysField of SYSTEM_FIELD_DEFINITIONS) {
@@ -138,8 +147,8 @@ function generateInterface(name: string, typeName: string, config: TableConfig):
       const tsType = FIELD_TYPE_MAP[fieldDef.type] ?? 'unknown';
       const optional = fieldDef.required ? '' : '?';
       const referenceLabel = getReferenceLabel(fieldDef.references);
-      const refComment = referenceLabel ? ` // references → ${referenceLabel}` : '';
-      const enumComment = fieldDef.enum ? ` // enum: ${fieldDef.enum.join(' | ')}` : '';
+      const refComment = referenceLabel ? ` // references → ${sanitizeLineComment(referenceLabel)}` : '';
+      const enumComment = fieldDef.enum ? ` // enum: ${sanitizeLineComment(fieldDef.enum.join(' | '))}` : '';
       lines.push(`  ${renderPropertyName(fieldName)}${optional}: ${tsType};${refComment}${enumComment}`);
     }
   }

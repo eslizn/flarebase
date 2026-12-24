@@ -28,6 +28,7 @@ export function parseWorkerOwnership(value: unknown): WorkerOwnership | null {
 }
 
 const workerMissing = Symbol('worker-missing');
+const WORKER_NOT_FOUND_CODES = new Set([10007, 10090]);
 type Envelope = { success?: unknown; result?: unknown; errors?: Array<{ code?: unknown }> } | null;
 export function workerManagement(accountId: string, token: string) {
   if (!accountIdPattern.test(accountId) || !token) throw new Error('A Cloudflare account and API token are required for Worker management.');
@@ -41,7 +42,8 @@ export function workerManagement(accountId: string, token: string) {
     });
     const envelope = await response.json().catch(() => null) as Envelope;
     if (method === 'GET' && response.status === 404 && envelope?.success === false
-      && Array.isArray(envelope.errors) && envelope.errors.some(error => Number.isInteger(error?.code))) {
+      && Array.isArray(envelope.errors)
+      && envelope.errors.some(error => typeof error?.code === 'number' && WORKER_NOT_FOUND_CODES.has(error.code))) {
       return workerMissing;
     }
     if (!response.ok || envelope?.success !== true) {

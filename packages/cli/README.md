@@ -38,6 +38,8 @@
 
 主 D1 的 Cloudflare 名称取业务项目 `wrangler.toml` 里 `binding = "DB"` 的 `database_name`。新项目的默认值是 Worker 名。未写该字段时才使用框架生成的项目范围名称。已记录的库名不能在原地修改。R2 继续使用业务项目写明的 `bucket_name`。KV 标题用 `config.kv` 的 `title`，Vectorize 索引用 `config.vectorize` 的 `indexName`；这两项省略时仍用生成名。限频 `namespaceId` 已由 `config.rateLimiting` 的 `binding.namespaceId` 声明。
 
+`admin.extensions` 声明的预构建静态扩展目录会在打包时复制到 `/admin/extensions/`，校验目录位于项目根内且声明模块为常规文件，`dev` 期间也会监听其变更并触发重载。`dev`、`deploy --dry-run` 和 `deploy` 均会执行 `validateAdminConfig` 校验 `admin.menu` 与 `admin.i18n`。
+
 Node.js 低于包要求的版本时，命令以 `unsupported_node_version` 停止。
 
 ## 失败

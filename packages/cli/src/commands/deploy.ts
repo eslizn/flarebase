@@ -43,7 +43,7 @@ import {
   unlinkSync,
 } from 'node:fs';
 import { resolve, join, basename } from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import chalk from 'chalk';
 import { loadConfigSafe } from '../lib/load-config.js';
 import { resolveRateLimitBindings } from '../lib/rate-limit-bindings.js';
@@ -113,7 +113,8 @@ const MANAGED_SECRET_NAMES = ['SERVICE_KEY', 'JWT_USER_SECRET', 'JWT_ADMIN_SECRE
 
 
 export function extractWorkerUrlFromWranglerDeployOutput(output: string): string {
-  const matches = [...output.matchAll(/https:\/\/[^\s<>"'`]+/g)].map((match) => match[0]);
+  const normalized = output.replace(ANSI_ESCAPE_REGEX, '');
+  const matches = [...normalized.matchAll(/https:\/\/[^\s<>"'`]+/g)].map((match) => match[0]);
   for (let index = matches.length - 1; index >= 0; index -= 1) {
     try {
       if (new URL(matches[index]).hostname.toLowerCase().endsWith('.workers.dev')) {
@@ -148,8 +149,8 @@ function processIsAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
 
@@ -1157,9 +1158,9 @@ export const deployCommand = new Command('deploy')
       });
     }
 
-    const cloudflareEmailBinding = resolveCloudflareEmailBinding(configJson);
-    const selfDestructCfg = configJson?.selfDestruct as { enabled?: boolean } | undefined;
-    const storeCfCredentials = selfDestructCfg?.enabled === true
+    let cloudflareEmailBinding = resolveCloudflareEmailBinding(configJson);
+    let selfDestructCfg = configJson?.selfDestruct as { enabled?: boolean } | undefined;
+    let storeCfCredentials = selfDestructCfg?.enabled === true
       || process.env.FLAREBASE_STORE_CF_TOKEN === '1';
 
     // ─── Schema Destructive Change Detection ───
@@ -1275,7 +1276,92 @@ export const deployCommand = new Command('deploy')
       storedPreviousManifest,
       resolveWorkerNameFromProject(projectDir),
     );
+    const computeConfigFingerprint = (): string => {
+      const hash = createHash('sha256');
+      if (existsSync(configPath)) {
+        hash.update('config:');
+        hash.update(readFileSync(configPath));
+      }
+      const configDir = join(projectDir, 'config');
+      if (existsSync(configDir)) {
+        const walk = (dir: string) => {
+          for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+            const fullPath = join(dir, entry.name);
+            if (entry.isDirectory()) walk(fullPath);
+            else if (entry.isFile() && /\.(ts|js|mts|cts|mjs|cjs)$/.test(entry.name)) {
+              hash.update(fullPath);
+              hash.update(readFileSync(fullPath));
+            }
+          }
+        };
+        walk(configDir);
+      }
+      return hash.digest('hex');
+    };
+    const configHashBeforeHook = computeConfigFingerprint();
     runProjectPostScaffoldHook(projectDir);
+    if (existsSync(configPath) && computeConfigFingerprint() !== configHashBeforeHook) {
+      const reloadWarnings: string[] = [];
+      const reloadErrors: string[] = [];
+      try {
+        configJson = loadConfigSafe(configPath, projectDir, { env: configEvaluationEnv });
+        if (configJson) {
+          validateConfig(configJson, reloadWarnings, reloadErrors);
+          try {
+            planKvBindings(configJson.kv as Record<string, { binding: string }> | undefined, sourceBindings?.kv);
+          } catch (error) {
+            reloadErrors.push(error instanceof Error ? error.message : 'Invalid KV bindings.');
+          }
+          try {
+            planVectorizeBindings(configJson.vectorize as Parameters<typeof planVectorizeBindings>[0], sourceBindings?.vectorize);
+          } catch (error) {
+            reloadErrors.push(error instanceof Error ? error.message : 'Invalid Vectorize bindings.');
+          }
+        }
+      } catch (err) {
+        raiseCliError({
+          code: 'deploy_config_evaluation_failed',
+          message: `Failed to reload flarebase.config.ts after post-scaffold hook: ${(err as Error).message}`,
+          hint: 'Fix the config changes made by the post-scaffold hook before deploying.',
+        });
+      }
+      if (reloadErrors.length > 0) {
+        raiseCliError({
+          code: 'deploy_config_invalid',
+          message: `${reloadErrors.length} config error(s) found after post-scaffold hook. Fix them before deploying.`,
+          details: { errors: reloadErrors },
+        });
+      }
+      adminResolution = resolveDeployAdminEnabled(options, process.env, releaseVars, configJson);
+      cloudflareEmailBinding = resolveCloudflareEmailBinding(configJson);
+      selfDestructCfg = configJson?.selfDestruct as { enabled?: boolean } | undefined;
+      storeCfCredentials = selfDestructCfg?.enabled === true
+        || process.env.FLAREBASE_STORE_CF_TOKEN === '1';
+      if (configJson) {
+        try {
+          currentSnapshot = buildSnapshot(resolveDatabaseTables(configJson as FlareBaseConfig));
+          const savedSnapshot = loadSnapshot(projectDir);
+          if (savedSnapshot?.version === 4 && !tableStorageMigrationOrder) {
+            throw new Error('Restore .flarebase/table-storage-migrations.json for this mixed deployment before publishing.');
+          }
+          if (savedSnapshot) {
+            const changes = filterAutoPassChanges(
+              detectDestructiveChanges(savedSnapshot, currentSnapshot),
+              savedSnapshot,
+              currentSnapshot,
+            );
+            if (changes.length > 0) handleDestructiveChanges(changes);
+          }
+        } catch (err) {
+          if (isCliStructuredError(err)) throw err;
+          raiseCliError({
+            code: 'deploy_schema_detection_failed',
+            message: `Schema change detection failed after post-scaffold hook: ${err instanceof Error ? err.message : String(err)}`,
+            hint: 'Restore the last valid primary DB schema lock or review post-scaffold hook changes.',
+          });
+        }
+      }
+    }
     const deployBundle = createDeployAppBundle(
       projectDir,
       join('.flarebase', 'targets', 'deploy-app'),
@@ -1531,6 +1617,9 @@ export const deployCommand = new Command('deploy')
           );
           turnstileSecret = turnstileProvision.secretKey;
         } catch (err) {
+          if (tempWranglerPath && existsSync(tempWranglerPath)) {
+            try { unlinkSync(tempWranglerPath); } catch { /* ignore cleanup errors */ }
+          }
           try {
             await releaseManagedTurnstileLease();
           } catch {
@@ -1568,6 +1657,11 @@ export const deployCommand = new Command('deploy')
         disposeTempDeploySecretCleanup = registerDeploySecretCleanup(tempDeploySecretsPath);
       }
     } catch (err) {
+      disposeTempDeploySecretCleanup?.();
+      disposeTempDeploySecretCleanup = null;
+      if (tempWranglerPath && existsSync(tempWranglerPath)) {
+        try { unlinkSync(tempWranglerPath); } catch { /* ignore cleanup errors */ }
+      }
       try {
         await releaseManagedTurnstileLease();
       } catch {
