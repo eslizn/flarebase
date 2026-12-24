@@ -9,7 +9,7 @@ export interface DeployResourceIdentity {
 export interface WranglerNamedResource {
   list(): DeployResourceIdentity[];
   create(name: string): DeployResourceIdentity;
-  verifyOwned(resource: DeployResourceIdentity): Promise<void>;
+  verifyOwned(resource: DeployResourceIdentity, options?: { allowMissing?: boolean }): Promise<boolean>;
   /** The caller must first verify its completed ownership record in this account. */
   deleteVerified(id: string): Promise<void>;
 }
@@ -70,7 +70,7 @@ export interface CloudflareDeployment {
   readonly vectorIndex: {
     lookup(name: string): Promise<DeployVectorIndex | null>;
     create(input: { name: string; reservationTag: string; dimensions: number; metric: string }): Promise<DeployVectorIndex | null>;
-    verify(proof: DeployVectorProof): Promise<void>;
+    verify(proof: DeployVectorProof, options?: { allowMissing?: boolean }): Promise<boolean>;
     deleteOwned(proof: DeployVectorProof): Promise<void>;
   };
   readonly worker: {
@@ -99,7 +99,7 @@ export interface CloudflareDeployment {
     setHostnames(widget: DeployCaptchaWidget, hostnames: string[], phase: 'stage' | 'finalize'): Promise<void>;
     deploymentSnapshot(workerName: string): Promise<DeployWorkerSnapshot>;
     readVersionBindings(workerName: string, versionId: string): Promise<{ siteKey: string | null; hostnameBinding?: string }>;
-    verify(proof: TurnstileIdentity): Promise<void>;
+    verify(proof: TurnstileIdentity, options?: { allowMissing?: boolean }): Promise<boolean>;
     deleteOwned(proof: TurnstileIdentity): Promise<void>;
   };
   publish(bundle: DeployBundle, output: DeployOutput): Promise<{ code: number; output: string }>;

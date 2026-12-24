@@ -22,9 +22,11 @@ Service Key 约束只支持过期时间（`expiresAt`）、环境（`env`）和�
 
 表钩子挂在 `handlers.hooks`。`beforeInsert`、`beforeUpdate`、`beforeDelete` 抛出即拒绝该次写入；`beforeInsert` / `beforeUpdate` 的返回值会并进待写入记录，并再次做 schema 校验。`afterInsert`、`afterUpdate`、`afterDelete` 在提交成功后通过 `waitUntil` 执行，失败只记日志，不改变已经返回的响应。`onEnrich` 在读响应发出前按行执行，可以改返回记录。
 
-存储钩子只接收文件元数据，不接收文件正文。`beforeUpload` 可以返回要合并的自定义元数据，抛出即拒绝上传。直接使用预签名地址上传时，请求不经过运行时，这些钩子不会运行。
+存储钩子只接收文件元数据，不接收文件正文。`beforeUpload` 可以返回要合并的自定义元数据，抛出即拒绝上传。经由 Worker 代理的签名上传/下载 URL 路由同样会运行对应的 `before*`/`after*` 存储钩子。
 
 `auth.handlers.email.onSend` 可以替换主题和 HTML。运行时只等 5 秒；抛出或超时会拒绝这次发信。短信 `onSend` 同样只等 5 秒。
+
+实时订阅过滤器（`live-filter`）的范围比较（`>`、`>=`、`<`、`<=`）仅比较有限数值，SQL 快照查询则遵循 SQLite 列排序规则。
 
 `id`、`createdAt`、`updatedAt` 不能在 schema 里改类型。`_fts` 和 `_fts_text` 是内部列，不能当业务字段。
 

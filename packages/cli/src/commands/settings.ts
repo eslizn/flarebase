@@ -6,7 +6,7 @@ import { Command } from 'commander';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import chalk from 'chalk';
-import { fetchWithTimeout } from '../lib/fetch-with-timeout.js';
+import { assertHttpUrl, fetchWithTimeout } from '../lib/fetch-with-timeout.js';
 import { resolveServerUrl, resolveServiceKey } from '../lib/resolve-options.js';
 import { isCliStructuredError, raiseCliError } from '../lib/agent-contract.js';
 import { isJson, isQuiet } from '../lib/cli-context.js';
@@ -123,8 +123,10 @@ async function requestSettingsApi(
   init?: RequestInit,
 ): Promise<unknown> {
   try {
+    assertHttpUrl(url, 'settings URL');
     const response = await fetchWithTimeout(url, {
       ...init,
+      redirect: 'error',
       headers: {
         ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
         'X-FlareBase-Service-Key': serviceKey,

@@ -243,29 +243,43 @@ export const destroyCommand = new Command('destroy')
     const workers = deployment?.worker;
     // A replaced or renamed Worker invalidates the plan before any destructive API call.
     if (workers) await workers.verify(worker, { allowMissing: true });
+    let primaryD1Present = Boolean(primaryD1);
     if (primaryD1 && !options.dryRun) {
       if (!deployment) {
         throw new Error('The authenticated Cloudflare account and API token are required to verify the primary DB before destroy.');
       }
-      await deployment.database.verifyOwned({ id: primaryD1.id, name: primaryD1.metadata.resourceName });
+      primaryD1Present = await deployment.database.verifyOwned(
+        { id: primaryD1.id, name: primaryD1.metadata.resourceName },
+        { allowMissing: true },
+      );
     }
+    const presentKvIds = new Set<string>(ownedKv.map((record) => record.id));
     if (ownedKv.length > 0 && !options.dryRun) {
       if (!deployment) {
         throw new Error('The authenticated Cloudflare account and API token are required to verify KV before destroy.');
       }
       for (const record of ownedKv) {
-        await deployment.kv.verifyOwned({ id: record.id, name: record.metadata.resourceName });
+        const present = await deployment.kv.verifyOwned(
+          { id: record.id, name: record.metadata.resourceName },
+          { allowMissing: true },
+        );
+        if (!present) presentKvIds.delete(record.id);
       }
     }
+    const presentVectorizeNames = new Set<string>(ownedVectorize.map((record) => record.name));
     if (ownedVectorize.length > 0 && !options.dryRun) {
       if (!deployment) {
         throw new Error('The authenticated Cloudflare account and API token are required to verify Vectorize before destroy.');
       }
-      for (const record of ownedVectorize) await deployment.vectorIndex.verify(vectorIndexProof(record));
+      for (const record of ownedVectorize) {
+        const present = await deployment.vectorIndex.verify(vectorIndexProof(record), { allowMissing: true });
+        if (!present) presentVectorizeNames.delete(record.name);
+      }
     }
+    let turnstilePresent = Boolean(ownedTurnstile);
     if (ownedTurnstile && !options.dryRun) {
       if (!deployment) throw new Error('An API token is required for Turnstile verification.');
-      await deployment.captcha.verify(ownedTurnstile);
+      turnstilePresent = await deployment.captcha.verify(ownedTurnstile, { allowMissing: true });
     }
     const r2 = ownedR2.length > 0 ? deployment?.buckets : undefined;
     if (ownedR2.length > 0 && !options.dryRun) {
@@ -304,13 +318,21 @@ export const destroyCommand = new Command('destroy')
     }
 
     if (ownedTurnstile) {
-      await runDeleteStep(`Turnstile ${ownedTurnstile.name}`, !!options.dryRun, result, async () => {
-        if (!deployment) throw new Error('An API token is required to delete verified Turnstile.');
-        await deployment.captcha.deleteOwned(ownedTurnstile);
-      });
+      if (!turnstilePresent) {
+        result.skipped.push(`Turnstile ${ownedTurnstile.name} (already deleted)`);
+      } else {
+        await runDeleteStep(`Turnstile ${ownedTurnstile.name}`, !!options.dryRun, result, async () => {
+          if (!deployment) throw new Error('An API token is required to delete verified Turnstile.');
+          await deployment.captcha.deleteOwned(ownedTurnstile);
+        });
+      }
     }
 
     for (const record of ownedVectorize) {
+      if (!presentVectorizeNames.has(record.name)) {
+        result.skipped.push(`vectorize ${record.binding} (already deleted)`);
+        continue;
+      }
       await runDeleteStep(`vectorize ${record.binding}`, !!options.dryRun, result, async () => {
         if (!deployment) throw new Error('An API token is required to delete verified Vectorize.');
         await deployment.vectorIndex.deleteOwned(vectorIndexProof(record));
@@ -319,6 +341,10 @@ export const destroyCommand = new Command('destroy')
 
     // Keep the KV manifest namespace until all other resource deletions are confirmed.
     for (const record of ownedKv.sort((a, b) => Number(a.binding === 'KV') - Number(b.binding === 'KV'))) {
+      if (!presentKvIds.has(record.id)) {
+        result.skipped.push(`kv_namespace ${record.binding} (already deleted)`);
+        continue;
+      }
       if (result.failures.length > 0) {
         result.skipped.push(`kv_namespace ${record.binding} (skipped: another resource could not be removed)`);
         continue;
@@ -330,7 +356,9 @@ export const destroyCommand = new Command('destroy')
     }
 
     if (primaryD1) {
-      if (result.failures.length > 0) {
+      if (!primaryD1Present) {
+        result.skipped.push('d1_database DB (already deleted)');
+      } else if (result.failures.length > 0) {
         result.skipped.push('d1_database DB (skipped: another resource could not be removed)');
       } else {
         await runDeleteStep('d1_database DB', !!options.dryRun, result, async () => {

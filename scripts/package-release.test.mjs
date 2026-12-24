@@ -18,4 +18,5 @@ test('published README concatenates the shared and server contracts', () => {
   assert.match(readme.slice(serverAt, webAt), /## 职责/);
   assert.match(readme, /# @flarebase\/cli/);
   assert.match(readme, /# @flarebase\/plugin-core/);
+  assert.match(readme, /# @flarebase\/dashboard/);
 });

@@ -5,11 +5,13 @@
  *   reset-password — Reset admin password via Service Key or Cloudflare D1 direct access
  */
 import { Command } from 'commander';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { webcrypto } from 'node:crypto';
 import chalk from 'chalk';
-import { fetchWithTimeout } from '../lib/fetch-with-timeout.js';
+import { assertHttpUrl, fetchWithTimeout } from '../lib/fetch-with-timeout.js';
 import { resolveOptionalServiceKey, resolveServerUrl } from '../lib/resolve-options.js';
 import {
   isCliStructuredError,
@@ -159,35 +161,32 @@ async function resetViaD1Direct(
     if (!isQuiet()) {
       console.log('🔄 Resetting password...');
     }
-    execFileSync(
-      wranglerCommand(),
-      wranglerArgs([
-        'wrangler', 'd1', 'execute', dbName,
-        ...d1ScopeArgs,
-        '--command', `UPDATE _admins SET passwordHash = ${toSqliteStringLiteral(passwordHash)}, updatedAt = ${toSqliteStringLiteral(now)} WHERE id = ${toSqliteStringLiteral(adminId)}`,
-      ]),
-      {
-        cwd: configDir,
-        encoding: 'utf-8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        timeout: 30000,
-      },
-    );
-
-    execFileSync(
-      wranglerCommand(),
-      wranglerArgs([
-        'wrangler', 'd1', 'execute', dbName,
-        ...d1ScopeArgs,
-        '--command', `DELETE FROM _admin_sessions WHERE adminId = ${toSqliteStringLiteral(adminId)}`,
-      ]),
-      {
-        cwd: configDir,
-        encoding: 'utf-8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        timeout: 30000,
-      },
-    );
+    const sqlDir = mkdtempSync(join(tmpdir(), 'flarebase-admin-reset-'));
+    const sqlPath = join(sqlDir, 'reset.sql');
+    const sql = [
+      `UPDATE _admins SET passwordHash = ${toSqliteStringLiteral(passwordHash)}, updatedAt = ${toSqliteStringLiteral(now)} WHERE id = ${toSqliteStringLiteral(adminId)};`,
+      `DELETE FROM _admin_sessions WHERE adminId = ${toSqliteStringLiteral(adminId)};`,
+      '',
+    ].join('\n');
+    try {
+      writeFileSync(sqlPath, sql, { encoding: 'utf-8', mode: 0o600 });
+      execFileSync(
+        wranglerCommand(),
+        wranglerArgs([
+          'wrangler', 'd1', 'execute', dbName,
+          ...d1ScopeArgs,
+          '--file', sqlPath,
+        ]),
+        {
+          cwd: configDir,
+          encoding: 'utf-8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          timeout: 30000,
+        },
+      );
+    } finally {
+      rmSync(sqlDir, { recursive: true, force: true });
+    }
 
     return {
       mode: 'd1_direct',
@@ -357,8 +356,10 @@ adminCommand
       }
 
       try {
+        assertHttpUrl(url, 'admin URL');
         const resp = await fetchWithTimeout(`${url}/admin/api/internal/reset-password`, {
           method: 'POST',
+          redirect: 'error',
           headers: {
             'Content-Type': 'application/json',
             'X-FlareBase-Service-Key': serviceKey,

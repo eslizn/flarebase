@@ -239,11 +239,24 @@ id = "8eab60483d504099a487e84d6e671426"
   const entry = join(project, 'sdk-smoke.ts');
   writeFileSync(entry, `
     import { defineConfig, defineFunction } from ${JSON.stringify(packageName)};
+    import type { HttpClient } from ${JSON.stringify(`${packageName}/core`)};
     import { createClient } from ${JSON.stringify(`${packageName}/web`)};
     import { createAdminClient } from ${JSON.stringify(`${packageName}/admin`)};
+    import { createServerClient } from ${JSON.stringify(`${packageName}/ssr`)};
     import { definePlugin } from ${JSON.stringify(`${packageName}/plugin`)};
+    import { run } from ${JSON.stringify(`${packageName}/tooling`)};
     import { createClient as createCompatClient } from ${JSON.stringify(`${packageName}/sdk`)};
-    export const entries = [defineConfig, defineFunction, createClient, createAdminClient, definePlugin, createCompatClient];
+    export type CoreRef = HttpClient;
+    export const entries = [
+      defineConfig,
+      defineFunction,
+      createClient,
+      createAdminClient,
+      createServerClient,
+      definePlugin,
+      run,
+      createCompatClient,
+    ];
   `);
   const tsc = fileURLToPath(new URL('../node_modules/typescript/bin/tsc', import.meta.url));
   execFileSync(process.execPath, [tsc, '--noEmit', '--strict', '--module', 'ESNext',

@@ -31,7 +31,6 @@ admin-build/
 build/
 coverage/
 dist/
-docs/static/llms*.txt
 docs/static/search-index*.json
 node_modules/
 

@@ -9,6 +9,7 @@ import {
   readFileSync,
   readlinkSync,
   rmSync,
+  statSync,
   unlinkSync,
   symlinkSync,
   writeFileSync,
@@ -267,7 +268,14 @@ function copyAdminExtensionsBuild(
   if (!existsSync(source)) {
     throw new Error(`Admin extensions directory is missing: ${source}`);
   }
+  if (!statSync(source).isDirectory()) {
+    throw new Error(`Admin extensions path is not a directory: ${source}`);
+  }
+  const resolvedProjectDir = realpathSync(projectDir);
   const resolvedSource = realpathSync(source);
+  if (resolvedSource !== resolvedProjectDir && !resolvedSource.startsWith(resolvedProjectDir + sep)) {
+    throw new Error(`Admin extensions directory '${adminExtensions.directory}' escapes the project directory.`);
+  }
   for (const mod of adminExtensions.modules ?? []) {
     const candidate = resolve(source, mod);
     if (candidate !== source && !candidate.startsWith(source + sep)) {
@@ -279,6 +287,9 @@ function copyAdminExtensionsBuild(
     const resolvedCandidate = realpathSync(candidate);
     if (resolvedCandidate !== resolvedSource && !resolvedCandidate.startsWith(resolvedSource + sep)) {
       throw new Error(`Admin extension module '${mod}' escapes admin extensions directory '${adminExtensions.directory}'.`);
+    }
+    if (!statSync(resolvedCandidate).isFile()) {
+      throw new Error(`Admin extension module is not a regular file: ${candidate}`);
     }
   }
   const target = join(assetsDir, 'admin', 'extensions');

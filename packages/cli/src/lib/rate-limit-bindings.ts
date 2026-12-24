@@ -54,10 +54,16 @@ function normalizePeriod(period: unknown): 10 | 60 {
   return period === 10 ? 10 : DEFAULT_PERIOD;
 }
 
+const RATE_LIMIT_NAMESPACE_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
 function normalizeNamespaceId(namespaceId: unknown, fallback: string): string {
   if (typeof namespaceId !== 'string') return fallback;
   const trimmed = namespaceId.trim();
-  return trimmed || fallback;
+  if (!trimmed) return fallback;
+  if (!RATE_LIMIT_NAMESPACE_ID_PATTERN.test(trimmed)) {
+    throw new Error(`Invalid rate-limit namespaceId '${trimmed}': use 1-64 alphanumeric, dash, or underscore characters.`);
+  }
+  return trimmed;
 }
 
 export function resolveRateLimitBindings(

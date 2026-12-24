@@ -36,7 +36,7 @@
 - Cloud deploy and dry-run no longer warn solely because `release` is false or unspecified. This does not change runtime access rules.
 - `logs --filter status:<value>` accepts Wrangler invocation outcomes (`ok`, `error`, `canceled`), not HTTP status codes.
 
-- One prebuilt Git package includes the SDKs, CLI, and dashboard. Wrangler is an optional peer for SDK consumers; Cloudflare development and deploy projects install it explicitly.
+- One published `@eslizn/flarebase` package on GitHub Packages includes the SDKs, CLI, and dashboard. Wrangler is an optional peer for SDK consumers; Cloudflare development and deploy projects install it explicitly.
 
 ### Admin Dashboard
 

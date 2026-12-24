@@ -267,6 +267,17 @@ export function cloudflareDeploy(options: DeploymentTransport): CloudflareDeploy
   const endpoint = `https://api.cloudflare.com/client/v4/accounts/${accountId}`;
   const headers = () => ({ Authorization: `Bearer ${token()}` });
 
+  const isCloudflareNotFoundEnvelope = (
+    status: number,
+    body: { success?: unknown; errors?: Array<{ code?: unknown }> } | null,
+  ): boolean => (
+    status === 404
+    && body?.success === false
+    && Array.isArray(body.errors)
+    && body.errors.length > 0
+    && body.errors.some((e) => Number.isInteger(e?.code))
+  );
+
   const database: WranglerNamedResource = {
     list: () => parseD1DatabaseListOutput(runResource(['wrangler', 'd1', 'list', '--json']))
       .map(({ uuid, name }) => ({ id: uuid, name })),
@@ -276,9 +287,13 @@ export function cloudflareDeploy(options: DeploymentTransport): CloudflareDeploy
         'Wrangler did not report exactly one valid primary DB ID.');
       return { id, name };
     },
-    async verifyOwned({ id, name }) {
+    async verifyOwned({ id, name }, verifyOptions) {
       const response = await options.request(`${d1Url(id)}?fields=uuid,name`, { headers: headers(), redirect: 'error' });
       if (!response.ok) {
+        if (verifyOptions?.allowMissing && response.status === 404) {
+          const errBody = await response.json().catch(() => null) as { success?: unknown; errors?: Array<{ code?: unknown }> } | null;
+          if (isCloudflareNotFoundEnvelope(response.status, errBody)) return false;
+        }
         throw new Error(`Cannot verify the owned primary DB before destroy (Cloudflare HTTP ${response.status}).`);
       }
       const body = await response.json() as { success?: unknown; result?: { uuid?: unknown; name?: unknown } } | null;
@@ -287,6 +302,7 @@ export function cloudflareDeploy(options: DeploymentTransport): CloudflareDeploy
         || actualId.toLowerCase() !== id.toLowerCase() || body.result?.name !== name) {
         throw new Error('Cannot verify the owned primary DB by ID and name. No Cloudflare resources were deleted.');
       }
+      return true;
     },
     async deleteVerified(id) {
       const response = await options.request(d1Url(id), { method: 'DELETE', headers: headers(), redirect: 'error' });
@@ -313,14 +329,21 @@ export function cloudflareDeploy(options: DeploymentTransport): CloudflareDeploy
         'Wrangler did not report exactly one valid KV namespace ID.');
       return { id, name };
     },
-    async verifyOwned({ id, name }) {
+    async verifyOwned({ id, name }, verifyOptions) {
       const response = await options.request(kvUrl(id), { headers: headers(), redirect: 'error' });
-      if (!response.ok) throw new Error(`Cannot verify owned KV before destroy (Cloudflare HTTP ${response.status}).`);
+      if (!response.ok) {
+        if (verifyOptions?.allowMissing && response.status === 404) {
+          const errBody = await response.json().catch(() => null) as { success?: unknown; errors?: Array<{ code?: unknown }> } | null;
+          if (isCloudflareNotFoundEnvelope(response.status, errBody)) return false;
+        }
+        throw new Error(`Cannot verify owned KV before destroy (Cloudflare HTTP ${response.status}).`);
+      }
       const body = await response.json() as { success?: unknown; result?: { id?: unknown; title?: unknown } } | null;
       if (body?.success !== true || !isKvId(body.result?.id) || body.result.id.toLowerCase() !== id.toLowerCase()
         || body.result.title !== name) {
         throw new Error('Cannot verify owned KV by ID and title before destroy.');
       }
+      return true;
     },
     async deleteVerified(id) {
       const response = await options.request(kvUrl(id), { method: 'DELETE', headers: headers(), redirect: 'error' });
@@ -468,11 +491,13 @@ function cloudflareVectorIndexDeployment(
     return vectorIndexDetails(await requestVectorIndex(accountId, token(), 'GET', name));
   }
 
-  async function verify(proof: DeployVectorProof) {
+  async function verify(proof: DeployVectorProof, verifyOptions?: { allowMissing?: boolean }): Promise<boolean> {
     const index = await lookup(proof.name);
+    if (!index && verifyOptions?.allowMissing) return false;
     if (!index || index.name !== proof.name || index.createdOn !== proof.createdOn || index.reservationTag !== proof.reservationTag) {
       throw new Error('Vectorize ownership does not match the remote index generation.');
     }
+    return true;
   }
 
   return {
@@ -484,7 +509,7 @@ function cloudflareVectorIndexDeployment(
       }));
     },
     async deleteOwned(proof) {
-      await verify(proof);
+      if (!(await verify(proof, { allowMissing: true }))) return;
       await requestVectorIndex(accountId, token(), 'DELETE', proof.name);
     },
   };

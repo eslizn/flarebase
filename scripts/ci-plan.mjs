@@ -120,6 +120,69 @@ function isServerSdkContract(filePath) {
   );
 }
 
+const SERVER_FULL_INTEGRATION_EXACT = new Set([
+  'packages/server/src/index.ts',
+  'packages/server/src/lib/service-key.ts',
+  'packages/server/src/lib/jwt.ts',
+  'packages/server/src/lib/d1-handler.ts',
+  'packages/server/src/lib/validation.ts',
+  'packages/server/src/lib/rules.ts',
+]);
+
+function isServerFullIntegrationSource(filePath) {
+  if (!filePath.startsWith('packages/server/src/') || filePath.startsWith('packages/server/src/__tests__/')) {
+    return false;
+  }
+  return (
+    SERVER_FULL_INTEGRATION_EXACT.has(filePath) ||
+    filePath.startsWith('packages/server/src/middleware/') ||
+    filePath.startsWith('packages/server/src/lib/cloudflare/') ||
+    filePath.startsWith('packages/server/src/lib/runtime-') ||
+    filePath.startsWith('packages/server/src/lib/auth-')
+  );
+}
+
+function serverDomainIntegrationTargets(filePath) {
+  if (!filePath.startsWith('packages/server/src/') || filePath.startsWith('packages/server/src/__tests__/')) {
+    return [];
+  }
+  if (filePath === 'packages/server/src/lib/openapi.ts') {
+    return ['test/integration/openapi-spec.test.ts'];
+  }
+  if (filePath === 'packages/server/src/routes/admin.ts') {
+    return ['test/integration/admin.test.ts'];
+  }
+  if (filePath === 'packages/server/src/routes/auth.ts') {
+    return ['test/integration/auth-session.test.ts', 'test/integration/auth-email-otp.test.ts'];
+  }
+  if (filePath === 'packages/server/src/routes/oauth.ts') {
+    return ['test/integration/auth-oauth.test.ts'];
+  }
+  if (filePath === 'packages/server/src/routes/storage.ts') {
+    return ['test/integration/storage.test.ts'];
+  }
+  if (filePath === 'packages/server/src/routes/push.ts' || filePath.startsWith('packages/server/src/lib/push-')) {
+    return ['test/integration/push.test.ts'];
+  }
+  if (
+    filePath === 'packages/server/src/routes/analytics-api.ts' ||
+    filePath === 'packages/server/src/durable-objects/logs-do.ts' ||
+    filePath === 'packages/server/src/lib/log-writer.ts'
+  ) {
+    return ['test/integration/analytics.test.ts'];
+  }
+  if (filePath.startsWith('packages/server/src/durable-objects/room')) {
+    return ['test/integration/room.test.ts', 'test/integration/room-members.test.ts'];
+  }
+  if (filePath === 'packages/server/src/durable-objects/database-live-do.ts') {
+    return ['test/integration/database-live.test.ts'];
+  }
+  if (filePath === 'packages/server/src/routes/functions.ts' || filePath === 'packages/server/src/lib/functions.ts') {
+    return ['test/integration/functions.test.ts', 'test/integration/functions-routing.test.ts'];
+  }
+  return ['test/integration/openapi-spec.test.ts', 'test/integration/security.test.ts'];
+}
+
 const MOCK_FCM_SCRIPTS = new Set([
   'scripts/mock-fcm-server.ts',
   'scripts/start-mock-fcm-server.sh',
@@ -213,6 +276,7 @@ export function computeCiPlan(options = {}) {
   let ciScripts = false;
   let eslintConfig = false;
   let shared = false;
+  let sharedRuntime = false;
   let server = false;
   let serverIntegrationHarness = false;
   let serverSdkContract = false;
@@ -224,6 +288,7 @@ export function computeCiPlan(options = {}) {
   let packaging = false;
   let packagingHeavy = false;
   let mockFcm = false;
+  let serviceRunner = false;
   let unknownCode = false;
   const integrationFileSet = new Set();
 
@@ -244,6 +309,9 @@ export function computeCiPlan(options = {}) {
     if (filePath.startsWith('packages/shared/') || filePath.startsWith('packages/plugins/')) {
       shared = true;
       matched = true;
+      if (filePath.startsWith('packages/shared/src/')) {
+        sharedRuntime = true;
+      }
     }
     if (filePath.startsWith('packages/server/')) {
       server = true;
@@ -253,6 +321,15 @@ export function computeCiPlan(options = {}) {
       }
       if (affectsRuntimeOpenApi(filePath) && fileExists(OPENAPI_INTEGRATION_TEST)) {
         integrationFileSet.add(OPENAPI_INTEGRATION_TEST.slice('packages/server/'.length));
+      }
+      if (isServerFullIntegrationSource(filePath)) {
+        serverIntegrationHarness = true;
+      } else {
+        for (const target of serverDomainIntegrationTargets(filePath)) {
+          if (fileExists(`packages/server/${target}`)) {
+            integrationFileSet.add(target);
+          }
+        }
       }
       if (isServerIntegrationHarness(filePath)) {
         serverIntegrationHarness = true;
@@ -284,6 +361,9 @@ export function computeCiPlan(options = {}) {
       matched = true;
       if (PACKAGING_HEAVY_EXACT.has(filePath)) {
         packagingHeavy = true;
+      }
+      if (filePath === 'scripts/run-with-services.mjs') {
+        serviceRunner = true;
       }
     }
     if (MOCK_FCM_SCRIPTS.has(filePath)) {
@@ -339,15 +419,15 @@ export function computeCiPlan(options = {}) {
   let run_integration_targeted = false;
   let integration_files = [];
 
-  if (serverIntegrationHarness || integrationList.length > 8) {
+  if (sharedRuntime || serverIntegrationHarness || integrationList.length > 8) {
     run_integration_full = true;
   } else if (integrationList.length > 0) {
     run_integration_targeted = true;
     integration_files = integrationList;
   }
 
-  const run_sdk_e2e = Boolean(sdk || serverSdkContract || mockFcm);
-  const run_dashboard_e2e = Boolean(dashboard);
+  const run_sdk_e2e = Boolean(sdk || serverSdkContract || mockFcm || serviceRunner);
+  const run_dashboard_e2e = Boolean(dashboard || serviceRunner);
   // The workerd template is a smoke input, not part of the published package.
   const workerdTemplate = files.some((file) => file.startsWith('examples/workerd-self-host/') && !file.endsWith('.md'));
   const packageSmoke = Boolean(shared || server || cli || dashboard || sdkPackaged || packaging || unknownCode);

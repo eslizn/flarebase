@@ -285,7 +285,7 @@ export function cloudflareCaptchaDeployment(accountId: string, token: () => stri
     setHostnames: async (widget, hostnames, phase) => updateManagedTurnstileHostnames(accountId, token(), widget, hostnames, phase),
     deploymentSnapshot: async workerName => readWorkerDeploymentSnapshot(accountId, token(), workerName),
     readVersionBindings: async (workerName, versionId) => readVersionBindings(accountId, token(), workerName, versionId),
-    verify: async proof => verifyTurnstileWidget(accountId, token(), proof),
+    verify: async (proof, options) => verifyTurnstileWidget(accountId, token(), proof, options),
     deleteOwned: async proof => deleteOwnedTurnstile(accountId, token(), proof),
   };
 }

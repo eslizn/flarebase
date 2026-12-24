@@ -251,21 +251,33 @@ export interface PluginPushProxy {
  * @typeParam TConfig - Plugin config shape from definePlugin<TConfig>()
  */
 export interface PluginFunctionContext<TConfig = Record<string, unknown>> {
+  /** Keep background work alive after the function response is returned. */
+  waitUntil?: (promise: Promise<unknown>) => void;
   /** The incoming HTTP request. */
   request: Request;
   /** Authenticated user (null if unauthenticated). */
   auth: {
     id: string;
     email?: string;
+    role?: string;
+    sessionId?: string;
     isAnonymous?: boolean;
     custom?: Record<string, unknown>;
+    meta?: Record<string, unknown>;
   } | null;
+  /** Validated Service Key metadata when request passed config.serviceKeys validation. */
+  serviceKey?: { kid: string; tier: 'root' | 'scoped'; scopes: string[] } | null;
   /** Plugin-specific config — typed via definePlugin<TConfig>(). Injected by factory closure. */
   pluginConfig: TConfig;
   /** Route parameters extracted from trigger path (e.g. `/stripe/[id]` → `{ id: '...' }`). */
   params: Record<string, string>;
   /** Server-side FlareBase admin client (admin-level access — bypasses access rules). */
   admin: PluginAdminContext;
+  /** The committed business table and operation for DB triggers. */
+  trigger?: {
+    table?: string;
+    event?: 'insert' | 'update' | 'delete';
+  };
   /** Trigger data (before/after for DB triggers). */
   data?: { before?: Record<string, unknown>; after?: Record<string, unknown> };
 }
@@ -498,12 +510,12 @@ export function createMockContext<TConfig = Record<string, unknown>>(options?: {
   const method = options?.method ?? 'POST';
   const url = options?.url ?? 'http://localhost:8787/api/functions/test';
   const headers = new Headers(options?.headers);
-  if (options?.body) headers.set('Content-Type', 'application/json');
+  if (options?.body !== undefined) headers.set('Content-Type', 'application/json');
 
   const request = new Request(url, {
     method,
     headers,
-    body: options?.body ? JSON.stringify(options.body) : undefined,
+    body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
   });
 
   // In-memory table store for testing
@@ -532,7 +544,14 @@ export function createMockContext<TConfig = Record<string, unknown>>(options?: {
         return structuredClone(item);
       },
       async update(id, data) {
-        const item = { ...await getOne(id), ...structuredClone(data), id, updatedAt: new Date().toISOString() };
+        const existing = await getOne(id);
+        const item = {
+          ...existing,
+          ...structuredClone(data),
+          id,
+          createdAt: existing.createdAt,
+          updatedAt: new Date().toISOString(),
+        };
         store.set(id, item);
         return structuredClone(item);
       },
@@ -562,6 +581,9 @@ export function createMockContext<TConfig = Record<string, unknown>>(options?: {
           (operator === '==' ? row[field] === value : row[field] !== value), max);
       },
       limit(n) {
+        if (!Number.isInteger(n) || n < 0) {
+          throw new RangeError('limit must be a non-negative integer.');
+        }
         return createTableProxy(name, matches, n);
       },
     };
@@ -702,6 +724,7 @@ export function createMockContext<TConfig = Record<string, unknown>>(options?: {
   };
 
   return {
+    waitUntil: () => {},
     request,
     auth: options?.auth ?? null,
     pluginConfig: (options?.pluginConfig ?? {}) as TConfig,

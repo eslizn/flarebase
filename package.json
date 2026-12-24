@@ -34,7 +34,7 @@
     "pnpm": {
         "peerDependencyRules": {
             "allowedVersions": {
-                "@cloudflare/workers-types": "5.20261211.1"
+                "@cloudflare/workers-types": "5.20261214.1"
             }
         },
         "overrides": {

@@ -148,19 +148,11 @@ function sampleBody(operationId: string): string {
     authSignup: '{ email: `smoke-signup-${Date.now()}@test.com`, password: "SmokeTest1234!" }',
     authSignin: '{ email: "smoke@test.com", password: "SmokeTest1234!" }',
     authSigninAnonymous: '{}',
-    authRefreshToken: '{ refreshToken: "smoke-refresh-token" }',
     authRefresh: '{ refreshToken: "smoke-refresh-token" }',
     authChangePassword: '{ currentPassword: "Old1234!", newPassword: "New1234!" }',
-    authForgotPassword: '{ email: "smoke@test.com" }',
     authResetPassword: '{ token: "smoke-token", password: "Reset1234!" }',
     authVerifyEmail: '{ token: "smoke-verify-token" }',
     authLinkEmail: '{ email: "smoke-link@test.com", password: "Link1234!" }',
-    authPasskeysRegisterBegin: '{}',
-    authPasskeysRegisterFinish: '{ credential: {} }',
-    authPasskeysAuthBegin: '{}',
-    authPasskeysAuthFinish: '{ credential: {} }',
-    authMfaEnroll: '{ type: "totp" }',
-    authMfaChallenge: '{ factorId: "smoke-factor" }',
 
     // Admin Auth
     adminAuthCreateUser: '{ email: `smoke-admin-${Date.now()}@test.com`, password: "Admin1234!" }',
@@ -170,7 +162,6 @@ function sampleBody(operationId: string): string {
     // Admin Data
     adminCreateTableRecord: '{ name: `smoke-category-${Date.now()}`, slug: `smoke-category-${Date.now()}` }',
     adminUpdateTableRecord: '{ title: "smoke-updated" }',
-    adminBatchTableRecords: '{ records: [{ title: "smoke-batch" }] }',
 
     // DB single-instance
     dbBatchRecords: '{ records: [{ title: "smoke-batch" }] }',
@@ -205,16 +196,12 @@ function sampleBody(operationId: string): string {
     patchPushTokens: '{ userId: "smoke-user", deviceId: "smoke-device-1", metadata: { source: "smoke" } }',
 
     // Analytics
-    trackEvents: '{ events: [{ name: "smoke_test", timestamp: 0 }] }',
+    trackEvents: '{ events: [{ name: "smoke_test", timestamp: Date.now() }] }',
 
     // Admin misc
-    adminBroadcast: '{ channel: "smoke", event: "test", data: {} }',
     adminImportTable: '{ records: [{ title: "smoke-import" }] }',
     adminExecuteMenuAction: '{}',
     adminRulesTest: '{ table: "posts", auth: null, operations: ["read"] }',
-    adminCreateStorageBucket: '{ name: "smoke-bucket" }',
-    adminCreateTable: '{ name: "smoke_table", columns: [] }',
-    adminUpdateTable: '{ columns: [] }',
 
     // Admin auth (additional)
     adminAuthImportUsers: '{ users: [] }',
@@ -257,9 +244,6 @@ function sampleBody(operationId: string): string {
     authMfaVerify: '{ mfaTicket: "smoke-ticket", code: "123456" }',
     authMfaRecovery: '{ mfaTicket: "smoke-ticket", recoveryCode: "smoke-recovery-code" }',
     authMfaTotpDelete: '{ password: "SmokeTest1234!" }',
-    addRoomRealtimeTracks: '{ sessionId: "smoke-session", tracks: [{ location: "local", trackName: "audio-track", kind: "audio" }] }',
-    renegotiateRoomRealtimeSession: '{ sessionId: "smoke-session", sessionDescription: { sdp: "v=0\\r\\n", type: "offer" } }',
-    closeRoomRealtimeTracks: '{ sessionId: "smoke-session", tracks: [{ mid: "0" }] }',
 
     // Admin test push
     adminTestPushSend: '{ userId: "smoke-user", title: "smoke", body: "test" }',
@@ -610,7 +594,7 @@ function generateTestFile(tag: string, routes: RouteEntry[]): string {
       }
       lines.push(`    const { status } = await api('${route.method}', '${route.resolvedPath}', {`);
       lines.push(`      headers: { 'X-FlareBase-Service-Key': SK },`);
-      lines.push(`      body: { __invalid_field__: true, $$badKey: [null, undefined], nested: { bad: Symbol } },`);
+      lines.push(`      body: { __invalid_field__: true, $$badKey: [null], nested: { bad: "__invalid__" } },`);
       lines.push(`    });`);
       lines.push(`    expect(status).toBeGreaterThanOrEqual(400);`);
       lines.push(`    expect(status).toBeLessThan(500);`);

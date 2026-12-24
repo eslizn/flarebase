@@ -24,7 +24,7 @@ FlareBase 是面向 Cloudflare Workers 的 TypeScript 后端框架，通过 GitH
     "@eslizn/flarebase": "canary"
   },
   "devDependencies": {
-    "wrangler": "4.172.1"
+    "wrangler": "4.173.1"
   }
 }
 ```

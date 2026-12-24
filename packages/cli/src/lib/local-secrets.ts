@@ -17,18 +17,32 @@ function writePrivateFileAtomic(filePath: string, content: string): void {
   }
 }
 
+const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+function validateEnvEntry(key: string, value: string): void {
+  if (!ENV_KEY_PATTERN.test(key)) {
+    throw new Error(`Invalid environment variable key '${key}'.`);
+  }
+  if (/[\r\n\0]/.test(value)) {
+    throw new Error(`Environment variable '${key}' must not contain newline or NUL characters.`);
+  }
+}
+
 /**
  * Upsert `values` into an env file while preserving existing comments,
  * ordering, and unrelated keys. Existing keys are patched in place; new keys
  * are appended. Only creates the file (with `comment` header) if it is missing.
  */
 export function upsertEnvFile(filePath: string, values: Record<string, string>, comment: string): void {
+  for (const [key, value] of Object.entries(values)) {
+    validateEnvEntry(key, value);
+  }
   const exists = existsSync(filePath);
   const raw = exists ? readFileSync(filePath, 'utf-8') : '';
   const remaining: Record<string, string> = { ...values };
 
   const hadTrailingNewline = raw.endsWith('\n');
-  const lines = raw.length > 0 ? raw.replace(/\n$/, '').split('\n') : [];
+  const lines = raw.length > 0 ? raw.replace(/\r?\n$/, '').split(/\r?\n/) : [];
 
   const patched = lines.map((line) => {
     const trimmed = line.trim();
@@ -62,6 +76,7 @@ export function upsertEnvValue(
   value: string,
   headerComment: string,
 ): void {
+  validateEnvEntry(key, value);
   if (!existsSync(filePath)) {
     const freshContent = [headerComment, '', `${key}=${value}`, ''].join('\n');
     writePrivateFileAtomic(filePath, freshContent);
