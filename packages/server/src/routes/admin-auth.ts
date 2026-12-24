@@ -7,7 +7,7 @@ import { parsePagination } from '../lib/pagination.js';
 import { generateId } from '../lib/uuid.js';
 import { parseConfig } from '../lib/runtime-config.js';
 import { getWorkerUrl } from '../lib/functions.js';
-import { executeAuthHook } from './auth.js';
+import { executeAuthHook } from './auth/shared.js';
 import * as authView from '../lib/auth-view.js';
 import { hashPassword } from '../lib/password.js';
 import { resolveAuthDb, type AuthDb } from '../lib/auth-db.js';

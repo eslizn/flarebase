@@ -100,7 +100,7 @@ import {
   readAdminRefreshCookie,
 } from '../lib/admin-session-cookie.js';
 import { resolveAdminJwtAuthority } from '../lib/admin-auth-authority.js';
-import { dispatchAdminPasswordResetEmail } from './auth.js';
+import { dispatchAdminPasswordResetEmail } from './auth/shared.js';
 
 const BUILT_IN_RATE_LIMIT_GROUPS = [
   'global',

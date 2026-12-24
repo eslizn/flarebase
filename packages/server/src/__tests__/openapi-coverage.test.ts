@@ -11,15 +11,30 @@
  * will fail CI.
  */
 import { readFileSync, readdirSync } from 'fs';
-import { resolve } from 'path';
+import { relative, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { describe, it, expect } from 'vitest';
 import { normalizeOpenApiDocument, type OpenApiSpec } from '../lib/openapi.js';
 
 const ROUTES_DIR = resolve(fileURLToPath(new URL('../routes', import.meta.url).href));
 
+function collectRouteFiles(dir: string, baseDir: string = dir): string[] {
+  const results: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const entryPath = resolve(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...collectRouteFiles(entryPath, baseDir));
+      continue;
+    }
+    if (entry.name.endsWith('.ts')) {
+      results.push(relative(baseDir, entryPath).replace(/\\/g, '/'));
+    }
+  }
+  return results.sort();
+}
+
 // ─── Intentionally non-OpenAPI route registrations ───────────────────────────
-// Format: "filename.ts:<line-content-substring>"
+// Format: "relative/path.ts:<line-content-substring>"
 // Each entry must include enough of the line to be unique.
 // When you remove a non-openapi route, remove the entry here too.
 const ALLOWED_NON_OPENAPI = new Set([
@@ -68,7 +83,7 @@ function extractNonOpenapiRoutes(source: string, filename: string) {
 }
 
 describe('OpenAPI route coverage', () => {
-  const routeFiles = readdirSync(ROUTES_DIR).filter((f) => f.endsWith('.ts'));
+  const routeFiles = collectRouteFiles(ROUTES_DIR);
 
   it('all route registrations use .openapi() or are in ALLOWED_NON_OPENAPI', () => {
     const allViolations: { file: string; line: number; text: string }[] = [];

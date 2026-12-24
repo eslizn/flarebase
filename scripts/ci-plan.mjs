@@ -152,10 +152,16 @@ function serverDomainIntegrationTargets(filePath) {
   if (filePath === 'packages/server/src/routes/admin.ts') {
     return ['test/integration/admin.test.ts'];
   }
-  if (filePath === 'packages/server/src/routes/auth.ts') {
+  if (
+    filePath === 'packages/server/src/routes/auth.ts' ||
+    filePath.startsWith('packages/server/src/routes/auth/')
+  ) {
     return ['test/integration/auth-session.test.ts', 'test/integration/auth-email-otp.test.ts'];
   }
-  if (filePath === 'packages/server/src/routes/oauth.ts') {
+  if (
+    filePath === 'packages/server/src/routes/oauth.ts' ||
+    filePath.startsWith('packages/server/src/routes/oauth/')
+  ) {
     return ['test/integration/auth-oauth.test.ts'];
   }
   if (filePath === 'packages/server/src/routes/storage.ts') {
