@@ -78,22 +78,41 @@ function loadTurnstileScript(): Promise<void> {
     let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
     let script: HTMLScriptElement | null = null;
 
+    let prevOnLoad: HTMLScriptElement['onload'] = null;
+    let prevOnError: HTMLScriptElement['onerror'] = null;
+    let usedEventListeners = false;
+    let chainedLoad: HTMLScriptElement['onload'] = null;
+    let chainedError: OnErrorEventHandler = null;
+    const onError = () => fail('script_load_error', 'Failed to load Turnstile script');
     const clearWaiters = () => {
       if (pollTimer) clearTimeout(pollTimer);
       if (deadlineTimer) clearTimeout(deadlineTimer);
       if (script) {
-        script.onload = null;
-        script.onerror = null;
+        if (usedEventListeners && typeof script.removeEventListener === 'function') {
+          script.removeEventListener('load', pollForTurnstile);
+          script.removeEventListener('error', onError);
+        } else if (!usedEventListeners) {
+          if (script.onload === chainedLoad) script.onload = prevOnLoad;
+          if (script.onerror === chainedError) script.onerror = prevOnError;
+        }
       }
     };
+    let created = false;
     const fail = (reason: TurnstileErrorReason, message: string) => {
       if (settled) return;
       settled = true;
       clearWaiters();
       scriptLoaded = false;
       // A script that did not initialize the expected global is unusable. It
-      // must not poison every later call through querySelector reuse.
-      script?.remove();
+      // must not poison every later call through querySelector reuse. Only
+      // remove tags created/owned by this SDK.
+      if (
+        created
+        || script?.dataset?.flarebaseTurnstile === '1'
+        || script?.getAttribute?.('data-flarebase-turnstile') === '1'
+      ) {
+        script?.remove();
+      }
       scriptLoading = null;
       reject(new TurnstileError(reason, message));
     };
@@ -118,16 +137,43 @@ function loadTurnstileScript(): Promise<void> {
     script = document.querySelector<HTMLScriptElement>(
       `script[src^="${TURNSTILE_SCRIPT_URL}"]`,
     );
-    let created = false;
     if (!script) {
       script = document.createElement('script');
       script.src = `${TURNSTILE_SCRIPT_URL}?render=explicit`;
       script.async = true;
       script.defer = true;
+      if (script.dataset) {
+        script.dataset.flarebaseTurnstile = '1';
+      } else {
+        script.setAttribute?.('data-flarebase-turnstile', '1');
+      }
       created = true;
     }
-    script.onload = pollForTurnstile;
-    script.onerror = () => fail('script_load_error', 'Failed to load Turnstile script');
+    if (typeof script.addEventListener === 'function') {
+      usedEventListeners = true;
+      script.addEventListener('load', pollForTurnstile);
+      script.addEventListener('error', onError);
+    } else {
+      prevOnLoad = script.onload ?? null;
+      prevOnError = script.onerror ?? null;
+      chainedLoad = function (this: GlobalEventHandlers, ev: Event) {
+        prevOnLoad?.call(this, ev);
+        pollForTurnstile();
+      };
+      chainedError = function (
+        this: GlobalEventHandlers,
+        event: Event | string,
+        source?: string,
+        lineno?: number,
+        colno?: number,
+        error?: Error,
+      ) {
+        prevOnError?.call(this, event, source, lineno, colno, error);
+        onError();
+      };
+      script.onload = chainedLoad;
+      script.onerror = chainedError;
+    }
     deadlineTimer = setTimeout(
       () => fail(
         'script_timeout',
@@ -145,13 +191,16 @@ function loadTurnstileScript(): Promise<void> {
 /** Create modal overlay for interactive challenge. Hidden by default. */
 function createOverlay(): { overlay: HTMLDivElement; container: HTMLDivElement; show: () => void; hide: () => void; destroy: () => void } {
   const overlay = document.createElement('div');
+  overlay.setAttribute?.('role', 'dialog');
+  overlay.setAttribute?.('aria-modal', 'true');
+  overlay.setAttribute?.('aria-label', 'Security verification');
   overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.5);display:none;align-items:center;justify-content:center;z-index:999999;';
 
   const container = document.createElement('div');
   container.style.cssText = 'background:#fff;border-radius:12px;padding:16px;box-shadow:0 4px 24px rgba(0,0,0,0.2);';
   overlay.appendChild(container);
 
-  document.body.appendChild(overlay);
+  (document.body ?? document.documentElement).appendChild(overlay);
 
   return {
     overlay,
@@ -292,13 +341,14 @@ export async function getCaptchaToken(
 const SITE_KEY_CACHE_TTL_MS = 5 * 60 * 1000;
 const siteKeyCache = new Map<string, { value: string; expiresAt: number }>();
 const siteKeyPromises = new Map<string, Promise<string | null>>();
+const siteKeyGeneration = new Map<string, number>();
 
-function canonicalBackendOrigin(baseUrl: string): string {
+function canonicalBackendBaseUrl(baseUrl: string): string {
   const parsed = new URL(baseUrl);
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error('FlareBase baseUrl must use HTTP(S).');
   }
-  return parsed.origin;
+  return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
 }
 
 /**
@@ -306,17 +356,18 @@ function canonicalBackendOrigin(baseUrl: string): string {
  * Returns null if captcha is not configured on server.
  */
 export async function fetchSiteKey(baseUrl: string): Promise<string | null> {
-  const origin = canonicalBackendOrigin(baseUrl);
-  const cached = siteKeyCache.get(origin);
+  const key = canonicalBackendBaseUrl(baseUrl);
+  const cached = siteKeyCache.get(key);
   if (cached && cached.expiresAt > Date.now()) return cached.value;
-  if (cached) siteKeyCache.delete(origin);
-  const existing = siteKeyPromises.get(origin);
+  if (cached) siteKeyCache.delete(key);
+  const existing = siteKeyPromises.get(key);
   if (existing) return existing;
 
+  const generation = siteKeyGeneration.get(key) ?? 0;
   const promise = (async () => {
     let res: Response;
     try {
-      res = await fetch(`${origin}/api/config`, {
+      res = await fetch(`${key}/api/config`, {
         signal: AbortSignal.timeout(3000),
       });
     } catch (cause) {
@@ -376,24 +427,29 @@ export async function fetchSiteKey(baseUrl: string): Promise<string | null> {
       );
     }
 
-    siteKeyCache.set(origin, {
-      value: siteKey,
-      expiresAt: Date.now() + SITE_KEY_CACHE_TTL_MS,
-    });
+    if ((siteKeyGeneration.get(key) ?? 0) === generation) {
+      siteKeyCache.set(key, {
+        value: siteKey,
+        expiresAt: Date.now() + SITE_KEY_CACHE_TTL_MS,
+      });
+    }
     return siteKey;
   })().finally(() => {
-    siteKeyPromises.delete(origin);
+    if (siteKeyPromises.get(key) === promise) {
+      siteKeyPromises.delete(key);
+    }
   });
 
-  siteKeyPromises.set(origin, promise);
+  siteKeyPromises.set(key, promise);
   return promise;
 }
 
 /** Clear a backend's cached CAPTCHA configuration after a rotation signal. */
 export function invalidateSiteKeyCache(baseUrl: string): void {
-  const origin = canonicalBackendOrigin(baseUrl);
-  siteKeyCache.delete(origin);
-  siteKeyPromises.delete(origin);
+  const key = canonicalBackendBaseUrl(baseUrl);
+  siteKeyGeneration.set(key, (siteKeyGeneration.get(key) ?? 0) + 1);
+  siteKeyCache.delete(key);
+  siteKeyPromises.delete(key);
 }
 
 /**

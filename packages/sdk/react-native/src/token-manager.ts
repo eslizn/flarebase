@@ -404,25 +404,36 @@ export class TokenManager {
   }
 
   private async restore(): Promise<void> {
+    const localEpochBeforeRestore = this.authEpoch;
     try {
       const [stored, storedEpoch] = await Promise.all([
         this.storage.getItem(this.keys.refreshToken),
         this.storage.getItem(this.keys.authEpoch),
       ]);
       const epoch = Number.parseInt(storedEpoch ?? '0', 10);
-      this.authEpoch = Number.isSafeInteger(epoch) && epoch >= 0 ? epoch : 0;
-      const pendingSignOut = await this.storage.getItem(this.keys.pendingSignOut);
-      // Pre-namespace refresh tokens are deliberately not auto-migrated: they
-      // contain no project binding, so the first of multiple clients could
-      // otherwise disclose a credential to the wrong origin.
-      if (!pendingSignOut && stored && !isTokenExpired(stored, 0)) {
-        this.refreshToken = stored;
-        this.cachedUser = extractUser(stored);
+      if (this.authEpoch === localEpochBeforeRestore) {
+        this.authEpoch = Number.isSafeInteger(epoch) && epoch >= 0 ? epoch : 0;
+        const pendingSignOut = await this.storage.getItem(this.keys.pendingSignOut);
+        // Pre-namespace refresh tokens are deliberately not auto-migrated: they
+        // contain no project binding, so the first of multiple clients could
+        // otherwise disclose a credential to the wrong origin.
+        if (
+          this.authEpoch === (Number.isSafeInteger(epoch) && epoch >= 0 ? epoch : 0)
+          && !pendingSignOut
+          && stored
+          && !isTokenExpired(stored, 0)
+        ) {
+          this.refreshToken = stored;
+          this.cachedUser = extractUser(stored);
+        }
       }
     } catch {
       // ignore storage errors on init
     }
     this.initialized = true;
+    if (this.cachedUser) {
+      this.emitAuthStateChange(this.cachedUser);
+    }
   }
 
   private enqueueStorageMutation(operation: () => Promise<void>): Promise<void> {
@@ -667,7 +678,10 @@ export class TokenManager {
   }
 
   /** Drop the current access token so the next request must refresh or fail fast. */
-  invalidateAccessToken(): void {
+  invalidateAccessToken(failedToken?: string): void {
+    if (failedToken !== undefined && this.accessToken !== failedToken) {
+      return;
+    }
     this.accessToken = null;
     if (!this.refreshToken) {
       this.cachedUser = null;

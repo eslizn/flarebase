@@ -426,6 +426,7 @@ export class StorageBucket {
         options?.signal,
       );
       if (refreshedHeaders) {
+        delete refreshedHeaders['Content-Type'];
         void response.body?.cancel().catch(() => {});
         response = await fetch(uploadUrl, {
           ...fetchOptions,
@@ -440,6 +441,46 @@ export class StorageBucket {
     }
 
     return (await response.json()) as FileInfo;
+  }
+
+  /** Upload a single multipart chunk with one coordinated 401 auth refresh retry. */
+  private async uploadMultipartPart(
+    uploadId: string,
+    partNumber: number,
+    key: string,
+    chunk: Blob,
+    signal?: AbortSignal,
+  ): Promise<Response> {
+    const headers = await this.httpClient.getAuthHeaders();
+    delete headers['Content-Type'];
+
+    const params = new URLSearchParams({
+      uploadId,
+      partNumber: String(partNumber),
+      key,
+    });
+    const url = `${this.httpClient.getBaseUrl()}/api/storage/${this.encodedBucket}/multipart/upload-part?${params}`;
+
+    let response = await fetch(url, { method: 'POST', headers, body: chunk, signal });
+    if (
+      response.status === 401
+      && typeof this.httpClient.refreshAuthHeadersAfterUnauthorized === 'function'
+    ) {
+      let refreshedHeaders: Record<string, string> | null = null;
+      try {
+        refreshedHeaders = await this.httpClient.refreshAuthHeadersAfterUnauthorized(headers, signal);
+      } catch (error) {
+        throwIfAborted(signal);
+        void error;
+        return response;
+      }
+      if (refreshedHeaders) {
+        delete refreshedHeaders['Content-Type'];
+        void response.body?.cancel().catch(() => {});
+        response = await fetch(url, { method: 'POST', headers: refreshedHeaders, body: chunk, signal });
+      }
+    }
+    return response;
   }
 
   private async multipartUpload(
@@ -470,19 +511,7 @@ export class StorageBucket {
       const end = Math.min(start + PART_SIZE, totalSize);
       const chunk = blob.slice(start, end);
 
-      const headers = await this.httpClient.getAuthHeaders();
-      delete headers['Content-Type'];
-
-      const params = new URLSearchParams({
-        uploadId,
-        partNumber: String(partNumber),
-        key,
-      });
-
-      const response = await fetch(
-        `${this.httpClient.getBaseUrl()}/api/storage/${this.encodedBucket}/multipart/upload-part?${params}`,
-        { method: 'POST', headers, body: chunk, signal: options?.signal },
-      );
+      const response = await this.uploadMultipartPart(uploadId, partNumber, key, chunk, options?.signal);
 
       if (!response.ok) {
         // M17: Throw resumable error instead of aborting
@@ -598,19 +627,7 @@ export class StorageBucket {
       // NOTE: Direct HTTP for part uploads — binary chunk body + abort signal
       // require raw fetch. Generated uploadPart() only accepts JSON body via transport.
       const chunk = blob.slice(start, end);
-      const headers = await this.httpClient.getAuthHeaders();
-      delete headers['Content-Type'];
-
-      const params = new URLSearchParams({
-        uploadId,
-        partNumber: String(partNumber),
-        key,
-      });
-
-      const response = await fetch(
-        `${this.httpClient.getBaseUrl()}/api/storage/${this.encodedBucket}/multipart/upload-part?${params}`,
-        { method: 'POST', headers, body: chunk, signal: options.signal },
-      );
+      const response = await this.uploadMultipartPart(uploadId, partNumber, key, chunk, options.signal);
 
       if (!response.ok) {
         throw new ResumableUploadError(

@@ -194,4 +194,42 @@ describe('CookieTokenManager', () => {
     const ssr = new ServerFlareBase('http://localhost:8688', { cookies: invalidSubCookies });
     expect(ssr.getUser()).toBeNull();
   });
+
+  it('passes path and domain options to cookies.delete', () => {
+    const deleteCalls: Array<{ name: string; options?: Record<string, unknown> }> = [];
+    const store = {
+      get: () => null,
+      set: vi.fn(),
+      delete: (name: string, options?: Record<string, unknown>) => {
+        deleteCalls.push({ name, options });
+      },
+    };
+    const manager = new CookieTokenManager(store, {
+      path: '/app',
+      domain: '.example.com',
+    });
+
+    manager.clearTokens();
+
+    expect(deleteCalls).toEqual([
+      { name: 'eb_access_token', options: { path: '/app', domain: '.example.com' } },
+      { name: 'eb_refresh_token', options: { path: '/app', domain: '.example.com' } },
+    ]);
+  });
+
+  it('ignores invalidateAccessToken when failedToken does not match the current token (P1-22)', () => {
+    const cookies = new MockCookieStore();
+    const freshToken = makeJwt({ sub: 'u-fresh', exp: Math.floor(Date.now() / 1000) + 600 });
+    cookies.values.set('eb_access_token', freshToken);
+    cookies.values.set('eb_refresh_token', 'r-fresh');
+    const manager = new CookieTokenManager(cookies);
+
+    manager.invalidateAccessToken('stale-token');
+    expect(manager.getAccessToken()).toBe(freshToken);
+    expect(cookies.deletes).toHaveLength(0);
+
+    manager.invalidateAccessToken(freshToken);
+    expect(manager.getAccessToken()).toBeNull();
+    expect(cookies.deletes).toContain('eb_access_token');
+  });
 });

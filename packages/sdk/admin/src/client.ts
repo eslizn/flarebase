@@ -13,7 +13,7 @@
  * const admin = createAdminClient();
  */
 
-import { HttpClient } from '@flarebase/core';
+import { FlareBaseError, HttpClient } from '@flarebase/core';
 import { TableRef } from '@flarebase/core';
 import type { FlareBaseTableMap } from '@flarebase/core';
 import { StorageClient } from '@flarebase/core';
@@ -74,7 +74,8 @@ export class AdminFlareBase<Schema extends FlareBaseTableMap = FlareBaseTableMap
     const adapter = new HttpClientAdapter(this.httpClient);
     this.core = new DefaultDbApi(adapter);
     this.adminCore = new DefaultAdminApi(adapter);
-    const authClient = new AdminAuthClient(this.httpClient, true);
+    const hasServiceKey = Boolean(options.serviceKey?.trim());
+    const authClient = new AdminAuthClient(this.httpClient, hasServiceKey);
     this.auth = authClient;
     this.storage = new StorageClient(this.httpClient, this.core);
     this.push = new PushClient(this.httpClient);
@@ -130,8 +131,16 @@ export function createAdminClient<Schema extends FlareBaseTableMap = FlareBaseTa
     return typeof globalValue === 'string' ? globalValue : undefined;
   };
 
-  const resolvedUrl = url ?? getEnv('FLAREBASE_URL') ?? 'http://localhost';
-  const resolvedServiceKey = options?.serviceKey ?? getEnv('FLAREBASE_SERVICE_KEY');
+  const resolvedUrl = (url ?? getEnv('FLAREBASE_URL'))?.trim();
+  if (!resolvedUrl) {
+    throw new FlareBaseError(
+      0,
+      '[FlareBase] createAdminClient(): missing FlareBase URL. Pass a URL argument or set the FLAREBASE_URL environment variable.',
+      undefined,
+      'invalid-url',
+    );
+  }
+  const resolvedServiceKey = (options?.serviceKey ?? getEnv('FLAREBASE_SERVICE_KEY'))?.trim() ?? '';
 
   if (!resolvedServiceKey) {
     console.warn(
@@ -142,6 +151,6 @@ export function createAdminClient<Schema extends FlareBaseTableMap = FlareBaseTa
 
   return new AdminFlareBase<Schema>(resolvedUrl, {
     ...options,
-    serviceKey: resolvedServiceKey ?? '',
+    serviceKey: resolvedServiceKey,
   });
 }

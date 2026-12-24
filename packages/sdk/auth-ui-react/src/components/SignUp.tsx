@@ -3,7 +3,7 @@
  *
  * Headless-first: renders with CSS class hooks, no inline styles.
  */
-import React, { useState, useCallback, type FormEvent } from 'react';
+import React, { useState, useCallback, useRef, type FormEvent } from 'react';
 import { useAuthContext } from '../context.js';
 import type { AuthView } from '../context.js';
 
@@ -26,16 +26,19 @@ export function SignUp({ onSuccess, onViewChange, className }: SignUpProps) {
   const [displayName, setDisplayName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const submittingRef = useRef(false);
 
   const handleSubmit = useCallback(async (e: FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
     setError(null);
 
     if (password !== confirmPassword) {
-      setError('Passwords do not match');
+      setError(labels.passwordsDoNotMatch);
       return;
     }
 
+    submittingRef.current = true;
     setLoading(true);
     try {
       await client.auth.signUp({
@@ -45,20 +48,22 @@ export function SignUp({ onSuccess, onViewChange, className }: SignUpProps) {
       });
       onSuccess?.();
     } catch (err: any) {
-      setError(err.message || 'Sign up failed');
+      setError(err?.message || 'Sign up failed');
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
-  }, [client, email, password, confirmPassword, displayName, onSuccess]);
+  }, [client, email, password, confirmPassword, displayName, onSuccess, labels.passwordsDoNotMatch]);
 
   return (
     <form
       className={`${cx}-form ${cx}-sign-up ${className || ''}`.trim()}
       onSubmit={handleSubmit}
+      aria-busy={loading}
     >
       <h2 className={`${cx}-title`}>{labels.signUp}</h2>
 
-      {error && <div className={`${cx}-error`}>{error}</div>}
+      {error && <div className={`${cx}-error`} role="alert" aria-live="assertive">{error}</div>}
 
       <div className={`${cx}-field`}>
         <label className={`${cx}-label`} htmlFor={`${cx}-signup-name`}>

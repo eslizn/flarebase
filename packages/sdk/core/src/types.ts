@@ -16,7 +16,7 @@ export interface ITokenPair {
 export interface ITokenManager {
   getAccessToken(refreshFn?: (refreshToken: string) => Promise<ITokenPair>): Promise<string | null> | string | null;
   getRefreshToken(): string | null;
-  invalidateAccessToken(): void;
+  invalidateAccessToken(failedToken?: string): void;
   setTokens(tokens: ITokenPair): void;
   clearTokens(): void;
 }

@@ -3,7 +3,7 @@
  *
  * Supports TOTP code entry and recovery code fallback.
  */
-import React, { useState, useCallback, type FormEvent } from 'react';
+import React, { useState, useCallback, useRef, type FormEvent } from 'react';
 import { useAuthContext } from '../context.js';
 
 export interface MFAChallengeProps {
@@ -33,10 +33,13 @@ export function MFAChallenge({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [useRecovery, setUseRecovery] = useState(false);
+  const submittingRef = useRef(false);
 
   const handleSubmit = useCallback(async (e: FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
     setError(null);
+    submittingRef.current = true;
     setLoading(true);
     try {
       if (useRecovery) {
@@ -46,8 +49,9 @@ export function MFAChallenge({
       }
       onSuccess?.();
     } catch (err: any) {
-      setError(err.message || 'Verification failed');
+      setError(err?.message || 'Verification failed');
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
   }, [client, mfaTicket, code, useRecovery, onSuccess]);
@@ -56,9 +60,10 @@ export function MFAChallenge({
     <form
       className={`${cx}-form ${cx}-mfa-challenge ${className || ''}`.trim()}
       onSubmit={handleSubmit}
+      aria-busy={loading}
     >
       <h2 className={`${cx}-title`}>
-        {useRecovery ? 'Recovery Code' : 'Two-Factor Authentication'}
+        {useRecovery ? labels.recoveryCode : labels.twoFactorAuth}
       </h2>
 
       <p className={`${cx}-description`}>
@@ -67,11 +72,11 @@ export function MFAChallenge({
           : 'Enter the 6-digit code from your authenticator app.'}
       </p>
 
-      {error && <div className={`${cx}-error`}>{error}</div>}
+      {error && <div className={`${cx}-error`} role="alert" aria-live="assertive">{error}</div>}
 
       <div className={`${cx}-field`}>
         <label className={`${cx}-label`} htmlFor={`${cx}-mfa-code`}>
-          {useRecovery ? 'Recovery Code' : labels.code}
+          {useRecovery ? labels.recoveryCode : labels.code}
         </label>
         <input
           id={`${cx}-mfa-code`}
@@ -105,7 +110,7 @@ export function MFAChallenge({
             setError(null);
           }}
         >
-          {useRecovery ? 'Use authenticator code' : 'Use recovery code'}
+          {useRecovery ? labels.useAuthenticatorCode : labels.useRecoveryCode}
         </button>
 
         {onCancel && (

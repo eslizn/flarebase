@@ -111,10 +111,10 @@ export class ClientFlareBase<Schema extends FlareBaseTableMap = FlareBaseTableMa
     subscribeTopic: (topic: string) => Promise<void>;
     /** Unsubscribe from a push notification topic (server-side via FCM IID API). */
     unsubscribeTopic: (topic: string) => Promise<void>;
-    /** Listen for push messages in foreground. */
-    onMessage: (callback: (message: { title?: string; body?: string; data?: Record<string, unknown> }) => void) => void;
-    /** Listen for notification taps that opened the app. */
-    onMessageOpenedApp: (callback: (message: { title?: string; body?: string; data?: Record<string, unknown> }) => void) => void;
+    /** Listen for push messages in foreground. Returns an unsubscribe function. */
+    onMessage: (callback: (message: { title?: string; body?: string; data?: Record<string, unknown> }) => void) => () => void;
+    /** Listen for notification taps that opened the app. Returns an unsubscribe function. */
+    onMessageOpenedApp: (callback: (message: { title?: string; body?: string; data?: Record<string, unknown> }) => void) => () => void;
     /** Get current notification permission status. */
     getPermissionStatus: () => 'granted' | 'denied' | 'notDetermined';
     /** Request notification permission from the user. */
@@ -125,6 +125,7 @@ export class ClientFlareBase<Schema extends FlareBaseTableMap = FlareBaseTableMa
   private httpClient: HttpClient;
   private core: DefaultDbApi;
   private swMessageHandler: ((event: MessageEvent) => void) | null = null;
+  private clearPushListeners: (() => void) | null = null;
 
   constructor(url: string, options?: JuneClientOptions<Schema>) {
     if (!url || typeof url !== 'string') {
@@ -157,17 +158,21 @@ export class ClientFlareBase<Schema extends FlareBaseTableMap = FlareBaseTableMa
     const core = this.core;
     const messageListeners: Array<(msg: { title?: string; body?: string; data?: Record<string, unknown> }) => void> = [];
     const openedAppListeners: Array<(msg: { title?: string; body?: string; data?: Record<string, unknown> }) => void> = [];
+    this.clearPushListeners = () => {
+      messageListeners.length = 0;
+      openedAppListeners.length = 0;
+    };
 
     // Listen for Service Worker messages (foreground push)
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
       this.swMessageHandler = (event: MessageEvent) => {
         if (event.data?.type === 'push') {
           const msg = event.data.payload ?? event.data;
-          for (const cb of messageListeners) cb(msg);
+          for (const cb of [...messageListeners]) cb(msg);
         }
         if (event.data?.type === 'notificationclick') {
           const msg = event.data.payload ?? event.data;
-          for (const cb of openedAppListeners) cb(msg);
+          for (const cb of [...openedAppListeners]) cb(msg);
         }
       };
       navigator.serviceWorker.addEventListener('message', this.swMessageHandler);
@@ -317,9 +322,17 @@ export class ClientFlareBase<Schema extends FlareBaseTableMap = FlareBaseTableMa
 
       onMessage(callback) {
         messageListeners.push(callback);
+        return () => {
+          const index = messageListeners.indexOf(callback);
+          if (index >= 0) messageListeners.splice(index, 1);
+        };
       },
       onMessageOpenedApp(callback) {
         openedAppListeners.push(callback);
+        return () => {
+          const index = openedAppListeners.indexOf(callback);
+          if (index >= 0) openedAppListeners.splice(index, 1);
+        };
       },
       getPermissionStatus(): 'granted' | 'denied' | 'notDetermined' {
         if (typeof Notification === 'undefined') return 'notDetermined';
@@ -340,14 +353,20 @@ export class ClientFlareBase<Schema extends FlareBaseTableMap = FlareBaseTableMa
     // no separate authenticated push request can delay local sign-out.
     const originalSignOut = this.auth.signOut.bind(this.auth);
     const cacheKey = CACHE_KEY;
-    this.auth.signOut = async function (): Promise<void> {
+    this.auth.signOut = async function (signOutOptions?: { pushDeviceId?: string }): Promise<void> {
       const cachedRaw = storage.getItem(cacheKey);
       const cached = getCachedRegistration();
-      const pushDeviceId = cachedRaw
+      const cachedPushDeviceId = cachedRaw
         ? cached?.deviceId ?? storage.getItem(`${pushKeyPrefix}:device_id`) ?? undefined
         : undefined;
-      await originalSignOut(pushDeviceId ? { pushDeviceId } : undefined);
-      if (pushDeviceId) storage.removeItem(cacheKey);
+      const effectivePushDeviceId = signOutOptions?.pushDeviceId ?? cachedPushDeviceId;
+      const mergedOptions = effectivePushDeviceId
+        ? { ...signOutOptions, pushDeviceId: effectivePushDeviceId }
+        : signOutOptions;
+      await originalSignOut(mergedOptions);
+      if (cachedPushDeviceId && effectivePushDeviceId === cachedPushDeviceId) {
+        storage.removeItem(cacheKey);
+      }
     };
   }
 
@@ -436,6 +455,7 @@ export class ClientFlareBase<Schema extends FlareBaseTableMap = FlareBaseTableMa
     this.databaseLive.disconnect();
 
     // Remove Service Worker listener to allow GC of this instance
+    this.clearPushListeners?.();
     if (this.swMessageHandler && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
       navigator.serviceWorker.removeEventListener('message', this.swMessageHandler);
       this.swMessageHandler = null;

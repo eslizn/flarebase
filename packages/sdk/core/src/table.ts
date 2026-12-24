@@ -530,6 +530,24 @@ export class TableRef<T = Record<string, unknown>> {
   /** Count records matching filters */
   async count(): Promise<number> {
     const query = this.buildQueryParams();
+    if (this.searchQuery) {
+      // /tables/{table}/count does not accept search; delegate to /search with
+      // includeTotal=true in offset mode so search().count() honors the search term.
+      delete query.after;
+      delete query.before;
+      delete query.responseAfter;
+      delete query.responseBefore;
+      delete query.maxResponseBytes;
+      delete query.page;
+      delete query.offset;
+      delete query.fields;
+      delete query.sort;
+      query.search = this.searchQuery;
+      query.limit = '1';
+      query.includeTotal = 'true';
+      const result = await dispatchTable<{ total?: number | null }>(this.core, this.name, 'search', { query });
+      return typeof result.total === 'number' ? result.total : 0;
+    }
     const result = await dispatchTable<{ total: number }>(this.core, this.name, 'count', { query });
     return result.total;
   }
@@ -680,11 +698,13 @@ export class TableRef<T = Record<string, unknown>> {
 
         switch (change.changeType) {
           case 'added':
-            if (data) items.set(docId, data as T);
+            if (!data) return;
+            items.set(docId, data as T);
             pendingChanges[hadItem ? 'modified' : 'added'].push(data as T);
             break;
           case 'modified':
-            if (data) items.set(docId, data as T);
+            if (!data) return;
+            items.set(docId, data as T);
             pendingChanges[hadItem ? 'modified' : 'added'].push(data as T);
             break;
           case 'removed': {

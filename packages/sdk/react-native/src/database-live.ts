@@ -34,6 +34,8 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
   private readonly filterConnections = new LiveFilterConnections<DatabaseLiveClient>();
   private ws: WebSocket | null = null;
   private connectingPromise: Promise<void> | null = null;
+  private abortConnecting: ((error: unknown) => void) | null = null;
+  private lastAuthToken: string | null = null;
   private subscriptions = new Map<string, InternalSubscription[]>();
   private connectedChannels = new Set<string>();
   private channelFilters = new Map<string, FilterTuple[]>();
@@ -134,6 +136,13 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
   async connect(channel: string): Promise<void> {
     this.connectedChannels.add(channel);
 
+    if (typeof this.tokenManager.ready === 'function') {
+      await this.tokenManager.ready();
+    }
+    if (!this.connectedChannels.has(channel)) {
+      return;
+    }
+
     if (this.ws && this.connected) {
       this.sendSubscribe(channel);
       return;
@@ -175,17 +184,22 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
       this.reconnectTimer = null;
     }
     this.stopHeartbeat();
+    const abort = this.abortConnecting;
+    this.abortConnecting = null;
+    this.connectingPromise = null;
+    abort?.(new FlareBaseError(499, 'App backgrounded'));
+    this.lastAuthToken = null;
     if (this.ws) {
+      const socket = this.ws;
+      this.ws = null;
       try {
-        this.ws.close(1000, 'App backgrounded');
+        socket.close(1000, 'App backgrounded');
       } catch {
         // Socket may already be closing.
       }
-      this.ws = null;
     }
     this.connected = false;
     this.authenticated = false;
-    this.connectingPromise = null;
   }
 
   disconnect(): void {
@@ -197,13 +211,22 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
       this.reconnectTimer = null;
     }
     this.stopHeartbeat();
+    const abort = this.abortConnecting;
+    this.abortConnecting = null;
+    this.connectingPromise = null;
+    abort?.(new FlareBaseError(499, 'Client disconnect'));
+    this.lastAuthToken = null;
     if (this.ws) {
-      this.ws.close(1000, 'Client disconnect');
+      const socket = this.ws;
       this.ws = null;
+      try {
+        socket.close(1000, 'Client disconnect');
+      } catch {
+        // Ignore close failures.
+      }
     }
     this.connected = false;
     this.authenticated = false;
-    this.connectingPromise = null;
     this.connectedChannels.clear();
     this.subscriptions.clear();
     this.channelFilters.clear();
@@ -218,16 +241,22 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
       const ws = new WebSocket(this.buildWsUrl(channel));
       this.ws = ws;
       let settled = false;
+      const clearAbort = () => {
+        if (this.abortConnecting === rejectOnce) {
+          this.abortConnecting = null;
+        }
+      };
       const rejectOnce = (error: unknown) => {
         if (settled) return;
         settled = true;
+        clearAbort();
         reject(error);
       };
+      this.abortConnecting = rejectOnce;
 
       ws.onopen = () => {
         if (this.ws !== ws) return;
         this.connected = true;
-        this.reconnectAttempts = 0;
         this.startHeartbeat();
         this.authenticate()
           .then(() => {
@@ -235,9 +264,11 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
               rejectOnce(new FlareBaseError(499, 'Database live WebSocket closed during authentication.'));
               return;
             }
+            this.reconnectAttempts = 0;
             this.waitingForAuth = false;
             if (!settled) {
               settled = true;
+              clearAbort();
               resolve();
             }
           })
@@ -246,6 +277,14 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
               this.handleAuthenticationFailure(error);
             }
             rejectOnce(error);
+            if (
+              !this.waitingForAuth
+              && this.options.autoReconnect
+              && this.connectedChannels.size > 0
+              && this.reconnectAttempts < this.options.maxReconnectAttempts
+            ) {
+              this.scheduleReconnect(channel);
+            }
           });
       };
 
@@ -254,12 +293,18 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
         this.handleMessage(event.data as string);
       };
 
-      ws.onclose = () => {
+      ws.onclose = (event: CloseEvent) => {
         if (this.ws !== ws) return;
         this.connected = false;
         this.authenticated = false;
         this.ws = null;
         this.stopHeartbeat();
+        if (event?.code === 4006 && this.lastAuthToken) {
+          this.tokenManager.invalidateAccessToken(this.lastAuthToken);
+        }
+        if (!this.hasAuthContext() && this.connectedChannels.size > 0) {
+          this.waitingForAuth = true;
+        }
         rejectOnce(new FlareBaseError(499, 'Database live WebSocket closed before authentication completed.'));
         if (
           this.options.autoReconnect
@@ -316,7 +361,7 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
         if (settled) return;
         settled = true;
         cleanup();
-        reject(new FlareBaseError(401, 'Auth timeout'));
+        reject(new FlareBaseError(408, 'Auth timeout'));
       }, 10000);
 
       const authOnClose = (event: CloseEvent) => {
@@ -376,6 +421,7 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
           if (settled) return;
           settled = true;
           cleanup();
+          this.tokenManager.invalidateAccessToken(token);
           reject(new FlareBaseError(401, msg.message as string));
           return;
         }
@@ -385,6 +431,7 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
 
       ws.onclose = authOnClose;
       ws.onmessage = authOnMessage;
+      this.lastAuthToken = token;
       this.sendRaw({ type: 'auth', token, sdkVersion: '1.0.0' });
     });
   }
@@ -489,6 +536,7 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
   private refreshAuth(): void {
     const token = this.tokenManager.currentAccessToken;
     if (!token || !this.ws || !this.connected) return;
+    this.lastAuthToken = token;
     this.sendRaw({ type: 'auth', token, sdkVersion: '1.0.0' });
   }
 
@@ -511,6 +559,15 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
     }
 
     this.waitingForAuth = this.connectedChannels.size > 0;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    const abort = this.abortConnecting;
+    this.abortConnecting = null;
+    this.connectingPromise = null;
+    abort?.(new FlareBaseError(401, 'Signed out'));
+    this.lastAuthToken = null;
     if (this.ws) {
       const socket = this.ws;
       this.stopHeartbeat();
@@ -541,6 +598,8 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
     this.stopHeartbeat();
     this.connected = false;
     this.authenticated = false;
+    this.connectingPromise = null;
+    this.abortConnecting = null;
 
     if (this.ws) {
       const socket = this.ws;
@@ -602,6 +661,9 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
 
     this.authenticated = false;
     this.waitingForAuth = true;
+    this.tokenManager.invalidateAccessToken(
+      this.lastAuthToken ?? this.tokenManager.currentAccessToken ?? undefined,
+    );
     this.authRecoveryPromise = this.authenticate()
       .then(() => {
         this.waitingForAuth = false;
@@ -613,6 +675,15 @@ export class DatabaseLiveClient implements IDatabaseLiveSubscriber {
             code: 'NOT_AUTHENTICATED',
             message: 'Database live authentication was lost and recovery failed.',
           });
+        }
+        if (
+          !this.waitingForAuth
+          && this.options.autoReconnect
+          && this.connectedChannels.size > 0
+          && this.reconnectAttempts < this.options.maxReconnectAttempts
+        ) {
+          const firstChannel = this.connectedChannels.values().next().value as string | undefined;
+          if (firstChannel) this.scheduleReconnect(firstChannel);
         }
       })
       .finally(() => {
@@ -642,7 +713,12 @@ function matchesClientFilter(data: Record<string, unknown>, filters: Record<stri
 
 function matchesDatabaseLiveChannel(channel: string, change: DbChange, messageChannel?: string): boolean {
   if (messageChannel) return channel === messageChannel;
-  const [prefix, table, docId, extra] = channel.split(':');
-  if (prefix !== 'dblive' || !table || table.startsWith('$') || extra !== undefined || table !== change.table) return false;
+  if (!channel.startsWith('dblive:')) return false;
+  const rest = channel.slice('dblive:'.length);
+  const sepIdx = rest.indexOf(':');
+  const table = sepIdx === -1 ? rest : rest.slice(0, sepIdx);
+  const docId = sepIdx === -1 ? undefined : rest.slice(sepIdx + 1);
+  if (!table || table.startsWith('$') || table !== change.table) return false;
+  if (docId !== undefined && docId.length === 0) return false;
   return docId === undefined || docId === change.docId;
 }

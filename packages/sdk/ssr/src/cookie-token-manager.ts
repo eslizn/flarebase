@@ -125,6 +125,17 @@ export class CookieTokenManager implements ITokenManager {
     return this.cookies.get(name) ?? null;
   }
 
+  private deleteCookie(name: string): void {
+    const deleteOptions: Pick<CookieOptions, 'path' | 'domain'> = {};
+    if (this.cookieOptions.path !== undefined) {
+      deleteOptions.path = this.cookieOptions.path;
+    }
+    if (this.cookieOptions.domain !== undefined) {
+      deleteOptions.domain = this.cookieOptions.domain;
+    }
+    this.cookies.delete(name, deleteOptions);
+  }
+
   getAccessToken(
     refreshFn?: (refreshToken: string) => Promise<ITokenPair>,
   ): Promise<string | null> | string | null {
@@ -134,7 +145,7 @@ export class CookieTokenManager implements ITokenManager {
     if (accessToken && !isTokenExpired(accessToken)) return accessToken;
     if (accessToken && refreshFn) {
       this.cookieOverlay.set(this.cookieNames.accessToken, null);
-      this.cookies.delete(this.cookieNames.accessToken);
+      this.deleteCookie(this.cookieNames.accessToken);
     }
 
     // If no access token but we have a refresh token and a refresh function,
@@ -165,9 +176,12 @@ export class CookieTokenManager implements ITokenManager {
     return this.readCookie(this.cookieNames.refreshToken);
   }
 
-  invalidateAccessToken(): void {
+  invalidateAccessToken(failedToken?: string): void {
+    if (failedToken !== undefined && this.readCookie(this.cookieNames.accessToken) !== failedToken) {
+      return;
+    }
     this.cookieOverlay.set(this.cookieNames.accessToken, null);
-    this.cookies.delete(this.cookieNames.accessToken);
+    this.deleteCookie(this.cookieNames.accessToken);
   }
 
   setTokens(tokens: ITokenPair): void {
@@ -192,7 +206,7 @@ export class CookieTokenManager implements ITokenManager {
     this.refreshing = undefined;
     this.cookieOverlay.set(this.cookieNames.accessToken, null);
     this.cookieOverlay.set(this.cookieNames.refreshToken, null);
-    this.cookies.delete(this.cookieNames.accessToken);
-    this.cookies.delete(this.cookieNames.refreshToken);
+    this.deleteCookie(this.cookieNames.accessToken);
+    this.deleteCookie(this.cookieNames.refreshToken);
   }
 }

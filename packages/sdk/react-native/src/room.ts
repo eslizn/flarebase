@@ -118,12 +118,17 @@ export interface RoomSummaryCollection {
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 function deepSet(obj: Record<string, unknown>, path: string, value: unknown): void {
+  if (!path) return;
   const parts = path.split('.');
-  if (parts.some((p) => UNSAFE_KEYS.has(p))) return;
+  if (parts.some((p) => !p || UNSAFE_KEYS.has(p))) return;
   let current: any = obj;
   for (let i = 0; i < parts.length - 1; i++) {
     const key = parts[i];
-    if (typeof current[key] !== 'object' || current[key] === null) {
+    if (
+      !Object.prototype.hasOwnProperty.call(current, key)
+      || typeof current[key] !== 'object'
+      || current[key] === null
+    ) {
       current[key] = {};
     }
     current = current[key];
@@ -211,6 +216,8 @@ export class RoomClient {
   private connectionState: RoomConnectionState = 'idle';
   private reconnectInfo: RoomReconnectInfo | null = null;
   private connectingPromise: Promise<void> | null = null;
+  private abortConnecting: ((error: unknown) => void) | null = null;
+  private lastAuthToken: string | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private lastHeartbeatAckAt = Date.now();
   private disconnectResetTimer: ReturnType<typeof setTimeout> | null = null;
@@ -592,6 +599,11 @@ export class RoomClient {
 
     // Reject all pending send() requests
     this.rejectAllPendingRequests(new FlareBaseError(499, 'Room left'));
+    const abort = this.abortConnecting;
+    this.abortConnecting = null;
+    this.connectingPromise = null;
+    abort?.(new FlareBaseError(499, 'Client left room'));
+    this.lastAuthToken = null;
 
     if (this.ws) {
       const socket = this.ws;
@@ -602,7 +614,6 @@ export class RoomClient {
     this.connected = false;
     this.authenticated = false;
     this.joined = false;
-    this.connectingPromise = null;
     this._sharedState = {};
     this._sharedVersion = 0;
     this._playerState = {};
@@ -983,14 +994,48 @@ export class RoomClient {
       const ws = new WebSocket(wsUrl);
       this.ws = ws;
       let settled = false;
+      const clearAbort = () => {
+        if (this.abortConnecting === settleReject) {
+          this.abortConnecting = null;
+        }
+      };
+      const settleResolve = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(connectionTimer);
+        clearAbort();
+        resolve();
+      };
+      const settleReject = (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(connectionTimer);
+        clearAbort();
+        reject(error);
+      };
+      this.abortConnecting = settleReject;
 
       const connectionTimer = setTimeout(() => {
         if (this.ws !== ws) return;
         if (!settled) {
-          settled = true;
           this.ws = null;
+          this.connected = false;
+          this.authenticated = false;
+          this.joined = false;
+          this.stopHeartbeat();
           try { ws.close(); } catch (_) { /* ignore */ }
-          reject(new FlareBaseError(408, `Room WebSocket connection timed out after ${this.options.connectionTimeout}ms. Is the server running?`));
+          settleReject(new FlareBaseError(408, `Room WebSocket connection timed out after ${this.options.connectionTimeout}ms. Is the server running?`));
+          if (
+            !this.intentionallyLeft
+            && !this.waitingForAuth
+            && this.joinRequested
+            && this.options.autoReconnect
+            && this.reconnectAttempts < this.options.maxReconnectAttempts
+          ) {
+            this.scheduleReconnect();
+          } else if (!this.intentionallyLeft && this.connectionState !== 'kicked' && this.connectionState !== 'auth_lost') {
+            this.setConnectionState('disconnected');
+          }
         }
       }, this.options.connectionTimeout);
 
@@ -1001,19 +1046,28 @@ export class RoomClient {
         this.startHeartbeat();
         this.authenticate()
           .then(() => {
-            if (!settled) {
-              settled = true;
-              this.waitingForAuth = false;
-              resolve();
+            if (this.ws !== ws) {
+              settleReject(new FlareBaseError(499, 'Room WebSocket closed during authentication.'));
+              return;
             }
+            this.waitingForAuth = false;
+            settleResolve();
           })
           .catch((error) => {
-            if (!settled) {
-              settled = true;
-              if (this.ws === ws) {
-                this.handleAuthenticationFailure(error);
-              }
-              reject(error);
+            if (this.ws === ws) {
+              this.handleAuthenticationFailure(error);
+            }
+            settleReject(error);
+            if (
+              !this.waitingForAuth
+              && !this.intentionallyLeft
+              && this.joinRequested
+              && this.options.autoReconnect
+              && this.reconnectAttempts < this.options.maxReconnectAttempts
+            ) {
+              this.scheduleReconnect();
+            } else if (!this.intentionallyLeft && this.connectionState !== 'kicked' && this.connectionState !== 'auth_lost') {
+              this.setConnectionState('disconnected');
             }
           });
       };
@@ -1039,13 +1093,18 @@ export class RoomClient {
           ? new FlareBaseError(401, closeMessage)
           : new FlareBaseError(499, 'WebSocket connection lost');
 
-        if (!settled) {
-          settled = true;
-          reject(closeError);
-        }
+        settleReject(closeError);
 
-        if (event.code === ROOM_AUTH_STATE_LOST_CLOSE_CODE && this.connectionState !== 'auth_lost') {
-          this.setConnectionState('auth_lost');
+        if (event.code === ROOM_AUTH_STATE_LOST_CLOSE_CODE) {
+          if (this.lastAuthToken) {
+            this.tokenManager.invalidateAccessToken(this.lastAuthToken);
+          }
+          if (!this.hasAuthContext() && this.joinRequested) {
+            this.waitingForAuth = true;
+          }
+          if (this.connectionState !== 'auth_lost') {
+            this.setConnectionState('auth_lost');
+          }
         }
 
         // Reject pending requests immediately so callers don't hang until timeout
@@ -1072,10 +1131,7 @@ export class RoomClient {
       ws.onerror = () => {
         clearTimeout(connectionTimer);
         if (this.ws !== ws) return;
-        if (!settled) {
-          settled = true;
-          reject(new FlareBaseError(500, 'Room WebSocket connection error'));
-        }
+        settleReject(new FlareBaseError(500, 'Room WebSocket connection error'));
       };
     });
   }
@@ -1139,7 +1195,7 @@ export class RoomClient {
         cleanup();
         reject(
           new FlareBaseError(
-            401,
+            408,
             'Room authentication timed out. Check the server auth response and room connectivity.',
           ),
         );
@@ -1190,12 +1246,14 @@ export class RoomClient {
           if (settled) return;
           settled = true;
           cleanup();
+          this.tokenManager.invalidateAccessToken(token);
           reject(new FlareBaseError(401, msg.message as string));
         }
       };
 
       ws.onclose = authOnClose;
       ws.onmessage = authOnMessage;
+      this.lastAuthToken = token;
       this.sendRaw({ type: 'auth', token });
     });
   }
@@ -1279,10 +1337,10 @@ export class RoomClient {
   }
 
   private handleSync(msg: Record<string, unknown>): void {
-    this._sharedState = msg.sharedState as Record<string, unknown>;
-    this._sharedVersion = msg.sharedVersion as number;
-    this._playerState = msg.playerState as Record<string, unknown>;
-    this._playerVersion = msg.playerVersion as number;
+    this._sharedState = this.normalizeState(msg.sharedState);
+    this._sharedVersion = typeof msg.sharedVersion === 'number' ? msg.sharedVersion : this._sharedVersion;
+    this._playerState = this.normalizeState(msg.playerState);
+    this._playerVersion = typeof msg.playerVersion === 'number' ? msg.playerVersion : this._playerVersion;
     this.reconnectAttempts = 0;
     const reconnectInfo = this.reconnectInfo;
     this.reconnectInfo = null;
@@ -1305,8 +1363,9 @@ export class RoomClient {
   }
 
   private handleSharedDelta(msg: Record<string, unknown>): void {
+    if (!msg.delta || typeof msg.delta !== 'object' || Array.isArray(msg.delta)) return;
     const delta = msg.delta as Record<string, unknown>;
-    this._sharedVersion = msg.version as number;
+    this._sharedVersion = typeof msg.version === 'number' ? msg.version : this._sharedVersion;
 
     // Apply delta to local state
     for (const [path, value] of Object.entries(delta)) {
@@ -1321,8 +1380,9 @@ export class RoomClient {
   }
 
   private handlePlayerDelta(msg: Record<string, unknown>): void {
+    if (!msg.delta || typeof msg.delta !== 'object' || Array.isArray(msg.delta)) return;
     const delta = msg.delta as Record<string, unknown>;
-    this._playerVersion = msg.version as number;
+    this._playerVersion = typeof msg.version === 'number' ? msg.version : this._playerVersion;
 
     // Apply delta to local player state
     for (const [path, value] of Object.entries(delta)) {
@@ -1521,9 +1581,14 @@ export class RoomClient {
     }
   }
 
+  private hasAuthContext(): boolean {
+    return Boolean(this.tokenManager.getCurrentUser() || this.tokenManager.getRefreshToken());
+  }
+
   private refreshAuth(): void {
     const token = this.tokenManager.currentAccessToken;
     if (!token || !this.ws || !this.connected) return;
+    this.lastAuthToken = token;
     this.sendRaw({ type: 'auth', token });
   }
 
@@ -1550,7 +1615,15 @@ export class RoomClient {
 
     this.waitingForAuth = this.joinRequested;
     this.reconnectInfo = null;
-    this.setConnectionState('auth_lost');
+    this.clearReconnectTimer();
+    const abort = this.abortConnecting;
+    this.abortConnecting = null;
+    this.connectingPromise = null;
+    abort?.(new FlareBaseError(401, 'Auth state lost'));
+    this.lastAuthToken = null;
+    if (this.ws || this.joinRequested || this.connectionState !== 'idle') {
+      this.setConnectionState('auth_lost');
+    }
 
     // Reject pending requests — auth is gone, server won't respond
     this.rejectAllPendingRequests(new FlareBaseError(401, 'Auth state lost'));
@@ -1576,6 +1649,8 @@ export class RoomClient {
     this.connected = false;
     this.authenticated = false;
     this.joined = false;
+    this.currentUserId = null;
+    this.currentConnectionId = null;
   }
 
   private handleAuthenticationFailure(error: unknown): void {
@@ -1584,12 +1659,17 @@ export class RoomClient {
         ? error
         : new FlareBaseError(500, 'Room authentication failed.');
 
-    this.waitingForAuth = authError.code === 401 && this.joinRequested;
+    this.waitingForAuth = authError.code === 401 && this.joinRequested && !this.hasAuthContext();
     this.stopHeartbeat();
     this.connected = false;
     this.authenticated = false;
     this.joined = false;
     this.connectingPromise = null;
+    this.abortConnecting = null;
+
+    if (this.waitingForAuth) {
+      this.setConnectionState('auth_lost');
+    }
 
     if (this.ws) {
       const socket = this.ws;
@@ -1624,6 +1704,13 @@ export class RoomClient {
     const authLossMessage = detail
       ? `Room authentication lost: ${detail}`
       : 'Room authentication lost';
+
+    if (this.lastAuthToken) {
+      this.tokenManager.invalidateAccessToken(this.lastAuthToken);
+    }
+    if (!this.hasAuthContext() && this.joinRequested) {
+      this.waitingForAuth = true;
+    }
 
     this.setConnectionState('auth_lost');
     this.rejectAllPendingRequests(new FlareBaseError(401, authLossMessage));

@@ -823,4 +823,72 @@ describe('Wave 5 Auth UI regressions', () => {
     });
     expect(screen.getByRole('heading', { name: 'Verify Code' })).toBeInTheDocument();
   });
+
+  it('renders error alerts with role="alert" and handles null rejections without throwing', async () => {
+    const signIn = vi.fn().mockRejectedValue(null);
+    renderWithProvider(<SignIn />, undefined, { signIn });
+
+    fireEvent.change(screen.getByLabelText('Email'), {
+      target: { value: 'user@example.com' },
+    });
+    fireEvent.change(screen.getByLabelText('Password'), {
+      target: { value: 'password123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
+
+    await waitFor(() => {
+      const alert = screen.getByRole('alert');
+      expect(alert).toHaveAttribute('aria-live', 'assertive');
+      expect(alert).toHaveTextContent('Sign in failed');
+    });
+  });
+
+  it('prevents rapid double-submit on SignIn', async () => {
+    let resolveSignIn!: (value: unknown) => void;
+    const signIn = vi.fn(() => new Promise((resolve) => {
+      resolveSignIn = resolve;
+    }));
+    const { container } = renderWithProvider(<SignIn />, undefined, { signIn });
+
+    fireEvent.change(screen.getByLabelText('Email'), {
+      target: { value: 'user@example.com' },
+    });
+    fireEvent.change(screen.getByLabelText('Password'), {
+      target: { value: 'password123' },
+    });
+    const form = container.querySelector('form')!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+
+    expect(signIn).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      resolveSignIn({ user: { id: 'u1' }, accessToken: 'at', refreshToken: 'rt' });
+    });
+  });
+
+  it('scrubs ?token= from the URL in reset_password and verify_email views', () => {
+    const replaceStateSpy = vi.spyOn(window.history, 'replaceState');
+
+    window.history.replaceState({}, '', '/reset?token=secret-reset&next=%2Fhome');
+    replaceStateSpy.mockClear();
+    const { unmount } = renderWithProvider(<AuthForm defaultView="reset_password" />);
+    expect(replaceStateSpy).toHaveBeenCalledWith(
+      window.history.state,
+      document.title,
+      '/reset?next=%2Fhome',
+    );
+    expect(window.location.search).toBe('?next=%2Fhome');
+    unmount();
+
+    window.history.replaceState({}, '', '/verify?token=secret-verify&tab=email');
+    replaceStateSpy.mockClear();
+    renderWithProvider(<AuthForm defaultView="verify_email" />);
+    expect(replaceStateSpy).toHaveBeenCalledWith(
+      window.history.state,
+      document.title,
+      '/verify?tab=email',
+    );
+    expect(window.location.search).toBe('?tab=email');
+    replaceStateSpy.mockRestore();
+  });
 });

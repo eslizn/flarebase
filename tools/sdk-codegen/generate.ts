@@ -1582,7 +1582,10 @@ function generatePathsTypeScript(paths: PathDef[]): string {
       const args = p.params.map(param => `${param}: string`).join(', ');
       let tmpl = p.path;
       for (const param of p.params) {
-        tmpl = tmpl.replace(`{${param}}`, `\${${param}}`);
+        const encodedExpr = param === 'key' && p.path.includes('/storage/')
+          ? `${param}.split('/').map(encodeURIComponent).join('/')`
+          : `encodeURIComponent(${param})`;
+        tmpl = tmpl.replace(`{${param}}`, `\${${encodedExpr}}`);
       }
       lines.push(`  static ${p.operationId}(${args}) { return \`${tmpl}\`; }`);
     }
