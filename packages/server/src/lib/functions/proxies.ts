@@ -311,7 +311,7 @@ export function buildFunctionStorageProxy(
       if (!obj) {
         throw new Error(`Cannot create a signed download URL for missing object '${key}'.`);
       }
-      const { createSignedToken } = await import('../../routes/storage.js');
+      const { createSignedToken } = await import('../../routes/storage/signed-tokens.js');
       const token = await createSignedToken(key, bucket, expiresAt, secret, {
         file: {
           size: obj.size,
@@ -337,7 +337,7 @@ export function buildFunctionStorageProxy(
       const maxBytes = typeof options?.maxBytes === 'number' && Number.isFinite(options.maxBytes)
         ? Math.max(0, Math.trunc(options.maxBytes))
         : null;
-      const { createSignedUploadToken } = await import('../../routes/storage.js');
+      const { createSignedUploadToken } = await import('../../routes/storage/signed-tokens.js');
       const token = await createSignedUploadToken(key, bucket, expiresAt, secret, maxBytes);
       const base = workerUrl ?? 'http://localhost:8787';
       const signedUrl = new URL(`/api/storage/${encodeURIComponent(bucket)}/upload`, base);

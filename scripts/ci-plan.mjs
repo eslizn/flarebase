@@ -149,7 +149,10 @@ function serverDomainIntegrationTargets(filePath) {
   if (filePath === 'packages/server/src/lib/openapi.ts') {
     return ['test/integration/openapi-spec.test.ts'];
   }
-  if (filePath === 'packages/server/src/routes/admin.ts') {
+  if (
+    filePath === 'packages/server/src/routes/admin.ts' ||
+    filePath.startsWith('packages/server/src/routes/admin/')
+  ) {
     return ['test/integration/admin.test.ts'];
   }
   if (
@@ -164,7 +167,10 @@ function serverDomainIntegrationTargets(filePath) {
   ) {
     return ['test/integration/auth-oauth.test.ts'];
   }
-  if (filePath === 'packages/server/src/routes/storage.ts') {
+  if (
+    filePath === 'packages/server/src/routes/storage.ts' ||
+    filePath.startsWith('packages/server/src/routes/storage/')
+  ) {
     return ['test/integration/storage.test.ts'];
   }
   if (filePath === 'packages/server/src/routes/push.ts' || filePath.startsWith('packages/server/src/lib/push-')) {
