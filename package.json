@@ -6,7 +6,8 @@
     "scripts": {
         "preinstall": "node ./scripts/check-node-version.mjs",
         "build": "node scripts/build-workspace.mjs",
-        "lint": "pnpm -r --if-present run lint",
+        "lint": "pnpm -r --if-present run lint && pnpm run lint:scripts",
+        "lint:scripts": "eslint scripts/ --max-warnings 0",
         "test": "pnpm test:unit && pnpm --dir packages/server run test:integration",
         "test:unit": "pnpm -r --if-present run test && pnpm run test:sdk:unit",
         "test:sdk:unit": "TMPDIR=/tmp vitest run --root packages/sdk --config vitest.config.ts",

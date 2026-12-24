@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api } from '$lib/api';
-	import { describeActionError } from '$lib/error-messages';
-	import { toastError } from '$lib/stores/toast.svelte';
-	import PageShell from '$lib/components/layout/PageShell.svelte';
-	import { adminDashboardMonitoringDocs } from '$lib/docs-links';
-	import Badge from '$lib/components/ui/Badge.svelte';
-	import { localeStore, t, tr } from '$lib/i18n';
+	import { api } from '#lib/api';
+	import { describeActionError } from '#lib/error-messages';
+	import { toastError } from '#lib/stores/toast.svelte';
+	import PageShell from '#lib/components/layout/PageShell.svelte';
+	import { adminDashboardMonitoringDocs } from '#lib/docs-links';
+	import Badge from '#lib/components/ui/Badge.svelte';
+	import { localeStore, t, tr } from '#lib/i18n';
 
 	interface ChannelDetail {
 		channel: string;

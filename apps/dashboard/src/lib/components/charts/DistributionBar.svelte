@@ -3,7 +3,7 @@
    * DistributionBar — horizontal stacked bar showing category proportions.
    * Used for showing request distribution by category (auth, db, storage, etc.)
    */
-  import { localeStore, tr } from '$lib/i18n';
+  import { localeStore, tr } from '#lib/i18n';
 
   interface BarItem {
     label: string;

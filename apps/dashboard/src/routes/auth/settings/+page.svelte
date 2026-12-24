@@ -1,16 +1,16 @@
 <script lang="ts">
-	import { base } from '$lib/app-base';
+	import { base } from '#lib/app-base';
 	import { onMount } from 'svelte';
-	import { api } from '$lib/api';
-	import { describeActionError } from '$lib/error-messages';
-	import { addToast, toastError } from '$lib/stores/toast.svelte';
-	import PageShell from '$lib/components/layout/PageShell.svelte';
-	import { authDocs } from '$lib/docs-links';
-	import Button from '$lib/components/ui/Button.svelte';
-	import Badge from '$lib/components/ui/Badge.svelte';
-	import Input from '$lib/components/ui/Input.svelte';
-	import Toggle from '$lib/components/ui/Toggle.svelte';
-	import { t, tr } from '$lib/i18n';
+	import { api } from '#lib/api';
+	import { describeActionError } from '#lib/error-messages';
+	import { addToast, toastError } from '#lib/stores/toast.svelte';
+	import PageShell from '#lib/components/layout/PageShell.svelte';
+	import { authDocs } from '#lib/docs-links';
+	import Button from '#lib/components/ui/Button.svelte';
+	import Badge from '#lib/components/ui/Badge.svelte';
+	import Input from '#lib/components/ui/Input.svelte';
+	import Toggle from '#lib/components/ui/Toggle.svelte';
+	import { t, tr } from '#lib/i18n';
 
 	const OAUTH_PROVIDERS = [
 		{ id: 'google', label: 'Google' },

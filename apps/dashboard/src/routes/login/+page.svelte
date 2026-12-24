@@ -1,15 +1,15 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { base } from '$lib/app-base';
-	import { authStore } from '$lib/stores/auth';
-	import { describeActionError } from '$lib/error-messages';
-	import { getPostLoginPath } from '$lib/login-redirect';
-	import { fetchSetupStatus } from '$lib/setup-status';
-	import Button from '$lib/components/ui/Button.svelte';
-	import Input from '$lib/components/ui/Input.svelte';
-	import LocaleSwitcher from '$lib/components/ui/LocaleSwitcher.svelte';
-	import { tr } from '$lib/i18n';
+	import { base } from '#lib/app-base';
+	import { authStore } from '#lib/stores/auth';
+	import { describeActionError } from '#lib/error-messages';
+	import { getPostLoginPath } from '#lib/login-redirect';
+	import { fetchSetupStatus } from '#lib/setup-status';
+	import Button from '#lib/components/ui/Button.svelte';
+	import Input from '#lib/components/ui/Input.svelte';
+	import LocaleSwitcher from '#lib/components/ui/LocaleSwitcher.svelte';
+	import { tr } from '#lib/i18n';
 
 	let email = $state('');
 	let password = $state('');

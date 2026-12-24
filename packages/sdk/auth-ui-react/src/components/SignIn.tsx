@@ -6,6 +6,7 @@
  */
 import React, { useState, useCallback, useRef, type FormEvent } from 'react';
 import { useAuthContext } from '../context.js';
+import { getErrorMessage } from './error-message.js';
 import type { AuthView } from '../context.js';
 
 export interface SignInProps {
@@ -42,8 +43,8 @@ export function SignIn({ onSuccess, onMfaRequired, onViewChange, className }: Si
       } else {
         onSuccess?.();
       }
-    } catch (err: any) {
-      setError(err?.message || 'Sign in failed');
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Sign in failed'));
     } finally {
       submittingRef.current = false;
       setLoading(false);

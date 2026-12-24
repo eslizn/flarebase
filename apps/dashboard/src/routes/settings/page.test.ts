@@ -7,13 +7,13 @@ const mocks = vi.hoisted(() => ({
 	toastError: vi.fn(),
 }));
 
-vi.mock('$lib/api', () => ({
+vi.mock('#lib/api', () => ({
 	api: {
 		fetch: mocks.apiFetch,
 	},
 }));
 
-vi.mock('$lib/stores/toast.svelte', () => ({
+vi.mock('#lib/stores/toast.svelte', () => ({
 	toastSuccess: mocks.toastSuccess,
 	toastError: mocks.toastError,
 }));

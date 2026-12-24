@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { isSafeNavigationUrl } from '$lib/admin-extensions';
-	import { base } from '$lib/app-base';
-	import { isTopDialogLayer, registerDialogLayer, trapFocusInContainer } from '$lib/dialog-stack';
-	import { schemaStore } from '$lib/stores/schema';
-	import { tr, tt } from '$lib/i18n';
+	import { isSafeNavigationUrl } from '#lib/admin-extensions';
+	import { base } from '#lib/app-base';
+	import { isTopDialogLayer, registerDialogLayer, trapFocusInContainer } from '#lib/dialog-stack';
+	import { schemaStore } from '#lib/stores/schema';
+	import { tr, tt } from '#lib/i18n';
 
 	let { open = $bindable(false) }: { open?: boolean } = $props();
 

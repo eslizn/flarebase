@@ -1,4 +1,4 @@
-import type { AdminFilterTuple } from '$lib/stores/schema';
+import type { AdminFilterTuple } from '#lib/stores/schema';
 
 interface BuildRecordsQueryOptions {
 	limit: number;

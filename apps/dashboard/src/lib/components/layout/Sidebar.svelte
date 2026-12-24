@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { base } from '$lib/app-base';
-	import { tr, tt } from '$lib/i18n';
-	import { schemaStore, type AdminMenuItem } from '$lib/stores/schema';
+	import { base } from '#lib/app-base';
+	import { tr, tt } from '#lib/i18n';
+	import { schemaStore, type AdminMenuItem } from '#lib/stores/schema';
 
 	interface NavItem {
 		id: string;

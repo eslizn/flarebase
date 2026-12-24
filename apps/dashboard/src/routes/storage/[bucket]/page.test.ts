@@ -61,29 +61,29 @@ vi.mock('$app/state', () => ({
 	page: mocks.page,
 }));
 
-vi.mock('$lib/api', async (importOriginal) => ({
+vi.mock('#lib/api', async (importOriginal) => ({
 	api: {
-		...(await importOriginal<typeof import('$lib/api')>()).api,
+		...(await importOriginal<typeof import('#lib/api')>()).api,
 		fetch: mocks.apiFetch,
 	},
 }));
 
-vi.mock('$lib/runtime-config', () => ({
+vi.mock('#lib/runtime-config', () => ({
 	ADMIN_APP_BASE_PATH: '/admin',
 	getAdminApiUrl: mocks.getAdminApiUrl,
 	getWorkerUrl: (path: string) => `http://admin.test${path}`,
 }));
 
-vi.mock('$lib/stores/auth', () => ({
+vi.mock('#lib/stores/auth', () => ({
 	authStore: mocks.authStore,
 }));
 
-vi.mock('$lib/stores/toast.svelte', () => ({
+vi.mock('#lib/stores/toast.svelte', () => ({
 	toastSuccess: mocks.toastSuccess,
 	toastError: mocks.toastError,
 }));
 
-vi.mock('$lib/components/ui/AuthImage.svelte', async () => ({
+vi.mock('#lib/components/ui/AuthImage.svelte', async () => ({
 	default: (await import('../../../test/fixtures/MockAuthImage.svelte')).default,
 }));
 

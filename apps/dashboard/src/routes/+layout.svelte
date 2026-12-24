@@ -4,19 +4,19 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { base } from '$lib/app-base';
-	import { authStore } from '$lib/stores/auth';
-	import { buildLoginPath, consumeManualLogout } from '$lib/login-redirect';
-	import { fetchSetupStatus } from '$lib/setup-status';
-	import { schemaStore } from '$lib/stores/schema';
-	import { preloadAdminExtensionModules } from '$lib/admin-extensions';
-	import { initTheme } from '$lib/stores/theme';
-	import { initLocale, tr } from '$lib/i18n';
-	import { clearHistory, clearToasts } from '$lib/stores/toast.svelte';
-	import Sidebar from '$lib/components/layout/Sidebar.svelte';
-	import Header from '$lib/components/layout/Header.svelte';
-	import Toast from '$lib/components/ui/Toast.svelte';
-	import CommandPalette from '$lib/components/ui/CommandPalette.svelte';
+	import { base } from '#lib/app-base';
+	import { authStore } from '#lib/stores/auth';
+	import { buildLoginPath, consumeManualLogout } from '#lib/login-redirect';
+	import { fetchSetupStatus } from '#lib/setup-status';
+	import { schemaStore } from '#lib/stores/schema';
+	import { preloadAdminExtensionModules } from '#lib/admin-extensions';
+	import { initTheme } from '#lib/stores/theme';
+	import { initLocale, tr } from '#lib/i18n';
+	import { clearHistory, clearToasts } from '#lib/stores/toast.svelte';
+	import Sidebar from '#lib/components/layout/Sidebar.svelte';
+	import Header from '#lib/components/layout/Header.svelte';
+	import Toast from '#lib/components/ui/Toast.svelte';
+	import CommandPalette from '#lib/components/ui/CommandPalette.svelte';
 
 	let { children }: { children: Snippet } = $props();
 

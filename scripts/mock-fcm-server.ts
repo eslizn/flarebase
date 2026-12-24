@@ -87,8 +87,8 @@ const server = createServer(async (req, res) => {
     messageCounter++;
 
     // Store message for full-flow verification
-    let parsed: any = {};
-    try { parsed = JSON.parse(body); } catch {}
+    let parsed: { message?: { token?: string; [key: string]: unknown } } = {};
+    try { parsed = JSON.parse(body) as typeof parsed; } catch { /* ignore invalid JSON */ }
     const msg = parsed.message ?? {};
     if (typeof msg.token === 'string' && msg.token.startsWith('stale-')) {
       return json(res, 400, {

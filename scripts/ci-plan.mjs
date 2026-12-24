@@ -149,16 +149,28 @@ function serverDomainIntegrationTargets(filePath) {
   if (filePath === 'packages/server/src/lib/openapi.ts') {
     return ['test/integration/openapi-spec.test.ts'];
   }
-  if (filePath === 'packages/server/src/routes/admin.ts') {
+  if (
+    filePath === 'packages/server/src/routes/admin.ts' ||
+    filePath.startsWith('packages/server/src/routes/admin/')
+  ) {
     return ['test/integration/admin.test.ts'];
   }
-  if (filePath === 'packages/server/src/routes/auth.ts') {
+  if (
+    filePath === 'packages/server/src/routes/auth.ts' ||
+    filePath.startsWith('packages/server/src/routes/auth/')
+  ) {
     return ['test/integration/auth-session.test.ts', 'test/integration/auth-email-otp.test.ts'];
   }
-  if (filePath === 'packages/server/src/routes/oauth.ts') {
+  if (
+    filePath === 'packages/server/src/routes/oauth.ts' ||
+    filePath.startsWith('packages/server/src/routes/oauth/')
+  ) {
     return ['test/integration/auth-oauth.test.ts'];
   }
-  if (filePath === 'packages/server/src/routes/storage.ts') {
+  if (
+    filePath === 'packages/server/src/routes/storage.ts' ||
+    filePath.startsWith('packages/server/src/routes/storage/')
+  ) {
     return ['test/integration/storage.test.ts'];
   }
   if (filePath === 'packages/server/src/routes/push.ts' || filePath.startsWith('packages/server/src/lib/push-')) {
@@ -177,7 +189,11 @@ function serverDomainIntegrationTargets(filePath) {
   if (filePath === 'packages/server/src/durable-objects/database-live-do.ts') {
     return ['test/integration/database-live.test.ts'];
   }
-  if (filePath === 'packages/server/src/routes/functions.ts' || filePath === 'packages/server/src/lib/functions.ts') {
+  if (
+    filePath === 'packages/server/src/routes/functions.ts' ||
+    filePath === 'packages/server/src/lib/functions.ts' ||
+    filePath.startsWith('packages/server/src/lib/functions/')
+  ) {
     return ['test/integration/functions.test.ts', 'test/integration/functions-routing.test.ts'];
   }
   return ['test/integration/openapi-spec.test.ts', 'test/integration/security.test.ts'];
@@ -378,7 +394,7 @@ export function computeCiPlan(options = {}) {
 
   let run_unit = false;
   let unit_scope = 'scripts-only';
-  let unit_filters = [];
+  let unit_filters;
   let run_sdk_unit = false;
 
   if (shared || eslintConfig || unknownCode) {

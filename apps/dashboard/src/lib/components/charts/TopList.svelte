@@ -3,7 +3,7 @@
    * TopList — ranked list with inline bar chart for analytics dashboard.
    * Shows top N items with count, optional secondary metric, and visual bar.
    */
-  import { localeStore, tr } from '$lib/i18n';
+  import { localeStore, tr } from '#lib/i18n';
 
   interface ListItem {
     label: string;

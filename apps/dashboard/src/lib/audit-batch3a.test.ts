@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { resetLocaleForTests, setLocale } from '$lib/i18n';
+import { resetLocaleForTests, setLocale } from '#lib/i18n';
 
 const mocks = vi.hoisted(() => {
 	type SchemaState = {
@@ -33,11 +33,11 @@ vi.mock('$app/navigation', () => ({
 	goto: mocks.goto,
 }));
 
-vi.mock('$lib/app-base', () => ({
+vi.mock('#lib/app-base', () => ({
 	base: '/admin',
 }));
 
-vi.mock('$lib/api', () => ({
+vi.mock('#lib/api', () => ({
 	api: {
 		fetch: mocks.apiFetch,
 	},
@@ -52,12 +52,12 @@ vi.mock('$lib/api', () => ({
 	},
 }));
 
-vi.mock('$lib/stores/toast.svelte', () => ({
+vi.mock('#lib/stores/toast.svelte', () => ({
 	toastError: mocks.toastError,
 	toastSuccess: mocks.toastSuccess,
 }));
 
-vi.mock('$lib/stores/schema', () => ({
+vi.mock('#lib/stores/schema', () => ({
 	schemaStore: mocks.schemaStore,
 }));
 

@@ -5,6 +5,7 @@
  */
 import React, { useState, useCallback, useRef, type FormEvent } from 'react';
 import { useAuthContext } from '../context.js';
+import { getErrorMessage } from './error-message.js';
 import type { AuthView } from '../context.js';
 
 export interface MagicLinkProps {
@@ -33,8 +34,8 @@ export function MagicLink({ onViewChange, className }: MagicLinkProps) {
     try {
       await client.auth.signInWithMagicLink({ email });
       setSuccess(true);
-    } catch (err: any) {
-      setError(err?.message || 'Failed to send magic link');
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Failed to send magic link'));
     } finally {
       submittingRef.current = false;
       setLoading(false);

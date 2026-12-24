@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { base } from '$lib/app-base';
-	import { describeActionError } from '$lib/error-messages';
-	import { tr } from '$lib/i18n';
+	import { base } from '#lib/app-base';
+	import { describeActionError } from '#lib/error-messages';
+	import { tr } from '#lib/i18n';
 
 	const statusMessages = $derived<Record<number, string>>({
 		400: $tr('error.400'),

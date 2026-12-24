@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "generate": "tsx generate-smoke.ts"
+    "generate": "tsx generate-smoke.ts",
+    "lint": "eslint . --max-warnings 0"
   },
   "dependencies": {
     "tsx": "^4.23.16"

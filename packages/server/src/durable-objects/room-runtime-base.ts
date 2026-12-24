@@ -2,13 +2,6 @@
  * Server-authoritative room state and lifecycle, hosted by a single actor.
  *
  * Each room has one actor instance identified by room:<id>.
- *
- * Key changes from v1:
- *   - 3 state areas: sharedState (all clients), playerState (per-player), serverState (server-only)
- *   - Client can only read + subscribe + send(). All writes are server-only.
- *   - No Direct/Authoritative mode distinction — single path: send → onAction → state change → broadcast
- *   - Config-driven room handlers (onCreate, onJoin, onLeave, onDestroy, onAction)
- *   - Updater function pattern for state mutations: setSharedState(s => { s.x = 1; return s; })
  */
 import {
   type AuthContext as SharedAuthContext,
@@ -24,250 +17,56 @@ import {
 } from '../lib/room-monitoring.js';
 import { parseConfig as getGlobalConfig } from '../lib/runtime-config.js';
 import { ensureServerStartup } from '../lib/runtime-startup.js';
-import type { Env } from '../types.js';
 import type { WorkerKv } from '../lib/cloudflare/binding-types.js';
 import { isRoomId, roomActorName } from '../lib/room-runtime.js';
-import { getTrustedClientIp } from '../lib/client-ip.js';
 import {
   AuthSessionAuthorityUnavailableError,
   isAuthSessionActive,
 } from '../lib/auth-session-authority.js';
+import {
+  ACTION_TIMEOUT_MS,
+  DEFAULT_IDLE_TIMEOUT_SEC,
+  DEFAULT_MAX_PLAYERS,
+  DEFAULT_MAX_STATE_SIZE,
+  DEFAULT_RECONNECT_TIMEOUT_MS,
+  DEFAULT_SOCKET_STALE_TIMEOUT_MS,
+  DEFAULT_STATE_SAVE_INTERVAL_MS,
+  DEFAULT_STATE_TTL_MS,
+  EMPTY_ROOM_CLEANUP_DELAY_MS,
+  ROOM_AUTH_STATE_LOST_CLOSE_CODE,
+  ROOM_AUTH_STATE_LOST_CLOSE_REASON,
+  ROOM_CLIENT_LEAVE_CLOSE_CODE,
+  ROOM_EPHEMERAL_TIMERS_STORAGE_KEY,
+  ROOM_SOCKET_ID_TAG,
+  SOCKET_HEARTBEAT_CHECK_INTERVAL_MS,
+  cloneRoomWSMeta,
+  cloneState,
+  computeDelta,
+  getRoomActionHandlers,
+  getRoomLifecycleHandlers,
+  getRoomTimerHandlers,
+  isPersistedRoomWSAttachment,
+  isRoomOperationPublic,
+  normalizeAnonymousRoomAuthPayload,
+  resolveRoomAuthTimeoutMs,
+  resolveRoomClientIp,
+  warnRoomDevelopmentFallback,
+  type PendingDisconnectDeadline,
+  type PersistedRoomWSAttachment,
+  type PlayerInfo,
+  type RoomRateLimitScope,
+  type RoomRuntimeEnv,
+  type RoomWSMeta,
+} from './room/protocol.js';
+import { RoomRateLimiter, type RoomRateLimitConfig } from './room/rate-limiter.js';
+import {
+  computeTotalStateSize,
+  persistRoomStateSnapshot,
+  recoverRoomStateSnapshot,
+  serializeEphemeralTimersSnapshot,
+} from './room/state-storage.js';
 
-// ─── Types ───
-
-export interface RoomRuntimeEnv extends Env {
-  FLAREBASE_CONFIG?: unknown;
-}
-
-export function resolveRoomClientIp(env: RoomRuntimeEnv, request: Request): string | undefined {
-  return getTrustedClientIp(env, request);
-}
-
-export interface RoomWSMeta {
-  authenticated: boolean;
-  joined?: boolean;
-  authStateLost?: boolean;
-  userId?: string;
-  sessionId?: string;
-  sessionAuthority?: 'session' | 'tokenless-anonymous';
-  role?: string;
-  auth?: SharedAuthContext;
-  ip?: string;
-  userAgent?: string;
-  connectionId: string;
-  lastSeenAt?: number;
-}
-
-// Anonymous room actors (e.g. share-link viewers) authenticate without a signed
-// token, so the payload is fully client-controlled and MUST be treated as
-// untrusted. The client may pick a display subject, but it may NOT choose its
-// own privilege level or impersonate an authenticated user:
-//   - `role` and `email` are dropped — they are authoritative identity claims
-//     that access rules evaluate; accepting them verbatim would let any client
-//     send `role: "admin"` and bypass every join/action/admin rule.
-//   - `isAnonymous` is forced true — a client cannot claim to be a real,
-//     non-anonymous account. Access rules that must exclude anonymous actors
-//     should check `auth.isAnonymous` (a client-supplied `subject` is still
-//     free-form, so do not treat `auth.id` alone as proof of identity here).
-//   - `subject` is isolated under an `anon:` prefix and bounded in length so
-//     unverified client payloads cannot collide with authenticated user IDs;
-//     client `custom`/`meta` are dropped rather than trusted.
-function normalizeAnonymousRoomAuthPayload(value: unknown): SharedAuthContext | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    return null;
-  }
-
-  const typed = value as Record<string, unknown>;
-  if (typed.type !== 'anonymous' || typeof typed.subject !== 'string') {
-    return null;
-  }
-
-  const subject = typed.subject.trim();
-  if (subject.length === 0 || subject.length > 128) {
-    return null;
-  }
-
-  return {
-    id: `anon:${subject}`,
-    role: undefined,
-    email: undefined,
-    isAnonymous: true,
-    custom: undefined,
-    meta: undefined,
-  };
-}
-
-interface PersistedRoomWSAttachment {
-  version: 1;
-  meta: RoomWSMeta;
-  extra?: unknown;
-}
-
-interface PlayerInfo {
-  userId: string;
-  connectionId: string;
-  joinedAt: number;
-}
-
-// ─── Constants ───
-
-const ROOM_SOCKET_ID_TAG = 'room-id:';
-const DEFAULT_MAX_PLAYERS = 100;
-const DEFAULT_MAX_STATE_SIZE = 1048576; // 1MB
-const DEFAULT_RATE_LIMIT_ACTIONS = 10;
-const DEFAULT_RECONNECT_TIMEOUT_MS = 30000;
-const ROOM_CLIENT_LEAVE_CLOSE_CODE = 4005;
-const ROOM_AUTH_STATE_LOST_CLOSE_CODE = 4006;
-const ROOM_AUTH_STATE_LOST_CLOSE_REASON = 'Room authentication state lost';
-const EMPTY_ROOM_CLEANUP_DELAY_MS = 100;
-const DEFAULT_IDLE_TIMEOUT_SEC = 300;
-const ACTION_TIMEOUT_MS = 5000;
-const DEFAULT_ROOM_AUTH_TIMEOUT_MS = 5000;
-const DEFAULT_STATE_SAVE_INTERVAL_MS = 60000; // 1 minute
-const DEFAULT_STATE_TTL_MS = 86400000; // 24 hours
-const DEFAULT_SOCKET_STALE_TIMEOUT_MS = 45000;
-// How often the DO wakes (via a durable alarm) to reap sockets that stopped
-// heartbeating. Every wake re-arms the alarm, which is a storage write, so this
-// is the steady-state write cadence per connected room. It only needs to be
-// frequent enough to notice a socket that has been silent for the stale timeout
-// (default 45s); polling every 5s meant ~9 alarm writes per stale window and,
-// across many rooms in local dev, was a large share of disk I/O. 15s still
-// reaps a dead socket within ~one stale window while cutting alarm writes ~3x.
-// getSocketHeartbeatCheckIntervalMs() clamps this to staleTimeout/2, so apps
-// with a shorter configured timeout still poll proportionally more often.
-const SOCKET_HEARTBEAT_CHECK_INTERVAL_MS = 15000;
-const ROOM_EPHEMERAL_TIMERS_STORAGE_KEY = 'roomEphemeralTimers';
-const roomFallbackWarnings = new Set<string>();
-type RoomRateLimitScope = 'actions' | 'signals' | 'admin';
-
-interface PendingDisconnectDeadline {
-  fireAt: number;
-  connectionId: string;
-}
-
-interface PersistedRoomEphemeralTimers {
-  pendingAuth?: Record<string, number>;
-  disconnects?: Record<string, PendingDisconnectDeadline>;
-  stateSaveAt?: number | null;
-  emptyRoomCleanupAt?: number | null;
-  stateTTLAlarmAt?: number | null;
-  // NOTE: socketHeartbeatCheckAt is deliberately no longer persisted. It
-  // advances every few seconds while sockets are connected and is reconstructed
-  // from the live socket set on recovery, so writing it produced a per-room
-  // storage write on every heartbeat. Older blobs may still contain the key;
-  // it is ignored on read.
-}
-
-function isRoomOperationPublic(
-  roomConfig: RoomConfig | undefined,
-  operation: 'metadata' | 'join' | 'action',
-): boolean {
-  if (!roomConfig?.public) return false;
-  if (roomConfig.public === true) return true;
-  return !!roomConfig.public[operation];
-}
-
-function getRoomHooks(roomConfig?: RoomConfig | null) {
-  return roomConfig?.hooks;
-}
-
-function getRoomLifecycleHandlers(roomConfig?: RoomConfig | null) {
-  return getRoomHooks(roomConfig)?.lifecycle ?? roomConfig?.handlers?.lifecycle;
-}
-
-function getRoomActionHandlers(roomConfig?: RoomConfig | null) {
-  return roomConfig?.state?.actions ?? roomConfig?.handlers?.actions;
-}
-
-function getRoomTimerHandlers(roomConfig?: RoomConfig | null) {
-  return roomConfig?.state?.timers ?? roomConfig?.handlers?.timers;
-}
-
-function warnRoomDevelopmentFallback(
-  operation: 'join' | 'action',
-): void {
-  const warningKey = operation;
-  if (roomFallbackWarnings.has(warningKey)) {
-    return;
-  }
-  roomFallbackWarnings.add(warningKey);
-  console.warn(
-    `[Room] ${warningKey} is allowed because release=false and no explicit room rule was found. `
-    + `This fallback is local-dev only. Add room.access.${operation} or set `
-    + `room.public.${operation}=true to make the behavior explicit.`,
-  );
-}
-
-function resolveRoomAuthTimeoutMs(config?: FlareBaseConfig): number {
-  const value = config?.databaseLive?.authTimeoutMs;
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    return DEFAULT_ROOM_AUTH_TIMEOUT_MS;
-  }
-  const normalized = Math.floor(value);
-  return normalized > 0 ? normalized : DEFAULT_ROOM_AUTH_TIMEOUT_MS;
-}
-
-// ─── Compute delta between two states ───
-
-function computeDelta(
-  oldState: Record<string, unknown>,
-  newState: Record<string, unknown>,
-): Record<string, unknown> | null {
-  const delta: Record<string, unknown> = {};
-  let hasChanges = false;
-
-  for (const key of Object.keys(newState)) {
-    if (JSON.stringify(oldState[key]) !== JSON.stringify(newState[key])) {
-      delta[key] = newState[key];
-      hasChanges = true;
-    }
-  }
-  for (const key of Object.keys(oldState)) {
-    if (!(key in newState)) {
-      delta[key] = null;
-      hasChanges = true;
-    }
-  }
-
-  return hasChanges ? delta : null;
-}
-
-// ─── structuredClone polyfill (in case not available in older runtimes) ───
-
-function cloneState(obj: Record<string, unknown>): Record<string, unknown> {
-  return JSON.parse(JSON.stringify(obj));
-}
-
-function cloneRoomWSMeta(meta: RoomWSMeta): RoomWSMeta {
-  return {
-    authenticated: meta.authenticated,
-    joined: meta.joined === true,
-    authStateLost: meta.authStateLost === true,
-    userId: meta.userId,
-    sessionId: meta.sessionId,
-    sessionAuthority: meta.sessionAuthority,
-    role: meta.role,
-    auth: meta.auth
-      ? {
-          ...meta.auth,
-          custom: meta.auth.custom ? cloneState(meta.auth.custom as Record<string, unknown>) : undefined,
-          meta: meta.auth.meta ? cloneState(meta.auth.meta as Record<string, unknown>) : undefined,
-        }
-      : undefined,
-    ip: meta.ip,
-    userAgent: meta.userAgent,
-    connectionId: meta.connectionId,
-    lastSeenAt: meta.lastSeenAt,
-  };
-}
-
-function isPersistedRoomWSAttachment(value: unknown): value is PersistedRoomWSAttachment {
-  return typeof value === 'object'
-    && value !== null
-    && (value as PersistedRoomWSAttachment).version === 1
-    && typeof (value as PersistedRoomWSAttachment).meta === 'object'
-    && (value as PersistedRoomWSAttachment).meta !== null;
-}
+export { resolveRoomClientIp, type RoomRuntimeEnv, type RoomWSMeta };
 
 // ─── Shared Room Runtime Base ───
 
@@ -324,7 +123,7 @@ export class RoomRuntimeBase {
   private sharedDeltaFlushQueued = false;
 
   // ─── Rate limiting (per connection, token bucket) ───
-  private rateBuckets = new Map<string, { tokens: number; lastRefill: number }>();
+  private readonly rateLimiter = new RoomRateLimiter();
 
   // ─── Reconnect timers ───
   private disconnectTimers = new Map<string, PendingDisconnectDeadline>(); // userId → deadline
@@ -1572,20 +1371,14 @@ export class RoomRuntimeBase {
   }
 
   private async persistState(): Promise<void> {
-    await this.actor.storage.put('roomState', {
+    await persistRoomStateSnapshot(this.actor.storage, {
       sharedState: this.sharedState,
-      playerStates: Object.fromEntries(this.playerStates),
+      playerStates: this.playerStates,
       serverState: this.serverState,
       sharedVersion: this.sharedVersion,
-      playerVersions: Object.fromEntries(this.playerVersions),
-      savedAt: Date.now(),
+      playerVersions: this.playerVersions,
+      timers: this._timers,
     });
-    // Persist named timers
-    if (this._timers.size > 0) {
-      await this.actor.storage.put('roomTimers', Object.fromEntries(this._timers));
-    } else {
-      await this.actor.storage.delete('roomTimers');
-    }
     this.dirty = false;
     this._stateSaveAt = null;
     // Set TTL alarm as safety net for orphaned storage cleanup
@@ -1596,64 +1389,20 @@ export class RoomRuntimeBase {
   }
 
   private async recoverFromStorage(): Promise<void> {
-    const saved = await this.actor.storage.get('roomState') as Record<string, unknown> | undefined;
     const ttl = this.roomConfig?.stateTTL ?? DEFAULT_STATE_TTL_MS;
-
-    if (saved && typeof saved.savedAt === 'number' && (Date.now() - saved.savedAt) < ttl) {
-      // TTL valid — recover all 3 state areas
-      this.sharedState = (saved.sharedState as Record<string, unknown>) ?? {};
-      this.serverState = (saved.serverState as Record<string, unknown>) ?? {};
-      this.sharedVersion = (saved.sharedVersion as number) ?? 0;
-
-      const playerStatesObj = (saved.playerStates as Record<string, Record<string, unknown>>) ?? {};
-      this.playerStates = new Map(Object.entries(playerStatesObj));
-
-      const playerVersionsObj = (saved.playerVersions as Record<string, number>) ?? {};
-      this.playerVersions = new Map(Object.entries(playerVersionsObj));
-    } else {
-      // TTL expired — discard and start fresh
-      await this.actor.storage.delete('roomState');
-      await this.actor.storage.delete('roomTimers');
-    }
-
-    // Recover named timers
-    const savedTimers = await this.actor.storage.get('roomTimers') as Record<string, { fireAt: number; data?: unknown }> | undefined;
-    if (savedTimers) {
-      this._timers = new Map(Object.entries(savedTimers));
-    }
-
-    // Recover metadata
-    const savedMeta = await this.actor.storage.get('roomMetadata') as Record<string, unknown> | undefined;
-    if (savedMeta) {
-      this._metadata = savedMeta;
-    }
-
-    const savedEphemeral = await this.actor.storage.get(ROOM_EPHEMERAL_TIMERS_STORAGE_KEY) as PersistedRoomEphemeralTimers | undefined;
-    if (savedEphemeral?.pendingAuth) {
-      this.pendingAuth = new Map(
-        Object.entries(savedEphemeral.pendingAuth)
-          .map(([connectionId, fireAt]) => [connectionId, Number(fireAt)]),
-      );
-    } else {
-      this.pendingAuth.clear();
-    }
-    if (savedEphemeral?.disconnects) {
-      this.disconnectTimers = new Map(
-        Object.entries(savedEphemeral.disconnects)
-          .map(([userId, timer]) => [userId, { fireAt: Number(timer.fireAt), connectionId: timer.connectionId }]),
-      );
-    } else {
-      this.disconnectTimers.clear();
-    }
-    this._stateSaveAt = typeof savedEphemeral?.stateSaveAt === 'number'
-      ? savedEphemeral.stateSaveAt
-      : null;
-    this._emptyRoomCleanupAt = typeof savedEphemeral?.emptyRoomCleanupAt === 'number'
-      ? savedEphemeral.emptyRoomCleanupAt
-      : null;
-    this._stateTTLAlarmAt = typeof savedEphemeral?.stateTTLAlarmAt === 'number'
-      ? savedEphemeral.stateTTLAlarmAt
-      : null;
+    const snapshot = await recoverRoomStateSnapshot(this.actor.storage, ttl);
+    this.sharedState = snapshot.sharedState;
+    this.serverState = snapshot.serverState;
+    this.sharedVersion = snapshot.sharedVersion;
+    this.playerStates = snapshot.playerStates;
+    this.playerVersions = snapshot.playerVersions;
+    this._timers = snapshot.timers;
+    this._metadata = snapshot.metadata;
+    this.pendingAuth = snapshot.pendingAuth;
+    this.disconnectTimers = snapshot.disconnectTimers;
+    this._stateSaveAt = snapshot.stateSaveAt;
+    this._emptyRoomCleanupAt = snapshot.emptyRoomCleanupAt;
+    this._stateTTLAlarmAt = snapshot.stateTTLAlarmAt;
     // socketHeartbeatCheckAt is no longer persisted; it is re-armed from the
     // live socket set by ensureSocketHeartbeatCheckScheduled() during
     // recoverRuntimeStateFromSockets(). Ignore any value from older blobs.
@@ -1914,27 +1663,14 @@ export class RoomRuntimeBase {
   }
 
   private syncEphemeralTimersToStorage(): void {
-    const pendingAuth = Object.fromEntries(this.pendingAuth);
-    const disconnects = Object.fromEntries(this.disconnectTimers);
-    const stateSaveAt = this._stateSaveAt;
-    const emptyRoomCleanupAt = this._emptyRoomCleanupAt;
-    const stateTTLAlarmAt = this._stateTTLAlarmAt;
-    // socketHeartbeatCheckAt is intentionally NOT persisted: it advances every
-    // few seconds while any socket is connected, so persisting it turned a live
-    // liveness timer into a per-room storage write on every heartbeat. It is
-    // reconstructed on recovery from the live socket set by
-    // ensureSocketHeartbeatCheckScheduled() (see recoverRuntimeStateFromSockets).
-    const isEmpty =
-      Object.keys(pendingAuth).length === 0
-      && Object.keys(disconnects).length === 0
-      && stateSaveAt === null
-      && emptyRoomCleanupAt === null
-      && stateTTLAlarmAt === null;
-    const serialized = isEmpty
-      ? null
-      : JSON.stringify({ pendingAuth, disconnects, stateSaveAt, emptyRoomCleanupAt, stateTTLAlarmAt });
-    // Collapse the many redundant calls (several per alarm pass, plus every
-    // heartbeat reschedule): only touch storage when the durable content
+    const { serialized, payload } = serializeEphemeralTimersSnapshot({
+      pendingAuth: this.pendingAuth,
+      disconnectTimers: this.disconnectTimers,
+      stateSaveAt: this._stateSaveAt,
+      emptyRoomCleanupAt: this._emptyRoomCleanupAt,
+      stateTTLAlarmAt: this._stateTTLAlarmAt,
+    });
+    // Collapse redundant calls: only touch storage when the durable content
     // actually changed since the last write.
     if (serialized === this._lastPersistedEphemeralBlob) {
       return;
@@ -1942,21 +1678,13 @@ export class RoomRuntimeBase {
     this._lastPersistedEphemeralBlob = serialized;
     this.actor.waitUntil((async () => {
       try {
-        if (serialized === null) {
+        if (payload === null) {
           await this.actor.storage.delete(ROOM_EPHEMERAL_TIMERS_STORAGE_KEY);
           return;
         }
-
-        await this.actor.storage.put(ROOM_EPHEMERAL_TIMERS_STORAGE_KEY, {
-          pendingAuth,
-          disconnects,
-          stateSaveAt,
-          emptyRoomCleanupAt,
-          stateTTLAlarmAt,
-        } satisfies PersistedRoomEphemeralTimers);
+        await this.actor.storage.put(ROOM_EPHEMERAL_TIMERS_STORAGE_KEY, payload);
       } catch (error) {
-        // Roll back the cache so the next call retries the failed write instead
-        // of silently skipping it as "already persisted".
+        // Roll back the cache so the next call retries the failed write.
         this._lastPersistedEphemeralBlob = undefined;
         console.warn('[Room] Ephemeral timer persistence skipped', {
           room: this.roomId ? roomActorName(this.roomId) : null,
@@ -2156,13 +1884,7 @@ export class RoomRuntimeBase {
   // ─── State Size Enforcement ───
 
   private getTotalStateSize(): number {
-    const encoder = new TextEncoder();
-    let size = encoder.encode(JSON.stringify(this.sharedState)).byteLength;
-    for (const state of this.playerStates.values()) {
-      size += encoder.encode(JSON.stringify(state)).byteLength;
-    }
-    size += encoder.encode(JSON.stringify(this.serverState)).byteLength;
-    return size;
+    return computeTotalStateSize(this.sharedState, this.playerStates, this.serverState);
   }
 
   private checkStateSizeLimit(): void {
@@ -2181,50 +1903,16 @@ export class RoomRuntimeBase {
     connectionId: string,
     scope: RoomRateLimitScope = 'actions',
   ): boolean {
-    const now = Date.now();
-    const rateLimit = this.roomConfig?.rateLimit as
-      | { actions: number; signals?: number; admin?: number }
-      | undefined;
-    const maxActions = (
-      scope === 'signals'
-        ? rateLimit?.signals
-        : scope === 'admin'
-            ? rateLimit?.admin
-            : undefined
-    ) ?? rateLimit?.actions ?? DEFAULT_RATE_LIMIT_ACTIONS;
-    const bucketKey = `${connectionId}:${scope}`;
-    let bucket = this.rateBuckets.get(bucketKey);
-
-    if (!bucket) {
-      bucket = { tokens: maxActions, lastRefill: now };
-      this.rateBuckets.set(bucketKey, bucket);
-    }
-
-    // Refill tokens (1 token per 1000/maxActions ms)
-    const elapsed = now - bucket.lastRefill;
-    const refill = (elapsed / 1000) * maxActions;
-    bucket.tokens = Math.min(maxActions, bucket.tokens + refill);
-    bucket.lastRefill = now;
-
-    if (bucket.tokens >= 1) {
-      bucket.tokens -= 1;
-      return true;
-    }
-    return false;
+    return this.rateLimiter.check(
+      connectionId,
+      scope,
+      this.roomConfig?.rateLimit as RoomRateLimitConfig | undefined,
+    );
   }
 
-  /**
-   * Drop all rate-limit buckets for a connection once it closes. Buckets are
-   * keyed by `${connectionId}:${scope}`; without this a busy, never-empty room
-   * accumulates one entry per (connection, scope) forever (slow memory leak).
-   */
+  /** Drop all rate-limit buckets for a connection once it closes. */
   private clearRateBuckets(connectionId: string): void {
-    const prefix = `${connectionId}:`;
-    for (const key of this.rateBuckets.keys()) {
-      if (key.startsWith(prefix)) {
-        this.rateBuckets.delete(key);
-      }
-    }
+    this.rateLimiter.clear(connectionId);
   }
 
   // ─── Empty Room Cleanup ───

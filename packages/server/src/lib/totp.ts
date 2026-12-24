@@ -4,6 +4,7 @@
  * Uses Web Crypto API (no Node.js dependencies) for Cloudflare Workers compatibility.
  * Standard: 6-digit codes, 30-second step, SHA-1 HMAC.
  */
+import { timingSafeEqual } from './service-key.js';
 
 // ─── Constants ───
 
@@ -182,16 +183,6 @@ async function deriveEncryptionKey(keyMaterial: string): Promise<CryptoKey> {
 }
 
 // ─── Utilities ───
-
-/** Timing-safe string comparison to prevent timing attacks. */
-function timingSafeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let result = 0;
-  for (let i = 0; i < a.length; i++) {
-    result |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-  return result === 0;
-}
 
 // ─── Base32 ───
 

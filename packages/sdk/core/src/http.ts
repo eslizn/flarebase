@@ -779,7 +779,7 @@ export class HttpClient {
       }
     }
     if (!response.ok && !(allowNotFound && response.status === 404)) {
-      let body: unknown = null;
+      let body: unknown;
       try {
         body = await readBoundedErrorBody(response);
       } catch {

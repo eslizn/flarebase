@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { resetLocaleForTests, type LocalizedString } from '$lib/i18n';
+import { resetLocaleForTests, type LocalizedString } from '#lib/i18n';
 
 const mocks = vi.hoisted(() => {
 	type MenuItem = {
@@ -51,27 +51,27 @@ vi.mock('$app/state', () => ({
 	page: mocks.page,
 }));
 
-vi.mock('$lib/app-base', () => ({
+vi.mock('#lib/app-base', () => ({
 	base: '/admin',
 }));
 
-vi.mock('$lib/stores/auth', () => ({
+vi.mock('#lib/stores/auth', () => ({
 	authStore: mocks.authStore,
 }));
 
-vi.mock('$lib/stores/schema', () => ({
+vi.mock('#lib/stores/schema', () => ({
 	schemaStore: mocks.schemaStore,
 }));
 
-vi.mock('$lib/login-redirect', () => ({
+vi.mock('#lib/login-redirect', () => ({
 	markManualLogout: vi.fn(),
 }));
 
-vi.mock('$lib/components/ui/ThemeToggle.svelte', async () => ({
+vi.mock('#lib/components/ui/ThemeToggle.svelte', async () => ({
 	default: (await import('../../../test/fixtures/MockDatabaseSection.svelte')).default,
 }));
 
-vi.mock('$lib/components/ui/NotificationCenter.svelte', async () => ({
+vi.mock('#lib/components/ui/NotificationCenter.svelte', async () => ({
 	default: (await import('../../../test/fixtures/MockDatabaseSection.svelte')).default,
 }));
 

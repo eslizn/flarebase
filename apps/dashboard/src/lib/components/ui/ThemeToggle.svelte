@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { themeStore, toggleTheme } from '$lib/stores/theme';
-	import { tr } from '$lib/i18n';
+	import { themeStore, toggleTheme } from '#lib/stores/theme';
+	import { tr } from '#lib/i18n';
 
 	let isDark = $derived($themeStore === 'dark');
 

@@ -1,8 +1,8 @@
 <script lang="ts">
-	import Button from '$lib/components/ui/Button.svelte';
-	import Badge from '$lib/components/ui/Badge.svelte';
-	import { AUTO_FIELDS, type SchemaField } from '$lib/constants';
-	import { tr } from '$lib/i18n';
+	import Button from '#lib/components/ui/Button.svelte';
+	import Badge from '#lib/components/ui/Badge.svelte';
+	import { AUTO_FIELDS, type SchemaField } from '#lib/constants';
+	import { tr } from '#lib/i18n';
 
 	interface Props {
 		fields: Record<string, SchemaField>;

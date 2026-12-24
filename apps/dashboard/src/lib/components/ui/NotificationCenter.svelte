@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { toastHistory, getUnreadCount, markAllRead, clearHistory } from '$lib/stores/toast.svelte';
-	import { isTopDialogLayer, registerDialogLayer, trapFocusInContainer } from '$lib/dialog-stack';
-	import { tr } from '$lib/i18n';
+	import { toastHistory, getUnreadCount, markAllRead, clearHistory } from '#lib/stores/toast.svelte';
+	import { isTopDialogLayer, registerDialogLayer, trapFocusInContainer } from '#lib/dialog-stack';
+	import { tr } from '#lib/i18n';
 
 	let open = $state(false);
 	let dropdownEl: HTMLDivElement | undefined = $state();

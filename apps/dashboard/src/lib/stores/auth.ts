@@ -7,9 +7,9 @@
  */
 
 import { writable, get } from 'svelte/store';
-import { getAdminApiUrl } from '$lib/runtime-config';
-import { describeActionError } from '$lib/error-messages';
-import { getLocale, t } from '$lib/i18n';
+import { getAdminApiUrl } from '#lib/runtime-config';
+import { describeActionError } from '#lib/error-messages';
+import { getLocale, t } from '#lib/i18n';
 
 export interface AdminUser {
 	id: string;

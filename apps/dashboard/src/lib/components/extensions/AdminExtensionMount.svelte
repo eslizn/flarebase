@@ -7,9 +7,9 @@
 		isValidCustomElementTag,
 		loadAdminExtensionModule,
 		type AdminExtensionHost,
-	} from '$lib/admin-extensions';
-	import { localeStore, tr } from '$lib/i18n';
-	import { schemaStore, type AdminUiMountConfig } from '$lib/stores/schema';
+	} from '#lib/admin-extensions';
+	import { localeStore, tr } from '#lib/i18n';
+	import { schemaStore, type AdminUiMountConfig } from '#lib/stores/schema';
 
 	interface FlareBaseElement extends HTMLElement {
 		flarebase?: AdminExtensionHost;

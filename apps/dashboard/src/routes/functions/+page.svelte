@@ -1,14 +1,14 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api } from '$lib/api';
-	import { describeActionError } from '$lib/error-messages';
-	import { getWorkerUrl } from '$lib/runtime-config';
-	import { toastError, toastSuccess } from '$lib/stores/toast.svelte';
-	import PageShell from '$lib/components/layout/PageShell.svelte';
-	import { functionsDocs } from '$lib/docs-links';
-	import Button from '$lib/components/ui/Button.svelte';
-	import EmptyState from '$lib/components/ui/EmptyState.svelte';
-	import { t, tr } from '$lib/i18n';
+	import { api } from '#lib/api';
+	import { describeActionError } from '#lib/error-messages';
+	import { getWorkerUrl } from '#lib/runtime-config';
+	import { toastError, toastSuccess } from '#lib/stores/toast.svelte';
+	import PageShell from '#lib/components/layout/PageShell.svelte';
+	import { functionsDocs } from '#lib/docs-links';
+	import Button from '#lib/components/ui/Button.svelte';
+	import EmptyState from '#lib/components/ui/EmptyState.svelte';
+	import { t, tr } from '#lib/i18n';
 
 	// ── State ────────────────────────────────────────
 	interface FunctionEntry {

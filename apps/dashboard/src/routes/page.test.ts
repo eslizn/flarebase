@@ -20,21 +20,21 @@ const mocks = vi.hoisted(() => {
 	};
 });
 
-vi.mock('$lib/app-base', () => ({
+vi.mock('#lib/app-base', () => ({
 	base: '/admin',
 }));
 
-vi.mock('$lib/api', () => ({
+vi.mock('#lib/api', () => ({
 	api: {
 		fetch: mocks.apiFetch,
 	},
 }));
 
-vi.mock('$lib/stores/auth', () => ({
+vi.mock('#lib/stores/auth', () => ({
 	authStore: mocks.authStore,
 }));
 
-vi.mock('$lib/stores/toast.svelte', () => ({
+vi.mock('#lib/stores/toast.svelte', () => ({
 	toastError: mocks.toastError,
 }));
 

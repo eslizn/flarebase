@@ -34,15 +34,15 @@ const mocks = vi.hoisted(() => {
 	};
 });
 
-vi.mock('$lib/stores/auth', () => ({
+vi.mock('#lib/stores/auth', () => ({
 	authStore: mocks.authStore,
 }));
 
-vi.mock('$lib/runtime-config', () => ({
+vi.mock('#lib/runtime-config', () => ({
 	getAdminApiUrl: mocks.getAdminApiUrl,
 }));
 
-vi.mock('$lib/stores/toast.svelte', () => ({
+vi.mock('#lib/stores/toast.svelte', () => ({
 	toastSuccess: mocks.toastSuccess,
 	toastError: mocks.toastError,
 }));

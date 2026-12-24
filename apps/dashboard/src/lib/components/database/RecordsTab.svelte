@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { base } from '$lib/app-base';
-	import { api } from '$lib/api';
-	import { describeActionError } from '$lib/error-messages';
+	import { base } from '#lib/app-base';
+	import { api } from '#lib/api';
+	import { describeActionError } from '#lib/error-messages';
 	import {
 		DATABASE_TABLES_OPERATIONS,
 		schemaStore,
@@ -11,22 +11,22 @@
 		type AdminFilterTuple,
 		type AdminTableMenuItem,
 		type AdminTableOperations,
-	} from '$lib/stores/schema';
-	import { toastSuccess, toastError } from '$lib/stores/toast.svelte';
-	import type { SchemaField, FkReference } from '$lib/constants';
-	import { AUTO_FIELDS } from '$lib/constants';
-	import { buildAdminRecordsPath, buildTableHref } from '$lib/database-target';
-	import Button from '$lib/components/ui/Button.svelte';
-	import Modal from '$lib/components/ui/Modal.svelte';
-	import DataGrid, { type GridColumn } from '$lib/components/ui/DataGrid.svelte';
-	import ActionRunModal from '$lib/components/database/ActionRunModal.svelte';
-	import { executeOrOpenAdminAction } from '$lib/components/database/action-runner';
-	import { buildRecordsQuery } from '$lib/components/database/records-query';
-	import AdminExtensionMount from '$lib/components/extensions/AdminExtensionMount.svelte';
-	import RowDetailPanel from '$lib/components/ui/RowDetailPanel.svelte';
-	import { downloadBlob } from '$lib/download';
-	import { generateCSV, parseCSV } from '$lib/csv';
-	import { tr, tt } from '$lib/i18n';
+	} from '#lib/stores/schema';
+	import { toastSuccess, toastError } from '#lib/stores/toast.svelte';
+	import type { SchemaField, FkReference } from '#lib/constants';
+	import { AUTO_FIELDS } from '#lib/constants';
+	import { buildAdminRecordsPath, buildTableHref } from '#lib/database-target';
+	import Button from '#lib/components/ui/Button.svelte';
+	import Modal from '#lib/components/ui/Modal.svelte';
+	import DataGrid, { type GridColumn } from '#lib/components/ui/DataGrid.svelte';
+	import ActionRunModal from '#lib/components/database/ActionRunModal.svelte';
+	import { executeOrOpenAdminAction } from '#lib/components/database/action-runner';
+	import { buildRecordsQuery } from '#lib/components/database/records-query';
+	import AdminExtensionMount from '#lib/components/extensions/AdminExtensionMount.svelte';
+	import RowDetailPanel from '#lib/components/ui/RowDetailPanel.svelte';
+	import { downloadBlob } from '#lib/download';
+	import { generateCSV, parseCSV } from '#lib/csv';
+	import { tr, tt } from '#lib/i18n';
 
 	let {
 		tableName,

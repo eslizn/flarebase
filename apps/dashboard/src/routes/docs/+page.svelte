@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { get } from 'svelte/store';
-	import PageShell from '$lib/components/layout/PageShell.svelte';
-	import { describeActionError } from '$lib/error-messages';
-	import { buildScalarHtml } from '$lib/api-docs';
-	import { authStore } from '$lib/stores/auth';
-	import { getAdminApiOrigin } from '$lib/runtime-config';
-	import { t, tr } from '$lib/i18n';
+	import PageShell from '#lib/components/layout/PageShell.svelte';
+	import { describeActionError } from '#lib/error-messages';
+	import { buildScalarHtml } from '#lib/api-docs';
+	import { authStore } from '#lib/stores/auth';
+	import { getAdminApiOrigin } from '#lib/runtime-config';
+	import { t, tr } from '#lib/i18n';
 
 	let iframeSrc = $state('');
 	let iframeEl = $state<HTMLIFrameElement | null>(null);

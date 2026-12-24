@@ -47,15 +47,6 @@ export interface AuthResult {
   sessionId?: string;
 }
 
-function isFullAuthResult(value: unknown): value is AuthResult {
-  if (!value || typeof value !== 'object') return false;
-  const candidate = value as Partial<AuthResult>;
-  return typeof candidate.accessToken === 'string'
-    && candidate.accessToken.length > 0
-    && typeof candidate.refreshToken === 'string'
-    && Boolean(candidate.user && typeof candidate.user === 'object');
-}
-
 /** Returned when MFA is required during sign-in */
 export interface MfaRequiredResult {
   mfaRequired: true;
@@ -1460,7 +1451,6 @@ export class AuthClient {
 
   /** MFA sub-namespace for TOTP enrollment, verification, and management. */
   get mfa() {
-    const client = this.client;
     const core = this.core;
     const corePublic = this.corePublic;
     const syncAuthResult = this.syncAuthResult.bind(this);

@@ -1,13 +1,13 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
-	import { api } from '$lib/api';
-	import { describeActionError } from '$lib/error-messages';
-	import { toastSuccess, toastError } from '$lib/stores/toast.svelte';
-	import Modal from '$lib/components/ui/Modal.svelte';
-	import Button from '$lib/components/ui/Button.svelte';
-	import Select from '$lib/components/ui/Select.svelte';
-	import { getWorkerUrl } from '$lib/runtime-config';
-	import { t, tr } from '$lib/i18n';
+	import { api } from '#lib/api';
+	import { describeActionError } from '#lib/error-messages';
+	import { toastSuccess, toastError } from '#lib/stores/toast.svelte';
+	import Modal from '#lib/components/ui/Modal.svelte';
+	import Button from '#lib/components/ui/Button.svelte';
+	import Select from '#lib/components/ui/Select.svelte';
+	import { getWorkerUrl } from '#lib/runtime-config';
+	import { t, tr } from '#lib/i18n';
 
 	interface Props {
 		open?: boolean;

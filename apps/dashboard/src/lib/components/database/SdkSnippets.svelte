@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { toastError, toastSuccess } from '$lib/stores/toast.svelte';
-	import { schemaStore } from '$lib/stores/schema';
-	import type { SchemaField } from '$lib/constants';
-	import { tr } from '$lib/i18n';
+	import { toastError, toastSuccess } from '#lib/stores/toast.svelte';
+	import { schemaStore } from '#lib/stores/schema';
+	import type { SchemaField } from '#lib/constants';
+	import { tr } from '#lib/i18n';
 
 	let { tableName }: { tableName: string } = $props();
 

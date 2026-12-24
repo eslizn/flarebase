@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
-import { resetLocaleForTests, setLocale, type LocalizedString } from '$lib/i18n';
+import { resetLocaleForTests, setLocale, type LocalizedString } from '#lib/i18n';
 
 const mocks = vi.hoisted(() => {
 	type MenuItem = {
@@ -54,11 +54,11 @@ vi.mock('$app/state', () => ({
 	page: mocks.page,
 }));
 
-vi.mock('$lib/app-base', () => ({
+vi.mock('#lib/app-base', () => ({
 	base: '/admin',
 }));
 
-vi.mock('$lib/stores/schema', () => ({
+vi.mock('#lib/stores/schema', () => ({
 	schemaStore: mocks.schemaStore,
 }));
 

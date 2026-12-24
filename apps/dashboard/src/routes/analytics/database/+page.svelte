@@ -4,17 +4,17 @@
    * Shows read/write distribution, table usage, slow queries.
    */
   import { onMount } from 'svelte';
-  import { api } from '$lib/api';
-  import { describeActionError } from '$lib/error-messages';
-  import { getAnalyticsTimeFormatter, type PresetAnalyticsRange } from '$lib/analytics-range';
-  import { toastError } from '$lib/stores/toast.svelte';
-  import PageShell from '$lib/components/layout/PageShell.svelte';
-  import { adminDashboardAnalyticsDocs } from '$lib/docs-links';
-  import MetricCard from '$lib/components/charts/MetricCard.svelte';
-  import TimeChart from '$lib/components/charts/TimeChart.svelte';
-  import DistributionBar from '$lib/components/charts/DistributionBar.svelte';
-  import TopList from '$lib/components/charts/TopList.svelte';
-  import { t, tr } from '$lib/i18n';
+  import { api } from '#lib/api';
+  import { describeActionError } from '#lib/error-messages';
+  import { getAnalyticsTimeFormatter, type PresetAnalyticsRange } from '#lib/analytics-range';
+  import { toastError } from '#lib/stores/toast.svelte';
+  import PageShell from '#lib/components/layout/PageShell.svelte';
+  import { adminDashboardAnalyticsDocs } from '#lib/docs-links';
+  import MetricCard from '#lib/components/charts/MetricCard.svelte';
+  import TimeChart from '#lib/components/charts/TimeChart.svelte';
+  import DistributionBar from '#lib/components/charts/DistributionBar.svelte';
+  import TopList from '#lib/components/charts/TopList.svelte';
+  import { t, tr } from '#lib/i18n';
 
   interface AnalyticsData {
     timeSeries: Array<{ timestamp: number; requests?: number; value?: number }>;

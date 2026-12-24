@@ -14,6 +14,7 @@
  */
 import React, { useState, useCallback, useEffect, useRef, type FormEvent } from 'react';
 import { useAuthContext } from '../context.js';
+import { getErrorMessage } from './error-message.js';
 import type { AuthView } from '../context.js';
 import { useAuth } from '../hooks/useAuth.js';
 import { SignIn } from './SignIn.js';
@@ -79,8 +80,8 @@ function ResetPasswordView({
     try {
       await client.auth.resetPassword(token.trim(), password);
       setSuccess(true);
-    } catch (err: any) {
-      setError(err?.message || 'Failed to reset password');
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Failed to reset password'));
     } finally {
       submittingRef.current = false;
       setLoading(false);
@@ -183,8 +184,8 @@ function VerifyEmailView({
     try {
       await client.auth.verifyEmail(token.trim());
       setSuccess(true);
-    } catch (err: any) {
-      setError(err?.message || 'Verification failed');
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Verification failed'));
     } finally {
       submittingRef.current = false;
       setLoading(false);

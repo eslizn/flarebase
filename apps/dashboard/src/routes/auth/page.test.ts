@@ -12,17 +12,17 @@ vi.mock('$app/navigation', () => ({
 	goto: mocks.goto,
 }));
 
-vi.mock('$lib/app-base', () => ({
+vi.mock('#lib/app-base', () => ({
 	base: '/admin',
 }));
 
-vi.mock('$lib/api', () => ({
+vi.mock('#lib/api', () => ({
 	api: {
 		fetch: mocks.apiFetch,
 	},
 }));
 
-vi.mock('$lib/stores/toast.svelte', () => ({
+vi.mock('#lib/stores/toast.svelte', () => ({
 	toastSuccess: mocks.toastSuccess,
 	toastError: mocks.toastError,
 }));

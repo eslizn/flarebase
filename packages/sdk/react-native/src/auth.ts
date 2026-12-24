@@ -349,20 +349,16 @@ export class AuthClient {
       const pending = await this.tokenManager.getPendingSessionRevocations();
       for (const storedRevocation of pending) {
         let revocation = storedRevocation;
-        try {
-          if (revocation.pushCleanupPending) {
-            const pushDeviceId = await this.pushSignOut?.getCachedRegistrationDeviceId() ?? null;
-            await this.tokenManager.resolvePendingPushCleanup(revocation.refreshToken, pushDeviceId);
-            revocation = { ...revocation, pushDeviceId: pushDeviceId ?? undefined, pushCleanupPending: false };
-          }
-          await this.revokeRefreshToken(revocation);
-          if (revocation.pushDeviceId) {
-            await this.pushSignOut?.completeSignOutCleanup(revocation.pushDeviceId);
-          }
-          await this.tokenManager.completePendingSessionRevocation(revocation.refreshToken);
-        } catch (error) {
-          throw error;
+        if (revocation.pushCleanupPending) {
+          const pushDeviceId = await this.pushSignOut?.getCachedRegistrationDeviceId() ?? null;
+          await this.tokenManager.resolvePendingPushCleanup(revocation.refreshToken, pushDeviceId);
+          revocation = { ...revocation, pushDeviceId: pushDeviceId ?? undefined, pushCleanupPending: false };
         }
+        await this.revokeRefreshToken(revocation);
+        if (revocation.pushDeviceId) {
+          await this.pushSignOut?.completeSignOutCleanup(revocation.pushDeviceId);
+        }
+        await this.tokenManager.completePendingSessionRevocation(revocation.refreshToken);
       }
       await this.tokenManager.completePendingSignOutIfRevoked();
     })().finally(() => {
@@ -1065,11 +1061,8 @@ export class AuthClient {
 
   /** MFA sub-namespace for TOTP enrollment, verification, and management. */
   get mfa() {
-    const client = this.client;
     const core = this.core;
     const corePublic = this.corePublic;
-    const tokenManager = this.tokenManager;
-    const authClient = this;
     return {
       /** Enroll TOTP — returns secret, QR code URI, and recovery codes. */
       async enrollTotp(): Promise<TotpEnrollResult> {
@@ -1082,16 +1075,16 @@ export class AuthClient {
       },
 
       /** Verify TOTP code during MFA challenge (after signIn returns mfaRequired). */
-      async verifyTotp(mfaTicket: string, code: string): Promise<AuthResult> {
-        return authClient.runAuthoritativeAuthOperation(
+      verifyTotp: async (mfaTicket: string, code: string): Promise<AuthResult> => {
+        return this.runAuthoritativeAuthOperation(
           () => corePublic.authMfaVerify({ mfaTicket, code }) as Promise<AuthResult>,
           (result) => result,
         );
       },
 
       /** Use a recovery code during MFA challenge. */
-      async useRecoveryCode(mfaTicket: string, recoveryCode: string): Promise<AuthResult> {
-        return authClient.runAuthoritativeAuthOperation(
+      useRecoveryCode: async (mfaTicket: string, recoveryCode: string): Promise<AuthResult> => {
+        return this.runAuthoritativeAuthOperation(
           () => corePublic.authMfaRecovery({ mfaTicket, recoveryCode }) as Promise<AuthResult>,
           (result) => result,
         );

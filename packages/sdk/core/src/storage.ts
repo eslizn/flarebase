@@ -466,7 +466,7 @@ export class StorageBucket {
       response.status === 401
       && typeof this.httpClient.refreshAuthHeadersAfterUnauthorized === 'function'
     ) {
-      let refreshedHeaders: Record<string, string> | null = null;
+      let refreshedHeaders: Record<string, string> | null;
       try {
         refreshedHeaders = await this.httpClient.refreshAuthHeadersAfterUnauthorized(headers, signal);
       } catch (error) {

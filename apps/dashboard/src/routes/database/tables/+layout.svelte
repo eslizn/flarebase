@@ -1,10 +1,10 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { page } from '$app/state';
-	import { base } from '$lib/app-base';
+	import { base } from '#lib/app-base';
 	import { onMount } from 'svelte';
-	import { schemaStore, tableNames } from '$lib/stores/schema';
-	import { tr } from '$lib/i18n';
+	import { schemaStore, tableNames } from '#lib/stores/schema';
+	import { tr } from '#lib/i18n';
 
 	let { children }: { children: Snippet } = $props();
 

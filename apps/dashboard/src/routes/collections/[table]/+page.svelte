@@ -1,15 +1,15 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { base } from '$lib/app-base';
-	import TableDetailView from '$lib/components/database/TableDetailView.svelte';
-	import EmptyState from '$lib/components/ui/EmptyState.svelte';
-	import { findTableMenuItem } from '$lib/database-target';
+	import { base } from '#lib/app-base';
+	import TableDetailView from '#lib/components/database/TableDetailView.svelte';
+	import EmptyState from '#lib/components/ui/EmptyState.svelte';
+	import { findTableMenuItem } from '#lib/database-target';
 	import {
 		schemaStore,
 		type AdminTableMenuItem,
 		type TableDef,
-	} from '$lib/stores/schema';
-	import { tr, tt } from '$lib/i18n';
+	} from '#lib/stores/schema';
+	import { tr, tt } from '#lib/i18n';
 
 	let routeParam = $derived(page.params.table ?? '');
 	let menuItem = $derived(

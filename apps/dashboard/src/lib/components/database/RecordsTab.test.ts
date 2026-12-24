@@ -28,17 +28,17 @@ const mocks = vi.hoisted(() => {
 	};
 });
 
-vi.mock('$lib/app-base', () => ({
+vi.mock('#lib/app-base', () => ({
 	base: '/admin',
 }));
 
-vi.mock('$lib/api', () => ({
+vi.mock('#lib/api', () => ({
 	api: {
 		fetch: mocks.apiFetch,
 	},
 }));
 
-vi.mock('$lib/stores/schema', () => ({
+vi.mock('#lib/stores/schema', () => ({
 	DATABASE_TABLES_OPERATIONS: {
 		create: true,
 		update: true,
@@ -50,21 +50,21 @@ vi.mock('$lib/stores/schema', () => ({
 	schemaStore: mocks.schemaStore,
 }));
 
-vi.mock('$lib/stores/toast.svelte', () => ({
+vi.mock('#lib/stores/toast.svelte', () => ({
 	toastError: mocks.toastError,
 	toastSuccess: mocks.toastSuccess,
 	toastWarning: mocks.toastWarning,
 }));
 
-vi.mock('$lib/download', () => ({
+vi.mock('#lib/download', () => ({
 	downloadBlob: mocks.downloadBlob,
 }));
 
-vi.mock('$lib/components/ui/DataGrid.svelte', async () => ({
+vi.mock('#lib/components/ui/DataGrid.svelte', async () => ({
 	default: (await import('../../../test/fixtures/MockDataGrid.svelte')).default,
 }));
 
-vi.mock('$lib/components/ui/RowDetailPanel.svelte', async () => ({
+vi.mock('#lib/components/ui/RowDetailPanel.svelte', async () => ({
 	default: (await import('../../../test/fixtures/MockDatabaseSection.svelte')).default,
 }));
 

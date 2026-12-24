@@ -51,7 +51,7 @@ vi.mock('$app/navigation', () => ({
 	goto: mocks.goto,
 }));
 
-vi.mock('$lib/app-base', () => ({
+vi.mock('#lib/app-base', () => ({
 	base: '/admin',
 }));
 
@@ -59,34 +59,34 @@ vi.mock('$app/state', () => ({
 	page: mocks.page,
 }));
 
-vi.mock('$lib/api', () => ({
+vi.mock('#lib/api', () => ({
 	api: {
 		fetch: mocks.apiFetch,
 	},
 }));
 
-vi.mock('$lib/stores/schema', () => ({
+vi.mock('#lib/stores/schema', () => ({
 	schemaStore: mocks.schemaStore,
 }));
 
-vi.mock('$lib/stores/toast.svelte', () => ({
+vi.mock('#lib/stores/toast.svelte', () => ({
 	toastError: vi.fn(),
 	toastSuccess: vi.fn(),
 }));
 
-vi.mock('$lib/components/database/RecordsTab.svelte', async () => ({
+vi.mock('#lib/components/database/RecordsTab.svelte', async () => ({
 	default: (await import('../../../../test/fixtures/MockDatabaseSection.svelte')).default,
 }));
 
-vi.mock('$lib/components/database/SchemaTab.svelte', async () => ({
+vi.mock('#lib/components/database/SchemaTab.svelte', async () => ({
 	default: (await import('../../../../test/fixtures/MockDatabaseSection.svelte')).default,
 }));
 
-vi.mock('$lib/components/database/RulesTab.svelte', async () => ({
+vi.mock('#lib/components/database/RulesTab.svelte', async () => ({
 	default: (await import('../../../../test/fixtures/MockDatabaseSection.svelte')).default,
 }));
 
-vi.mock('$lib/components/database/SdkSnippets.svelte', async () => ({
+vi.mock('#lib/components/database/SdkSnippets.svelte', async () => ({
 	default: (await import('../../../../test/fixtures/MockDatabaseSection.svelte')).default,
 }));
 

@@ -45,9 +45,9 @@ interface OperationObject {
   tags?: string[];
   parameters?: ParameterObject[];
   requestBody?: {
-    content?: Record<string, { schema?: any }>;
+    content?: Record<string, { schema?: unknown }>;
   };
-  responses?: Record<string, any>;
+  responses?: Record<string, unknown>;
 }
 
 function loadSpec(): OpenAPISpec {
@@ -121,7 +121,7 @@ function appendQuery(path: string, query: string | null): string {
  * Replace {param} placeholders in a path with sample values.
  */
 function resolvePath(path: string, operationId?: string): string {
-  let resolvedPath = path;
+  let resolvedPath: string;
   if (operationId === 'adminCreateTableRecord' && path === '/admin/api/data/tables/{name}/records') {
     resolvedPath = '/admin/api/data/tables/categories/records';
   } else if (path.startsWith('/admin/api/data/storage/buckets/{name}')) {

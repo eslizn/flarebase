@@ -1770,14 +1770,12 @@ export class TokenManager {
         this.consumedOAuthRecoveryNonces.set(recoveryNonce, now);
         // Persist terminal authority before removing the flow. If removal
         // fails, replay remains rejected for the full original flow TTL.
-        let terminalPersisted = false;
         let pendingRemoved = false;
         try {
           this.storage.setItem(claimKey, JSON.stringify({
             ownerId: 'consumed',
             timestamp: now,
           }));
-          terminalPersisted = true;
         } catch {
           // Exact-key deletion below can still make the consume durable.
         }

@@ -1,10 +1,10 @@
 <script lang="ts">
-	import { schemaStore, type TableDef } from '$lib/stores/schema';
-	import Tabs from '$lib/components/ui/Tabs.svelte';
-	import Badge from '$lib/components/ui/Badge.svelte';
-	import ColumnList from '$lib/components/schema/ColumnList.svelte';
-	import type { IndexConfig } from '$lib/constants';
-	import { tr } from '$lib/i18n';
+	import { schemaStore, type TableDef } from '#lib/stores/schema';
+	import Tabs from '#lib/components/ui/Tabs.svelte';
+	import Badge from '#lib/components/ui/Badge.svelte';
+	import ColumnList from '#lib/components/schema/ColumnList.svelte';
+	import type { IndexConfig } from '#lib/constants';
+	import { tr } from '#lib/i18n';
 
 	let { tableName }: { tableName: string } = $props();
 

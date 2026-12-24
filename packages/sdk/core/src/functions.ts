@@ -16,6 +16,7 @@
 import { FlareBaseError } from './errors.js';
 import type { HttpClient } from './http.js';
 
+// eslint-disable-next-line no-control-regex -- intentionally reject ASCII control characters in function names
 const FUNCTION_CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 
 function buildFunctionPath(name: string): string {

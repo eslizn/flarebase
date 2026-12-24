@@ -6,6 +6,7 @@
  */
 import React, { useState, useCallback, useRef } from 'react';
 import { useAuthContext } from '../context.js';
+import { getErrorMessage } from './error-message.js';
 
 /** Display labels for well-known OAuth providers */
 const PROVIDER_LABELS: Record<string, string> = {
@@ -53,15 +54,15 @@ export function SocialButtons({ className }: SocialButtonsProps) {
       if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
         return Promise.resolve(result).then(
           finish,
-          (err: any) => {
-            setError(err?.message || 'OAuth sign-in failed');
+          (err: unknown) => {
+            setError(getErrorMessage(err, 'OAuth sign-in failed'));
             finish();
           },
         );
       }
       finish();
-    } catch (err: any) {
-      setError(err?.message || 'OAuth sign-in failed');
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'OAuth sign-in failed'));
       finish();
     }
   }, [client, config.oauthRedirectUrl]);
