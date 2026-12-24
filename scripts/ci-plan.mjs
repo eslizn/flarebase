@@ -177,7 +177,11 @@ function serverDomainIntegrationTargets(filePath) {
   if (filePath === 'packages/server/src/durable-objects/database-live-do.ts') {
     return ['test/integration/database-live.test.ts'];
   }
-  if (filePath === 'packages/server/src/routes/functions.ts' || filePath === 'packages/server/src/lib/functions.ts') {
+  if (
+    filePath === 'packages/server/src/routes/functions.ts' ||
+    filePath === 'packages/server/src/lib/functions.ts' ||
+    filePath.startsWith('packages/server/src/lib/functions/')
+  ) {
     return ['test/integration/functions.test.ts', 'test/integration/functions-routing.test.ts'];
   }
   return ['test/integration/openapi-spec.test.ts', 'test/integration/security.test.ts'];
