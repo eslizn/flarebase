@@ -137,6 +137,7 @@ export function useLifecycle({
   doRefresh,
 }: UseLifecycleOptions): void {
   // Import useEffect lazily to avoid hard dep on React in non-React-component code
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- optional React Native runtime module
   const { useEffect } = require('react') as typeof import('react');
 
   useEffect(() => {

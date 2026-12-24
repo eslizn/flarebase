@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { getWorkerUrl } from '$lib/runtime-config';
+import { getWorkerUrl } from '#lib/runtime-config';
 
 const mocks = vi.hoisted(() => ({
 	apiFetch: vi.fn(),
@@ -8,13 +8,13 @@ const mocks = vi.hoisted(() => ({
 	toastSuccess: vi.fn(),
 }));
 
-vi.mock('$lib/api', () => ({
+vi.mock('#lib/api', () => ({
 	api: {
 		fetch: mocks.apiFetch,
 	},
 }));
 
-vi.mock('$lib/stores/toast.svelte', () => ({
+vi.mock('#lib/stores/toast.svelte', () => ({
 	toastError: mocks.toastError,
 	toastSuccess: mocks.toastSuccess,
 }));

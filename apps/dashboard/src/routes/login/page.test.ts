@@ -60,7 +60,7 @@ vi.mock('$app/navigation', () => ({
     goto: mocks.goto,
 }));
 
-vi.mock('$lib/app-base', () => ({
+vi.mock('#lib/app-base', () => ({
     base: '/admin',
 }));
 
@@ -68,15 +68,15 @@ vi.mock('$app/state', () => ({
     page: mocks.page,
 }));
 
-vi.mock('$lib/setup-status', () => ({
+vi.mock('#lib/setup-status', () => ({
     fetchSetupStatus: mocks.fetchSetupStatus,
 }));
 
-vi.mock('$lib/login-redirect', () => ({
+vi.mock('#lib/login-redirect', () => ({
     getPostLoginPath: mocks.getPostLoginPath,
 }));
 
-vi.mock('$lib/stores/auth', () => ({
+vi.mock('#lib/stores/auth', () => ({
     authStore: mocks.authStore,
 }));
 

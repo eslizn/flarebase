@@ -54,7 +54,7 @@ export function parsePnpmPackageVersions(lockfile) {
   const versionsByPackage = new Map();
   for (const line of lines.slice(packagesStart + 1, snapshotsStart)) {
     if (!line.startsWith('  ') || line.startsWith('    ') || line.trim() === '') continue;
-    const match = line.match(/^  (\S.*):$/);
+    const match = line.match(/^ {2}(\S.*):$/);
     if (!match) {
       throw new Error(`Unsupported pnpm packages entry: ${line.trim()}`);
     }

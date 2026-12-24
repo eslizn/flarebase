@@ -2,17 +2,17 @@
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { base } from '$lib/app-base';
-	import { api } from '$lib/api';
-	import { describeActionError } from '$lib/error-messages';
-	import { toastSuccess, toastError } from '$lib/stores/toast.svelte';
-	import PageShell from '$lib/components/layout/PageShell.svelte';
-	import { authDocs } from '$lib/docs-links';
-	import Button from '$lib/components/ui/Button.svelte';
-	import Badge from '$lib/components/ui/Badge.svelte';
-	import Select from '$lib/components/ui/Select.svelte';
-	import ConfirmDialog from '$lib/components/ui/ConfirmDialog.svelte';
-	import { localeStore, t, tr } from '$lib/i18n';
+	import { base } from '#lib/app-base';
+	import { api } from '#lib/api';
+	import { describeActionError } from '#lib/error-messages';
+	import { toastSuccess, toastError } from '#lib/stores/toast.svelte';
+	import PageShell from '#lib/components/layout/PageShell.svelte';
+	import { authDocs } from '#lib/docs-links';
+	import Button from '#lib/components/ui/Button.svelte';
+	import Badge from '#lib/components/ui/Badge.svelte';
+	import Select from '#lib/components/ui/Select.svelte';
+	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
+	import { localeStore, t, tr } from '#lib/i18n';
 
 	interface UserProfile {
 		id: string;

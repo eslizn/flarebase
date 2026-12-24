@@ -1,14 +1,14 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { base } from '$lib/app-base';
-	import RecordsTab from '$lib/components/database/RecordsTab.svelte';
-	import SchemaTab from '$lib/components/database/SchemaTab.svelte';
-	import RulesTab from '$lib/components/database/RulesTab.svelte';
-	import SdkSnippets from '$lib/components/database/SdkSnippets.svelte';
-	import ActionRunModal from '$lib/components/database/ActionRunModal.svelte';
-	import { executeOrOpenAdminAction } from '$lib/components/database/action-runner';
-	import AdminExtensionMount from '$lib/components/extensions/AdminExtensionMount.svelte';
+	import { base } from '#lib/app-base';
+	import RecordsTab from '#lib/components/database/RecordsTab.svelte';
+	import SchemaTab from '#lib/components/database/SchemaTab.svelte';
+	import RulesTab from '#lib/components/database/RulesTab.svelte';
+	import SdkSnippets from '#lib/components/database/SdkSnippets.svelte';
+	import ActionRunModal from '#lib/components/database/ActionRunModal.svelte';
+	import { executeOrOpenAdminAction } from '#lib/components/database/action-runner';
+	import AdminExtensionMount from '#lib/components/extensions/AdminExtensionMount.svelte';
 	import {
 		schemaStore,
 		type AdminActionConfig,
@@ -16,9 +16,9 @@
 		type AdminTableMenuItem,
 		type AdminTableTab,
 		type TableDef,
-	} from '$lib/stores/schema';
-	import { databaseDocs } from '$lib/docs-links';
-	import { tr, tt } from '$lib/i18n';
+	} from '#lib/stores/schema';
+	import { databaseDocs } from '#lib/docs-links';
+	import { tr, tt } from '#lib/i18n';
 
 	interface Props {
 		tableName: string;

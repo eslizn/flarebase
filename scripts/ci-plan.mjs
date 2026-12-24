@@ -378,7 +378,7 @@ export function computeCiPlan(options = {}) {
 
   let run_unit = false;
   let unit_scope = 'scripts-only';
-  let unit_filters = [];
+  let unit_filters;
   let run_sdk_unit = false;
 
   if (shared || eslintConfig || unknownCode) {

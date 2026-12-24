@@ -23,7 +23,7 @@
  *     },
  *   },
  *   hooks: {
- *     afterSignUp: async (ctx) => { /* ... *​/ },
+ *     afterSignUp: async (_ctx) => {},
  *   },
  * });
  *

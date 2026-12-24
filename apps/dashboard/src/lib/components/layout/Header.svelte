@@ -1,15 +1,15 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { page } from '$app/state';
-	import { base } from '$lib/app-base';
-	import { authStore } from '$lib/stores/auth';
-	import { schemaStore, type AdminMenuItem } from '$lib/stores/schema';
-	import { findTableMenuItem } from '$lib/database-target';
-	import { tr, tt } from '$lib/i18n';
-	import { markManualLogout } from '$lib/login-redirect';
-	import LocaleSwitcher from '$lib/components/ui/LocaleSwitcher.svelte';
-	import ThemeToggle from '$lib/components/ui/ThemeToggle.svelte';
-	import NotificationCenter from '$lib/components/ui/NotificationCenter.svelte';
+	import { base } from '#lib/app-base';
+	import { authStore } from '#lib/stores/auth';
+	import { schemaStore, type AdminMenuItem } from '#lib/stores/schema';
+	import { findTableMenuItem } from '#lib/database-target';
+	import { tr, tt } from '#lib/i18n';
+	import { markManualLogout } from '#lib/login-redirect';
+	import LocaleSwitcher from '#lib/components/ui/LocaleSwitcher.svelte';
+	import ThemeToggle from '#lib/components/ui/ThemeToggle.svelte';
+	import NotificationCenter from '#lib/components/ui/NotificationCenter.svelte';
 
 	interface Props {
 		title?: string;

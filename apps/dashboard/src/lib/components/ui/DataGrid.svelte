@@ -4,20 +4,20 @@
 		evaluateActionCondition,
 		isSafeMediaUrl,
 		isSafeNavigationUrl,
-	} from '$lib/admin-extensions';
-	import { ApiError } from '$lib/api';
-	import { describeActionError } from '$lib/error-messages';
-	import { validateCustomRecordId } from '$lib/record-id';
+	} from '#lib/admin-extensions';
+	import { ApiError } from '#lib/api';
+	import { describeActionError } from '#lib/error-messages';
+	import { validateCustomRecordId } from '#lib/record-id';
 	import type {
 		AdminActionConfig,
 		AdminBadgeTone,
 		AdminColumnFormat,
 		AdminFieldWidget,
-	} from '$lib/stores/schema';
-	import { toastError, toastSuccess } from '$lib/stores/toast.svelte';
-	import CreateRowPanel from '$lib/components/ui/CreateRowPanel.svelte';
-	import ConfirmDialog from '$lib/components/ui/ConfirmDialog.svelte';
-	import { localeStore, tr, tt } from '$lib/i18n';
+	} from '#lib/stores/schema';
+	import { toastError, toastSuccess } from '#lib/stores/toast.svelte';
+	import CreateRowPanel from '#lib/components/ui/CreateRowPanel.svelte';
+	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
+	import { localeStore, tr, tt } from '#lib/i18n';
 
 	// ── Types ──────────────────────────────────────────
 	export interface GridColumn {

@@ -16,15 +16,15 @@ vi.mock('$app/navigation', () => ({
 	goto: mocks.goto,
 }));
 
-vi.mock('$lib/app-base', () => ({
+vi.mock('#lib/app-base', () => ({
 	base: '/admin',
 }));
 
-vi.mock('$lib/stores/toast.svelte', () => ({
+vi.mock('#lib/stores/toast.svelte', () => ({
 	toastError: mocks.toastError,
 }));
 
-vi.mock('$lib/stores/schema', () => ({
+vi.mock('#lib/stores/schema', () => ({
 	schemaStore: mocks.schemaStore,
 }));
 

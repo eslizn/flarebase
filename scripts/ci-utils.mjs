@@ -30,6 +30,7 @@ export function sleep(ms) {
 }
 
 export function stripAnsi(value) {
+  // eslint-disable-next-line no-control-regex -- strip ANSI escape sequences
   return value.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
 }
 
@@ -115,19 +116,19 @@ export async function killProcessTree(pid) {
   for (const targetPid of childPids.reverse()) {
     try {
       process.kill(targetPid, 'SIGTERM');
-    } catch {}
+    } catch { /* ignore */ }
   }
 
   try {
     process.kill(pid, 'SIGTERM');
-  } catch {}
+  } catch { /* ignore */ }
 
   await sleep(500);
 
   for (const targetPid of childPids.reverse()) {
     try {
       process.kill(targetPid, 'SIGKILL');
-    } catch {}
+    } catch { /* ignore */ }
   }
 
   try {
@@ -136,7 +137,7 @@ export async function killProcessTree(pid) {
   } catch {
     try {
       process.kill(pid, 'SIGKILL');
-    } catch {}
+    } catch { /* ignore */ }
   }
 }
 
@@ -170,7 +171,7 @@ export async function waitForHttp(url, options = {}) {
       if (response.ok && (!options.validate || options.validate(body))) {
         return;
       }
-    } catch {}
+    } catch { /* ignore */ }
 
     await sleep(intervalMs);
   }

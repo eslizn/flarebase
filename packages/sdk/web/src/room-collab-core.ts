@@ -131,7 +131,7 @@ function encodeBytesToBase64(bytes: Uint8Array): string {
 }
 
 function decodeBase64ToBytes(value: string): Uint8Array {
-  let binary = '';
+  let binary: string;
   if (typeof atob === 'function') {
     binary = atob(value);
   } else {

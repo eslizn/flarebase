@@ -1,7 +1,7 @@
 import { goto } from '$app/navigation';
-import { api } from '$lib/api';
-import { base } from '$lib/app-base';
-import { toastError, toastSuccess } from '$lib/stores/toast.svelte';
+import { api } from '#lib/api';
+import { base } from '#lib/app-base';
+import { toastError, toastSuccess } from '#lib/stores/toast.svelte';
 import {
 	getLocale,
 	onLocaleChange,
@@ -10,12 +10,12 @@ import {
 	tText,
 	type LocalizedString,
 	type TranslationParams,
-} from '$lib/i18n';
+} from '#lib/i18n';
 import type {
 	AdminActionCondition,
 	AdminActionResult,
 	AdminExtensionsMeta,
-} from '$lib/stores/schema';
+} from '#lib/stores/schema';
 
 const MODULE_PATH_PATTERN = /^[a-zA-Z0-9._/-]+\.m?js$/;
 const CUSTOM_ELEMENT_TAG_PATTERN = /^[a-z][a-z0-9._-]*-[a-z0-9._-]*$/;

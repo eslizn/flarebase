@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { base } from '$lib/app-base';
-	import EmptyState from '$lib/components/ui/EmptyState.svelte';
-	import { databaseDocs } from '$lib/docs-links';
-	import { tr } from '$lib/i18n';
+	import { base } from '#lib/app-base';
+	import EmptyState from '#lib/components/ui/EmptyState.svelte';
+	import { databaseDocs } from '#lib/docs-links';
+	import { tr } from '#lib/i18n';
 </script>
 
 <div class="tables-welcome">

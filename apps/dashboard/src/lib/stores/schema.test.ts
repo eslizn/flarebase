@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({
   apiFetch: vi.fn(),
 }));
 
-vi.mock('$lib/api', () => ({
+vi.mock('#lib/api', () => ({
   api: {
     fetch: mocks.apiFetch,
   },
@@ -195,7 +195,7 @@ describe('schemaStore', () => {
     });
 
     const { schemaStore, adminMenu, adminI18n } = await import('./schema');
-    const { resetLocaleForTests } = await import('$lib/i18n');
+    const { resetLocaleForTests } = await import('#lib/i18n');
     resetLocaleForTests();
     await schemaStore.loadSchema();
 

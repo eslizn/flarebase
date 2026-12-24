@@ -365,7 +365,7 @@ test('mock FCM helper scripts trigger sdk-e2e without publishing a new package',
 });
 
 test('unrecognized code path falls back conservatively to full unit and core release smoke', () => {
-  const result = plan({ changedFiles: ['tools/bench-check.js'] });
+  const result = plan({ changedFiles: ['tools/unrecognized-script.js'] });
   assert.equal(result.mode, 'smart');
   assert.equal(result.run_unit, true);
   assert.equal(result.unit_scope, 'all');
@@ -373,6 +373,6 @@ test('unrecognized code path falls back conservatively to full unit and core rel
   assert.equal(result.run_release_smoke, true);
   assert.equal(result.should_publish, true);
 
-  const summary = formatSummary(result, ['tools/bench-check.js']);
+  const summary = formatSummary(result, ['tools/unrecognized-script.js']);
   assert.match(summary, /CI Execution Plan/);
 });

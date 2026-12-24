@@ -33,6 +33,7 @@
     "scripts": {
         "build": "tsc",
         "dev": "tsc --watch",
+        "lint": "eslint src/ --max-warnings 0",
         "test": "vitest run test/unit/"
     },
     "dependencies": {

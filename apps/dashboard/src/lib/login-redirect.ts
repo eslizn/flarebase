@@ -1,4 +1,4 @@
-import { base } from '$lib/app-base';
+import { base } from '#lib/app-base';
 
 const APP_ORIGIN = 'http://flarebase.local';
 const LOGIN_PATH = `${base}/login`;

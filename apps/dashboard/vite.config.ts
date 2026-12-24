@@ -29,9 +29,6 @@ export default defineConfig(({ mode }) => {
                 ...(env.FLAREBASE_DASHBOARD_BUILD_VERSION
                     ? { version: { name: env.FLAREBASE_DASHBOARD_BUILD_VERSION } }
                     : {}),
-                alias: {
-                    $lib: 'src/lib',
-                },
                 adapter: adapter({
                     pages: 'build',
                     assets: 'build',

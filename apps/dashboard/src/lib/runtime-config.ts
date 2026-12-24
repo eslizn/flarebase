@@ -1,5 +1,5 @@
 import { browser } from '$app/env';
-import { base } from '$lib/app-base';
+import { base } from '#lib/app-base';
 
 function trimTrailingSlash(value: string): string {
 	return value.replace(/\/+$/, '');

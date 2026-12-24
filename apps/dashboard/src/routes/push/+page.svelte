@@ -1,16 +1,16 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api } from '$lib/api';
-	import { describeActionError } from '$lib/error-messages';
-	import { toastSuccess, toastError } from '$lib/stores/toast.svelte';
-	import PageShell from '$lib/components/layout/PageShell.svelte';
-	import { pushDocs } from '$lib/docs-links';
-	import Tabs from '$lib/components/ui/Tabs.svelte';
-	import Input from '$lib/components/ui/Input.svelte';
-	import Button from '$lib/components/ui/Button.svelte';
-	import Badge from '$lib/components/ui/Badge.svelte';
-	import EmptyState from '$lib/components/ui/EmptyState.svelte';
-	import { localeStore, t, tr } from '$lib/i18n';
+	import { api } from '#lib/api';
+	import { describeActionError } from '#lib/error-messages';
+	import { toastSuccess, toastError } from '#lib/stores/toast.svelte';
+	import PageShell from '#lib/components/layout/PageShell.svelte';
+	import { pushDocs } from '#lib/docs-links';
+	import Tabs from '#lib/components/ui/Tabs.svelte';
+	import Input from '#lib/components/ui/Input.svelte';
+	import Button from '#lib/components/ui/Button.svelte';
+	import Badge from '#lib/components/ui/Badge.svelte';
+	import EmptyState from '#lib/components/ui/EmptyState.svelte';
+	import { localeStore, t, tr } from '#lib/i18n';
 
 	let activeTab = $state('tokens');
 	const tabs = $derived([

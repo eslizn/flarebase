@@ -1,5 +1,5 @@
-import { getAdminApiUrl } from '$lib/runtime-config';
-import { describeActionError } from '$lib/error-messages';
+import { getAdminApiUrl } from '#lib/runtime-config';
+import { describeActionError } from '#lib/error-messages';
 
 export interface SetupStatus {
 	needsSetup: boolean;

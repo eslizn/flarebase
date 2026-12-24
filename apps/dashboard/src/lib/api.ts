@@ -10,11 +10,11 @@
  */
 
 import { get } from 'svelte/store';
-import { authStore } from '$lib/stores/auth';
-import { addToast } from '$lib/stores/toast.svelte';
-import { getAdminApiUrl } from '$lib/runtime-config';
-import { describeActionError } from '$lib/error-messages';
-import { getLocale } from '$lib/i18n';
+import { authStore } from '#lib/stores/auth';
+import { addToast } from '#lib/stores/toast.svelte';
+import { getAdminApiUrl } from '#lib/runtime-config';
+import { describeActionError } from '#lib/error-messages';
+import { getLocale } from '#lib/i18n';
 
 // ── Error type ──────────────────────────────────────────
 

@@ -59,13 +59,11 @@ export class TurnstileError extends Error {
   }
 }
 
-let scriptLoaded = false;
 let scriptLoading: Promise<void> | null = null;
 
 /** Load Turnstile JS SDK (idempotent). */
 function loadTurnstileScript(): Promise<void> {
   if (window.turnstile) {
-    scriptLoaded = true;
     return Promise.resolve();
   }
   if (scriptLoading) return scriptLoading;
@@ -75,7 +73,6 @@ function loadTurnstileScript(): Promise<void> {
     const POLL_INTERVAL_MS = 50;
     let settled = false;
     let pollTimer: ReturnType<typeof setTimeout> | undefined;
-    let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
     let script: HTMLScriptElement | null = null;
 
     let prevOnLoad: HTMLScriptElement['onload'] = null;
@@ -102,7 +99,6 @@ function loadTurnstileScript(): Promise<void> {
       if (settled) return;
       settled = true;
       clearWaiters();
-      scriptLoaded = false;
       // A script that did not initialize the expected global is unusable. It
       // must not poison every later call through querySelector reuse. Only
       // remove tags created/owned by this SDK.
@@ -120,7 +116,6 @@ function loadTurnstileScript(): Promise<void> {
       if (settled) return;
       settled = true;
       clearWaiters();
-      scriptLoaded = true;
       scriptLoading = null;
       resolve();
     };
@@ -174,7 +169,7 @@ function loadTurnstileScript(): Promise<void> {
       script.onload = chainedLoad;
       script.onerror = chainedError;
     }
-    deadlineTimer = setTimeout(
+    const deadlineTimer = setTimeout(
       () => fail(
         'script_timeout',
         'Turnstile script loaded but window.turnstile not available',

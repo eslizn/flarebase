@@ -3,7 +3,7 @@
    * MetricCard — summary statistic card for analytics dashboard.
    * Displays a label, formatted value, optional trend indicator, and unit.
    */
-  import { localeStore } from '$lib/i18n';
+  import { localeStore } from '#lib/i18n';
 
   interface Props {
     label: string;

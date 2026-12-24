@@ -1,10 +1,10 @@
 import { goto } from '$app/navigation';
-import { api } from '$lib/api';
-import { interpolateHrefTemplate, isSafeNavigationUrl } from '$lib/admin-extensions';
-import { describeActionError } from '$lib/error-messages';
-import { t, tText } from '$lib/i18n';
-import { toastError, toastSuccess } from '$lib/stores/toast.svelte';
-import type { AdminActionConfig, AdminActionResult } from '$lib/stores/schema';
+import { api } from '#lib/api';
+import { interpolateHrefTemplate, isSafeNavigationUrl } from '#lib/admin-extensions';
+import { describeActionError } from '#lib/error-messages';
+import { t, tText } from '#lib/i18n';
+import { toastError, toastSuccess } from '#lib/stores/toast.svelte';
+import type { AdminActionConfig, AdminActionResult } from '#lib/stores/schema';
 
 export function navigateSafeActionUrl(url: string, openInNewTab = false): void {
 	if (!isSafeNavigationUrl(url)) return;

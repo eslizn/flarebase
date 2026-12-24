@@ -4,7 +4,7 @@
    * Supports line and bar chart types with responsive width.
    */
   import { onMount } from 'svelte';
-  import { tr } from '$lib/i18n';
+  import { tr } from '#lib/i18n';
 
   interface DataPoint {
     timestamp: number;

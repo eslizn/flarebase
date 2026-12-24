@@ -4,8 +4,7 @@
         "strict": true,
         "skipLibCheck": true,
         "paths": {
-            "$lib": ["./src/lib"],
-            "$lib/*": ["./src/lib/*"],
+            "#lib/*": ["./src/lib/*"],
             "$app/types": ["./.svelte-kit/types/index.d.ts"]
         }
     },

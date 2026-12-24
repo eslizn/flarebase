@@ -70,8 +70,8 @@ export class AdminAuthClient {
   /** Get a user by ID */
   async getUser(userId: string): Promise<UserRecord> {
     this.requireServiceKey();
-    const result = await this.adminCore.adminAuthGetUser(userId) as { user: UserRecord };
-    return (result as any).user ?? result;
+    const result = await this.adminCore.adminAuthGetUser(userId) as { user?: UserRecord } | UserRecord;
+    return 'user' in result && result.user ? result.user : (result as UserRecord);
   }
 
   /** List users with pagination */
@@ -89,15 +89,15 @@ export class AdminAuthClient {
   /** Create a new user (server-side registration) */
   async createUser(data: CreateUserOptions): Promise<UserRecord> {
     this.requireServiceKey();
-    const result = await this.adminCore.adminAuthCreateUser(data) as { user: UserRecord };
-    return (result as any).user ?? result;
+    const result = await this.adminCore.adminAuthCreateUser(data) as { user?: UserRecord } | UserRecord;
+    return 'user' in result && result.user ? result.user : (result as UserRecord);
   }
 
   /** Update a user */
   async updateUser(userId: string, data: UpdateUserOptions): Promise<UserRecord> {
     this.requireServiceKey();
-    const result = await this.adminCore.adminAuthUpdateUser(userId, data) as { user: UserRecord };
-    return (result as any).user ?? result;
+    const result = await this.adminCore.adminAuthUpdateUser(userId, data) as { user?: UserRecord } | UserRecord;
+    return 'user' in result && result.user ? result.user : (result as UserRecord);
   }
 
   /** Delete a user */

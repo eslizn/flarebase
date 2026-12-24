@@ -1,16 +1,16 @@
 <script lang="ts">
-	import { base } from '$lib/app-base';
+	import { base } from '#lib/app-base';
 	import { onMount, type Component } from 'svelte';
-	import { api } from '$lib/api';
-	import { describeActionError } from '$lib/error-messages';
-	import { toastError, addToast } from '$lib/stores/toast.svelte';
-	import PageShell from '$lib/components/layout/PageShell.svelte';
-	import { emailDocs } from '$lib/docs-links';
-	import Badge from '$lib/components/ui/Badge.svelte';
-	import Button from '$lib/components/ui/Button.svelte';
-	import Tabs from '$lib/components/ui/Tabs.svelte';
-	import Input from '$lib/components/ui/Input.svelte';
-	import { t, tr } from '$lib/i18n';
+	import { api } from '#lib/api';
+	import { describeActionError } from '#lib/error-messages';
+	import { toastError, addToast } from '#lib/stores/toast.svelte';
+	import PageShell from '#lib/components/layout/PageShell.svelte';
+	import { emailDocs } from '#lib/docs-links';
+	import Badge from '#lib/components/ui/Badge.svelte';
+	import Button from '#lib/components/ui/Button.svelte';
+	import Tabs from '#lib/components/ui/Tabs.svelte';
+	import Input from '#lib/components/ui/Input.svelte';
+	import { t, tr } from '#lib/i18n';
 	import {
 		EMAIL_TYPES,
 		SUPPORTED_LOCALES,
@@ -21,7 +21,7 @@
 		resolveLocalizedValue,
 		type EmailType,
 		type LocalizedString,
-	} from '$lib/email-defaults';
+	} from '#lib/email-defaults';
 
 	interface HtmlEditorProps {
 		value: string;
@@ -102,7 +102,7 @@
 
 	onMount(() => {
 		let active = true;
-		void import('$lib/components/ui/HtmlEditor.svelte')
+		void import('#lib/components/ui/HtmlEditor.svelte')
 			.then((mod) => {
 				if (active) {
 					HtmlEditorComponent = mod.default as Component<HtmlEditorProps>;

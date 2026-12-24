@@ -1,14 +1,14 @@
 <script lang="ts">
-	import Modal from '$lib/components/ui/Modal.svelte';
-	import Button from '$lib/components/ui/Button.svelte';
+	import Modal from '#lib/components/ui/Modal.svelte';
+	import Button from '#lib/components/ui/Button.svelte';
 	import {
 		navigateSafeActionUrl,
 		runAdminActionRequest,
-	} from '$lib/components/database/action-runner';
-	import { describeActionError } from '$lib/error-messages';
-	import { tr, tt } from '$lib/i18n';
-	import { toastSuccess } from '$lib/stores/toast.svelte';
-	import type { AdminActionConfig, AdminActionResult } from '$lib/stores/schema';
+	} from '#lib/components/database/action-runner';
+	import { describeActionError } from '#lib/error-messages';
+	import { tr, tt } from '#lib/i18n';
+	import { toastSuccess } from '#lib/stores/toast.svelte';
+	import type { AdminActionConfig, AdminActionResult } from '#lib/stores/schema';
 
 	let {
 		open = $bindable(false),

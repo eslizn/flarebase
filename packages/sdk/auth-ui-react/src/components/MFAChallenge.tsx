@@ -5,6 +5,7 @@
  */
 import React, { useState, useCallback, useRef, type FormEvent } from 'react';
 import { useAuthContext } from '../context.js';
+import { getErrorMessage } from './error-message.js';
 
 export interface MFAChallengeProps {
   /** MFA ticket from sign-in result */
@@ -21,7 +22,7 @@ export interface MFAChallengeProps {
 
 export function MFAChallenge({
   mfaTicket,
-  factors,
+  factors: _factors,
   onSuccess,
   onCancel,
   className,
@@ -48,8 +49,8 @@ export function MFAChallenge({
         await client.auth.mfa.verifyTotp(mfaTicket, code);
       }
       onSuccess?.();
-    } catch (err: any) {
-      setError(err?.message || 'Verification failed');
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Verification failed'));
     } finally {
       submittingRef.current = false;
       setLoading(false);

@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { toasts, removeToast } from '$lib/stores/toast.svelte';
-	import { tr } from '$lib/i18n';
+	import { toasts, removeToast } from '#lib/stores/toast.svelte';
+	import { tr } from '#lib/i18n';
 </script>
 
 {#if toasts.length > 0}

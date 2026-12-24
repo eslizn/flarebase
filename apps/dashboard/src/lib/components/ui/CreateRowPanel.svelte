@@ -1,7 +1,7 @@
 <script lang="ts">
-	import type { GridColumn } from '$lib/components/ui/DataGrid.svelte';
-	import { isTopDialogLayer, registerDialogLayer, trapFocusInContainer } from '$lib/dialog-stack';
-	import { tr } from '$lib/i18n';
+	import type { GridColumn } from '#lib/components/ui/DataGrid.svelte';
+	import { isTopDialogLayer, registerDialogLayer, trapFocusInContainer } from '#lib/dialog-stack';
+	import { tr } from '#lib/i18n';
 
 	interface Props {
 		open: boolean;

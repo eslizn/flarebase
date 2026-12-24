@@ -1,18 +1,18 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api } from '$lib/api';
-	import { describeActionError } from '$lib/error-messages';
-	import { toastError, toastSuccess } from '$lib/stores/toast.svelte';
-	import { downloadBlob } from '$lib/download';
-	import { generateCSV } from '$lib/csv';
-	import PageShell from '$lib/components/layout/PageShell.svelte';
-	import { adminDashboardMonitoringDocs } from '$lib/docs-links';
-	import Button from '$lib/components/ui/Button.svelte';
-	import Input from '$lib/components/ui/Input.svelte';
-	import Select from '$lib/components/ui/Select.svelte';
-	import EmptyState from '$lib/components/ui/EmptyState.svelte';
-	import Skeleton from '$lib/components/ui/Skeleton.svelte';
-	import { localeStore, t, tr } from '$lib/i18n';
+	import { api } from '#lib/api';
+	import { describeActionError } from '#lib/error-messages';
+	import { toastError, toastSuccess } from '#lib/stores/toast.svelte';
+	import { downloadBlob } from '#lib/download';
+	import { generateCSV } from '#lib/csv';
+	import PageShell from '#lib/components/layout/PageShell.svelte';
+	import { adminDashboardMonitoringDocs } from '#lib/docs-links';
+	import Button from '#lib/components/ui/Button.svelte';
+	import Input from '#lib/components/ui/Input.svelte';
+	import Select from '#lib/components/ui/Select.svelte';
+	import EmptyState from '#lib/components/ui/EmptyState.svelte';
+	import Skeleton from '#lib/components/ui/Skeleton.svelte';
+	import { localeStore, t, tr } from '#lib/i18n';
 
 	interface LogEntry {
 		[key: string]: unknown;

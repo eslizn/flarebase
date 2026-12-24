@@ -5,7 +5,7 @@
 		localeStore,
 		setLocale,
 		tr,
-	} from '$lib/i18n';
+	} from '#lib/i18n';
 
 	function handleChange(event: Event) {
 		const target = event.currentTarget as HTMLSelectElement;

@@ -1,11 +1,11 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { base } from '$lib/app-base';
-	import { schemaStore, type TableDef } from '$lib/stores/schema';
-	import PageShell from '$lib/components/layout/PageShell.svelte';
-	import { adminDashboardErdDocs } from '$lib/docs-links';
-	import EmptyState from '$lib/components/ui/EmptyState.svelte';
-	import { tr } from '$lib/i18n';
+	import { base } from '#lib/app-base';
+	import { schemaStore, type TableDef } from '#lib/stores/schema';
+	import PageShell from '#lib/components/layout/PageShell.svelte';
+	import { adminDashboardErdDocs } from '#lib/docs-links';
+	import EmptyState from '#lib/components/ui/EmptyState.svelte';
+	import { tr } from '#lib/i18n';
 
 	interface TableField {
 		name: string;

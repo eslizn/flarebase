@@ -5,6 +5,7 @@
  */
 import React, { useState, useCallback, useRef, type FormEvent } from 'react';
 import { useAuthContext } from '../context.js';
+import { getErrorMessage } from './error-message.js';
 import type { AuthView } from '../context.js';
 
 export interface ForgotPasswordProps {
@@ -33,8 +34,8 @@ export function ForgotPassword({ onViewChange, className }: ForgotPasswordProps)
     try {
       await client.auth.requestPasswordReset(email);
       setSuccess(true);
-    } catch (err: any) {
-      setError(err?.message || 'Failed to send reset email');
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Failed to send reset email'));
     } finally {
       submittingRef.current = false;
       setLoading(false);

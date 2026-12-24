@@ -5,6 +5,7 @@
  */
 import React, { useState, useCallback, useRef, type FormEvent } from 'react';
 import { useAuthContext } from '../context.js';
+import { getErrorMessage } from './error-message.js';
 import type { AuthView } from '../context.js';
 
 export interface EmailOTPProps {
@@ -38,8 +39,8 @@ export function EmailOTP({ onSuccess, onMfaRequired, onViewChange, className }: 
     try {
       await client.auth.signInWithEmailOtp({ email });
       setStep('code');
-    } catch (err: any) {
-      setError(err?.message || 'Failed to send code');
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Failed to send code'));
     } finally {
       submittingRef.current = false;
       setLoading(false);
@@ -63,8 +64,8 @@ export function EmailOTP({ onSuccess, onMfaRequired, onViewChange, className }: 
         return;
       }
       onSuccess?.();
-    } catch (err: any) {
-      setError(err?.message || 'Verification failed');
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Verification failed'));
     } finally {
       submittingRef.current = false;
       setLoading(false);

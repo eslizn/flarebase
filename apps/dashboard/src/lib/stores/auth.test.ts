@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({
 	getAdminApiUrl: vi.fn((path = '') => `http://admin.test/admin/api/${path}`),
 }));
 
-vi.mock('$lib/runtime-config', () => ({
+vi.mock('#lib/runtime-config', () => ({
 	getAdminApiUrl: mocks.getAdminApiUrl,
 }));
 
@@ -532,7 +532,7 @@ describe('authStore HttpOnly-cookie sessions', () => {
 	});
 
 	it('sends active X-FlareBase-Locale on auth requests and attaches HTTP status on errors', async () => {
-		const { resetLocaleForTests, setLocale } = await import('$lib/i18n');
+		const { resetLocaleForTests, setLocale } = await import('#lib/i18n');
 		setLocale('zh-CN');
 		try {
 			const fetchMock = vi.fn().mockResolvedValueOnce(

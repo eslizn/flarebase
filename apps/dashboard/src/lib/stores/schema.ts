@@ -5,20 +5,20 @@
  */
 
 import { writable, derived, get } from 'svelte/store';
-import { api } from '$lib/api';
-import { describeActionError } from '$lib/error-messages';
-import type { SchemaField, IndexConfig } from '$lib/constants';
-import { buildAdminRecordsPath } from '$lib/database-target';
+import { api } from '#lib/api';
+import { describeActionError } from '#lib/error-messages';
+import type { SchemaField, IndexConfig } from '#lib/constants';
+import { buildAdminRecordsPath } from '#lib/database-target';
 
 import {
   DEFAULT_ADMIN_I18N,
   applyServerI18n,
   type AdminI18nMeta,
   type LocalizedString,
-} from '$lib/i18n';
+} from '#lib/i18n';
 
-export type { AdminI18nMeta, LocalizedString } from '$lib/i18n';
-export { DEFAULT_ADMIN_I18N } from '$lib/i18n';
+export type { AdminI18nMeta, LocalizedString } from '#lib/i18n';
+export { DEFAULT_ADMIN_I18N } from '#lib/i18n';
 
 // ── Types ───────────────────────────────────────────────
 

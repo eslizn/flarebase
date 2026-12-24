@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { untrack, type Snippet } from 'svelte';
-	import { evaluateActionCondition } from '$lib/admin-extensions';
-	import { isTopDialogLayer, registerDialogLayer, trapFocusInContainer } from '$lib/dialog-stack';
-	import { describeActionError } from '$lib/error-messages';
-	import { toastError } from '$lib/stores/toast.svelte';
-	import { localeStore, tr, tt } from '$lib/i18n';
-	import type { AdminActionConfig } from '$lib/stores/schema';
-	import type { GridColumn } from '$lib/components/ui/DataGrid.svelte';
+	import { evaluateActionCondition } from '#lib/admin-extensions';
+	import { isTopDialogLayer, registerDialogLayer, trapFocusInContainer } from '#lib/dialog-stack';
+	import { describeActionError } from '#lib/error-messages';
+	import { toastError } from '#lib/stores/toast.svelte';
+	import { localeStore, tr, tt } from '#lib/i18n';
+	import type { AdminActionConfig } from '#lib/stores/schema';
+	import type { GridColumn } from '#lib/components/ui/DataGrid.svelte';
 
 	const AUTO_FIELDS = new Set(['id', 'createdAt', 'updatedAt']);
 	const INVALID_VALUE = Symbol('invalid-value');

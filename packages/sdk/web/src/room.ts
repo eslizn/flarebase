@@ -21,10 +21,7 @@ import { RoomConnectionLifecycle } from './room-connection-lifecycle.js';
 import {
   createRoomCollab,
   type RoomCollabClient,
-  type RoomCollabMode,
   type RoomCollabOptions,
-  type RoomCollabPeer,
-  type RoomCollabStatus,
 } from './room-collab-core.js';
 
 // ─── Types ───
@@ -159,7 +156,7 @@ function deepSet(obj: Record<string, unknown>, path: string, value: unknown): vo
   if (!path) return;
   const parts = path.split('.');
   if (parts.some((p) => !p || UNSAFE_KEYS.has(p))) return;
-  let current: any = obj;
+  let current: Record<string, unknown> = obj;
   for (let i = 0; i < parts.length - 1; i++) {
     const key = parts[i];
     if (
@@ -169,7 +166,7 @@ function deepSet(obj: Record<string, unknown>, path: string, value: unknown): vo
     ) {
       current[key] = {};
     }
-    current = current[key];
+    current = current[key] as Record<string, unknown>;
   }
   const lastKey = parts[parts.length - 1];
   if (value === null) {
@@ -1099,7 +1096,7 @@ export class RoomClient {
           this.authenticated = false;
           this.joined = false;
           this.stopHeartbeat();
-          try { ws.close(); } catch (_) { /* ignore */ }
+          try { ws.close(); } catch { /* ignore */ }
           settleReject(new FlareBaseError(408, `Room WebSocket connection timed out after ${this.options.connectionTimeout}ms. Is the server running?`));
           if (
             !this.intentionallyLeft

@@ -409,6 +409,7 @@ export class PushClient {
 
   private async _defaultGetPermissionStatus(): Promise<PushPermissionStatus> {
     try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports -- optional React Native runtime module
       const { Platform, PermissionsAndroid } = require('react-native');
       if (Platform.OS === 'android') {
         if (Platform.Version < 33) return 'granted'; // Pre-Android 13: no runtime permission needed
@@ -426,6 +427,7 @@ export class PushClient {
 
   private async _defaultRequestPermission(): Promise<PushPermissionStatus> {
     try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports -- optional React Native runtime module
       const { Platform, PermissionsAndroid } = require('react-native');
       if (Platform.OS === 'android') {
         if (Platform.Version < 33) return 'granted'; // Pre-Android 13: no runtime permission needed

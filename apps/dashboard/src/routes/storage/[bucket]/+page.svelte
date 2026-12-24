@@ -1,21 +1,21 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
-	import { api } from '$lib/api';
-	import { describeActionError } from '$lib/error-messages';
-	import { ADMIN_APP_BASE_PATH } from '$lib/runtime-config';
-	import { toastSuccess, toastError } from '$lib/stores/toast.svelte';
-	import { downloadBlob } from '$lib/download';
-	import PageShell from '$lib/components/layout/PageShell.svelte';
-	import { storageDocs } from '$lib/docs-links';
-	import Button from '$lib/components/ui/Button.svelte';
-	import EmptyState from '$lib/components/ui/EmptyState.svelte';
-	import ConfirmDialog from '$lib/components/ui/ConfirmDialog.svelte';
-	import FileUploadModal from '$lib/components/storage/FileUploadModal.svelte';
-	import AuthImage from '$lib/components/ui/AuthImage.svelte';
-	import Modal from '$lib/components/ui/Modal.svelte';
-	import ShareDialog from '$lib/components/storage/ShareDialog.svelte';
-	import { localeStore, t, tr } from '$lib/i18n';
+	import { api } from '#lib/api';
+	import { describeActionError } from '#lib/error-messages';
+	import { ADMIN_APP_BASE_PATH } from '#lib/runtime-config';
+	import { toastSuccess, toastError } from '#lib/stores/toast.svelte';
+	import { downloadBlob } from '#lib/download';
+	import PageShell from '#lib/components/layout/PageShell.svelte';
+	import { storageDocs } from '#lib/docs-links';
+	import Button from '#lib/components/ui/Button.svelte';
+	import EmptyState from '#lib/components/ui/EmptyState.svelte';
+	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
+	import FileUploadModal from '#lib/components/storage/FileUploadModal.svelte';
+	import AuthImage from '#lib/components/ui/AuthImage.svelte';
+	import Modal from '#lib/components/ui/Modal.svelte';
+	import ShareDialog from '#lib/components/storage/ShareDialog.svelte';
+	import { localeStore, t, tr } from '#lib/i18n';
 
 	let uploadOpen = $state(false);
 	let shareOpen = $state(false);

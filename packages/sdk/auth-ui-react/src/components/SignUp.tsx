@@ -5,6 +5,7 @@
  */
 import React, { useState, useCallback, useRef, type FormEvent } from 'react';
 import { useAuthContext } from '../context.js';
+import { getErrorMessage } from './error-message.js';
 import type { AuthView } from '../context.js';
 
 export interface SignUpProps {
@@ -47,8 +48,8 @@ export function SignUp({ onSuccess, onViewChange, className }: SignUpProps) {
         data: displayName ? { displayName } : undefined,
       });
       onSuccess?.();
-    } catch (err: any) {
-      setError(err?.message || 'Sign up failed');
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Sign up failed'));
     } finally {
       submittingRef.current = false;
       setLoading(false);

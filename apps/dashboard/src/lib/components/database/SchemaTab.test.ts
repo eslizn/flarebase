@@ -31,7 +31,7 @@ const mocks = vi.hoisted(() => {
 	};
 });
 
-vi.mock('$lib/stores/schema', () => ({
+vi.mock('#lib/stores/schema', () => ({
 	schemaStore: mocks.schemaStore,
 }));
 

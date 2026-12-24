@@ -1,12 +1,12 @@
 <script lang="ts">
-	import { api } from '$lib/api';
-	import { describeActionError } from '$lib/error-messages';
-	import { toastSuccess, toastError } from '$lib/stores/toast.svelte';
-	import Modal from '$lib/components/ui/Modal.svelte';
-	import Input from '$lib/components/ui/Input.svelte';
-	import Select from '$lib/components/ui/Select.svelte';
-	import Button from '$lib/components/ui/Button.svelte';
-	import { t, tr } from '$lib/i18n';
+	import { api } from '#lib/api';
+	import { describeActionError } from '#lib/error-messages';
+	import { toastSuccess, toastError } from '#lib/stores/toast.svelte';
+	import Modal from '#lib/components/ui/Modal.svelte';
+	import Input from '#lib/components/ui/Input.svelte';
+	import Select from '#lib/components/ui/Select.svelte';
+	import Button from '#lib/components/ui/Button.svelte';
+	import { t, tr } from '#lib/i18n';
 
 	let { open = $bindable(false), onCreated = () => {} }: { open?: boolean; onCreated?: () => void } = $props();
 

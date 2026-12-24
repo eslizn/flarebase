@@ -1,17 +1,17 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { base } from '$lib/app-base';
-	import AdminExtensionMount from '$lib/components/extensions/AdminExtensionMount.svelte';
-	import ActionRunModal from '$lib/components/database/ActionRunModal.svelte';
-	import { executeOrOpenAdminAction } from '$lib/components/database/action-runner';
-	import Button from '$lib/components/ui/Button.svelte';
-	import EmptyState from '$lib/components/ui/EmptyState.svelte';
+	import { base } from '#lib/app-base';
+	import AdminExtensionMount from '#lib/components/extensions/AdminExtensionMount.svelte';
+	import ActionRunModal from '#lib/components/database/ActionRunModal.svelte';
+	import { executeOrOpenAdminAction } from '#lib/components/database/action-runner';
+	import Button from '#lib/components/ui/Button.svelte';
+	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import {
 		schemaStore,
 		type AdminActionConfig,
 		type AdminPageMenuItem,
-	} from '$lib/stores/schema';
-	import { tr, tt } from '$lib/i18n';
+	} from '#lib/stores/schema';
+	import { tr, tt } from '#lib/i18n';
 
 	let pageId = $derived(page.params.id ?? '');
 	let menuItem = $derived(
