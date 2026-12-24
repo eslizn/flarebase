@@ -140,6 +140,8 @@ export function cloudflareAnalytics<Id>(
   const { dataset, logs, accountId, apiToken } = options;
   if (!dataset && !logs) return undefined;
   const actorFetch = logs ? (request: Request) => logs.get(logs.idFromName(logsActor)).fetch(request) : undefined;
+  // Deliberately 0: Workers forbids sharing request-bound DO stubs/timers across requests,
+  // and CloudflareLogsQueue.scheduledFlush microtask-batches writes within a single request.
   const queue = actorFetch && !dataset ? new CloudflareLogsQueue({ fetch: actorFetch }, execution, 0) : undefined;
   const queryEngine = dataset && accountId && /^[a-f0-9]{32}$/i.test(accountId) && apiToken
     ? engineClient(accountId, apiToken, options.fetch ?? fetch)

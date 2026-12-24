@@ -386,7 +386,9 @@ export async function executeAdminMenuAction(
       throw new FlareBaseError(404, `Table '${resolved.table}' was not found.`, undefined, 'not-found');
     }
     const store = resolveBusinessTableStorage(c.env, tables, resolved.table);
-    await store.schema.ensureReady();
+    if (tableConfig.storage !== 'do') {
+      await store.schema.ensureReady();
+    }
     const fetched = await Promise.all(ids.map((id) => store.readRecord(resolved.table, id)));
     rows = fetched
       .filter((row): row is Record<string, unknown> => row !== null)

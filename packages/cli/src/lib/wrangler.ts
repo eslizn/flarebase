@@ -198,6 +198,7 @@ export function prepareWranglerDevTool(
     }
     proxySource = proxySource.replace(marker, `const LOCAL_DEV_SIDECAR_PORT = ${sidecarPort};`);
   }
+  // Keep sidecarPort in proxyAssetHash/fingerprint so concurrent dev instances get isolated ProxyWorker.js copies.
   const proxyAssetHash = createHash('sha256').update(proxySource).digest('hex');
   const fingerprint = createHash('sha256')
     .update(version)

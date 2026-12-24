@@ -31,6 +31,7 @@ import { resolveAuthDb, type AuthDb } from '../lib/auth-db.js';
 import { storePushLog, getPushLogs, redactPushToken, type PushLogEntry } from '../lib/push-token.js';
 import { requireInternalKv, getPushSender, getRequestBackground } from '../lib/worker-bindings.js';
 import type { PushPayload, PushSender } from '../lib/cloudflare/push-types.js';
+import { FCM_SEND_CONCURRENCY, mapSettledWithConcurrency } from '../lib/concurrency.js';
 
 
 export const pushRoute = new OpenAPIHono<HonoEnv>({ defaultHook: zodDefaultHook });
@@ -558,11 +559,13 @@ pushRoute.openapi(pushSendMany, async (c) => {
 
   for (let i = 0; i < allTokens.length; i += TOKEN_CHUNK_SIZE) {
     const chunk = allTokens.slice(i, i + TOKEN_CHUNK_SIZE);
-    const results = await Promise.allSettled(
-      chunk.map(async (entry) => {
+    const results = await mapSettledWithConcurrency(
+      chunk,
+      FCM_SEND_CONCURRENCY,
+      async (entry) => {
         const result = await provider.send({ token: entry.token, platform: entry.platform, payload });
         return { ...entry, result };
-      }),
+      },
     );
 
     for (const settled of results) {
@@ -1288,15 +1291,17 @@ async function sendToUser(
   let removed = 0;
 
   // Send to all devices in parallel via FCM
-  const sendResults = await Promise.allSettled(
-    devices.map(async (device) => {
+  const sendResults = await mapSettledWithConcurrency(
+    devices,
+    FCM_SEND_CONCURRENCY,
+    async (device) => {
       const result = await provider.send({
         token: device.token,
         platform: device.platform,
         payload,
       });
       return { device, result };
-    }),
+    },
   );
 
   // Process results

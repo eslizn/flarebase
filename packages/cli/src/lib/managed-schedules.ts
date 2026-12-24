@@ -264,6 +264,16 @@ function extractScheduleFromDefinition(
   return extractScheduleFromTrigger(triggerExpression, sourceFile, context);
 }
 
+let sharedScheduleProject: Project | undefined;
+
+function getSharedScheduleProject(): Project {
+  sharedScheduleProject ??= new Project({
+    useInMemoryFileSystem: true,
+    skipAddingFilesFromTsConfig: true,
+  });
+  return sharedScheduleProject;
+}
+
 /**
  * Extract exported filesystem schedule declarations without executing user
  * source. Any defineFunction declaration that could hide schedule metadata is
@@ -273,97 +283,101 @@ export function inspectFileFunctionDefinitions(
   filePath: string,
   sourceText = readFileSync(filePath, 'utf-8'),
 ): ScannedFunctionDefinitions {
-  const project = new Project({ useInMemoryFileSystem: true, skipAddingFilesFromTsConfig: true });
-  const sourceFile = project.createSourceFile(filePath, sourceText);
-  const names = getDefineFunctionNames(sourceFile);
-  const triggers: ScannedScheduleTrigger[] = [];
-  const definedFunctionExports: string[] = [];
-  const inspectedCalls = new Set<number>();
+  const project = getSharedScheduleProject();
+  const sourceFile = project.createSourceFile(filePath, sourceText, { overwrite: true });
+  try {
+    const names = getDefineFunctionNames(sourceFile);
+    const triggers: ScannedScheduleTrigger[] = [];
+    const definedFunctionExports: string[] = [];
+    const inspectedCalls = new Set<number>();
 
-  const inspect = (exportName: string, expression: Expression, context: string): void => {
-    const resolved = resolveConstExpression(expression, sourceFile, context);
-    if (isDefineFunctionCall(resolved, names)) inspectedCalls.add(resolved.getStart());
-    const cron = extractScheduleFromDefinition(expression, sourceFile, names, context);
-    if (cron) triggers.push({ exportName, cron });
-  };
+    const inspect = (exportName: string, expression: Expression, context: string): void => {
+      const resolved = resolveConstExpression(expression, sourceFile, context);
+      if (isDefineFunctionCall(resolved, names)) inspectedCalls.add(resolved.getStart());
+      const cron = extractScheduleFromDefinition(expression, sourceFile, names, context);
+      if (cron) triggers.push({ exportName, cron });
+    };
 
-  const exportedNames = new Set<string>();
-  let hasDefaultExport = false;
-  for (const declaration of sourceFile.getFunctions()) {
-    if (!declaration.hasExportKeyword() || !declaration.getBody()) continue;
-    if (declaration.hasDefaultKeyword()) hasDefaultExport = true;
-    else if (declaration.getName()) exportedNames.add(declaration.getNameOrThrow());
-  }
-  for (const assignment of sourceFile.getExportAssignments()) {
-    if (assignment.isExportEquals()) continue;
-    hasDefaultExport = true;
-    const expression = unwrapExpression(assignment.getExpression());
-    if (Node.isIdentifier(expression) && sourceFile.getFunction(expression.getText())) {
-      // A local function declaration is unambiguously an HTTP handler.
-      continue;
+    const exportedNames = new Set<string>();
+    let hasDefaultExport = false;
+    for (const declaration of sourceFile.getFunctions()) {
+      if (!declaration.hasExportKeyword() || !declaration.getBody()) continue;
+      if (declaration.hasDefaultKeyword()) hasDefaultExport = true;
+      else if (declaration.getName()) exportedNames.add(declaration.getNameOrThrow());
     }
-    inspect('default', assignment.getExpression(), `${filePath} default export`);
-  }
-
-  for (const statement of sourceFile.getVariableStatements()) {
-    if (!statement.hasExportKeyword() || statement.hasDeclareKeyword()) continue;
-    for (const declaration of statement.getDeclarations()) {
-      const initializer = declaration.getInitializer();
-      const exportName = declaration.getName();
-      exportedNames.add(exportName);
-      if (!initializer) continue;
-      if (exportName === 'trigger') continue;
-      const resolved = resolveLocalConstExpression(initializer, sourceFile);
-      // Named HTTP exports are always registered as HTTP handlers. Imported or
-      // otherwise non-local handlers therefore require no schedule inspection.
-      if (!resolved) continue;
-      if (!isDefineFunctionCall(resolved, names)) continue;
-      inspectedCalls.add(resolved.getStart());
-      const cron = extractScheduleFromDefinition(
-        initializer,
-        sourceFile,
-        names,
-        `${filePath} export '${exportName}'`,
-      );
-      if (HTTP_METHOD_EXPORTS.includes(exportName)) {
-        if (cron) {
-          throw new Error(
-            `${filePath} export '${exportName}' is an HTTP method export and cannot declare a schedule trigger.`,
-          );
-        }
+    for (const assignment of sourceFile.getExportAssignments()) {
+      if (assignment.isExportEquals()) continue;
+      hasDefaultExport = true;
+      const expression = unwrapExpression(assignment.getExpression());
+      if (Node.isIdentifier(expression) && sourceFile.getFunction(expression.getText())) {
+        // A local function declaration is unambiguously an HTTP handler.
         continue;
       }
-      definedFunctionExports.push(exportName);
-      if (cron) triggers.push({ exportName, cron });
+      inspect('default', assignment.getExpression(), `${filePath} default export`);
     }
-  }
 
-  // A schedule defineFunction that is not one of the registry's supported
-  // exported forms must stop the build rather than disappearing from inventory.
-  for (const call of sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression)) {
-    if (!isDefineFunctionCall(call, names) || inspectedCalls.has(call.getStart())) continue;
-    const cron = extractScheduleFromDefinition(
-      call,
-      sourceFile,
-      names,
-      `${filePath} unregistered defineFunction at ${call.getStartLineNumber()}`,
-    );
-    if (cron) {
-      throw new Error(
-        `${filePath} contains a schedule defineFunction that is not an exported default or named function.`,
+    for (const statement of sourceFile.getVariableStatements()) {
+      if (!statement.hasExportKeyword() || statement.hasDeclareKeyword()) continue;
+      for (const declaration of statement.getDeclarations()) {
+        const initializer = declaration.getInitializer();
+        const exportName = declaration.getName();
+        exportedNames.add(exportName);
+        if (!initializer) continue;
+        if (exportName === 'trigger') continue;
+        const resolved = resolveLocalConstExpression(initializer, sourceFile);
+        // Named HTTP exports are always registered as HTTP handlers. Imported or
+        // otherwise non-local handlers therefore require no schedule inspection.
+        if (!resolved) continue;
+        if (!isDefineFunctionCall(resolved, names)) continue;
+        inspectedCalls.add(resolved.getStart());
+        const cron = extractScheduleFromDefinition(
+          initializer,
+          sourceFile,
+          names,
+          `${filePath} export '${exportName}'`,
+        );
+        if (HTTP_METHOD_EXPORTS.includes(exportName)) {
+          if (cron) {
+            throw new Error(
+              `${filePath} export '${exportName}' is an HTTP method export and cannot declare a schedule trigger.`,
+            );
+          }
+          continue;
+        }
+        definedFunctionExports.push(exportName);
+        if (cron) triggers.push({ exportName, cron });
+      }
+    }
+
+    // A schedule defineFunction that is not one of the registry's supported
+    // exported forms must stop the build rather than disappearing from inventory.
+    for (const call of sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+      if (!isDefineFunctionCall(call, names) || inspectedCalls.has(call.getStart())) continue;
+      const cron = extractScheduleFromDefinition(
+        call,
+        sourceFile,
+        names,
+        `${filePath} unregistered defineFunction at ${call.getStartLineNumber()}`,
       );
+      if (cron) {
+        throw new Error(
+          `${filePath} contains a schedule defineFunction that is not an exported default or named function.`,
+        );
+      }
     }
-  }
 
-  return {
-    methods: HTTP_METHOD_EXPORTS.filter((name) => exportedNames.has(name)),
-    hasDefaultExport,
-    hasTriggerExport: exportedNames.has('trigger'),
-    definedFunctionExports: definedFunctionExports.sort(),
-    scheduleTriggers: triggers.sort((a, b) => (
-      a.exportName < b.exportName ? -1 : a.exportName > b.exportName ? 1 : 0
-    )),
-  };
+    return {
+      methods: HTTP_METHOD_EXPORTS.filter((name) => exportedNames.has(name)),
+      hasDefaultExport,
+      hasTriggerExport: exportedNames.has('trigger'),
+      definedFunctionExports: definedFunctionExports.sort(),
+      scheduleTriggers: triggers.sort((a, b) => (
+        a.exportName < b.exportName ? -1 : a.exportName > b.exportName ? 1 : 0
+      )),
+    };
+  } finally {
+    project.removeSourceFile(sourceFile);
+  }
 }
 
 export function extractFileScheduleTriggers(filePath: string): ScannedScheduleTrigger[] {

@@ -56,6 +56,7 @@ import { getObjectStorage } from './worker-storage.js';
 import { getEmailSender, getInternalKv, getNamedKv, getPushSender, getVectorIndex, requireInternalKv } from './worker-bindings.js';
 import { getPushLogs, redactPushToken, storePushLog, type PushLogEntry } from './push-token.js';
 import type { PushPayload } from './cloudflare/push-types.js';
+import { FCM_SEND_CONCURRENCY, mapSettledWithConcurrency } from './concurrency.js';
 import type { VectorQueryOptions, VectorRecord } from './cloudflare/vector-types.js';
 import {
   createManagedAdminUser,
@@ -2143,15 +2144,17 @@ export function buildFunctionPushProxy(
         if (devices.length === 0) return { sent: 0, failed: 0, removed: 0 };
 
         const payload = normalizePushPayload(rawPayload);
-        const results = await Promise.allSettled(
-          devices.map(async (device) => {
+        const results = await mapSettledWithConcurrency(
+          devices,
+          FCM_SEND_CONCURRENCY,
+          async (device) => {
             const result = await provider.send({
               token: device.token,
               platform: device.platform,
               payload,
             });
             return { device, result };
-          }),
+          },
         );
 
         let sent = 0;
@@ -2224,11 +2227,13 @@ export function buildFunctionPushProxy(
 
         for (let i = 0; i < allTokens.length; i += 500) {
           const chunk = allTokens.slice(i, i + 500);
-          const results = await Promise.allSettled(
-            chunk.map(async (entry) => {
+          const results = await mapSettledWithConcurrency(
+            chunk,
+            FCM_SEND_CONCURRENCY,
+            async (entry) => {
               const result = await provider.send({ token: entry.token, platform: entry.platform, payload });
               return { ...entry, result };
-            }),
+            },
           );
           for (const settled of results) {
             if (settled.status === 'rejected') {

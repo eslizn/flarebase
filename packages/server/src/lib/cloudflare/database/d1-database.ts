@@ -20,12 +20,23 @@ export interface D1RecordBinding {
 
 const batchGuard = '_flarebase_batch_guard';
 const rejectBatch = `INSERT INTO "${batchGuard}" ("assertion") SELECT NULL WHERE`;
+const initializedBatchGuardDbs = new WeakSet<D1RecordBinding>();
 
 function batchConflict(error: unknown): boolean {
   for (let current = error, depth = 0; current && depth < 5; depth++) {
     if (typeof current !== 'object') break;
     const { message, cause } = current as { message?: unknown; cause?: unknown };
     if (typeof message === 'string' && message.includes(`NOT NULL constraint failed: ${batchGuard}.assertion`)) return true;
+    current = cause;
+  }
+  return false;
+}
+
+function isMissingBatchGuardTableError(error: unknown): boolean {
+  for (let current = error, depth = 0; current && depth < 5; depth++) {
+    if (typeof current !== 'object') break;
+    const { message, cause } = current as { message?: unknown; cause?: unknown };
+    if (typeof message === 'string' && /no such table/i.test(message) && message.includes(batchGuard)) return true;
     current = cause;
   }
   return false;
@@ -101,35 +112,56 @@ export function createD1TableStorage(db: D1RecordBinding, businessTables: Databa
     async commitBatch(table, mutations) {
       const target = tableIdentifier(table);
       if (!mutations.length) return [];
-      const statements = [
-        db.prepare(`CREATE TABLE IF NOT EXISTS "${batchGuard}" ("assertion" INTEGER NOT NULL)`).bind(),
-      ];
-      const resultIndexes: number[] = [];
-      for (const op of mutations) {
-        if (op.kind !== 'insert' && op.expected.id !== op.id) throw new DatabaseWriteConflict();
-        const prepared = op.kind === 'insert' ? insertStatement(target, op.values)
-          : op.kind === 'delete' ? deleteStatement(target, op.id, op.expected)
-            : updateStatement(target, op.id, op.expected, op.patch);
-        const writes = !('writes' in prepared) || prepared.writes;
-        if ('guard' in prepared && !prepared.writes && op.kind === 'update') {
-          statements.push(db.prepare(`${rejectBatch} NOT EXISTS (SELECT 1 FROM ${target} WHERE ${prepared.guard.where})`)
-            .bind(op.id, ...prepared.guard.params));
+
+      const buildBatchStatements = (includeGuardInit: boolean) => {
+        const statements: D1RecordStatement[] = includeGuardInit
+          ? [db.prepare(`CREATE TABLE IF NOT EXISTS "${batchGuard}" ("assertion" INTEGER NOT NULL)`).bind()]
+          : [];
+        const resultIndexes: number[] = [];
+        for (const op of mutations) {
+          if (op.kind !== 'insert' && op.expected.id !== op.id) throw new DatabaseWriteConflict();
+          const prepared = op.kind === 'insert' ? insertStatement(target, op.values)
+            : op.kind === 'delete' ? deleteStatement(target, op.id, op.expected)
+              : updateStatement(target, op.id, op.expected, op.patch);
+          const writes = !('writes' in prepared) || prepared.writes;
+          if ('guard' in prepared && !prepared.writes && op.kind === 'update') {
+            statements.push(db.prepare(`${rejectBatch} NOT EXISTS (SELECT 1 FROM ${target} WHERE ${prepared.guard.where})`)
+              .bind(op.id, ...prepared.guard.params));
+          }
+          resultIndexes.push(statements.length);
+          statements.push(db.prepare(prepared.sql).bind(...prepared.params));
+          if (writes) {
+            // A guarded write affecting zero rows is not a SQLite error on its own.
+            statements.push(db.prepare(`${rejectBatch} changes() <> 1`).bind());
+          }
         }
-        resultIndexes.push(statements.length);
-        statements.push(db.prepare(prepared.sql).bind(...prepared.params));
-        if (writes) {
-          // A guarded write affecting zero rows is not a SQLite error on its own.
-          statements.push(db.prepare(`${rejectBatch} changes() <> 1`).bind());
-        }
-      }
-      try {
+        return { statements, resultIndexes };
+      };
+
+      const execute = async (includeGuardInit: boolean) => {
+        const { statements, resultIndexes } = buildBatchStatements(includeGuardInit);
         const results = await db.batch<DatabaseRecord>(statements);
+        initializedBatchGuardDbs.add(db);
         return resultIndexes.map((index) => {
           const row = results[index]?.results?.[0];
           if (!row) throw new Error('D1 did not return the committed batch row.');
           return row;
         });
+      };
+
+      const includeGuardInit = !initializedBatchGuardDbs.has(db);
+      try {
+        return await execute(includeGuardInit);
       } catch (error) {
+        if (!includeGuardInit && isMissingBatchGuardTableError(error)) {
+          initializedBatchGuardDbs.delete(db);
+          try {
+            return await execute(true);
+          } catch (retryError) {
+            if (batchConflict(retryError)) throw new DatabaseWriteConflict();
+            throw retryError;
+          }
+        }
         if (batchConflict(error)) throw new DatabaseWriteConflict();
         throw error;
       }

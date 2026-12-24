@@ -115,7 +115,9 @@ export async function handlePrimaryD1Table(
   }
   const expansion = planPrimaryExpansion(expand[0], tableName, table, tables, { privileged, release, checkExpansionScope });
   const database = resolveBusinessTableStorage(c.env, tables, tableName);
-  await database.schema.ensureReady();
+  if (table.storage !== 'do') {
+    await database.schema.ensureReady();
+  }
   const resolved: ResolvedTableStorage = { store: database, tables };
   const auth = c.get('auth') ?? null;
   if (upsert && (kind === 'insert' || kind === 'batch')) {
@@ -228,7 +230,9 @@ function buildHookCtx(
   const runtimeServices = buildTableHookRuntimeServices(parseConfig(env), env);
   const getStore = async (table: string): Promise<BusinessTableStorage> => {
     const store = resolveBusinessTableStorage(env, allowedTables, table);
-    await store.schema.ensureReady();
+    if (allowedTables[table]?.storage !== 'do') {
+      await store.schema.ensureReady();
+    }
     return store;
   };
 
@@ -1284,8 +1288,10 @@ export async function importPrimaryD1Records(
   }
 
   const database = resolveBusinessTableStorage(env, tables, tableName);
-  await database.schema.ensureReady();
   const tableConfig = tables[tableName];
+  if (tableConfig.storage !== 'do') {
+    await database.schema.ensureReady();
+  }
   const effectiveSchema = buildEffectiveSchema(tableConfig.schema);
   const now = new Date().toISOString();
 

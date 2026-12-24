@@ -1,4 +1,10 @@
 import { getInternalKv, requireInternalKv, getAnalytics, getPushSender, getRequestBackground, requireRequestBackground } from '../lib/worker-bindings.js';
+import {
+  FCM_SEND_CONCURRENCY,
+  KV_READ_CONCURRENCY,
+  mapSettledWithConcurrency,
+  mapWithConcurrency,
+} from '../lib/concurrency.js';
 /**
  * Admin Dashboard routes — M12
  *
@@ -1569,12 +1575,14 @@ api.openapi(adminGetLogs, async (c) => {
 
     const kv = requireInternalKv(c.env);
     const list = await kv.list({ prefix, limit });
-    let logs: Array<Record<string, unknown>> = [];
-
-    for (const key of list.keys) {
-      const value = await kv.getJson(key);
-      if (value) logs.push(value as Record<string, unknown>);
-    }
+    const fetchedLogs = await mapWithConcurrency(
+      list.keys,
+      KV_READ_CONCURRENCY,
+      (key) => kv.getJson(key),
+    );
+    let logs: Array<Record<string, unknown>> = fetchedLogs.filter(
+      (value): value is Record<string, unknown> => Boolean(value),
+    );
 
     if (level) {
       logs = logs.filter((log) => matchesLogLevel(getLogStatusCode(log), level));
@@ -2105,12 +2113,14 @@ api.openapi(adminGetRecentLogs, async (c) => {
 
     const kv = requireInternalKv(c.env);
     const list = await kv.list({ prefix: 'log:', limit: Math.min(limit, 200) });
-    let logs: Array<Record<string, unknown>> = [];
-
-    for (const key of list.keys) {
-      const value = await kv.getJson(key);
-      if (value) logs.push(value as Record<string, unknown>);
-    }
+    const fetchedLogs = await mapWithConcurrency(
+      list.keys,
+      KV_READ_CONCURRENCY,
+      (key) => kv.getJson(key),
+    );
+    let logs: Array<Record<string, unknown>> = fetchedLogs.filter(
+      (value): value is Record<string, unknown> => Boolean(value),
+    );
 
     // Apply filters
     if (level) {
@@ -3663,11 +3673,14 @@ api.openapi(adminGetPushLogs, async (c) => {
   // List all recent push logs across all users
   const kv = requireInternalKv(c.env);
   const result = await kv.list({ prefix: 'push:log:', limit: Math.min(limit, 200) });
-  const items: Array<Record<string, unknown>> = [];
-  for (const key of result.keys) {
-    const raw = await kv.getJson(key);
-    if (raw) items.push(raw as Record<string, unknown>);
-  }
+  const fetched = await mapWithConcurrency(
+    result.keys,
+    KV_READ_CONCURRENCY,
+    (key) => kv.getJson(key),
+  );
+  const items: Array<Record<string, unknown>> = fetched.filter(
+    (raw): raw is Record<string, unknown> => Boolean(raw),
+  );
   return c.json({ items });
 });
 
@@ -3719,21 +3732,22 @@ api.openapi(adminTestPushSend, async (c) => {
   let sent = 0;
   let failed = 0;
 
-  for (const device of devices) {
-    try {
-      await provider.send({
-        token: device.token,
-        platform: device.platform,
-        payload: {
-          title: body.title,
-          body: body.body,
-          data: body.data,
-        },
-      });
-      sent++;
-    } catch {
-      failed++;
-    }
+  const results = await mapSettledWithConcurrency(
+    devices,
+    FCM_SEND_CONCURRENCY,
+    (device) => provider.send({
+      token: device.token,
+      platform: device.platform,
+      payload: {
+        title: body.title,
+        body: body.body,
+        data: body.data,
+      },
+    }),
+  );
+  for (const settled of results) {
+    if (settled.status === 'fulfilled') sent++;
+    else failed++;
   }
 
   await storePushLog(requireInternalKv(c.env), body.userId, {
