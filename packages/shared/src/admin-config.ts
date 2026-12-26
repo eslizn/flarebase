@@ -32,6 +32,18 @@ export const ADMIN_MENU_ICONS = [
 ] as const;
 export type AdminMenuIcon = (typeof ADMIN_MENU_ICONS)[number];
 
+export const ADMIN_BUILTIN_SECTIONS = [
+  'auth',
+  'database',
+  'storage',
+  'functions',
+  'push',
+  'analytics',
+  'monitoring',
+  'system',
+] as const;
+export type AdminBuiltinSection = (typeof ADMIN_BUILTIN_SECTIONS)[number];
+
 export const ADMIN_TABLE_TABS = ['records', 'schema', 'rules', 'sdk'] as const;
 export type AdminTableTab = (typeof ADMIN_TABLE_TABS)[number];
 
@@ -333,8 +345,10 @@ export interface AdminTableMenuItem {
   table: string;
   /** Optional display label in the top-level sidebar. Defaults to the table name. */
   label?: LocalizedString;
-  /** Optional sidebar section title. Items sharing a section are grouped in order of first appearance. */
+  /** Optional sidebar section title. Items sharing a section are grouped in order of first appearance. Mutually exclusive with `builtinSection`. */
   section?: LocalizedString;
+  /** Optional built-in sidebar section id to append this menu item to. Mutually exclusive with `section`. */
+  builtinSection?: AdminBuiltinSection;
   /** Optional built-in icon identifier. Defaults to 'tables'. */
   icon?: AdminMenuIcon;
   /** Optional tabs visible on the top-level collection page. Defaults to ['records']. */
@@ -367,7 +381,10 @@ export interface AdminPageMenuItem extends AdminUiMountConfig {
   kind: 'page';
   id: string;
   label: LocalizedString;
+  /** Optional sidebar section title. Mutually exclusive with `builtinSection`. */
   section?: LocalizedString;
+  /** Optional built-in sidebar section id to append this menu item to. Mutually exclusive with `section`. */
+  builtinSection?: AdminBuiltinSection;
   icon?: AdminMenuIcon;
   actions?: AdminActionConfig[];
 }
@@ -377,7 +394,10 @@ export interface AdminLinkMenuItem {
   id?: string;
   label: LocalizedString;
   href: string;
+  /** Optional sidebar section title. Mutually exclusive with `builtinSection`. */
   section?: LocalizedString;
+  /** Optional built-in sidebar section id to append this menu item to. Mutually exclusive with `section`. */
+  builtinSection?: AdminBuiltinSection;
   icon?: AdminMenuIcon;
   openInNewTab?: boolean;
 }
@@ -390,6 +410,7 @@ export interface ResolvedAdminTableMenuItem {
   table: string;
   label: LocalizedString;
   section?: LocalizedString;
+  builtinSection?: AdminBuiltinSection;
   icon: AdminMenuIcon;
   tabs: AdminTableTab[];
   operations: ResolvedAdminTableOperations;
@@ -409,6 +430,7 @@ export interface ResolvedAdminPageMenuItem extends AdminUiMountConfig {
   id: string;
   label: LocalizedString;
   section?: LocalizedString;
+  builtinSection?: AdminBuiltinSection;
   icon: AdminMenuIcon;
   actions?: ResolvedAdminActionConfig[];
 }
@@ -419,6 +441,7 @@ export interface ResolvedAdminLinkMenuItem {
   label: LocalizedString;
   href: string;
   section?: LocalizedString;
+  builtinSection?: AdminBuiltinSection;
   icon: AdminMenuIcon;
   openInNewTab?: boolean;
 }
@@ -472,6 +495,7 @@ export interface AdminConfig {
 }
 
 const ADMIN_MENU_ICON_SET = new Set<string>(ADMIN_MENU_ICONS);
+const ADMIN_BUILTIN_SECTION_SET = new Set<string>(ADMIN_BUILTIN_SECTIONS);
 const ADMIN_TABLE_TAB_SET = new Set<string>(ADMIN_TABLE_TABS);
 const ADMIN_COLUMN_FORMAT_SET = new Set<string>(ADMIN_COLUMN_FORMATS);
 const ADMIN_BADGE_TONE_SET = new Set<string>(ADMIN_BADGE_TONES);
@@ -1125,10 +1149,25 @@ function resolveSingleAdminMenuItem(
     }
     return raw.icon as AdminMenuIcon;
   };
-  const validateSection = (): LocalizedString | undefined =>
-    raw.section === undefined
+  const validateSectionPlacement = (): { section?: LocalizedString; builtinSection?: AdminBuiltinSection } => {
+    const section = raw.section === undefined
       ? undefined
       : validateAdminMenuText(raw.section, `${itemPath}.section`);
+    let builtinSection: AdminBuiltinSection | undefined;
+    if (raw.builtinSection !== undefined) {
+      if (typeof raw.builtinSection !== 'string' || !ADMIN_BUILTIN_SECTION_SET.has(raw.builtinSection)) {
+        throw new Error(`${itemPath}.builtinSection must be one of: ${ADMIN_BUILTIN_SECTIONS.join(', ')}.`);
+      }
+      builtinSection = raw.builtinSection as AdminBuiltinSection;
+    }
+    if (section !== undefined && builtinSection !== undefined) {
+      throw new Error(`${itemPath} cannot specify both 'section' and 'builtinSection'.`);
+    }
+    return {
+      ...(section !== undefined ? { section } : {}),
+      ...(builtinSection !== undefined ? { builtinSection } : {}),
+    };
+  };
 
   if (kind === 'link') {
     const id = raw.id === undefined
@@ -1140,13 +1179,13 @@ function resolveSingleAdminMenuItem(
       throw new Error(`${itemPath}.openInNewTab must be a boolean.`);
     }
     const icon = validateIcon();
-    const section = validateSection();
+    const sectionPlacement = validateSectionPlacement();
     return {
       kind: 'link',
       id,
       label,
       href,
-      ...(section !== undefined ? { section } : {}),
+      ...sectionPlacement,
       icon,
       ...(raw.openInNewTab !== undefined ? { openInNewTab: raw.openInNewTab } : {}),
     };
@@ -1156,7 +1195,7 @@ function resolveSingleAdminMenuItem(
     const id = validateAdminSlug(raw.id, `${itemPath}.id`);
     const label = validateAdminMenuText(raw.label, `${itemPath}.label`);
     const icon = validateIcon();
-    const section = validateSection();
+    const sectionPlacement = validateSectionPlacement();
     const mount = resolveAdminUiMount(raw, itemPath, hasExtensionsDir);
     const actions = raw.actions === undefined
       ? undefined
@@ -1165,7 +1204,7 @@ function resolveSingleAdminMenuItem(
       kind: 'page',
       id,
       label,
-      ...(section !== undefined ? { section } : {}),
+      ...sectionPlacement,
       icon,
       ...mount,
       ...(actions !== undefined ? { actions } : {}),
@@ -1185,7 +1224,7 @@ function resolveSingleAdminMenuItem(
     ? table
     : validateAdminMenuText(raw.label, `${itemPath}.label`);
   const icon = validateIcon();
-  const section = validateSection();
+  const sectionPlacement = validateSectionPlacement();
 
   let tabs: AdminTableTab[] = ['records'];
   if (raw.tabs !== undefined) {
@@ -1457,7 +1496,7 @@ function resolveSingleAdminMenuItem(
     id,
     table,
     label,
-    ...(section !== undefined ? { section } : {}),
+    ...sectionPlacement,
     icon,
     tabs,
     operations,

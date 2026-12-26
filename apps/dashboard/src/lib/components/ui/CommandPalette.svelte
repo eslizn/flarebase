@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { isSafeNavigationUrl } from '#lib/admin-extensions';
+	import { BUILTIN_SECTION_TITLE_KEYS, isAdminBuiltinSection } from '#lib/admin-sections';
 	import { base } from '#lib/app-base';
 	import { isTopDialogLayer, registerDialogLayer, trapFocusInContainer } from '#lib/dialog-stack';
 	import { schemaStore } from '#lib/stores/schema';
@@ -47,7 +48,11 @@
 				return !link.openInNewTab && isSafeNavigationUrl(link.href) && !/^https?:\/\//i.test(link.href.trim());
 			})
 			.map((item, idx) => {
-				const section = item.section ? $tt(item.section) : '';
+				const section = item.section
+					? $tt(item.section)
+					: isAdminBuiltinSection(item.builtinSection)
+						? $tr(BUILTIN_SECTION_TITLE_KEYS[item.builtinSection])
+						: '';
 				if ((item.kind ?? 'table') === 'page') {
 					const href = `${base}/pages/${encodeURIComponent(item.id)}`;
 					return {

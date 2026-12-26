@@ -1719,6 +1719,46 @@ describe('admin.menu', () => {
     })).toThrow(/duplicate business table|already registered/);
   });
 
+  it('supports builtinSection on table, page, link, and plugin admin menu items and rejects invalid combinations', () => {
+    const baseTables = { user_prefs: {}, audit_logs: {} };
+    const cfg = defineConfig({
+      database: { tables: baseTables },
+      admin: {
+        menu: [
+          { table: 'user_prefs', label: 'User Prefs', builtinSection: 'auth' },
+          { kind: 'page', id: 'ops-status', label: 'Ops Status', builtinSection: 'monitoring', iframeSrc: '/status' },
+          { kind: 'link', id: 'ext-runbook', label: 'Runbook', href: 'https://example.com/runbook', builtinSection: 'system', openInNewTab: true },
+        ],
+      },
+      plugins: [
+        {
+          name: 'audit',
+          pluginApiVersion: 1,
+          config: {},
+          adminMenu: [
+            { table: 'audit_logs', label: 'Audit Logs', builtinSection: 'monitoring' },
+          ],
+        },
+      ],
+    });
+
+    const menu = resolveAdminMenu(cfg);
+    expect(menu[0]).toMatchObject({ kind: 'table', id: 'user_prefs', builtinSection: 'auth' });
+    expect(menu[1]).toMatchObject({ kind: 'page', id: 'ops-status', builtinSection: 'monitoring' });
+    expect(menu[2]).toMatchObject({ kind: 'link', id: 'ext-runbook', builtinSection: 'system' });
+    expect(menu[3]).toMatchObject({ kind: 'table', id: 'audit_logs', builtinSection: 'monitoring' });
+
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ table: 'user_prefs', builtinSection: 'unknown' as never }] },
+    })).toThrow(/admin\.menu\[0\]\.builtinSection must be one of/);
+
+    expect(() => defineConfig({
+      database: { tables: baseTables },
+      admin: { menu: [{ table: 'user_prefs', section: 'Custom', builtinSection: 'auth' }] },
+    })).toThrow(/cannot specify both 'section' and 'builtinSection'/);
+  });
+
   it('validates and resolves admin.i18n and LocalizedString values', () => {
     const baseTables = { orders: {} };
     expect(resolveAdminI18n({})).toEqual({ locales: ['en', 'zh-CN'], messages: {} });

@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => {
 		openInNewTab?: boolean;
 		label: LocalizedString;
 		section?: LocalizedString;
+		builtinSection?: string;
 		icon: string;
 		tabs?: Array<'records' | 'schema' | 'rules' | 'sdk'>;
 	};
@@ -160,5 +161,77 @@ describe('Sidebar admin.menu rendering', () => {
 		expect(screen.getAllByRole('link', { name: '概览' })[0]).toHaveAttribute('href', '/admin/');
 		expect(screen.getByText('交易中心')).toBeInTheDocument();
 		expect(screen.getByRole('link', { name: '订单管理' })).toBeInTheDocument();
+	});
+
+	it('merges table, page, and external link items into built-in sections without duplicating them', async () => {
+		mocks.page.setPath('/admin/collections/user_prefs');
+		mocks.schemaStore.set({
+			schema: { user_prefs: { fields: {} }, schedule_runs: { fields: {} } },
+			menu: [
+				{
+					table: 'user_prefs',
+					label: { en: 'User Prefs', 'zh-CN': '用户偏好' },
+					builtinSection: 'auth',
+					icon: 'settings',
+					tabs: ['records'],
+				},
+				{
+					kind: 'page',
+					id: 'health-check',
+					label: { en: 'Health Check', 'zh-CN': '健康检查' },
+					builtinSection: 'monitoring',
+					icon: 'live',
+				},
+				{
+					kind: 'link',
+					id: 'ops-runbook',
+					label: { en: 'Runbook', 'zh-CN': '运维手册' },
+					href: 'https://example.com/runbook',
+					builtinSection: 'system',
+					icon: 'apiDocs',
+					openInNewTab: true,
+				},
+				{
+					table: 'schedule_runs',
+					label: { en: 'Schedule Runs', 'zh-CN': '调度日志' },
+					builtinSection: 'monitoring',
+					icon: 'logs',
+					tabs: ['records'],
+				},
+			],
+		});
+
+		const { container } = render(Sidebar);
+		expect(screen.queryByTestId('custom-menu-ungrouped')).not.toBeInTheDocument();
+		expect(screen.queryByTestId('custom-menu-section')).not.toBeInTheDocument();
+
+		const authSection = container.querySelector('[data-section-id="auth"]') as HTMLElement;
+		const monitoringSection = container.querySelector('[data-section-id="monitoring"]') as HTMLElement;
+		const systemSection = container.querySelector('[data-section-id="system"]') as HTMLElement;
+
+		const prefsLink = within(authSection).getByRole('link', { name: 'User Prefs' });
+		expect(prefsLink).toHaveAttribute('href', '/admin/collections/user_prefs');
+		expect(prefsLink).toHaveClass('sidebar__link--active');
+
+		const emailTemplatesLink = within(authSection).getByRole('link', { name: 'Email Templates' });
+		expect(emailTemplatesLink.compareDocumentPosition(prefsLink) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+		const monitoringLinks = within(monitoringSection).getAllByRole('link').map((el) => el.textContent?.trim());
+		expect(monitoringLinks).toEqual(['Logs', 'Live', 'Health Check', 'Schedule Runs']);
+
+		const runbookLink = within(systemSection).getByRole('link', { name: 'Runbook' });
+		expect(runbookLink).toHaveAttribute('href', 'https://example.com/runbook');
+		expect(runbookLink).toHaveAttribute('target', '_blank');
+		expect(runbookLink).toHaveAttribute('rel', 'noopener noreferrer');
+		expect(runbookLink).not.toHaveClass('sidebar__link--active');
+
+		setLocale('zh-CN');
+		await tick();
+
+		expect(within(authSection).getByText('认证')).toBeInTheDocument();
+		expect(within(authSection).getByRole('link', { name: '用户偏好' })).toBeInTheDocument();
+		expect(within(monitoringSection).getByText('监控')).toBeInTheDocument();
+		expect(within(monitoringSection).getByRole('link', { name: '健康检查' })).toBeInTheDocument();
+		expect(within(monitoringSection).getByRole('link', { name: '调度日志' })).toBeInTheDocument();
 	});
 });

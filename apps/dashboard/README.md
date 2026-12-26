@@ -23,6 +23,7 @@
 ### <a id="admin-menu"></a>自定义菜单与数据页扩展
 
 - `config.admin.menu`（以及插件 `adminMenu`，应用侧同 `id` 覆盖插件定义）支持 `table`、`page`、`link` 三类入口。
+- 设置 `builtinSection`（`'auth' | 'database' | 'storage' | 'functions' | 'push' | 'analytics' | 'monitoring' | 'system'`）的菜单项会按声明顺序追加到对应内置侧栏分组末尾（不会在 `Auth` 上方生成重复自定义分组），且面包屑与命令面板均显示该内置分组的本地化标题；`builtinSection` 与自定义 `section` 互斥。
 - `Database → Tables`（`/admin/database/tables`）始终保留完整的 4 个 tab 与不受限的 CRUD 与 CSV 导入，默认关闭 CSV/JSON 导出（`config.admin.menu` 的 `table` 视图默认开启 `operations.export: true`）。
 - `table` 菜单入口（`/admin/collections/[id]`）支持：
   - `operations`（`create` / `update` / `delete` / `import` / `export` / `duplicate`）开关，服务端在带 `?menu=` 时也会拒绝被禁用的写/导入操作（`403`）；

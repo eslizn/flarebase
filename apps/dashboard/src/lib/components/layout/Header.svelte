@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { page } from '$app/state';
+	import { BUILTIN_SECTION_TITLE_KEYS, isAdminBuiltinSection } from '#lib/admin-sections';
 	import { base } from '#lib/app-base';
 	import { authStore } from '#lib/stores/auth';
 	import { schemaStore, type AdminMenuItem } from '#lib/stores/schema';
@@ -46,6 +47,8 @@
 			const menuItem = findTableMenuItem(menu, target) as Extract<AdminMenuItem, { kind: 'table' }> | undefined;
 			if (menuItem?.section) {
 				crumbs.push({ label: resolveText(menuItem.section), href: null });
+			} else if (isAdminBuiltinSection(menuItem?.builtinSection)) {
+				crumbs.push({ label: resolveKey(BUILTIN_SECTION_TITLE_KEYS[menuItem.builtinSection]), href: null });
 			}
 			crumbs.push({
 				label: menuItem ? resolveText(menuItem.label) : target,
@@ -61,6 +64,8 @@
 			);
 			if (menuItem?.section) {
 				crumbs.push({ label: resolveText(menuItem.section), href: null });
+			} else if (isAdminBuiltinSection(menuItem?.builtinSection)) {
+				crumbs.push({ label: resolveKey(BUILTIN_SECTION_TITLE_KEYS[menuItem.builtinSection]), href: null });
 			}
 			crumbs.push({
 				label: menuItem ? resolveText(menuItem.label) : pageId,

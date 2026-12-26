@@ -11,12 +11,19 @@ import type { SchemaField, IndexConfig } from '#lib/constants';
 import { buildAdminRecordsPath } from '#lib/database-target';
 
 import {
+  ADMIN_BUILTIN_SECTIONS,
+  isAdminBuiltinSection,
+  type AdminBuiltinSection,
+} from '#lib/admin-sections';
+import {
   DEFAULT_ADMIN_I18N,
   applyServerI18n,
   type AdminI18nMeta,
   type LocalizedString,
 } from '#lib/i18n';
 
+export { ADMIN_BUILTIN_SECTIONS, isAdminBuiltinSection };
+export type { AdminBuiltinSection };
 export type { AdminI18nMeta, LocalizedString } from '#lib/i18n';
 export { DEFAULT_ADMIN_I18N } from '#lib/i18n';
 
@@ -171,6 +178,7 @@ export interface AdminTableMenuItem {
   table: string;
   label: LocalizedString;
   section?: LocalizedString;
+  builtinSection?: AdminBuiltinSection;
   icon: string;
   tabs: AdminTableTab[];
   operations: AdminTableOperations;
@@ -190,6 +198,7 @@ export interface AdminPageMenuItem extends AdminUiMountConfig {
   id: string;
   label: LocalizedString;
   section?: LocalizedString;
+  builtinSection?: AdminBuiltinSection;
   icon: string;
   actions?: AdminActionConfig[];
 }
@@ -200,6 +209,7 @@ export interface AdminLinkMenuItem {
   label: LocalizedString;
   href: string;
   section?: LocalizedString;
+  builtinSection?: AdminBuiltinSection;
   icon: string;
   openInNewTab?: boolean;
 }
@@ -264,13 +274,20 @@ function isLocalizedString(value: unknown): value is LocalizedString {
 export function normalizeAdminMenuItem(raw: Partial<AdminMenuItem> & Record<string, unknown>): AdminMenuItem {
   const kind = raw.kind ?? 'table';
   const section = isLocalizedString(raw.section) ? raw.section : undefined;
+  const builtinSection = section === undefined && isAdminBuiltinSection(raw.builtinSection)
+    ? raw.builtinSection
+    : undefined;
+  const sectionPlacement = {
+    ...(section !== undefined ? { section } : {}),
+    ...(builtinSection !== undefined ? { builtinSection } : {}),
+  };
   if (kind === 'link') {
     return {
       kind: 'link',
       id: typeof raw.id === 'string' && raw.id ? raw.id : 'link',
       label: isLocalizedString(raw.label) ? raw.label : '',
       href: typeof raw.href === 'string' ? raw.href : '/',
-      ...(section !== undefined ? { section } : {}),
+      ...sectionPlacement,
       icon: typeof raw.icon === 'string' ? raw.icon : 'tables',
       ...(typeof raw.openInNewTab === 'boolean' ? { openInNewTab: raw.openInNewTab } : {}),
     };
@@ -280,7 +297,7 @@ export function normalizeAdminMenuItem(raw: Partial<AdminMenuItem> & Record<stri
       kind: 'page',
       id: typeof raw.id === 'string' && raw.id ? raw.id : 'page',
       label: isLocalizedString(raw.label) ? raw.label : '',
-      ...(section !== undefined ? { section } : {}),
+      ...sectionPlacement,
       icon: typeof raw.icon === 'string' ? raw.icon : 'tables',
       ...(typeof raw.module === 'string' ? { module: raw.module } : {}),
       ...(typeof raw.tag === 'string' ? { tag: raw.tag } : {}),
@@ -293,13 +310,14 @@ export function normalizeAdminMenuItem(raw: Partial<AdminMenuItem> & Record<stri
   const ops = (raw.operations && typeof raw.operations === 'object')
     ? (raw.operations as Partial<AdminTableOperations>)
     : undefined;
+  const { section: _rawSection, builtinSection: _rawBuiltinSection, ...restRaw } = raw;
   return {
-    ...(raw as Record<string, unknown>),
+    ...restRaw,
     kind: 'table',
     id: typeof raw.id === 'string' && raw.id ? raw.id : table,
     table,
     label: isLocalizedString(raw.label) && (typeof raw.label !== 'string' || raw.label) ? raw.label : table,
-    ...(section !== undefined ? { section } : {}),
+    ...sectionPlacement,
     icon: typeof raw.icon === 'string' ? raw.icon : 'tables',
     tabs: Array.isArray(raw.tabs) && raw.tabs.length > 0 ? (raw.tabs as AdminTableTab[]) : ['records'],
     operations: {

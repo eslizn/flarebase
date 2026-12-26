@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => {
 	type SchemaState = {
 		schema: Record<string, unknown>;
+		menu?: Array<Record<string, unknown>>;
 		namespaces?: Record<string, unknown>;
 	};
 
@@ -103,5 +104,34 @@ describe('CommandPalette', () => {
 
 		await fireEvent.keyDown(search, { key: 'Escape' });
 		expect(screen.queryByRole('dialog', { name: 'Command palette' })).not.toBeInTheDocument();
+	});
+
+	it('categorizes builtinSection menu items under the built-in section title', async () => {
+		mocks.schemaStore.set({
+			schema: { user_prefs: { namespace: 'shared' } },
+			menu: [
+				{
+					kind: 'table',
+					id: 'user_prefs',
+					table: 'user_prefs',
+					label: 'User Prefs',
+					builtinSection: 'auth',
+				},
+			],
+		});
+
+		render(CommandPalette, {
+			props: {
+				open: true,
+			},
+		});
+
+		const search = screen.getByPlaceholderText('Search pages, tables...');
+		await fireEvent.input(search, {
+			target: { value: 'auth' },
+		});
+
+		expect(await screen.findByText('User Prefs')).toBeInTheDocument();
+		expect(screen.getByText('Auth · Table: user_prefs')).toBeInTheDocument();
 	});
 });

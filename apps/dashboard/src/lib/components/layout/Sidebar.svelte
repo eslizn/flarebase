@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import { isAdminBuiltinSection, type AdminBuiltinSection } from '#lib/admin-sections';
 	import { base } from '#lib/app-base';
 	import { tr, tt } from '#lib/i18n';
 	import { schemaStore, type AdminMenuItem } from '#lib/stores/schema';
@@ -69,14 +70,14 @@
 
 	let ungroupedMenuItems = $derived<NavItem[]>(
 		registeredMenu
-			.filter((item) => !item.section)
+			.filter((item) => !item.section && !isAdminBuiltinSection(item.builtinSection))
 			.map((item) => toNavItem(item, $tt)),
 	);
 
 	let customSections = $derived.by<NavSection[]>(() => {
 		const grouped = new Map<string, NavItem[]>();
 		for (const item of registeredMenu) {
-			if (!item.section) continue;
+			if (!item.section || isAdminBuiltinSection(item.builtinSection)) continue;
 			const sectionTitle = $tt(item.section);
 			if (!sectionTitle) continue;
 			const list = grouped.get(sectionTitle) ?? [];
@@ -90,6 +91,17 @@
 		}));
 	});
 
+	let builtinSectionMenuItems = $derived.by<Map<AdminBuiltinSection, NavItem[]>>(() => {
+		const grouped = new Map<AdminBuiltinSection, NavItem[]>();
+		for (const item of registeredMenu) {
+			if (item.section || !isAdminBuiltinSection(item.builtinSection)) continue;
+			const list = grouped.get(item.builtinSection) ?? [];
+			list.push(toNavItem(item, $tt));
+			grouped.set(item.builtinSection, list);
+		}
+		return grouped;
+	});
+
 	let sections = $derived<NavSection[]>([
 		{
 			id: 'auth',
@@ -98,6 +110,7 @@
 				{ id: 'users', label: $tr('nav.users'), href: `${base}/auth`, icon: 'users' },
 				{ id: 'auth-settings', label: $tr('nav.authSettings'), href: `${base}/auth/settings`, icon: 'settings' },
 				{ id: 'email-templates', label: $tr('nav.emailTemplates'), href: `${base}/auth/email-templates`, icon: 'email' },
+				...(builtinSectionMenuItems.get('auth') ?? []),
 			],
 		},
 		{
@@ -106,6 +119,7 @@
 			items: [
 				{ id: 'tables', label: $tr('nav.tables'), href: `${base}/database/tables`, icon: 'tables' },
 				{ id: 'erd', label: $tr('nav.erd'), href: `${base}/database/erd`, icon: 'erd' },
+				...(builtinSectionMenuItems.get('database') ?? []),
 			],
 		},
 		{
@@ -113,6 +127,7 @@
 			title: $tr('nav.group.storage'),
 			items: [
 				{ id: 'files', label: $tr('nav.files'), href: `${base}/storage`, icon: 'storage' },
+				...(builtinSectionMenuItems.get('storage') ?? []),
 			],
 		},
 		{
@@ -120,6 +135,7 @@
 			title: $tr('nav.group.functions'),
 			items: [
 				{ id: 'functions', label: $tr('nav.functions'), href: `${base}/functions`, icon: 'functions' },
+				...(builtinSectionMenuItems.get('functions') ?? []),
 			],
 		},
 		{
@@ -127,6 +143,7 @@
 			title: $tr('nav.group.push'),
 			items: [
 				{ id: 'push', label: $tr('nav.notifications'), href: `${base}/push`, icon: 'push' },
+				...(builtinSectionMenuItems.get('push') ?? []),
 			],
 		},
 		{
@@ -139,6 +156,7 @@
 				{ id: 'analytics-database', label: $tr('nav.analyticsDatabase'), href: `${base}/analytics/database`, icon: 'analyticsDb' },
 				{ id: 'analytics-storage', label: $tr('nav.analyticsStorage'), href: `${base}/analytics/storage`, icon: 'analyticsStorage' },
 				{ id: 'analytics-functions', label: $tr('nav.analyticsFunctions'), href: `${base}/analytics/functions`, icon: 'analyticsFn' },
+				...(builtinSectionMenuItems.get('analytics') ?? []),
 			],
 		},
 		{
@@ -147,6 +165,7 @@
 			items: [
 				{ id: 'logs', label: $tr('nav.logs'), href: `${base}/logs`, icon: 'logs' },
 				{ id: 'live', label: $tr('nav.live'), href: `${base}/monitoring`, icon: 'live' },
+				...(builtinSectionMenuItems.get('monitoring') ?? []),
 			],
 		},
 		{
@@ -155,6 +174,7 @@
 			items: [
 				{ id: 'docs', label: $tr('nav.apiDocs'), href: `${base}/docs`, icon: 'apiDocs' },
 				{ id: 'settings', label: $tr('nav.projectInfo'), href: `${base}/settings`, icon: 'configView' },
+				...(builtinSectionMenuItems.get('system') ?? []),
 			],
 		},
 	]);
@@ -255,7 +275,7 @@
 		{/each}
 
 		{#each sections as section (section.id)}
-			<div class="sidebar__section">
+			<div class="sidebar__section" data-section-id={section.id}>
 				{#if !collapsed}
 					<div class="sidebar__section-title">{section.title}</div>
 				{/if}
@@ -263,7 +283,9 @@
 					<a
 						href={item.href}
 						class="sidebar__link"
-						class:sidebar__link--active={isActive(item.href, page.url.pathname)}
+						class:sidebar__link--active={!item.external && isActive(item.href, page.url.pathname)}
+						target={item.openInNewTab ? '_blank' : undefined}
+						rel={item.openInNewTab ? 'noopener noreferrer' : undefined}
 						title={collapsed ? item.label : undefined}
 						onclick={() => onNavigate?.()}
 					>

@@ -238,4 +238,51 @@ describe('schemaStore', () => {
       { posts: { fields: {} } },
     ]);
   });
+
+  it('preserves valid builtinSection, strips invalid ones, and prefers section when both are present', async () => {
+    const { normalizeAdminMenuItem } = await import('./schema');
+
+    expect(normalizeAdminMenuItem({
+      kind: 'table',
+      id: 'user_prefs',
+      table: 'user_prefs',
+      label: 'User Prefs',
+      builtinSection: 'auth',
+    })).toMatchObject({ builtinSection: 'auth' });
+
+    expect(normalizeAdminMenuItem({
+      kind: 'page',
+      id: 'status',
+      label: 'Status',
+      builtinSection: 'monitoring',
+    })).toMatchObject({ builtinSection: 'monitoring' });
+
+    expect(normalizeAdminMenuItem({
+      kind: 'link',
+      id: 'runbook',
+      label: 'Runbook',
+      href: 'https://example.com',
+      builtinSection: 'system',
+    })).toMatchObject({ builtinSection: 'system' });
+
+    const invalid = normalizeAdminMenuItem({
+      kind: 'table',
+      id: 'bad',
+      table: 'bad',
+      label: 'Bad',
+      builtinSection: 'invalid-section' as never,
+    });
+    expect(invalid.builtinSection).toBeUndefined();
+
+    const both = normalizeAdminMenuItem({
+      kind: 'table',
+      id: 'both',
+      table: 'both',
+      label: 'Both',
+      section: 'Custom',
+      builtinSection: 'auth',
+    });
+    expect(both.section).toBe('Custom');
+    expect(both.builtinSection).toBeUndefined();
+  });
 });

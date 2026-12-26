@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => {
 		table?: string;
 		label: LocalizedString;
 		section?: LocalizedString;
+		builtinSection?: string;
 	};
 	let pageState = { url: new URL('http://localhost/admin/collections/posts') };
 	let schemaState: { schema: Record<string, unknown>; menu?: MenuItem[] } = {
@@ -166,5 +167,36 @@ describe('Header collection breadcrumbs', () => {
 		expect(screen.getByRole('button', { name: '退出登录' })).toBeInTheDocument();
 		expect(within(breadcrumb).getByText('内容中心')).toBeInTheDocument();
 		expect(within(breadcrumb).getByText('文章管理')).toBeInTheDocument();
+	});
+
+	it('renders localized built-in section titles in breadcrumbs for builtinSection items', async () => {
+		mocks.schemaStore.set({
+			schema: { user_prefs: { fields: {} } },
+			menu: [
+				{
+					table: 'user_prefs',
+					label: { en: 'User Prefs', 'zh-CN': '用户偏好' },
+					builtinSection: 'auth',
+				},
+				{
+					kind: 'page',
+					id: 'health-check',
+					label: { en: 'Health Check', 'zh-CN': '健康检查' },
+					builtinSection: 'monitoring',
+				},
+			],
+		});
+		mocks.page.setPath('/admin/collections/user_prefs');
+		render(Header);
+
+		const breadcrumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
+		expect(within(breadcrumb).getByText('Auth')).toBeInTheDocument();
+		expect(within(breadcrumb).getByText('User Prefs')).toBeInTheDocument();
+
+		const switcher = screen.getByTestId('locale-switcher');
+		await fireEvent.change(switcher, { target: { value: 'zh-CN' } });
+
+		expect(within(breadcrumb).getByText('认证')).toBeInTheDocument();
+		expect(within(breadcrumb).getByText('用户偏好')).toBeInTheDocument();
 	});
 });
